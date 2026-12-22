@@ -112,6 +112,36 @@ why did you name it Grand Theft Iron Port? It's suppose to be Grand Theft IP  (I
 
 ---
 
+### Prompt #5 — Major AAA Graphics, Assets & City Simulation Overhaul
+- **Timestamp (Start)**: `2026-12-21T21:44:22-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-21T22:05:08-05:00`
+- **Duration**: `20m 46s` *(4 parallel specialist v2 swarm agents + VS 2026 rebuild + Khronos Vulkan validation smoke test)*
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `690 chars` / `122 words`
+- **Estimated Input Tokens**: `~173 tokens` *(chars/4)* | `~163 tokens` *(words×1.33)*
+- **Swarm Sprint #2 Brief Tokens**: `~4,420 tokens` *(4 specialist v2 briefs)*
+- **Overhaul Code Delta**: `19 files changed, +6,130 insertions / -2,084 deletions` (codebase now **18,878 lines / 858,032 chars / ~214,508 est. code+shader tokens**)
+- **Verified Runtime & Validation**: **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **142.5 FPS @ 1600×900** on NVIDIA GeForce RTX 3060 (`62,323` vertices, `246,462` indices, `1024²×8` 11-mip 16× AF PBR arrays, `512²×6` 10-mip Interior Cubemap, `3,318` static instances, `690` dynamic instances, `232` GPU-skinned civilians, `57` traffic cars/trucks, `21` police, `184` working traffic signal lenses, `12` robbable Banks/Jewelry/Corner Stores)
+- **Exact API Tokens (In / Out / Thinking)**: *(Optional: fill from Antigravity billing/usage panel)*
+- **Exact Prompt**:
+```text
+This doesn't look like AAA. the models look like they're from PS1 days and the texturing is awful, the water has noticible tiling issues. 
+The simulation is missing:
+- Traffic lights
+- Stores
+- Places to rob: jewlery stores and banks
+- Vegetation
+- Decor such as mail boxes, fire hydrants, bus stops and other roadside objects
+- Way too few people
+The graphics are missing:
+- Buidling interiors, lets use cube map based interiors to make the office buidlings look filled
+- Texture are way too low resolution and it doesn't look like they use mipmaps? Make most of the textures procedural and higher resolution
+- Characters look like robots not humans, use a higher resolution skinned mesh, break it into parts (pants, shirts, hair, etc.) so we can have variation across characters
+- Cars are too blocky, also lacking variation.  Add some trucks too.
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 All four specialist swarm agents were dispatched concurrently at `~20:38:30-05:00` (`01:38:30Z`) after the Swarm Coordinator established shared C++20 headers and the Vulkan 1.4 shader/pipeline contract.

@@ -20,21 +20,85 @@ inline Vec4 computeOrthoTangent(const Vec3& n, const Vec3& hintDir) {
     return Vec4(t.x, t.y, t.z, 1.0f);
 }
 
+inline Vec4 rigidBone() {
+    return Vec4(0.0f, 0.0f, 0.0f, 0.0f);
+}
+
+inline Vec4 singleBone(int id) {
+    return Vec4(static_cast<float>(id), 1.0f, 0.0f, 0.0f);
+}
+
+inline Vec4 dualBone(int idA, float wA, int idB, float wB) {
+    float sum = wA + wB;
+    if (sum < 1e-5f) return singleBone(idA);
+    return Vec4(static_cast<float>(idA), wA / sum, static_cast<float>(idB), wB / sum);
+}
+
 class MeshBuilder {
 public:
     MeshData data;
 
-    uint32_t addVertex(const Vec3& pos, const Vec3& normal, const Vec4& tangent, const Vec2& uv, const Vec4& color) {
+    uint32_t addVertex(const Vec3& pos, const Vec3& normal, const Vec4& tangent,
+                       const Vec2& uv, const Vec4& color,
+                       const Vec4& bone = Vec4(0.0f, 0.0f, 0.0f, 0.0f)) {
         uint32_t idx = static_cast<uint32_t>(data.vertices.size());
-        data.vertices.push_back(Vertex{pos, normalize(normal), tangent, uv, color});
+        data.vertices.push_back(Vertex{pos, normalize(normal), tangent, uv, color, bone});
         return idx;
     }
 
-    // Adds a triangle guaranteed to wind CCW around desiredNormal (or geometric normal if desiredNormal == 0)
+    // Recomputes area-weighted smooth vertex normals and orthonormal tangents for an indexed submesh
+    void recomputeSmoothNormals(size_t startVert, size_t startIdx) {
+        size_t vCount = data.vertices.size();
+        if (vCount <= startVert || data.indices.size() <= startIdx) return;
+
+        std::vector<Vec3> accN(vCount - startVert, Vec3(0.0f));
+        std::vector<Vec3> accT(vCount - startVert, Vec3(0.0f));
+
+        for (size_t i = startIdx; i + 2 < data.indices.size(); i += 3) {
+            uint32_t i0 = data.indices[i + 0];
+            uint32_t i1 = data.indices[i + 1];
+            uint32_t i2 = data.indices[i + 2];
+            if (i0 < startVert || i1 < startVert || i2 < startVert) continue;
+
+            const Vec3& p0 = data.vertices[i0].pos;
+            const Vec3& p1 = data.vertices[i1].pos;
+            const Vec3& p2 = data.vertices[i2].pos;
+            Vec3 e1 = p1 - p0;
+            Vec3 e2 = p2 - p0;
+            Vec3 fn = cross(e1, e2);
+
+            accN[i0 - startVert] += fn;
+            accN[i1 - startVert] += fn;
+            accN[i2 - startVert] += fn;
+
+            Vec2 d1 = data.vertices[i1].uv - data.vertices[i0].uv;
+            Vec2 d2 = data.vertices[i2].uv - data.vertices[i0].uv;
+            float det = d1.x * d2.y - d2.x * d1.y;
+            Vec3 t = (std::abs(det) > 1e-7f) ? (e1 * d2.y - e2 * d1.y) * (1.0f / det) : e1;
+            accT[i0 - startVert] += t;
+            accT[i1 - startVert] += t;
+            accT[i2 - startVert] += t;
+        }
+
+        for (size_t v = startVert; v < vCount; ++v) {
+            Vec3 n = accN[v - startVert];
+            if (n.lengthSq() > 1e-10f) {
+                n = normalize(n);
+            } else {
+                n = data.vertices[v].normal;
+                if (n.lengthSq() < 1e-6f) n = Vec3(0.0f, 1.0f, 0.0f);
+                else n = normalize(n);
+            }
+            data.vertices[v].normal = n;
+            data.vertices[v].tangent = computeOrthoTangent(n, accT[v - startVert]);
+        }
+    }
+
     void addTri(const Vec3& p0, const Vec3& p1, const Vec3& p2,
                 const Vec2& uv0, const Vec2& uv1, const Vec2& uv2,
                 const Vec3& rgb, float ao0, float ao1, float ao2,
-                const Vec3& desiredNormal = Vec3(0.0f)) {
+                const Vec3& desiredNormal = Vec3(0.0f),
+                const Vec4& bone = Vec4(0.0f, 0.0f, 0.0f, 0.0f)) {
         Vec3 e1 = p1 - p0;
         Vec3 e2 = p2 - p0;
         Vec3 gn = cross(e1, e2);
@@ -50,9 +114,9 @@ public:
         }
 
         Vec4 tang = computeOrthoTangent(n, flip ? e2 : e1);
-        uint32_t i0 = addVertex(p0, n, tang, uv0, Vec4(rgb, ao0));
-        uint32_t i1 = addVertex(p1, n, tang, uv1, Vec4(rgb, ao1));
-        uint32_t i2 = addVertex(p2, n, tang, uv2, Vec4(rgb, ao2));
+        uint32_t i0 = addVertex(p0, n, tang, uv0, Vec4(rgb, ao0), bone);
+        uint32_t i1 = addVertex(p1, n, tang, uv1, Vec4(rgb, ao1), bone);
+        uint32_t i2 = addVertex(p2, n, tang, uv2, Vec4(rgb, ao2), bone);
 
         if (!flip) {
             data.indices.push_back(i0);
@@ -65,11 +129,11 @@ public:
         }
     }
 
-    // Adds a quad (p0, p1, p2, p3) in loop order, automatically enforcing outward CCW winding
     void addQuad(const Vec3& p0, const Vec3& p1, const Vec3& p2, const Vec3& p3,
                  const Vec2& uv0, const Vec2& uv1, const Vec2& uv2, const Vec2& uv3,
                  const Vec3& rgb, float ao0, float ao1, float ao2, float ao3,
-                 const Vec3& desiredNormal = Vec3(0.0f)) {
+                 const Vec3& desiredNormal = Vec3(0.0f),
+                 const Vec4& bone = Vec4(0.0f, 0.0f, 0.0f, 0.0f)) {
         Vec3 e1 = p1 - p0;
         Vec3 e2 = p2 - p0;
         Vec3 gn = cross(e1, e2);
@@ -88,10 +152,10 @@ public:
         }
 
         Vec4 tang = computeOrthoTangent(n, p1 - p0);
-        uint32_t i0 = addVertex(p0, n, tang, uv0, Vec4(rgb, ao0));
-        uint32_t i1 = addVertex(p1, n, tang, uv1, Vec4(rgb, ao1));
-        uint32_t i2 = addVertex(p2, n, tang, uv2, Vec4(rgb, ao2));
-        uint32_t i3 = addVertex(p3, n, tang, uv3, Vec4(rgb, ao3));
+        uint32_t i0 = addVertex(p0, n, tang, uv0, Vec4(rgb, ao0), bone);
+        uint32_t i1 = addVertex(p1, n, tang, uv1, Vec4(rgb, ao1), bone);
+        uint32_t i2 = addVertex(p2, n, tang, uv2, Vec4(rgb, ao2), bone);
+        uint32_t i3 = addVertex(p3, n, tang, uv3, Vec4(rgb, ao3), bone);
 
         if (!flip) {
             data.indices.push_back(i0); data.indices.push_back(i1); data.indices.push_back(i2);
@@ -102,40 +166,61 @@ public:
         }
     }
 
-    // Axis-aligned box [minP, maxP] with clean face UVs and vertical AO gradient
     void addBox(const Vec3& minP, const Vec3& maxP, const Vec3& rgb,
                 float uvScaleU = 1.0f, float uvScaleV = 1.0f,
                 float aoBottom = 0.72f, float aoTop = 1.0f,
-                bool includeBottom = true) {
+                bool includeBottom = true,
+                const Vec4& bone = Vec4(0.0f, 0.0f, 0.0f, 0.0f)) {
         const float x0 = minP.x, y0 = minP.y, z0 = minP.z;
         const float x1 = maxP.x, y1 = maxP.y, z1 = maxP.z;
         const float sx = (x1 - x0) * uvScaleU;
         const float sy = (y1 - y0) * uvScaleV;
         const float sz = (z1 - z0) * uvScaleU;
 
-        // +Z front
         addQuad({x0,y0,z1}, {x1,y0,z1}, {x1,y1,z1}, {x0,y1,z1},
-                {0,0}, {sx,0}, {sx,sy}, {0,sy}, rgb, aoBottom, aoBottom, aoTop, aoTop, {0,0,1});
-        // -Z back
+                {0,0}, {sx,0}, {sx,sy}, {0,sy}, rgb, aoBottom, aoBottom, aoTop, aoTop, {0,0,1}, bone);
         addQuad({x1,y0,z0}, {x0,y0,z0}, {x0,y1,z0}, {x1,y1,z0},
-                {0,0}, {sx,0}, {sx,sy}, {0,sy}, rgb, aoBottom, aoBottom, aoTop, aoTop, {0,0,-1});
-        // +X right
+                {0,0}, {sx,0}, {sx,sy}, {0,sy}, rgb, aoBottom, aoBottom, aoTop, aoTop, {0,0,-1}, bone);
         addQuad({x1,y0,z1}, {x1,y0,z0}, {x1,y1,z0}, {x1,y1,z1},
-                {0,0}, {sz,0}, {sz,sy}, {0,sy}, rgb, aoBottom, aoBottom, aoTop, aoTop, {1,0,0});
-        // -X left
+                {0,0}, {sz,0}, {sz,sy}, {0,sy}, rgb, aoBottom, aoBottom, aoTop, aoTop, {1,0,0}, bone);
         addQuad({x0,y0,z0}, {x0,y0,z1}, {x0,y1,z1}, {x0,y1,z0},
-                {0,0}, {sz,0}, {sz,sy}, {0,sy}, rgb, aoBottom, aoBottom, aoTop, aoTop, {-1,0,0});
-        // +Y top
+                {0,0}, {sz,0}, {sz,sy}, {0,sy}, rgb, aoBottom, aoBottom, aoTop, aoTop, {-1,0,0}, bone);
         addQuad({x0,y1,z1}, {x1,y1,z1}, {x1,y1,z0}, {x0,y1,z0},
-                {0,0}, {sx,0}, {sx,sz}, {0,sz}, rgb, aoTop, aoTop, aoTop, aoTop, {0,1,0});
-        // -Y bottom
+                {0,0}, {sx,0}, {sx,sz}, {0,sz}, rgb, aoTop, aoTop, aoTop, aoTop, {0,1,0}, bone);
         if (includeBottom) {
             addQuad({x0,y0,z0}, {x1,y0,z0}, {x1,y0,z1}, {x0,y0,z1},
-                    {0,0}, {sx,0}, {sx,sz}, {0,sz}, rgb, aoBottom, aoBottom, aoBottom, aoBottom, {0,-1,0});
+                    {0,0}, {sx,0}, {sx,sz}, {0,sz}, rgb, aoBottom, aoBottom, aoBottom, aoBottom, {0,-1,0}, bone);
         }
     }
 
-    // Tapered rectangular frustum between y0 and y1 (centered at cx, cz)
+    // Box with exact per-face UV repeat counts (ideal for building window bays!)
+    void addArchitecturalBox(const Vec3& minP, const Vec3& maxP, const Vec3& rgb,
+                             float uFront, float uSide, float vHeight,
+                             float aoBottom = 0.74f, float aoTop = 1.0f,
+                             bool includeBottom = false) {
+        const float x0 = minP.x, y0 = minP.y, z0 = minP.z;
+        const float x1 = maxP.x, y1 = maxP.y, z1 = maxP.z;
+        // +Z front (V=0 top -> V=vHeight bottom matches texture top-to-bottom orientation)
+        addQuad({x0,y0,z1}, {x1,y0,z1}, {x1,y1,z1}, {x0,y1,z1},
+                {0,vHeight}, {uFront,vHeight}, {uFront,0}, {0,0}, rgb, aoBottom, aoBottom, aoTop, aoTop, {0,0,1});
+        // -Z back
+        addQuad({x1,y0,z0}, {x0,y0,z0}, {x0,y1,z0}, {x1,y1,z0},
+                {0,vHeight}, {uFront,vHeight}, {uFront,0}, {0,0}, rgb, aoBottom, aoBottom, aoTop, aoTop, {0,0,-1});
+        // +X right
+        addQuad({x1,y0,z1}, {x1,y0,z0}, {x1,y1,z0}, {x1,y1,z1},
+                {0,vHeight}, {uSide,vHeight}, {uSide,0}, {0,0}, rgb, aoBottom, aoBottom, aoTop, aoTop, {1,0,0});
+        // -X left
+        addQuad({x0,y0,z0}, {x0,y0,z1}, {x0,y1,z1}, {x0,y1,z0},
+                {0,vHeight}, {uSide,vHeight}, {uSide,0}, {0,0}, rgb, aoBottom, aoBottom, aoTop, aoTop, {-1,0,0});
+        // +Y roof
+        addQuad({x0,y1,z1}, {x1,y1,z1}, {x1,y1,z0}, {x0,y1,z0},
+                {0,0}, {uFront,0}, {uFront,uSide}, {0,uSide}, rgb * 0.85f, aoTop, aoTop, aoTop, aoTop, {0,1,0});
+        if (includeBottom) {
+            addQuad({x0,y0,z0}, {x1,y0,z0}, {x1,y0,z1}, {x0,y0,z1},
+                    {0,0}, {uFront,0}, {uFront,uSide}, {0,uSide}, rgb * 0.7f, aoBottom, aoBottom, aoBottom, aoBottom, {0,-1,0});
+        }
+    }
+
     void addFrustum(float cx, float cz, float y0, float y1,
                     float hx0, float hz0, float hx1, float hz1,
                     const Vec3& rgb, float uvU = 1.0f, float uvV = 1.0f,
@@ -151,11 +236,10 @@ public:
         Vec3 t2{cx + hx1, y1, cz - hz1};
         Vec3 t3{cx - hx1, y1, cz - hz1};
 
-        // 4 sloped side faces (auto-computed outward normals)
-        addQuad(b0, b1, t1, t0, {0,0}, {uvU,0}, {uvU,uvV}, {0,uvV}, rgb, ao0, ao0, ao1, ao1);
-        addQuad(b1, b2, t2, t1, {0,0}, {uvU,0}, {uvU,uvV}, {0,uvV}, rgb, ao0, ao0, ao1, ao1);
-        addQuad(b2, b3, t3, t2, {0,0}, {uvU,0}, {uvU,uvV}, {0,uvV}, rgb, ao0, ao0, ao1, ao1);
-        addQuad(b3, b0, t0, t3, {0,0}, {uvU,0}, {uvU,uvV}, {0,uvV}, rgb, ao0, ao0, ao1, ao1);
+        addQuad(b0, b1, t1, t0, {0,uvV}, {uvU,uvV}, {uvU,0}, {0,0}, rgb, ao0, ao0, ao1, ao1);
+        addQuad(b1, b2, t2, t1, {0,uvV}, {uvU,uvV}, {uvU,0}, {0,0}, rgb, ao0, ao0, ao1, ao1);
+        addQuad(b2, b3, t3, t2, {0,uvV}, {uvU,uvV}, {uvU,0}, {0,0}, rgb, ao0, ao0, ao1, ao1);
+        addQuad(b3, b0, t0, t3, {0,uvV}, {uvU,uvV}, {uvU,0}, {0,0}, rgb, ao0, ao0, ao1, ao1);
 
         if (capTop) {
             addQuad(t0, t1, t2, t3, {0,0}, {1,0}, {1,1}, {0,1}, rgb, ao1, ao1, ao1, ao1, {0,1,0});
@@ -165,7 +249,6 @@ public:
         }
     }
 
-    // Chamfered octagonal architectural shaft (sleek glass skyscraper silhouette)
     void addOctagonShaft(float cx, float cz, float y0, float y1,
                          float rx0, float rz0, float rx1, float rz1,
                          float chamfer, const Vec3& rgb,
@@ -194,12 +277,12 @@ public:
 
         for (int i = 0; i < 8; ++i) {
             int j = (i + 1) & 7;
-            float u0 = float(i) * (uvU * 0.25f);
-            float u1 = float(i + 1) * (uvU * 0.25f);
+            // Integer bay spans on main faces, half on chamfers
+            float segU = ((i & 1) == 0) ? uvU : (uvU * 0.5f);
             Vec3 midB = (bot[i] + bot[j]) * 0.5f;
             Vec3 outDir = normalize(Vec3(midB.x - cx, 0.0f, midB.z - cz));
             addQuad(bot[i], bot[j], top[j], top[i],
-                    {u0, 0.0f}, {u1, 0.0f}, {u1, uvV}, {u0, uvV},
+                    {0.0f, uvV}, {segU, uvV}, {segU, 0.0f}, {0.0f, 0.0f},
                     rgb, ao0, ao0, ao1, ao1, outDir);
         }
 
@@ -213,10 +296,11 @@ public:
         }
     }
 
-    // Arbitrary-axis tapered cylinder from p0 (radius r0) to p1 (radius r1)
     void addCylinder(const Vec3& p0, const Vec3& p1, float r0, float r1, int segs,
                      const Vec3& rgb, bool cap0 = true, bool cap1 = true,
-                     float ao0 = 0.78f, float ao1 = 0.96f, float uvScaleV = 1.0f) {
+                     float ao0 = 0.78f, float ao1 = 0.96f, float uvScaleV = 1.0f,
+                     const Vec4& bone0 = Vec4(0.0f, 0.0f, 0.0f, 0.0f),
+                     const Vec4& bone1 = Vec4(0.0f, 0.0f, 0.0f, 0.0f)) {
         Vec3 axis = p1 - p0;
         float len = axis.length();
         if (len < 1e-5f || segs < 3) return;
@@ -235,20 +319,18 @@ public:
             norms[i] = dir;
         }
 
-        // Smooth cylindrical side quads
         uint32_t baseIdx = static_cast<uint32_t>(data.vertices.size());
         for (int i = 0; i <= segs; ++i) {
             int k = i % segs;
             float u = float(i) / float(segs);
             Vec3 n = norms[k];
-            // Adjust normal slightly for cone taper
             if (std::abs(r0 - r1) > 1e-4f) {
                 n = normalize(n * len + fwd * (r0 - r1));
             }
             Vec3 tangDir = cross(fwd, norms[k]);
             Vec4 tang = computeOrthoTangent(n, tangDir);
-            addVertex(ring0[k], n, tang, {u, 0.0f}, Vec4(rgb, ao0));
-            addVertex(ring1[k], n, tang, {u, uvScaleV}, Vec4(rgb, ao1));
+            addVertex(ring0[k], n, tang, {u, 0.0f}, Vec4(rgb, ao0), bone0);
+            addVertex(ring1[k], n, tang, {u, uvScaleV}, Vec4(rgb, ao1), bone1);
         }
 
         for (int i = 0; i < segs; ++i) {
@@ -256,7 +338,6 @@ public:
             uint32_t i1 = i0 + 1;
             uint32_t i2 = i0 + 2;
             uint32_t i3 = i0 + 3;
-            // Verify CCW winding against outward normal
             Vec3 gn = cross(data.vertices[i2].pos - data.vertices[i0].pos,
                             data.vertices[i1].pos - data.vertices[i0].pos);
             if (dot(gn, norms[i]) >= 0.0f) {
@@ -272,23 +353,109 @@ public:
             for (int i = 0; i < segs; ++i) {
                 int j = (i + 1) % segs;
                 addTri(p0, ring0[j], ring0[i], {0.5f, 0.5f}, {0.0f, 0.0f}, {1.0f, 0.0f},
-                       rgb, ao0, ao0, ao0, -fwd);
+                       rgb, ao0, ao0, ao0, -fwd, bone0);
             }
         }
         if (cap1 && r1 > 1e-4f) {
             for (int i = 0; i < segs; ++i) {
                 int j = (i + 1) % segs;
                 addTri(p1, ring1[i], ring1[j], {0.5f, 0.5f}, {0.0f, 0.0f}, {1.0f, 0.0f},
-                       rgb, ao1, ao1, ao1, fwd);
+                       rgb, ao1, ao1, ao1, fwd, bone1);
             }
         }
     }
 
-    // Ellipsoid / organic perturbed foliage cluster
+    // Smooth surface of revolution around Y axis (or X axis if axisX==true)
+    struct LathePt {
+        float axisCoord; // y (or x if axisX)
+        float radius;
+        Vec3 rgb;
+        float ao;
+    };
+
+    void addLathe(const std::vector<LathePt>& prof, int segs, bool axisX = false,
+                  const Vec3& offset = Vec3(0.0f), bool smoothNormals = true,
+                  const Vec4& bone = Vec4(0.0f, 0.0f, 0.0f, 0.0f)) {
+        if (prof.size() < 2 || segs < 4) return;
+        size_t startV = data.vertices.size();
+        size_t startI = data.indices.size();
+
+        int rows = static_cast<int>(prof.size());
+        int cols = segs + 1;
+
+        for (int r = 0; r < rows; ++r) {
+            float v = float(r) / float(rows - 1);
+            const auto& pt = prof[static_cast<size_t>(r)];
+            // Compute profile tangent along axis for analytic smooth normal
+            int rPrev = std::max(0, r - 1);
+            int rNext = std::min(rows - 1, r + 1);
+            float dAxis = prof[static_cast<size_t>(rNext)].axisCoord - prof[static_cast<size_t>(rPrev)].axisCoord;
+            float dRad  = prof[static_cast<size_t>(rNext)].radius    - prof[static_cast<size_t>(rPrev)].radius;
+
+            for (int c = 0; c <= segs; ++c) {
+                float u = float(c) / float(segs);
+                float a = u * TWO_PI;
+                float ca = std::cos(a), sa = std::sin(a);
+
+                Vec3 pos, nrm, tang;
+                if (!axisX) {
+                    pos = offset + Vec3(pt.radius * ca, pt.axisCoord, pt.radius * sa);
+                    nrm = normalize(Vec3(ca * dAxis, -dRad, sa * dAxis));
+                    if (nrm.lengthSq() < 1e-6f) nrm = Vec3(ca, 0.0f, sa);
+                    tang = Vec3(-sa, 0.0f, ca);
+                } else {
+                    pos = offset + Vec3(pt.axisCoord, pt.radius * ca, pt.radius * sa);
+                    nrm = normalize(Vec3(-dRad, ca * dAxis, sa * dAxis));
+                    if (nrm.lengthSq() < 1e-6f) nrm = Vec3(0.0f, ca, sa);
+                    tang = Vec3(0.0f, -sa, ca);
+                }
+                addVertex(pos, nrm, computeOrthoTangent(nrm, tang), {u * 2.0f, v * 2.0f}, Vec4(pt.rgb, pt.ao), bone);
+            }
+        }
+
+        // Determine winding from first non-degenerate quad
+        bool invertWinding = false;
+        for (int r = 0; r + 1 < rows; ++r) {
+            if (prof[static_cast<size_t>(r)].radius > 1e-4f || prof[static_cast<size_t>(r + 1)].radius > 1e-4f) {
+                uint32_t i0 = static_cast<uint32_t>(startV + r * cols);
+                uint32_t i1 = i0 + 1;
+                uint32_t i2 = i0 + cols;
+                Vec3 gn = cross(data.vertices[i1].pos - data.vertices[i0].pos,
+                                data.vertices[i2].pos - data.vertices[i0].pos);
+                Vec3 nRef = data.vertices[i0].normal + data.vertices[i2].normal;
+                if (dot(gn, nRef) < 0.0f) invertWinding = true;
+                break;
+            }
+        }
+
+        for (int r = 0; r + 1 < rows; ++r) {
+            for (int c = 0; c < segs; ++c) {
+                uint32_t i0 = static_cast<uint32_t>(startV + r * cols + c);
+                uint32_t i1 = i0 + 1;
+                uint32_t i2 = i0 + cols;
+                uint32_t i3 = i2 + 1;
+                if (!invertWinding) {
+                    data.indices.push_back(i0); data.indices.push_back(i1); data.indices.push_back(i2);
+                    data.indices.push_back(i1); data.indices.push_back(i3); data.indices.push_back(i2);
+                } else {
+                    data.indices.push_back(i0); data.indices.push_back(i2); data.indices.push_back(i1);
+                    data.indices.push_back(i1); data.indices.push_back(i2); data.indices.push_back(i3);
+                }
+            }
+        }
+
+        if (smoothNormals) {
+            recomputeSmoothNormals(startV, startI);
+        }
+    }
+
+    // Smooth organic/skinned ellipsoid
     void addEllipsoid(const Vec3& center, const Vec3& radii, int latSegs, int lonSegs,
                       const Vec3& baseColor, float noiseAmp, uint32_t seed,
-                      float aoBottom = 0.55f, float aoTop = 1.0f) {
-        uint32_t startV = static_cast<uint32_t>(data.vertices.size());
+                      float aoBottom = 0.55f, float aoTop = 1.0f,
+                      const Vec4& bone = Vec4(0.0f, 0.0f, 0.0f, 0.0f)) {
+        size_t startV = data.vertices.size();
+        size_t startI = data.indices.size();
 
         for (int lat = 0; lat <= latSegs; ++lat) {
             float v = float(lat) / float(latSegs);
@@ -316,20 +483,19 @@ public:
 
                 float hT = clampf(dir.y * 0.5f + 0.5f, 0.0f, 1.0f);
                 float ao = lerpf(aoBottom, aoTop, hT);
-                Vec3 col = baseColor * lerpf(0.76f, 1.12f, hT);
-                addVertex(pos, nrm, tang, {u * 2.0f, v * 2.0f}, Vec4(col, ao));
+                Vec3 col = baseColor * lerpf(0.78f, 1.10f, hT);
+                addVertex(pos, nrm, tang, {u * 2.0f, v * 2.0f}, Vec4(col, ao), bone);
             }
         }
 
         int stride = lonSegs + 1;
         for (int lat = 0; lat < latSegs; ++lat) {
             for (int lon = 0; lon < lonSegs; ++lon) {
-                uint32_t i0 = startV + uint32_t(lat * stride + lon);
+                uint32_t i0 = static_cast<uint32_t>(startV + lat * stride + lon);
                 uint32_t i1 = i0 + 1;
                 uint32_t i2 = i0 + uint32_t(stride);
                 uint32_t i3 = i2 + 1;
 
-                // Ensure outward CCW relative to radial normal
                 Vec3 p0 = data.vertices[i0].pos;
                 Vec3 p1 = data.vertices[i1].pos;
                 Vec3 p2 = data.vertices[i2].pos;
@@ -344,11 +510,104 @@ public:
                 }
             }
         }
+        if (noiseAmp > 0.0f) {
+            recomputeSmoothNormals(startV, startI);
+        }
+    }
+
+    // Smooth multi-ring lofted mesh with per-ring bone weights and automatic welded smooth normals!
+    struct LoftRing {
+        Vec3 center;
+        float rx;
+        float rz;
+        Vec3 rgb;
+        float ao;
+        Vec4 bone;
+        float frontScale = 1.0f; // >1 bulges +Z (chest, nose, toe)
+        float backScale  = 1.0f; // >1 bulges -Z (calf, glutes, shoulder blades)
+    };
+
+    void addOrganicLoft(const std::vector<LoftRing>& rings, int segs,
+                        bool capStart = true, bool capEnd = true, float uvScaleV = 2.0f) {
+        if (rings.size() < 2 || segs < 6) return;
+        size_t startV = data.vertices.size();
+        size_t startI = data.indices.size();
+
+        int rows = static_cast<int>(rings.size());
+        int cols = segs + 1;
+
+        for (int r = 0; r < rows; ++r) {
+            const auto& ring = rings[static_cast<size_t>(r)];
+            float v = (float(r) / float(rows - 1)) * uvScaleV;
+            for (int c = 0; c <= segs; ++c) {
+                float u = float(c) / float(segs);
+                float a = u * TWO_PI;
+                float ca = std::cos(a);
+                float sa = std::sin(a);
+                float zMult = (sa >= 0.0f) ? ring.frontScale : ring.backScale;
+                Vec3 pos = ring.center + Vec3(ca * ring.rx, 0.0f, sa * ring.rz * zMult);
+                Vec3 nrm = normalize(Vec3(ca / std::max(ring.rx, 1e-3f), 0.0f, sa / std::max(ring.rz * zMult, 1e-3f)));
+                Vec4 tang = computeOrthoTangent(nrm, Vec3(-sa, 0.0f, ca));
+                addVertex(pos, nrm, tang, {u, v}, Vec4(ring.rgb, ring.ao), ring.bone);
+            }
+        }
+
+        // Verify outward winding using first ring pair
+        bool invert = false;
+        {
+            uint32_t i0 = static_cast<uint32_t>(startV);
+            uint32_t i1 = i0 + 1;
+            uint32_t i2 = i0 + cols;
+            Vec3 gn = cross(data.vertices[i1].pos - data.vertices[i0].pos,
+                            data.vertices[i2].pos - data.vertices[i0].pos);
+            Vec3 outRef = data.vertices[i0].pos - rings[0].center;
+            if (dot(gn, outRef) < 0.0f) invert = true;
+        }
+
+        for (int r = 0; r + 1 < rows; ++r) {
+            for (int c = 0; c < segs; ++c) {
+                uint32_t i0 = static_cast<uint32_t>(startV + r * cols + c);
+                uint32_t i1 = i0 + 1;
+                uint32_t i2 = i0 + cols;
+                uint32_t i3 = i2 + 1;
+                if (!invert) {
+                    data.indices.push_back(i0); data.indices.push_back(i1); data.indices.push_back(i2);
+                    data.indices.push_back(i1); data.indices.push_back(i3); data.indices.push_back(i2);
+                } else {
+                    data.indices.push_back(i0); data.indices.push_back(i2); data.indices.push_back(i1);
+                    data.indices.push_back(i1); data.indices.push_back(i2); data.indices.push_back(i3);
+                }
+            }
+        }
+
+        recomputeSmoothNormals(startV, startI);
+
+        if (capStart) {
+            const auto& r0 = rings.front();
+            Vec3 capN = normalize(rings[0].center - rings[1].center);
+            for (int c = 0; c < segs; ++c) {
+                uint32_t i0 = static_cast<uint32_t>(startV + c);
+                uint32_t i1 = i0 + 1;
+                addTri(r0.center, data.vertices[i0].pos, data.vertices[i1].pos,
+                       {0.5f, 0.5f}, {0,0}, {1,0}, r0.rgb, r0.ao, r0.ao, r0.ao, capN, r0.bone);
+            }
+        }
+        if (capEnd) {
+            const auto& rN = rings.back();
+            Vec3 capN = normalize(rings[rows - 1].center - rings[rows - 2].center);
+            size_t lastRow = startV + size_t(rows - 1) * cols;
+            for (int c = 0; c < segs; ++c) {
+                uint32_t i0 = static_cast<uint32_t>(lastRow + c);
+                uint32_t i1 = i0 + 1;
+                addTri(rN.center, data.vertices[i0].pos, data.vertices[i1].pos,
+                       {0.5f, 0.5f}, {0,0}, {1,0}, rN.rgb, rN.ao, rN.ao, rN.ao, capN, rN.bone);
+            }
+        }
     }
 };
 
 // ============================================================================
-// 1. GroundQuad: Unit island/seawall slab (XZ in [-0.5..+0.5], top at Y=0, skirt to Y=-1)
+// 1. GroundQuad, RoadSegment, SidewalkBlock
 // ============================================================================
 MeshData buildGroundQuad() {
     MeshBuilder mb;
@@ -357,18 +616,13 @@ MeshData buildGroundQuad() {
     return std::move(mb.data);
 }
 
-// ============================================================================
-// 2. RoadSegment: Textured asphalt slab (XZ in [-0.5..+0.5], top at Y=0)
-// ============================================================================
 MeshData buildRoadSegment() {
     MeshBuilder mb;
-    // Main asphalt road deck with UV.x across width [0..1] for center/edge lane lines
     mb.addQuad({-0.5f, 0.0f,  0.5f}, { 0.5f, 0.0f,  0.5f},
                { 0.5f, 0.0f, -0.5f}, {-0.5f, 0.0f, -0.5f},
                {0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 2.0f}, {0.0f, 2.0f},
                {1.0f, 1.0f, 1.0f}, 0.96f, 0.96f, 0.96f, 0.96f, {0,1,0});
 
-    // Subtle beveled road shoulder / curb edge skirts so roads never float
     Vec3 curbCol{0.78f, 0.78f, 0.76f};
     mb.addQuad({-0.5f, -0.14f, -0.5f}, {-0.5f, -0.14f, 0.5f},
                {-0.5f,  0.0f,   0.5f}, {-0.5f,  0.0f, -0.5f},
@@ -385,178 +639,134 @@ MeshData buildRoadSegment() {
     return std::move(mb.data);
 }
 
-// ============================================================================
-// 3. SidewalkBlock: Raised concrete block with crisp chamfered top curb lip
-// ============================================================================
 MeshData buildSidewalkBlock() {
     MeshBuilder mb;
-    // Lower curb body
-    mb.addBox({-0.50f, 0.0f, -0.50f}, {0.50f, 0.82f, 0.50f}, {0.92f, 0.91f, 0.89f},
-              4.0f, 0.4f, 0.68f, 0.94f, false);
-    // Chamfered top curb edge & paving slab top
-    mb.addFrustum(0.0f, 0.0f, 0.82f, 1.0f, 0.50f, 0.50f, 0.488f, 0.488f,
-                  {0.98f, 0.97f, 0.95f}, 4.0f, 0.15f, 0.94f, 1.0f, true, false);
+    mb.addBox({-0.50f, 0.0f, -0.50f}, {0.50f, 0.80f, 0.50f}, {0.90f, 0.89f, 0.87f},
+              6.0f, 0.4f, 0.68f, 0.94f, false);
+    mb.addFrustum(0.0f, 0.0f, 0.80f, 1.0f, 0.50f, 0.50f, 0.486f, 0.486f,
+                  {0.98f, 0.97f, 0.95f}, 6.0f, 0.15f, 0.94f, 1.0f, true, false);
     return std::move(mb.data);
 }
 
 // ============================================================================
-// 4. SkyscraperTower: Multi-tiered Art-Deco/Modern Setback Tower ([-0.5..0.5], Y=0..1)
+// 2. Upgraded Skyscrapers, Midrise, Villa, Warehouse & New Bank/Jewelry/Corner Stores
+//    All unit-normalized X,Z in [-0.5..+0.5], Y in [0..1] with integer window-bay UVs!
 // ============================================================================
 MeshData buildSkyscraperTower() {
     MeshBuilder mb;
-    const Vec3 stoneTrim{0.82f, 0.83f, 0.86f};
+    const Vec3 stoneTrim{0.84f, 0.85f, 0.88f};
     const Vec3 facadeMain{1.0f, 1.0f, 1.0f};
-    const Vec3 darkMetal{0.34f, 0.37f, 0.42f};
+    const Vec3 darkMetal{0.30f, 0.34f, 0.40f};
 
-    // Ground lobby podium with recessed base & stone cornice
-    mb.addBox({-0.50f, 0.00f, -0.50f}, {0.50f, 0.085f, 0.50f}, stoneTrim, 2.0f, 1.0f, 0.62f, 0.92f, false);
-    mb.addBox({-0.52f, 0.085f, -0.52f}, {0.52f, 0.105f, 0.52f}, stoneTrim * 0.95f, 2.0f, 0.25f, 0.84f, 0.98f, true);
+    // Grand lobby podium + stone cornice ledge
+    mb.addArchitecturalBox({-0.50f, 0.00f, -0.50f}, {0.50f, 0.08f, 0.50f}, stoneTrim, 2.0f, 2.0f, 1.0f, 0.64f, 0.92f);
+    mb.addBox({-0.525f, 0.08f, -0.525f}, {0.525f, 0.10f, 0.525f}, stoneTrim * 0.96f, 2.0f, 0.2f, 0.86f, 1.0f, true);
 
-    // Main lower tower shaft (Y = 0.105..0.44)
-    mb.addBox({-0.45f, 0.105f, -0.45f}, {0.45f, 0.44f, 0.45f}, facadeMain, 2.0f, 4.0f, 0.78f, 0.96f, false);
+    // Lower tower shaft with crisp integer 3x6 window-bay UVs
+    mb.addArchitecturalBox({-0.45f, 0.10f, -0.45f}, {0.45f, 0.44f, 0.45f}, facadeMain, 3.0f, 3.0f, 5.0f, 0.78f, 0.96f);
 
-    // Architectural corner vertical pilasters along lower/mid shaft
+    // Sculpted vertical corner pilasters & mid-face architectural fins
     for (int sx : {-1, 1}) {
         for (int sz : {-1, 1}) {
-            float px = float(sx) * 0.435f;
-            float pz = float(sz) * 0.435f;
-            mb.addBox({px - 0.045f, 0.105f, pz - 0.045f}, {px + 0.045f, 0.67f, pz + 0.045f},
+            float px = float(sx) * 0.44f;
+            float pz = float(sz) * 0.44f;
+            mb.addBox({px - 0.042f, 0.10f, pz - 0.042f}, {px + 0.042f, 0.68f, pz + 0.042f},
                       stoneTrim, 0.4f, 4.0f, 0.76f, 0.98f, false);
         }
     }
 
-    // Mid-height recessed mechanical floor + protruding belt ledge
-    mb.addBox({-0.42f, 0.44f, -0.42f}, {0.42f, 0.475f, 0.42f}, darkMetal, 2.0f, 0.5f, 0.62f, 0.78f, false);
-    mb.addBox({-0.47f, 0.475f, -0.47f}, {0.47f, 0.495f, 0.47f}, stoneTrim, 2.0f, 0.25f, 0.85f, 0.98f, true);
+    // Recessed mechanical louver floor + overhanging cornice belt
+    mb.addArchitecturalBox({-0.42f, 0.44f, -0.42f}, {0.42f, 0.475f, 0.42f}, darkMetal, 2.0f, 2.0f, 0.5f, 0.62f, 0.80f);
+    mb.addBox({-0.475f, 0.475f, -0.475f}, {0.475f, 0.495f, 0.475f}, stoneTrim, 2.0f, 0.25f, 0.86f, 0.98f, true);
 
-    // Middle shaft (Y = 0.495..0.68)
-    mb.addBox({-0.43f, 0.495f, -0.43f}, {0.43f, 0.68f, 0.43f}, facadeMain, 2.0f, 2.5f, 0.84f, 0.98f, false);
-    mb.addBox({-0.46f, 0.68f, -0.46f}, {0.46f, 0.70f, 0.46f}, stoneTrim, 2.0f, 0.25f, 0.86f, 1.0f, true);
+    // Middle shaft (3x3 window tiles)
+    mb.addArchitecturalBox({-0.43f, 0.495f, -0.43f}, {0.43f, 0.68f, 0.43f}, facadeMain, 3.0f, 3.0f, 3.0f, 0.84f, 0.98f);
+    mb.addBox({-0.465f, 0.68f, -0.465f}, {0.465f, 0.70f, 0.465f}, stoneTrim, 2.0f, 0.25f, 0.88f, 1.0f, true);
 
-    // Upper setback tier (Y = 0.70..0.86)
-    mb.addBox({-0.34f, 0.70f, -0.34f}, {0.34f, 0.86f, 0.34f}, facadeMain, 1.5f, 2.0f, 0.88f, 1.0f, false);
-    mb.addBox({-0.37f, 0.86f, -0.37f}, {0.37f, 0.88f, 0.37f}, stoneTrim, 1.5f, 0.2f, 0.90f, 1.0f, true);
+    // Upper Art-Deco setback tier (2x2 window tiles)
+    mb.addArchitecturalBox({-0.34f, 0.70f, -0.34f}, {0.34f, 0.86f, 0.34f}, facadeMain, 2.0f, 2.0f, 2.0f, 0.88f, 1.0f);
+    mb.addBox({-0.375f, 0.86f, -0.375f}, {0.375f, 0.885f, 0.375f}, stoneTrim, 1.5f, 0.2f, 0.90f, 1.0f, true);
 
-    // Articulated setback crown & rooftop mechanical penthouse/HVAC
-    mb.addFrustum(0.0f, 0.0f, 0.88f, 0.945f, 0.26f, 0.26f, 0.19f, 0.19f, facadeMain * 0.95f, 1.2f, 1.0f, 0.92f, 1.0f);
-    mb.addBox({-0.28f, 0.88f,  0.14f}, {-0.14f, 0.925f, 0.28f}, darkMetal * 1.1f, 0.5f, 0.5f, 0.85f, 0.98f, false);
-    mb.addBox({ 0.14f, 0.88f, -0.28f}, { 0.28f, 0.920f, -0.14f}, darkMetal * 1.1f, 0.5f, 0.5f, 0.85f, 0.98f, false);
-
-    // Tapered rooftop communications spire
-    mb.addCylinder({0.0f, 0.945f, 0.0f}, {0.0f, 1.04f, 0.0f}, 0.026f, 0.005f, 8, {0.86f, 0.88f, 0.92f}, false, true, 0.95f, 1.0f);
-
+    // Stepped crown lantern, HVAC units & tall tapered spire
+    mb.addFrustum(0.0f, 0.0f, 0.885f, 0.95f, 0.26f, 0.26f, 0.18f, 0.18f, facadeMain * 0.96f, 1.0f, 1.0f, 0.92f, 1.0f);
+    mb.addBox({-0.28f, 0.885f,  0.14f}, {-0.14f, 0.925f, 0.28f}, darkMetal * 1.15f, 0.5f, 0.5f, 0.85f, 0.98f, false);
+    mb.addBox({ 0.14f, 0.885f, -0.28f}, { 0.28f, 0.920f, -0.14f}, darkMetal * 1.15f, 0.5f, 0.5f, 0.85f, 0.98f, false);
+    mb.addCylinder({0.0f, 0.95f, 0.0f}, {0.0f, 1.045f, 0.0f}, 0.025f, 0.005f, 12, {0.88f, 0.90f, 0.94f}, false, true, 0.95f, 1.0f);
     return std::move(mb.data);
 }
 
-// ============================================================================
-// 5. SkyscraperGlass: Sleek Chamfered Glass Curtain-Wall Tower + Spire (Y=0..1)
-// ============================================================================
 MeshData buildSkyscraperGlass() {
     MeshBuilder mb;
     const Vec3 glassTint{1.0f, 1.0f, 1.0f};
-    const Vec3 trimSteel{0.58f, 0.64f, 0.72f};
+    const Vec3 trimSteel{0.58f, 0.65f, 0.74f};
 
-    // Sculpted chamfered lobby atrium base
-    mb.addOctagonShaft(0.0f, 0.0f, 0.0f, 0.09f, 0.50f, 0.50f, 0.48f, 0.48f, 0.22f, trimSteel, 2.0f, 1.0f, 0.65f, 0.92f, true);
+    mb.addOctagonShaft(0.0f, 0.0f, 0.0f, 0.09f, 0.50f, 0.50f, 0.48f, 0.48f, 0.22f, trimSteel, 2.0f, 1.0f, 0.66f, 0.92f, true);
+    mb.addOctagonShaft(0.0f, 0.0f, 0.09f, 0.50f, 0.465f, 0.465f, 0.44f, 0.44f, 0.25f, glassTint, 2.0f, 5.0f, 0.80f, 0.96f, false);
+    mb.addOctagonShaft(0.0f, 0.0f, 0.50f, 0.535f, 0.415f, 0.415f, 0.415f, 0.415f, 0.25f, trimSteel * 0.70f, 2.0f, 0.5f, 0.72f, 0.86f, false);
+    mb.addOctagonShaft(0.0f, 0.0f, 0.535f, 0.84f, 0.44f, 0.44f, 0.365f, 0.365f, 0.28f, glassTint, 2.0f, 4.0f, 0.88f, 1.0f, true);
 
-    // Lower sleek glass prism shaft with subtle upward taper
-    mb.addOctagonShaft(0.0f, 0.0f, 0.09f, 0.50f, 0.465f, 0.465f, 0.44f, 0.44f, 0.26f, glassTint, 2.5f, 5.0f, 0.80f, 0.96f, false);
+    // Sleek vertical structural mullions on cardinal axes
+    mb.addBox({-0.022f, 0.09f,  0.435f}, { 0.022f, 0.855f,  0.478f}, trimSteel, 0.2f, 6.0f, 0.78f, 1.0f, false);
+    mb.addBox({-0.022f, 0.09f, -0.478f}, { 0.022f, 0.855f, -0.435f}, trimSteel, 0.2f, 6.0f, 0.78f, 1.0f, false);
+    mb.addBox({ 0.435f, 0.09f, -0.022f}, { 0.478f, 0.855f,  0.022f}, trimSteel, 0.2f, 6.0f, 0.78f, 1.0f, false);
+    mb.addBox({-0.478f, 0.09f, -0.022f}, {-0.435f, 0.855f,  0.022f}, trimSteel, 0.2f, 6.0f, 0.78f, 1.0f, false);
 
-    // Recessed sky-lobby / observation band
-    mb.addOctagonShaft(0.0f, 0.0f, 0.50f, 0.535f, 0.415f, 0.415f, 0.415f, 0.415f, 0.26f, trimSteel * 0.72f, 2.0f, 0.6f, 0.72f, 0.86f, false);
-
-    // Upper tapered glass shaft
-    mb.addOctagonShaft(0.0f, 0.0f, 0.535f, 0.84f, 0.44f, 0.44f, 0.365f, 0.365f, 0.30f, glassTint, 2.2f, 4.0f, 0.88f, 1.0f, true);
-
-    // 4 vertical architectural exoskeleton fins on cardinal faces
-    mb.addBox({-0.025f, 0.09f,  0.43f}, { 0.025f, 0.85f,  0.475f}, trimSteel, 0.2f, 6.0f, 0.75f, 1.0f, false);
-    mb.addBox({-0.025f, 0.09f, -0.475f}, { 0.025f, 0.85f, -0.43f}, trimSteel, 0.2f, 6.0f, 0.75f, 1.0f, false);
-    mb.addBox({ 0.43f,  0.09f, -0.025f}, { 0.475f, 0.85f,  0.025f}, trimSteel, 0.2f, 6.0f, 0.75f, 1.0f, false);
-    mb.addBox({-0.475f, 0.09f, -0.025f}, {-0.43f,  0.85f,  0.025f}, trimSteel, 0.2f, 6.0f, 0.75f, 1.0f, false);
-
-    // Crystalline glass parapet crown
-    mb.addOctagonShaft(0.0f, 0.0f, 0.84f, 0.92f, 0.34f, 0.34f, 0.22f, 0.22f, 0.32f, glassTint * 1.05f, 1.8f, 1.2f, 0.94f, 1.0f, true);
-
-    // Twin sleek needle spires
-    mb.addCylinder({-0.045f, 0.91f, 0.0f}, {-0.045f, 1.03f, 0.0f}, 0.018f, 0.004f, 8, {0.90f, 0.93f, 0.96f}, false, true, 0.96f, 1.0f);
-    mb.addCylinder({ 0.055f, 0.91f, 0.0f}, { 0.055f, 0.99f, 0.0f}, 0.014f, 0.004f, 8, {0.85f, 0.88f, 0.92f}, false, true, 0.96f, 1.0f);
-
+    // Sculpted glass crown & twin antennas
+    mb.addOctagonShaft(0.0f, 0.0f, 0.84f, 0.925f, 0.34f, 0.34f, 0.22f, 0.22f, 0.30f, glassTint * 1.04f, 2.0f, 1.0f, 0.94f, 1.0f, true);
+    mb.addCylinder({-0.045f, 0.915f, 0.0f}, {-0.045f, 1.035f, 0.0f}, 0.018f, 0.004f, 10, {0.90f, 0.93f, 0.96f}, false, true, 0.96f, 1.0f);
+    mb.addCylinder({ 0.055f, 0.915f, 0.0f}, { 0.055f, 0.995f, 0.0f}, 0.014f, 0.004f, 10, {0.86f, 0.89f, 0.93f}, false, true, 0.96f, 1.0f);
     return std::move(mb.data);
 }
 
-// ============================================================================
-// 6. MidriseBuilding: Urban Mid-rise with Cornice, Ledges, Parapet & Rooftop
-// ============================================================================
 MeshData buildMidriseBuilding() {
     MeshBuilder mb;
     const Vec3 bodyCol{1.0f, 1.0f, 1.0f};
     const Vec3 trimCol{0.84f, 0.82f, 0.78f};
-    const Vec3 darkRoof{0.36f, 0.38f, 0.40f};
+    const Vec3 darkRoof{0.34f, 0.36f, 0.40f};
 
-    // Retail ground-floor base & awning ledge
-    mb.addBox({-0.49f, 0.00f, -0.49f}, {0.49f, 0.17f, 0.49f}, {0.74f, 0.73f, 0.72f}, 2.0f, 1.0f, 0.62f, 0.88f, false);
-    mb.addBox({-0.52f, 0.16f, -0.52f}, {0.52f, 0.19f, 0.52f}, trimCol, 2.0f, 0.2f, 0.80f, 0.96f, true);
+    mb.addArchitecturalBox({-0.49f, 0.00f, -0.49f}, {0.49f, 0.16f, 0.49f}, {0.76f, 0.75f, 0.74f}, 2.0f, 2.0f, 1.0f, 0.62f, 0.88f);
+    mb.addBox({-0.52f, 0.16f, -0.52f}, {0.52f, 0.19f, 0.52f}, trimCol, 2.0f, 0.2f, 0.82f, 0.96f, true);
 
-    // Main multi-story body
-    mb.addBox({-0.47f, 0.19f, -0.47f}, {0.47f, 0.89f, 0.47f}, bodyCol, 2.0f, 3.0f, 0.78f, 0.98f, false);
+    // Main multi-story masonry/glass shaft (2x3 integer window bays)
+    mb.addArchitecturalBox({-0.47f, 0.19f, -0.47f}, {0.47f, 0.89f, 0.47f}, bodyCol, 2.0f, 2.0f, 3.0f, 0.78f, 0.98f);
 
-    // Subtle protruding mid-floor balcony ledges on front & back
-    for (float ly : {0.37f, 0.55f, 0.73f}) {
-        mb.addBox({-0.38f, ly,  0.46f}, {-0.08f, ly + 0.032f, 0.525f}, trimCol, 1.0f, 0.2f, 0.76f, 0.96f, true);
-        mb.addBox({ 0.08f, ly,  0.46f}, { 0.38f, ly + 0.032f, 0.525f}, trimCol, 1.0f, 0.2f, 0.76f, 0.96f, true);
-        mb.addBox({-0.38f, ly, -0.525f}, {-0.08f, ly + 0.032f, -0.46f}, trimCol, 1.0f, 0.2f, 0.76f, 0.96f, true);
-        mb.addBox({ 0.08f, ly, -0.525f}, { 0.38f, ly + 0.032f, -0.46f}, trimCol, 1.0f, 0.2f, 0.76f, 0.96f, true);
+    // Window balcony ledges & Juliet railings
+    for (float ly : {0.38f, 0.56f, 0.74f}) {
+        mb.addBox({-0.38f, ly,  0.46f}, {-0.08f, ly + 0.028f, 0.525f}, trimCol, 1.0f, 0.2f, 0.76f, 0.96f, true);
+        mb.addBox({ 0.08f, ly,  0.46f}, { 0.38f, ly + 0.028f, 0.525f}, trimCol, 1.0f, 0.2f, 0.76f, 0.96f, true);
+        mb.addBox({-0.38f, ly, -0.525f}, {-0.08f, ly + 0.028f, -0.46f}, trimCol, 1.0f, 0.2f, 0.76f, 0.96f, true);
+        mb.addBox({ 0.08f, ly, -0.525f}, { 0.38f, ly + 0.028f, -0.46f}, trimCol, 1.0f, 0.2f, 0.76f, 0.96f, true);
     }
 
-    // Bold classical projecting cornice + parapet rim
+    // Crown cornice + parapet + rooftop penthouse
     mb.addBox({-0.52f, 0.89f, -0.52f}, {0.52f, 0.935f, 0.52f}, trimCol, 2.0f, 0.25f, 0.86f, 1.0f, true);
     mb.addBox({-0.48f, 0.935f, -0.48f}, {0.48f, 0.96f, 0.48f}, darkRoof, 1.5f, 0.15f, 0.88f, 0.96f, false);
-
-    // Rooftop stairwell bulkhead & HVAC mechanical units
     mb.addBox({-0.30f, 0.95f, -0.32f}, {-0.04f, 1.00f, -0.08f}, trimCol * 0.85f, 0.6f, 0.4f, 0.86f, 1.0f, false);
     mb.addBox({ 0.10f, 0.95f,  0.08f}, { 0.32f, 0.99f,  0.28f}, darkRoof * 1.2f, 0.5f, 0.4f, 0.86f, 1.0f, false);
-
     return std::move(mb.data);
 }
 
-// ============================================================================
-// 7. VillaBuilding: Coastal Residential Building with Porch & Pitched Roof
-// ============================================================================
 MeshData buildVillaBuilding() {
     MeshBuilder mb;
-    const Vec3 stoneBase{0.76f, 0.74f, 0.70f};
+    const Vec3 stoneBase{0.78f, 0.75f, 0.70f};
     const Vec3 stuccoCol{1.0f, 0.98f, 0.94f};
     const Vec3 roofTile{0.76f, 0.34f, 0.22f};
-    const Vec3 darkWindow{0.18f, 0.24f, 0.30f};
+    const Vec3 trimCol{0.92f, 0.90f, 0.86f};
 
-    // Stone plinth foundation
     mb.addBox({-0.48f, 0.00f, -0.48f}, {0.48f, 0.10f, 0.48f}, stoneBase, 2.0f, 0.5f, 0.62f, 0.88f, false);
+    mb.addArchitecturalBox({-0.44f, 0.10f, -0.44f}, {0.44f, 0.66f, 0.30f}, stuccoCol, 1.0f, 1.0f, 1.0f, 0.78f, 0.98f);
 
-    // Main residential stucco mass
-    mb.addBox({-0.44f, 0.10f, -0.44f}, {0.44f, 0.66f, 0.30f}, stuccoCol, 2.0f, 1.5f, 0.78f, 0.98f, false);
-
-    // Front covered porch overhang & slender columns
+    // Front porch overhang & turned columns
     mb.addBox({-0.42f, 0.42f, 0.28f}, {0.42f, 0.47f, 0.49f}, roofTile * 0.92f, 1.5f, 0.3f, 0.80f, 0.96f, true);
-    mb.addBox({-0.38f, 0.10f, 0.43f}, {-0.32f, 0.42f, 0.48f}, stuccoCol * 0.95f, 0.2f, 0.6f, 0.75f, 0.94f, false);
-    mb.addBox({ 0.32f, 0.10f, 0.43f}, { 0.38f, 0.42f, 0.48f}, stuccoCol * 0.95f, 0.2f, 0.6f, 0.75f, 0.94f, false);
+    mb.addCylinder({-0.35f, 0.10f, 0.45f}, {-0.35f, 0.42f, 0.45f}, 0.032f, 0.028f, 10, trimCol, false, false, 0.78f, 0.96f);
+    mb.addCylinder({ 0.35f, 0.10f, 0.45f}, { 0.35f, 0.42f, 0.45f}, 0.032f, 0.028f, 10, trimCol, false, false, 0.78f, 0.96f);
 
-    // Architectural window recesses on front & sides
-    mb.addBox({-0.30f, 0.20f, 0.29f}, {-0.10f, 0.38f, 0.315f}, darkWindow, 0.5f, 0.5f, 0.72f, 0.90f, false);
-    mb.addBox({ 0.10f, 0.20f, 0.29f}, { 0.30f, 0.38f, 0.315f}, darkWindow, 0.5f, 0.5f, 0.72f, 0.90f, false);
-    mb.addBox({-0.28f, 0.49f, 0.29f}, { 0.28f, 0.61f, 0.315f}, darkWindow, 1.0f, 0.4f, 0.80f, 0.95f, false);
-
-    // Pitched hipped terracotta roof with generous eaves overhang
+    // Pitched terracotta hip roof + chimney
     mb.addFrustum(0.0f, -0.07f, 0.65f, 1.00f, 0.51f, 0.46f, 0.16f, 0.04f, roofTile, 2.0f, 1.5f, 0.84f, 1.0f, true, true);
-
-    // Coastal brick chimney
     mb.addBox({0.20f, 0.74f, -0.26f}, {0.31f, 0.98f, -0.15f}, stoneBase * 0.88f, 0.4f, 0.8f, 0.86f, 1.0f, false);
-
     return std::move(mb.data);
 }
 
-// ============================================================================
-// 8. WarehouseBuilding: Industrial Harbor Warehouse with Sawtooth Roof & Bay
-// ============================================================================
 MeshData buildWarehouseBuilding() {
     MeshBuilder mb;
     const Vec3 concBase{0.68f, 0.69f, 0.70f};
@@ -565,78 +775,223 @@ MeshData buildWarehouseBuilding() {
     const Vec3 bayDoor{0.24f, 0.26f, 0.30f};
     const Vec3 roofMetal{0.58f, 0.62f, 0.66f};
 
-    // Raised loading dock foundation apron
     mb.addBox({-0.50f, 0.00f, -0.50f}, {0.50f, 0.11f, 0.50f}, concBase, 2.0f, 0.4f, 0.65f, 0.90f, false);
-
-    // Main industrial warehouse walls
     mb.addBox({-0.48f, 0.11f, -0.46f}, {0.48f, 0.72f, 0.46f}, wallCol, 3.0f, 1.5f, 0.74f, 0.96f, false);
 
-    // Exterior structural steel I-beam pilasters along sides
     for (float z : {-0.44f, -0.15f, 0.15f, 0.44f}) {
         mb.addBox({-0.505f, 0.11f, z - 0.025f}, {-0.475f, 0.73f, z + 0.025f}, steelRib, 0.2f, 1.5f, 0.72f, 0.96f, false);
         mb.addBox({ 0.475f, 0.11f, z - 0.025f}, { 0.505f, 0.73f, z + 0.025f}, steelRib, 0.2f, 1.5f, 0.72f, 0.96f, false);
     }
 
-    // Recessed roll-up cargo loading bays on front (+Z) and back (-Z)
     for (float bx : {-0.24f, 0.24f}) {
         mb.addBox({bx - 0.14f, 0.11f,  0.45f}, {bx + 0.14f, 0.48f,  0.485f}, bayDoor, 0.8f, 0.8f, 0.62f, 0.85f, false);
         mb.addBox({bx - 0.14f, 0.11f, -0.485f}, {bx + 0.14f, 0.48f, -0.45f}, bayDoor, 0.8f, 0.8f, 0.62f, 0.85f, false);
     }
-    // Loading bay canopy overhang
     mb.addBox({-0.45f, 0.49f, 0.46f}, {0.45f, 0.53f, 0.54f}, steelRib, 2.0f, 0.2f, 0.78f, 0.96f, true);
 
-    // Classic 3-bay industrial sawtooth roof
     for (int i = 0; i < 3; ++i) {
         float z0 = -0.46f + float(i) * (0.92f / 3.0f);
         float z1 = z0 + (0.92f / 3.0f);
         float zPeak = z0 + 0.06f;
-        float yBase = 0.72f;
-        float yPeak = 0.98f;
+        float yBase = 0.72f, yPeak = 0.98f;
         float x0 = -0.49f, x1 = 0.49f;
-
-        // Steep clerestory skylight face
         mb.addQuad({x0, yBase, z0}, {x1, yBase, z0}, {x1, yPeak, zPeak}, {x0, yPeak, zPeak},
                    {0,0}, {2,0}, {2,0.5f}, {0,0.5f}, {0.45f, 0.56f, 0.68f}, 0.86f, 0.86f, 1.0f, 1.0f);
-        // Sloped corrugated roof back
         mb.addQuad({x0, yPeak, zPeak}, {x1, yPeak, zPeak}, {x1, yBase, z1}, {x0, yBase, z1},
                    {0,0}, {2,0}, {2,1.0f}, {0,1.0f}, roofMetal, 1.0f, 1.0f, 0.86f, 0.86f);
-        // Left & right triangular gable caps
         mb.addTri({x0, yBase, z0}, {x0, yPeak, zPeak}, {x0, yBase, z1}, {0,0}, {0.2f,1}, {1,0}, wallCol * 0.9f, 0.84f, 0.98f, 0.84f, {-1,0,0});
         mb.addTri({x1, yBase, z0}, {x1, yBase, z1}, {x1, yPeak, zPeak}, {0,0}, {1,0}, {0.2f,1}, wallCol * 0.9f, 0.84f, 0.84f, 0.98f, {1,0,0});
     }
-
     return std::move(mb.data);
 }
 
 // ============================================================================
-// 9. BridgeDeck: Steel Arch/Girder Bridge Span (road top at Y=0, arch overhead, piers below)
+// 2b. BankBuilding: Grand Neoclassical Financial Bank (+Z Portico, Fluted Columns, Pediment!)
+// ============================================================================
+MeshData buildBankBuilding() {
+    MeshBuilder mb;
+    const Vec3 marbleMain{1.0f, 0.98f, 0.95f};
+    const Vec3 marbleStone{0.88f, 0.86f, 0.82f};
+    const Vec3 brassGold{0.86f, 0.70f, 0.34f};
+    const Vec3 darkPortal{0.18f, 0.20f, 0.24f};
+
+    // Grand 3-stepped granite entry plinth (front steps projecting to +0.50)
+    mb.addBox({-0.50f, 0.00f, -0.46f}, {0.50f, 0.035f, 0.50f}, marbleStone * 0.88f, 2.0f, 0.2f, 0.65f, 0.88f, false);
+    mb.addBox({-0.49f, 0.035f, -0.46f}, {0.49f, 0.070f, 0.46f}, marbleStone * 0.92f, 2.0f, 0.2f, 0.72f, 0.92f, false);
+    mb.addBox({-0.48f, 0.070f, -0.46f}, {0.48f, 0.105f, 0.42f}, marbleStone * 0.96f, 2.0f, 0.2f, 0.80f, 0.96f, false);
+
+    // Main bank hall body with crisp 2x1 MarbleStorefront showcase windows (cubemap interior mapped!)
+    mb.addArchitecturalBox({-0.46f, 0.105f, -0.45f}, {0.46f, 0.76f, 0.26f}, marbleMain, 2.0f, 2.0f, 1.0f, 0.78f, 0.98f);
+
+    // Side pilasters framing the tall lobby windows
+    for (float sz : {-0.43f, -0.14f, 0.14f, 0.25f}) {
+        mb.addBox({-0.485f, 0.105f, sz - 0.025f}, {-0.455f, 0.76f, sz + 0.025f}, marbleStone, 0.2f, 1.5f, 0.76f, 0.98f, false);
+        mb.addBox({ 0.455f, 0.105f, sz - 0.025f}, { 0.485f, 0.76f, sz + 0.025f}, marbleStone, 0.2f, 1.5f, 0.76f, 0.98f, false);
+    }
+
+    // Recessed grand revolving entry doorway frame at center +Z
+    mb.addBox({-0.14f, 0.105f, 0.24f}, {0.14f, 0.46f, 0.29f}, darkPortal, 0.5f, 0.8f, 0.60f, 0.85f, false);
+    mb.addBox({-0.155f, 0.455f, 0.25f}, {0.155f, 0.495f, 0.31f}, brassGold, 0.6f, 0.2f, 0.88f, 1.0f, true);
+    // Revolving brass door mullion cross
+    mb.addBox({-0.012f, 0.105f, 0.26f}, {0.012f, 0.455f, 0.305f}, brassGold, 0.1f, 0.6f, 0.82f, 0.98f, false);
+
+    // 6 Monumental Fluted Classical Stone Columns along the +Z Portico!
+    const float colXs[6] = {-0.40f, -0.24f, -0.095f, 0.095f, 0.24f, 0.40f};
+    for (float cx : colXs) {
+        std::vector<MeshBuilder::LathePt> colProf = {
+            {0.105f, 0.044f, marbleStone * 0.92f, 0.70f},
+            {0.135f, 0.042f, marbleStone * 0.96f, 0.78f},
+            {0.155f, 0.034f, marbleMain,          0.84f},
+            {0.440f, 0.032f, marbleMain,          0.92f},
+            {0.690f, 0.028f, marbleMain,          0.96f},
+            {0.720f, 0.038f, marbleStone,         0.98f},
+            {0.755f, 0.046f, marbleStone,         1.00f}
+        };
+        mb.addLathe(colProf, 14, false, {cx, 0.0f, 0.37f}, true);
+        // Square plinth base & capital abacus
+        mb.addBox({cx - 0.048f, 0.105f, 0.322f}, {cx + 0.048f, 0.135f, 0.418f}, marbleStone, 0.2f, 0.2f, 0.70f, 0.90f, false);
+        mb.addBox({cx - 0.050f, 0.735f, 0.320f}, {cx + 0.050f, 0.765f, 0.420f}, marbleStone, 0.2f, 0.2f, 0.90f, 1.0f, true);
+    }
+
+    // Monumental Entablature & Carved Cornice spanning portico and main hall
+    mb.addBox({-0.50f, 0.76f, -0.48f}, {0.50f, 0.835f, 0.45f}, marbleStone, 2.0f, 0.3f, 0.86f, 0.98f, true);
+    mb.addBox({-0.525f, 0.835f, -0.50f}, {0.525f, 0.875f, 0.48f}, marbleMain, 2.0f, 0.2f, 0.90f, 1.0f, true);
+    // Brushed gold frieze trim band across portico front
+    mb.addBox({-0.46f, 0.785f, 0.445f}, {0.46f, 0.818f, 0.465f}, brassGold, 1.5f, 0.15f, 0.92f, 1.0f, false);
+
+    // Classical Triangular Neoclassical Pediment crowning the +Z Portico!
+    const float pZ0 = 0.25f, pZ1 = 0.465f;
+    const float pY0 = 0.875f, pYPeak = 1.00f;
+    // Front & back tympanum triangles
+    mb.addTri({-0.48f, pY0, pZ1}, {0.48f, pY0, pZ1}, {0.0f, pYPeak, pZ1},
+              {0,1}, {1,1}, {0.5f,0}, marbleMain, 0.92f, 0.92f, 1.0f, {0,0,1});
+    mb.addTri({0.48f, pY0, pZ0}, {-0.48f, pY0, pZ0}, {0.0f, pYPeak, pZ0},
+              {0,1}, {1,1}, {0.5f,0}, marbleStone, 0.90f, 0.90f, 1.0f, {0,0,-1});
+    // Left & right raking roof slopes of pediment
+    mb.addQuad({-0.51f, pY0, pZ0}, {-0.51f, pY0, pZ1 + 0.02f}, {0.0f, pYPeak + 0.015f, pZ1 + 0.02f}, {0.0f, pYPeak + 0.015f, pZ0},
+               {0,0}, {1,0}, {1,1}, {0,1}, marbleStone * 0.94f, 0.92f, 0.94f, 1.0f, 1.0f);
+    mb.addQuad({0.0f, pYPeak + 0.015f, pZ0}, {0.0f, pYPeak + 0.015f, pZ1 + 0.02f}, {0.51f, pY0, pZ1 + 0.02f}, {0.51f, pY0, pZ0},
+               {0,0}, {1,0}, {1,1}, {0,1}, marbleStone * 0.94f, 1.0f, 1.0f, 0.94f, 0.92f);
+
+    // Rooftop skylight dome over main vault hall
+    mb.addEllipsoid({0.0f, 0.87f, -0.10f}, {0.20f, 0.11f, 0.18f}, 8, 14, {0.72f, 0.80f, 0.86f}, 0.0f, 1, 0.88f, 1.0f);
+    return std::move(mb.data);
+}
+
+// ============================================================================
+// 2c. JewelryStore: Upscale Luxury Boutique with Showcase Windows & Designer Canopy (+Z)
+// ============================================================================
+MeshData buildJewelryStore() {
+    MeshBuilder mb;
+    const Vec3 marbleBody{1.0f, 0.99f, 0.98f};
+    const Vec3 onyxTrim{0.18f, 0.19f, 0.22f};
+    const Vec3 goldTrim{0.92f, 0.76f, 0.34f};
+    const Vec3 canopyVelvet{0.14f, 0.18f, 0.28f};
+
+    // Polished dark onyx granite base plinth
+    mb.addBox({-0.50f, 0.00f, -0.48f}, {0.50f, 0.11f, 0.46f}, onyxTrim, 2.0f, 0.3f, 0.62f, 0.88f, false);
+
+    // Main luxury boutique structure (clean MarbleStorefront showcase windows!)
+    mb.addArchitecturalBox({-0.48f, 0.11f, -0.46f}, {0.48f, 0.90f, 0.42f}, marbleBody, 2.0f, 2.0f, 1.0f, 0.78f, 0.98f);
+
+    // Curved protruding twin showcase bay windows on +Z flanking central entry vestibule
+    for (float sx : {-0.28f, 0.28f}) {
+        mb.addArchitecturalBox({sx - 0.16f, 0.11f, 0.40f}, {sx + 0.16f, 0.56f, 0.48f}, marbleBody, 1.0f, 0.5f, 0.5f, 0.82f, 0.98f);
+        // Gold showcase bezel frame
+        mb.addBox({sx - 0.17f, 0.10f, 0.41f}, {sx + 0.17f, 0.13f, 0.495f}, goldTrim, 0.5f, 0.1f, 0.86f, 1.0f, true);
+        mb.addBox({sx - 0.17f, 0.545f, 0.41f}, {sx + 0.17f, 0.575f, 0.495f}, goldTrim, 0.5f, 0.1f, 0.90f, 1.0f, true);
+    }
+
+    // Polished marble corner pilasters with brass capitals
+    for (float px : {-0.47f, -0.105f, 0.105f, 0.47f}) {
+        mb.addBox({px - 0.032f, 0.11f, 0.41f}, {px + 0.032f, 0.62f, 0.48f}, onyxTrim * 1.3f, 0.2f, 1.0f, 0.76f, 0.96f, false);
+        mb.addBox({px - 0.038f, 0.60f, 0.41f}, {px + 0.038f, 0.635f, 0.49f}, goldTrim, 0.2f, 0.1f, 0.90f, 1.0f, true);
+    }
+
+    // Sculpted curved designer awning canopy over the +Z entrance
+    constexpr int AWNING_SEGS = 8;
+    for (int i = 0; i < AWNING_SEGS; ++i) {
+        float t0 = float(i) / float(AWNING_SEGS);
+        float t1 = float(i + 1) / float(AWNING_SEGS);
+        float z0 = lerpf(0.42f, 0.57f, t0);
+        float z1 = lerpf(0.42f, 0.57f, t1);
+        float y0 = 0.64f - 0.085f * (t0 * t0);
+        float y1 = 0.64f - 0.085f * (t1 * t1);
+        mb.addQuad({-0.46f, y0, z0}, {0.46f, y0, z0}, {0.46f, y1, z1}, {-0.46f, y1, z1},
+                   {0,t0}, {2,t0}, {2,t1}, {0,t1}, canopyVelvet, 0.92f, 0.92f, 0.88f, 0.88f);
+    }
+    // Gold canopy front trim valance
+    mb.addBox({-0.465f, 0.535f, 0.56f}, {0.465f, 0.565f, 0.585f}, goldTrim, 2.0f, 0.1f, 0.90f, 1.0f, true);
+
+    // Illuminated boutique signage frieze & ornate rooftop cornice
+    mb.addBox({-0.46f, 0.65f, 0.415f}, {0.46f, 0.75f, 0.46f}, onyxTrim, 1.5f, 0.3f, 0.88f, 0.98f, false);
+    mb.addBox({-0.42f, 0.675f, 0.452f}, {0.42f, 0.725f, 0.472f}, goldTrim * 1.05f, 1.2f, 0.15f, 0.96f, 1.0f, false);
+    mb.addBox({-0.52f, 0.90f, -0.49f}, {0.52f, 0.955f, 0.47f}, marbleBody * 0.94f, 2.0f, 0.2f, 0.88f, 1.0f, true);
+    mb.addBox({-0.49f, 0.955f, -0.46f}, {0.49f, 1.00f, 0.44f}, onyxTrim * 1.4f, 1.5f, 0.15f, 0.90f, 1.0f, false);
+    return std::move(mb.data);
+}
+
+// ============================================================================
+// 2d. CornerStore: Neighborhood Bodega / Cafe with Striped Awning & AC Unit (+Z)
+// ============================================================================
+MeshData buildCornerStore() {
+    MeshBuilder mb;
+    const Vec3 wallCol{1.0f, 0.96f, 0.92f};
+    const Vec3 trimCol{0.84f, 0.82f, 0.78f};
+    const Vec3 awningA{0.82f, 0.18f, 0.16f};
+    const Vec3 awningB{0.96f, 0.95f, 0.92f};
+    const Vec3 signBg{0.14f, 0.24f, 0.38f};
+    const Vec3 doorDark{0.18f, 0.22f, 0.26f};
+
+    mb.addBox({-0.49f, 0.00f, -0.48f}, {0.49f, 0.12f, 0.46f}, {0.52f, 0.50f, 0.48f}, 2.0f, 0.3f, 0.62f, 0.86f, false);
+    mb.addArchitecturalBox({-0.48f, 0.12f, -0.46f}, {0.48f, 0.84f, 0.44f}, wallCol, 2.0f, 2.0f, 1.0f, 0.76f, 0.96f);
+
+    // Recessed glass entry door on +Z center-right
+    mb.addBox({0.06f, 0.12f, 0.42f}, {0.28f, 0.56f, 0.46f}, doorDark, 0.4f, 0.8f, 0.65f, 0.88f, false);
+
+    // Striped slanted neighborhood storefront awning (8 alternating stripes!)
+    for (int s = 0; s < 8; ++s) {
+        float x0 = lerpf(-0.46f, 0.46f, float(s) / 8.0f);
+        float x1 = lerpf(-0.46f, 0.46f, float(s + 1) / 8.0f);
+        const Vec3& sc = (s & 1) ? awningB : awningA;
+        mb.addQuad({x0, 0.64f, 0.44f}, {x1, 0.64f, 0.44f}, {x1, 0.52f, 0.60f}, {x0, 0.52f, 0.60f},
+                   {0,0}, {0.25f,0}, {0.25f,1}, {0,1}, sc, 0.96f, 0.96f, 0.86f, 0.86f);
+        // Front hanging valance flap
+        mb.addQuad({x0, 0.47f, 0.60f}, {x1, 0.47f, 0.60f}, {x1, 0.52f, 0.60f}, {x0, 0.52f, 0.60f},
+                   {0,0}, {0.25f,0}, {0.25f,0.2f}, {0,0.2f}, sc * 0.92f, 0.82f, 0.82f, 0.88f, 0.88f, {0,0,1});
+    }
+
+    // Storefront sign fascia board + parapet wall + rooftop AC unit
+    mb.addBox({-0.46f, 0.66f, 0.43f}, {0.46f, 0.82f, 0.485f}, signBg, 1.5f, 0.3f, 0.88f, 0.98f, true);
+    mb.addBox({-0.51f, 0.84f, -0.49f}, {0.51f, 0.91f, 0.48f}, trimCol, 2.0f, 0.2f, 0.88f, 1.0f, true);
+    mb.addBox({-0.30f, 0.90f, -0.30f}, {-0.04f, 1.00f, -0.06f}, {0.52f, 0.55f, 0.58f}, 0.6f, 0.5f, 0.84f, 0.98f, false);
+    mb.addCylinder({0.18f, 0.90f, -0.18f}, {0.18f, 0.99f, -0.18f}, 0.08f, 0.08f, 10, {0.46f, 0.48f, 0.52f}, false, true, 0.84f, 0.98f);
+    return std::move(mb.data);
+}
+
+// ============================================================================
+// 3. BridgeDeck, PierWood, StreetLamp, TrafficLight, TrafficSignalBulb
 // ============================================================================
 MeshData buildBridgeDeck() {
     MeshBuilder mb;
     const Vec3 deckRoad{0.28f, 0.29f, 0.31f};
     const Vec3 concreteCol{0.78f, 0.77f, 0.75f};
-    const Vec3 steelArch{0.76f, 0.30f, 0.24f}; // Iconic Golden-Gate / Iron-Port crimson-steel arch!
-    const Vec3 steelRail{0.58f, 0.61f, 0.65f};
+    const Vec3 steelArch{0.78f, 0.28f, 0.22f};
+    const Vec3 steelRail{0.60f, 0.63f, 0.68f};
 
-    // Main concrete box-girder road deck (top surface at Y = 0.0)
     mb.addBox({-0.50f, -0.14f, -0.50f}, {0.50f, 0.00f, 0.50f}, deckRoad, 1.0f, 4.0f, 0.72f, 0.98f, true);
-    // Underside structural girder ribs
     mb.addBox({-0.42f, -0.22f, -0.50f}, {-0.30f, -0.14f, 0.50f}, concreteCol * 0.82f, 0.5f, 4.0f, 0.62f, 0.78f, true);
     mb.addBox({ 0.30f, -0.22f, -0.50f}, { 0.42f, -0.14f, 0.50f}, concreteCol * 0.82f, 0.5f, 4.0f, 0.62f, 0.78f, true);
 
-    // Raised side walkways & steel guardrails on ±X
     for (float sx : {-1.0f, 1.0f}) {
-        float xIn  = sx * 0.41f;
-        float xOut = sx * 0.50f;
+        float xIn = sx * 0.41f, xOut = sx * 0.50f;
         mb.addBox({std::min(xIn, xOut), 0.00f, -0.50f}, {std::max(xIn, xOut), 0.055f, 0.50f},
                   concreteCol, 0.3f, 4.0f, 0.85f, 1.0f, false);
-        // Top & mid guardrail horizontal bars
         float rx = sx * 0.475f;
         mb.addBox({rx - 0.015f, 0.11f, -0.50f}, {rx + 0.015f, 0.14f, 0.50f}, steelRail, 0.2f, 6.0f, 0.88f, 1.0f, true);
         mb.addBox({rx - 0.012f, 0.065f, -0.50f}, {rx + 0.012f, 0.085f, 0.50f}, steelRail, 0.2f, 6.0f, 0.86f, 0.96f, true);
 
-        // Parabolic overhead steel arch truss + vertical hanger cables
-        constexpr int ARCH_SEGS = 10;
+        constexpr int ARCH_SEGS = 14;
         for (int i = 0; i < ARCH_SEGS; ++i) {
             float t0 = float(i) / float(ARCH_SEGS);
             float t1 = float(i + 1) / float(ARCH_SEGS);
@@ -644,36 +999,27 @@ MeshData buildBridgeDeck() {
             float z1 = lerpf(-0.46f, 0.46f, t1);
             float y0 = 0.62f * 4.0f * t0 * (1.0f - t0);
             float y1 = 0.62f * 4.0f * t1 * (1.0f - t1);
-
-            mb.addCylinder({rx, y0, z0}, {rx, y1, z1}, 0.026f, 0.026f, 8, steelArch, true, true, 0.88f, 1.0f);
-
-            // Vertical suspender cable down to deck
+            mb.addCylinder({rx, y0, z0}, {rx, y1, z1}, 0.026f, 0.026f, 10, steelArch, true, true, 0.88f, 1.0f);
             if (i > 0) {
                 mb.addCylinder({rx, 0.04f, z0}, {rx, y0, z0}, 0.009f, 0.009f, 6, steelRail, false, false, 0.84f, 0.98f);
             }
         }
     }
 
-    // Overhead lateral cross-bracing struts linking the twin arches near crown
-    for (float tz : {0.30f, 0.50f, 0.70f}) {
+    for (float tz : {0.28f, 0.42f, 0.58f, 0.72f}) {
         float z = lerpf(-0.46f, 0.46f, tz);
         float y = 0.62f * 4.0f * tz * (1.0f - tz);
-        mb.addCylinder({-0.475f, y, z}, {0.475f, y, z}, 0.018f, 0.018f, 6, steelArch * 0.92f, true, true, 0.92f, 1.0f);
+        mb.addCylinder({-0.475f, y, z}, {0.475f, y, z}, 0.018f, 0.018f, 8, steelArch * 0.92f, true, true, 0.92f, 1.0f);
     }
 
-    // Heavy twin concrete support piers at span ends (z = ±0.43, leaving wide navigable water center!)
     for (float pz : {-0.43f, 0.43f}) {
         mb.addBox({-0.46f, -1.00f, pz - 0.055f}, {-0.26f, -0.14f, pz + 0.055f}, concreteCol * 0.86f, 0.5f, 1.5f, 0.58f, 0.86f, false);
         mb.addBox({ 0.26f, -1.00f, pz - 0.055f}, { 0.46f, -0.14f, pz + 0.055f}, concreteCol * 0.86f, 0.5f, 1.5f, 0.58f, 0.86f, false);
         mb.addBox({-0.46f, -0.32f, pz - 0.045f}, { 0.46f, -0.14f, pz + 0.045f}, concreteCol * 0.82f, 1.0f, 0.4f, 0.68f, 0.84f, true);
     }
-
     return std::move(mb.data);
 }
 
-// ============================================================================
-// 10. PierWood: Marina Wooden Dock Deck (top at Y=0) with Pilings & Mooring Cleats
-// ============================================================================
 MeshData buildPierWood() {
     MeshBuilder mb;
     const Vec3 deckWood{0.96f, 0.86f, 0.72f};
@@ -681,160 +1027,454 @@ MeshData buildPierWood() {
     const Vec3 pilingWood{0.58f, 0.48f, 0.38f};
     const Vec3 cleatIron{0.26f, 0.28f, 0.30f};
 
-    // Main planked wooden deck (top surface flush at Y = 0.0)
     mb.addBox({-0.50f, -0.075f, -0.50f}, {0.50f, 0.00f, 0.50f}, deckWood, 2.0f, 4.0f, 0.74f, 0.98f, true);
-
-    // Side timber curb stringers along ±X
     mb.addBox({-0.50f, 0.00f, -0.50f}, {-0.43f, 0.045f, 0.50f}, beamWood, 0.4f, 4.0f, 0.82f, 0.98f, false);
     mb.addBox({ 0.43f, 0.00f, -0.50f}, { 0.50f, 0.045f, 0.50f}, beamWood, 0.4f, 4.0f, 0.82f, 0.98f, false);
 
-    // Underside support joists
     for (float jz : {-0.42f, 0.0f, 0.42f}) {
         mb.addBox({-0.46f, -0.18f, jz - 0.035f}, {0.46f, -0.075f, jz + 0.035f}, beamWood * 0.85f, 1.0f, 0.3f, 0.64f, 0.80f, true);
     }
-
-    // Heavy cylindrical timber pilings plunging down to Y=-1.0 with bollard tops above deck
     for (float pz : {-0.42f, 0.0f, 0.42f}) {
         for (float px : {-0.44f, 0.44f}) {
-            mb.addCylinder({px, -1.00f, pz}, {px, 0.16f, pz}, 0.055f, 0.052f, 10, pilingWood, false, true, 0.52f, 0.96f, 2.0f);
+            mb.addCylinder({px, -1.00f, pz}, {px, 0.16f, pz}, 0.055f, 0.052f, 12, pilingWood, false, true, 0.52f, 0.96f, 2.0f);
         }
     }
-
-    // Cast-iron T-shaped mooring cleats along pier edges
     for (float cz : {-0.22f, 0.22f}) {
         for (float cx : {-0.465f, 0.465f}) {
             mb.addBox({cx - 0.018f, 0.045f, cz - 0.020f}, {cx + 0.018f, 0.075f, cz + 0.020f}, cleatIron, 0.2f, 0.2f, 0.80f, 0.95f, false);
             mb.addBox({cx - 0.022f, 0.072f, cz - 0.065f}, {cx + 0.022f, 0.092f, cz + 0.065f}, cleatIron, 0.2f, 0.4f, 0.86f, 1.0f, true);
         }
     }
-
     return std::move(mb.data);
 }
 
-// ============================================================================
-// 11. StreetLamp: Curved Cobra-Head Streetlight Pole (origin Y=0, height ~7.8m, arm +Z)
-// ============================================================================
 MeshData buildStreetLamp() {
     MeshBuilder mb;
-    const Vec3 poleMetal{0.34f, 0.37f, 0.40f};
-    const Vec3 housingCol{0.62f, 0.65f, 0.68f};
+    const Vec3 poleMetal{0.34f, 0.37f, 0.41f};
+    const Vec3 housingCol{0.64f, 0.67f, 0.72f};
     const Vec3 lampGlow{1.00f, 0.92f, 0.72f};
 
-    // Cast-iron octagonal pedestal base
-    mb.addCylinder({0.0f, 0.0f, 0.0f}, {0.0f, 0.22f, 0.0f}, 0.22f, 0.18f, 8, poleMetal * 0.85f, false, true, 0.60f, 0.82f);
-    mb.addCylinder({0.0f, 0.22f, 0.0f}, {0.0f, 0.95f, 0.0f}, 0.15f, 0.11f, 8, poleMetal, false, true, 0.72f, 0.90f);
-
-    // Main tapered steel pole
-    mb.addCylinder({0.0f, 0.95f, 0.0f}, {0.0f, 6.70f, 0.0f}, 0.105f, 0.068f, 10, poleMetal, false, false, 0.82f, 0.98f, 3.0f);
-
-    // Smooth curved cobra-head gooseneck bracket reaching toward +Z
-    const Vec3 curvePts[5] = {
-        {0.0f, 6.65f, 0.00f},
-        {0.0f, 7.22f, 0.24f},
-        {0.0f, 7.56f, 0.82f},
-        {0.0f, 7.62f, 1.55f},
-        {0.0f, 7.52f, 2.15f}
+    std::vector<MeshBuilder::LathePt> baseProf = {
+        {0.00f, 0.24f, poleMetal * 0.82f, 0.58f},
+        {0.18f, 0.22f, poleMetal * 0.88f, 0.70f},
+        {0.28f, 0.16f, poleMetal * 0.94f, 0.78f},
+        {0.92f, 0.115f, poleMetal,        0.88f},
+        {1.00f, 0.125f, poleMetal * 1.05f,0.92f},
+        {1.08f, 0.105f, poleMetal,        0.92f}
     };
-    for (int i = 0; i < 4; ++i) {
-        mb.addCylinder(curvePts[i], curvePts[i + 1], 0.062f - i * 0.007f, 0.055f - i * 0.007f,
-                       8, poleMetal * 1.08f, false, i == 3, 0.92f, 1.0f);
+    mb.addLathe(baseProf, 14, false);
+    mb.addCylinder({0.0f, 1.05f, 0.0f}, {0.0f, 6.70f, 0.0f}, 0.102f, 0.066f, 12, poleMetal, false, false, 0.84f, 0.98f, 3.0f);
+
+    const Vec3 curvePts[6] = {
+        {0.0f, 6.65f, 0.00f},
+        {0.0f, 7.10f, 0.15f},
+        {0.0f, 7.45f, 0.55f},
+        {0.0f, 7.62f, 1.15f},
+        {0.0f, 7.60f, 1.78f},
+        {0.0f, 7.50f, 2.20f}
+    };
+    for (int i = 0; i < 5; ++i) {
+        mb.addCylinder(curvePts[i], curvePts[i + 1], 0.062f - i * 0.005f, 0.057f - i * 0.005f,
+                       10, poleMetal * 1.08f, false, i == 4, 0.92f, 1.0f);
     }
 
-    // Cobra-head aluminum luminaire housing + glowing lens underneath
-    mb.addBox({-0.18f, 7.42f, 2.02f}, {0.18f, 7.58f, 2.66f}, housingCol, 0.5f, 0.5f, 0.86f, 1.0f, true);
-    mb.addBox({-0.14f, 7.36f, 2.08f}, {0.14f, 7.43f, 2.60f}, lampGlow, 0.5f, 0.5f, 1.0f, 1.0f, true);
-
+    // Aerodynamic rounded cobra-head luminaire
+    mb.addEllipsoid({0.0f, 7.50f, 2.38f}, {0.20f, 0.09f, 0.36f}, 8, 12, housingCol, 0.0f, 1, 0.86f, 1.0f);
+    mb.addEllipsoid({0.0f, 7.42f, 2.38f}, {0.14f, 0.045f, 0.26f}, 6, 10, lampGlow, 0.0f, 2, 1.0f, 1.0f);
     return std::move(mb.data);
 }
 
-// ============================================================================
-// 12. TrafficLight: Cantilever Signal Pole (origin Y=0, height ~6.5m, arm +Z)
-// ============================================================================
+// Detailed tall curved steel cantilever traffic gantry (arm extends +Z; twin 3-lens housings at z=2.6 and z=4.4)
+// Exact lens socket centers: Y = 5.82 (Red), 5.55 (Yellow), 5.28 (Green) at X = 0, Z = 2.60 / 4.40!
 MeshData buildTrafficLight() {
     MeshBuilder mb;
-    const Vec3 poleCol{0.30f, 0.33f, 0.36f};
-    const Vec3 signalBody{0.18f, 0.19f, 0.20f};
-    const Vec3 yellowHousing{0.85f, 0.66f, 0.14f};
+    const Vec3 poleCol{0.28f, 0.31f, 0.35f};
+    const Vec3 housingCol{0.14f, 0.15f, 0.17f};
+    const Vec3 visorCol{0.10f, 0.11f, 0.12f};
+    const Vec3 yellowBorder{0.86f, 0.68f, 0.14f};
 
-    // Base & vertical mast
-    mb.addCylinder({0.0f, 0.0f, 0.0f}, {0.0f, 0.35f, 0.0f}, 0.25f, 0.20f, 8, poleCol * 0.85f, false, true, 0.62f, 0.84f);
-    mb.addCylinder({0.0f, 0.35f, 0.0f}, {0.0f, 6.40f, 0.0f}, 0.14f, 0.10f, 10, poleCol, false, true, 0.78f, 0.98f, 3.0f);
+    std::vector<MeshBuilder::LathePt> baseProf = {
+        {0.00f, 0.27f, poleCol * 0.82f, 0.60f},
+        {0.24f, 0.24f, poleCol * 0.88f, 0.72f},
+        {0.42f, 0.16f, poleCol,         0.82f}
+    };
+    mb.addLathe(baseProf, 14, false);
+    mb.addCylinder({0.0f, 0.40f, 0.0f}, {0.0f, 5.95f, 0.0f}, 0.145f, 0.105f, 12, poleCol, false, false, 0.78f, 0.98f, 3.0f);
 
-    // Cantilever horizontal signal arm reaching +Z over the lane
-    mb.addCylinder({0.0f, 5.95f, 0.0f}, {0.0f, 6.15f, 4.65f}, 0.095f, 0.055f, 8, poleCol, true, true, 0.90f, 1.0f, 2.0f);
-
-    // Twin suspended vertical signal heads at z=2.4 and z=4.2
-    for (float sz : {2.40f, 4.20f}) {
-        mb.addBox({-0.18f, 5.18f, sz - 0.16f}, {0.18f, 6.02f, sz + 0.16f}, yellowHousing, 0.5f, 0.8f, 0.84f, 1.0f, true);
-        // Dark faceplate + R/Y/G lenses on ±X faces
-        mb.addBox({-0.195f, 5.24f, sz - 0.12f}, {0.195f, 5.96f, sz + 0.12f}, signalBody, 0.3f, 0.5f, 0.78f, 0.92f, false);
-        mb.addBox({-0.21f, 5.74f, sz - 0.07f}, {0.21f, 5.88f, sz + 0.07f}, {1.00f, 0.15f, 0.10f}, 0.2f, 0.2f, 1.0f, 1.0f, false);
-        mb.addBox({-0.21f, 5.52f, sz - 0.07f}, {0.21f, 5.66f, sz + 0.07f}, {1.00f, 0.74f, 0.10f}, 0.2f, 0.2f, 1.0f, 1.0f, false);
-        mb.addBox({-0.21f, 5.30f, sz - 0.07f}, {0.21f, 5.44f, sz + 0.07f}, {0.15f, 0.96f, 0.35f}, 0.2f, 0.2f, 1.0f, 1.0f, false);
+    // Smooth curved cantilever elbow into horizontal mast arm (+Z out to z = 4.95m)
+    const Vec3 armPts[6] = {
+        {0.0f, 5.90f, 0.00f},
+        {0.0f, 6.32f, 0.16f},
+        {0.0f, 6.48f, 0.56f},
+        {0.0f, 6.42f, 1.25f},
+        {0.0f, 6.28f, 3.10f},
+        {0.0f, 6.20f, 4.95f}
+    };
+    for (int i = 0; i < 5; ++i) {
+        mb.addCylinder(armPts[i], armPts[i + 1], 0.102f - i * 0.009f, 0.093f - i * 0.009f,
+                       10, poleCol, false, i == 4, 0.90f, 1.0f);
     }
 
+    // Twin suspended 3-lens dark signal housing boxes with visors at z = 2.60 and z = 4.40
+    for (float sz : {2.60f, 4.40f}) {
+        // Mounting hanger bracket from arm down to housing
+        mb.addCylinder({0.0f, 6.02f, sz}, {0.0f, 6.28f, sz}, 0.032f, 0.032f, 8, poleCol, false, false, 0.85f, 0.96f);
+        // High-contrast backplate trim & slim dark signal box (x in [-0.075..+0.075] so TrafficSignalBulb protrudes both sides!)
+        mb.addBox({-0.065f, 5.06f, sz - 0.20f}, {0.065f, 6.04f, sz + 0.20f}, yellowBorder, 0.2f, 0.8f, 0.84f, 0.98f, true);
+        mb.addBox({-0.078f, 5.10f, sz - 0.16f}, {0.078f, 6.00f, sz + 0.16f}, housingCol, 0.2f, 0.6f, 0.78f, 0.94f, true);
+
+        // Protective sun-hood visors above all 3 lenses on BOTH +X and -X faces
+        for (float ly : {5.82f, 5.55f, 5.28f}) {
+            mb.addBox({-0.21f, ly + 0.095f, sz - 0.11f}, {0.21f, ly + 0.125f, sz + 0.11f}, visorCol, 0.2f, 0.2f, 0.76f, 0.92f, true);
+        }
+    }
+    return std::move(mb.data);
+}
+
+// Smooth glowing round traffic signal lens dome/sphere (radius 0.115m, protrudes cleanly out both ±X faces of housing!)
+MeshData buildTrafficSignalBulb() {
+    MeshBuilder mb;
+    mb.addEllipsoid({0.0f, 0.0f, 0.0f}, {0.118f, 0.105f, 0.105f}, 10, 14, {1.0f, 1.0f, 1.0f}, 0.0f, 1, 1.0f, 1.0f);
     return std::move(mb.data);
 }
 
 // ============================================================================
-// 13. TreeTrunk: Organic Tapered Trunk with Root Flare & Upper Boughs (origin Y=0)
+// 4. Organic Vegetation: Deciduous Trees, Coastal Palms & Ornamental Bushes
 // ============================================================================
 MeshData buildTreeTrunk() {
     MeshBuilder mb;
     const Vec3 barkCol{0.44f, 0.32f, 0.22f};
     const Vec3 barkDark{0.34f, 0.24f, 0.16f};
 
-    // Flared base root collar
-    mb.addCylinder({0.0f, 0.0f, 0.0f}, {0.03f, 0.75f, -0.02f}, 0.36f, 0.23f, 8, barkDark, false, false, 0.56f, 0.78f, 1.0f);
-    // Mid trunk with subtle organic curve
-    mb.addCylinder({0.03f, 0.75f, -0.02f}, {-0.04f, 2.05f, 0.04f}, 0.23f, 0.17f, 8, barkCol, false, false, 0.78f, 0.90f, 1.5f);
-    mb.addCylinder({-0.04f, 2.05f, 0.04f}, {0.02f, 3.15f, -0.02f}, 0.17f, 0.12f, 8, barkCol, false, true, 0.88f, 0.96f, 1.2f);
+    std::vector<MeshBuilder::LoftRing> trunk = {
+        {{ 0.00f, 0.00f,  0.00f}, 0.38f, 0.36f, barkDark,       0.56f, rigidBone()},
+        {{ 0.02f, 0.55f, -0.02f}, 0.25f, 0.24f, barkDark * 1.1f,0.74f, rigidBone()},
+        {{ 0.04f, 1.35f, -0.01f}, 0.21f, 0.20f, barkCol,        0.84f, rigidBone()},
+        {{-0.03f, 2.25f,  0.04f}, 0.17f, 0.16f, barkCol,        0.90f, rigidBone()},
+        {{ 0.01f, 3.25f, -0.02f}, 0.12f, 0.12f, barkCol * 1.05f,0.96f, rigidBone()}
+    };
+    mb.addOrganicLoft(trunk, 12, false, true, 2.5f);
 
-    // Three diverging upper canopy branches
-    mb.addCylinder({0.00f, 2.75f, 0.00f}, { 0.85f, 4.10f,  0.42f}, 0.11f, 0.055f, 6, barkCol, false, true, 0.88f, 0.96f);
-    mb.addCylinder({0.00f, 2.85f, 0.00f}, {-0.78f, 4.20f,  0.35f}, 0.10f, 0.050f, 6, barkCol, false, true, 0.88f, 0.96f);
-    mb.addCylinder({0.00f, 2.95f, 0.00f}, { 0.08f, 4.35f, -0.78f}, 0.10f, 0.050f, 6, barkCol, false, true, 0.88f, 0.96f);
-
+    // 5 forked canopy boughs
+    mb.addCylinder({0.00f, 2.65f, 0.00f}, { 0.92f, 4.15f,  0.46f}, 0.105f, 0.048f, 8, barkCol, false, true, 0.86f, 0.96f);
+    mb.addCylinder({0.00f, 2.78f, 0.00f}, {-0.86f, 4.25f,  0.40f}, 0.100f, 0.045f, 8, barkCol, false, true, 0.86f, 0.96f);
+    mb.addCylinder({0.00f, 2.88f, 0.00f}, { 0.12f, 4.40f, -0.88f}, 0.098f, 0.045f, 8, barkCol, false, true, 0.86f, 0.96f);
+    mb.addCylinder({0.00f, 3.05f, 0.00f}, {-0.48f, 4.55f, -0.52f}, 0.075f, 0.038f, 7, barkCol, false, true, 0.90f, 0.98f);
+    mb.addCylinder({0.00f, 3.10f, 0.00f}, { 0.45f, 4.70f,  0.15f}, 0.075f, 0.035f, 7, barkCol, false, true, 0.90f, 0.98f);
     return std::move(mb.data);
 }
 
-// ============================================================================
-// 14. TreeCanopy: Multi-Cluster Lush Layered Foliage Crown (aligned to TreeTrunk origin)
-// ============================================================================
 MeshData buildTreeCanopy() {
     MeshBuilder mb;
-    // 7 overlapping sculpted organic clusters for rich volume and dappled lighting
-    mb.addEllipsoid({ 0.00f, 4.95f,  0.00f}, {1.85f, 1.55f, 1.85f}, 7, 10, {0.32f, 0.54f, 0.24f}, 0.16f, 11, 0.56f, 1.00f);
-    mb.addEllipsoid({ 1.15f, 4.25f,  0.55f}, {1.25f, 1.05f, 1.20f}, 6, 8,  {0.36f, 0.58f, 0.25f}, 0.18f, 22, 0.58f, 0.98f);
-    mb.addEllipsoid({-1.10f, 4.35f,  0.48f}, {1.22f, 1.08f, 1.18f}, 6, 8,  {0.28f, 0.50f, 0.22f}, 0.18f, 33, 0.56f, 0.96f);
-    mb.addEllipsoid({ 0.15f, 4.45f, -1.12f}, {1.28f, 1.10f, 1.15f}, 6, 8,  {0.34f, 0.56f, 0.24f}, 0.18f, 44, 0.58f, 0.98f);
-    mb.addEllipsoid({-0.42f, 4.00f,  1.15f}, {1.12f, 0.92f, 1.08f}, 6, 8,  {0.38f, 0.60f, 0.26f}, 0.16f, 55, 0.60f, 0.96f);
-    mb.addEllipsoid({ 0.65f, 5.75f, -0.25f}, {1.10f, 0.95f, 1.05f}, 6, 8,  {0.40f, 0.64f, 0.28f}, 0.15f, 66, 0.72f, 1.00f);
-    mb.addEllipsoid({-0.55f, 5.65f,  0.28f}, {1.05f, 0.90f, 1.00f}, 6, 8,  {0.35f, 0.58f, 0.26f}, 0.15f, 77, 0.70f, 1.00f);
+    // 10 lush overlapping organic foliage crowns with dappled shade gradient
+    mb.addEllipsoid({ 0.00f, 5.05f,  0.00f}, {1.88f, 1.55f, 1.88f}, 8, 12, {0.30f, 0.54f, 0.22f}, 0.16f, 11, 0.56f, 1.00f);
+    mb.addEllipsoid({ 1.25f, 4.30f,  0.58f}, {1.28f, 1.05f, 1.22f}, 7, 10, {0.35f, 0.58f, 0.24f}, 0.18f, 22, 0.58f, 0.98f);
+    mb.addEllipsoid({-1.18f, 4.40f,  0.52f}, {1.25f, 1.08f, 1.20f}, 7, 10, {0.28f, 0.50f, 0.21f}, 0.18f, 33, 0.56f, 0.96f);
+    mb.addEllipsoid({ 0.18f, 4.50f, -1.20f}, {1.30f, 1.12f, 1.18f}, 7, 10, {0.33f, 0.56f, 0.23f}, 0.18f, 44, 0.58f, 0.98f);
+    mb.addEllipsoid({-0.48f, 4.05f,  1.22f}, {1.15f, 0.94f, 1.12f}, 7, 10, {0.37f, 0.60f, 0.25f}, 0.16f, 55, 0.60f, 0.96f);
+    mb.addEllipsoid({ 0.85f, 4.25f, -0.82f}, {1.10f, 0.92f, 1.06f}, 6, 9,  {0.32f, 0.55f, 0.23f}, 0.16f, 66, 0.58f, 0.96f);
+    mb.addEllipsoid({-0.95f, 4.55f, -0.78f}, {1.12f, 0.96f, 1.08f}, 6, 9,  {0.29f, 0.52f, 0.22f}, 0.17f, 77, 0.60f, 0.98f);
+    mb.addEllipsoid({ 0.68f, 5.85f, -0.22f}, {1.12f, 0.95f, 1.08f}, 7, 10, {0.40f, 0.65f, 0.27f}, 0.15f, 88, 0.72f, 1.00f);
+    mb.addEllipsoid({-0.58f, 5.75f,  0.30f}, {1.06f, 0.90f, 1.02f}, 7, 10, {0.36f, 0.60f, 0.25f}, 0.15f, 99, 0.70f, 1.00f);
+    mb.addEllipsoid({ 0.05f, 6.25f,  0.02f}, {0.92f, 0.78f, 0.90f}, 6, 9,  {0.42f, 0.68f, 0.29f}, 0.14f, 107, 0.78f, 1.00f);
+    return std::move(mb.data);
+}
 
+// Gently curved ringed coastal palm trunk (Y = 0..7.2m, leaning gracefully toward +X/+Z)
+MeshData buildPalmTrunk() {
+    MeshBuilder mb;
+    const Vec3 barkLight{0.56f, 0.45f, 0.34f};
+    const Vec3 barkRing{0.42f, 0.33f, 0.24f};
+
+    constexpr int RINGS = 16;
+    std::vector<MeshBuilder::LoftRing> spine;
+    spine.reserve(RINGS * 2);
+    for (int i = 0; i <= RINGS; ++i) {
+        float t = float(i) / float(RINGS);
+        float y = t * 7.20f;
+        float leanX = std::sin(t * HALF_PI * 1.15f) * 0.85f;
+        float leanZ = (t * t) * 0.42f;
+        float baseR = lerpf(0.32f, 0.125f, std::pow(t, 0.65f));
+        float ringFlare = ((i & 1) == 0) ? 1.06f : 0.95f;
+        Vec3 col = ((i & 1) == 0) ? barkLight : barkRing;
+        float ao = lerpf(0.60f, 0.98f, t);
+        spine.push_back({{leanX, y, leanZ}, baseR * ringFlare, baseR * ringFlare, col, ao, rigidBone()});
+    }
+    mb.addOrganicLoft(spine, 12, false, true, 8.0f);
+
+    // Fibrous palm crownshaft bulb at top (0.85, 7.20, 0.42)
+    mb.addEllipsoid({0.85f, 7.22f, 0.42f}, {0.20f, 0.24f, 0.20f}, 6, 10, {0.36f, 0.46f, 0.24f}, 0.08f, 13, 0.75f, 0.98f);
+    return std::move(mb.data);
+}
+
+// 12 gracefully arched tropical palm frond blades fanning outward from top of PalmTrunk (0.85, 7.28, 0.42)
+MeshData buildPalmFronds() {
+    MeshBuilder mb;
+    const Vec3 crownOrigin{0.85f, 7.28f, 0.42f};
+    const Vec3 frondBase{0.28f, 0.52f, 0.18f};
+    const Vec3 frondTip{0.44f, 0.68f, 0.24f};
+    const Vec3 coconutCol{0.34f, 0.24f, 0.14f};
+
+    // 3 tucked coconuts under the crown
+    for (int c = 0; c < 3; ++c) {
+        float a = float(c) * (TWO_PI / 3.0f) + 0.4f;
+        mb.addEllipsoid(crownOrigin + Vec3(std::cos(a) * 0.17f, -0.18f, std::sin(a) * 0.17f),
+                        {0.10f, 0.12f, 0.10f}, 5, 8, coconutCol, 0.0f, uint32_t(c + 1), 0.65f, 0.95f);
+    }
+
+    // 2 tiers of arched fronds (7 lower sweeping fronds + 5 upper steeper fronds = 12 lush blades!)
+    struct FrondSpec { int count; float pitchLift; float length; float width; float droop; float phaseOff; };
+    const FrondSpec tiers[2] = {
+        {7, 0.55f, 3.15f, 0.56f, 1.55f, 0.0f},
+        {5, 1.15f, 2.45f, 0.46f, 1.05f, 0.35f}
+    };
+
+    for (const auto& tier : tiers) {
+        for (int f = 0; f < tier.count; ++f) {
+            float yaw = (TWO_PI * float(f)) / float(tier.count) + tier.phaseOff;
+            Vec3 fwd{std::cos(yaw), 0.0f, std::sin(yaw)};
+            Vec3 right{-fwd.z, 0.0f, fwd.x};
+
+            constexpr int SEGS = 7;
+            Vec3 prevC, prevL, prevR;
+            for (int s = 0; s <= SEGS; ++s) {
+                float t = float(s) / float(SEGS);
+                float dist = t * tier.length;
+                float archY = tier.pitchLift * std::sin(t * PI * 0.72f) - tier.droop * (t * t);
+                float halfW = tier.width * std::sin(std::pow(t, 0.68f) * PI) * (1.0f - 0.15f * t);
+                float vFold = halfW * 0.24f; // V-folded tropical leaflet cross-section
+
+                Vec3 cPos = crownOrigin + fwd * dist + Vec3(0.0f, archY, 0.0f);
+                Vec3 lPos = cPos - right * halfW - Vec3(0.0f, vFold, 0.0f);
+                Vec3 rPos = cPos + right * halfW - Vec3(0.0f, vFold, 0.0f);
+
+                if (s > 0) {
+                    float tPrev = float(s - 1) / float(SEGS);
+                    Vec3 col = lerp(frondBase, frondTip, (t + tPrev) * 0.5f);
+                    float ao0 = lerpf(0.70f, 1.00f, tPrev);
+                    float ao1 = lerpf(0.70f, 1.00f, t);
+
+                    // Top faces of left & right V-blades
+                    mb.addQuad(prevL, prevC, cPos, lPos, {0,tPrev}, {0.5f,tPrev}, {0.5f,t}, {0,t}, col, ao0, ao0, ao1, ao1);
+                    mb.addQuad(prevC, prevR, rPos, cPos, {0.5f,tPrev}, {1,tPrev}, {1,t}, {0.5f,t}, col, ao0, ao0, ao1, ao1);
+                    // Underside faces so fronds look thick & solid from street level looking up!
+                    mb.addQuad(prevC, prevL, lPos, cPos, {0.5f,tPrev}, {0,tPrev}, {0,t}, {0.5f,t}, col * 0.78f, ao0 * 0.85f, ao0 * 0.85f, ao1 * 0.85f, ao1 * 0.85f);
+                    mb.addQuad(prevR, prevC, cPos, rPos, {1,tPrev}, {0.5f,tPrev}, {0.5f,t}, {1,t}, col * 0.78f, ao0 * 0.85f, ao0 * 0.85f, ao1 * 0.85f, ao1 * 0.85f);
+                }
+                prevC = cPos; prevL = lPos; prevR = rPos;
+            }
+        }
+    }
+    return std::move(mb.data);
+}
+
+// Multi-lobed rounded ornamental park hedge / shrub cluster (grounded at Y=0)
+MeshData buildBushCluster() {
+    MeshBuilder mb;
+    mb.addEllipsoid({ 0.00f, 0.44f,  0.00f}, {0.72f, 0.50f, 0.68f}, 7, 10, {0.26f, 0.50f, 0.22f}, 0.16f, 301, 0.52f, 0.98f);
+    mb.addEllipsoid({ 0.48f, 0.36f,  0.22f}, {0.52f, 0.40f, 0.48f}, 6, 8,  {0.31f, 0.55f, 0.24f}, 0.18f, 302, 0.54f, 0.96f);
+    mb.addEllipsoid({-0.46f, 0.38f, -0.18f}, {0.50f, 0.42f, 0.50f}, 6, 8,  {0.24f, 0.46f, 0.20f}, 0.18f, 303, 0.52f, 0.95f);
+    mb.addEllipsoid({ 0.10f, 0.34f, -0.45f}, {0.46f, 0.38f, 0.44f}, 6, 8,  {0.34f, 0.58f, 0.26f}, 0.16f, 304, 0.56f, 0.96f);
+    mb.addEllipsoid({-0.14f, 0.58f,  0.24f}, {0.44f, 0.36f, 0.42f}, 6, 8,  {0.36f, 0.62f, 0.27f}, 0.15f, 305, 0.66f, 1.00f);
     return std::move(mb.data);
 }
 
 // ============================================================================
-// 15. CrateProp: Detailed ISO Shipping Container / Harbor Cargo Crate (Y=0..1)
+// 5. Urban Roadside Decor: FireHydrant, Mailbox, BusStop, BenchProp, TrashBin, CrateProp
 // ============================================================================
+MeshData buildFireHydrant() {
+    MeshBuilder mb;
+    const Vec3 body{1.0f, 1.0f, 1.0f};      // Tinted crimson red by city instance
+    const Vec3 capSilver{0.82f, 0.84f, 0.86f};
+
+    // Classic lathe-turned cast-iron hydrant barrel + flanged base + domed bonnet + top nut
+    std::vector<MeshBuilder::LathePt> prof = {
+        {0.00f, 0.19f, body * 0.82f, 0.62f},
+        {0.06f, 0.19f, body * 0.88f, 0.72f},
+        {0.08f, 0.145f,body * 0.92f, 0.78f},
+        {0.18f, 0.132f,body,         0.86f},
+        {0.58f, 0.128f,body,         0.94f},
+        {0.62f, 0.162f,body * 1.04f, 0.96f}, // Upper collar flange
+        {0.66f, 0.140f,body,         0.96f},
+        {0.74f, 0.122f,body * 0.98f, 0.98f}, // Domed bonnet
+        {0.80f, 0.065f,body * 0.96f, 1.00f},
+        {0.82f, 0.036f,capSilver,    1.00f}, // Pentagonal operating nut
+        {0.88f, 0.032f,capSilver,    1.00f},
+        {0.89f, 0.001f,capSilver,    1.00f}
+    };
+    mb.addLathe(prof, 16, false);
+
+    // Side hose nozzles (±X) + front steamer nozzle (+Z) with cap nuts
+    mb.addCylinder({-0.19f, 0.49f, 0.0f}, {0.19f, 0.49f, 0.0f}, 0.052f, 0.052f, 10, body * 0.96f, true, true, 0.86f, 0.98f);
+    mb.addCylinder({-0.21f, 0.49f, 0.0f}, {0.21f, 0.49f, 0.0f}, 0.032f, 0.032f, 8,  capSilver, true, true, 0.90f, 1.0f);
+    mb.addCylinder({0.0f, 0.46f, 0.06f},  {0.0f, 0.46f, 0.21f}, 0.068f, 0.066f, 12, body * 0.96f, false, true, 0.86f, 0.98f);
+    mb.addCylinder({0.0f, 0.46f, 0.20f},  {0.0f, 0.46f, 0.23f}, 0.040f, 0.036f, 8,  capSilver, false, true, 0.90f, 1.0f);
+    return std::move(mb.data);
+}
+
+MeshData buildMailbox() {
+    MeshBuilder mb;
+    const Vec3 boxCol{1.0f, 1.0f, 1.0f}; // Tinted postal blue by city instance
+    const Vec3 trimCol{0.78f, 0.80f, 0.84f};
+
+    // 4 sturdy cast legs grounded at Y=0
+    for (float sx : {-0.20f, 0.20f}) {
+        for (float sz : {-0.20f, 0.20f}) {
+            mb.addBox({sx - 0.028f, 0.00f, sz - 0.028f}, {sx + 0.028f, 0.24f, sz + 0.028f},
+                      boxCol * 0.78f, 0.2f, 0.4f, 0.60f, 0.82f, true);
+        }
+    }
+    // Lower rectangular collection cabinet
+    mb.addBox({-0.24f, 0.24f, -0.24f}, {0.24f, 0.98f, 0.24f}, boxCol, 0.6f, 0.8f, 0.76f, 0.96f, true);
+
+    // Smooth 12-segment vaulted arch top spanning X = [-0.24..+0.24] extruded along Z = [-0.24..+0.24]
+    constexpr int ARCH = 12;
+    for (int i = 0; i < ARCH; ++i) {
+        float a0 = PI * float(i) / float(ARCH);
+        float a1 = PI * float(i + 1) / float(ARCH);
+        float x0 = -std::cos(a0) * 0.24f, y0 = 0.98f + std::sin(a0) * 0.24f;
+        float x1 = -std::cos(a1) * 0.24f, y1 = 0.98f + std::sin(a1) * 0.24f;
+        mb.addQuad({x0, y0, 0.24f}, {x1, y1, 0.24f}, {x1, y1, -0.24f}, {x0, y0, -0.24f},
+                   {0,0}, {0.2f,0}, {0.2f,1}, {0,1}, boxCol * 1.02f, 0.94f, 0.96f, 0.96f, 0.94f);
+        // Front & back arch end caps
+        mb.addTri({0.0f, 0.98f,  0.24f}, {x0, y0,  0.24f}, {x1, y1,  0.24f}, {0.5f,0}, {0,1}, {1,1}, boxCol, 0.92f, 0.96f, 0.96f, {0,0,1});
+        mb.addTri({0.0f, 0.98f, -0.24f}, {x1, y1, -0.24f}, {x0, y0, -0.24f}, {0.5f,0}, {1,1}, {0,1}, boxCol, 0.92f, 0.96f, 0.96f, {0,0,-1});
+    }
+
+    // Protruding mail drop chute hood & silver pull handle on +Z
+    mb.addFrustum(0.0f, 0.28f, 0.78f, 0.96f, 0.20f, 0.08f, 0.20f, 0.04f, boxCol * 0.92f, 0.4f, 0.3f, 0.80f, 0.96f, true, true);
+    mb.addCylinder({-0.11f, 0.84f, 0.36f}, {0.11f, 0.84f, 0.36f}, 0.012f, 0.012f, 8, trimCol, true, true, 0.90f, 1.0f);
+    return std::move(mb.data);
+}
+
+MeshData buildBusStop() {
+    MeshBuilder mb;
+    const Vec3 steelCol{0.30f, 0.34f, 0.38f};
+    const Vec3 glassCol{0.58f, 0.74f, 0.84f};
+    const Vec3 roofCol{0.76f, 0.79f, 0.84f};
+    const Vec3 adBoxCol{0.96f, 0.86f, 0.64f};
+    const Vec3 benchWood{0.70f, 0.48f, 0.30f};
+
+    // Twin structural steel posts & back frame (open toward +Z road!)
+    for (float px : {-1.95f, 0.0f, 1.95f}) {
+        mb.addCylinder({px, 0.00f, -0.68f}, {px, 2.52f, -0.68f}, 0.055f, 0.050f, 10, steelCol, false, true, 0.64f, 0.96f);
+    }
+    // Side windscreen support post on -X (ad-box side)
+    mb.addCylinder({-1.95f, 0.00f, 0.56f}, {-1.95f, 2.58f, 0.56f}, 0.055f, 0.050f, 10, steelCol, false, true, 0.64f, 0.96f);
+
+    // Sleek gently arched cantilevered transit canopy roof
+    constexpr int ROOF_SEGS = 6;
+    for (int i = 0; i < ROOF_SEGS; ++i) {
+        float t0 = float(i) / float(ROOF_SEGS);
+        float t1 = float(i + 1) / float(ROOF_SEGS);
+        float z0 = lerpf(-0.92f, 0.88f, t0);
+        float z1 = lerpf(-0.92f, 0.88f, t1);
+        float y0 = 2.50f + 0.16f * std::sin(t0 * PI);
+        float y1 = 2.50f + 0.16f * std::sin(t1 * PI);
+        mb.addQuad({-2.20f, y0, z0}, {2.20f, y0, z0}, {2.20f, y1, z1}, {-2.20f, y1, z1},
+                   {0,t0}, {2,t0}, {2,t1}, {0,t1}, roofCol, 0.94f, 0.94f, 0.98f, 0.98f, {0,1,0});
+        mb.addQuad({2.20f, y0 - 0.06f, z0}, {-2.20f, y0 - 0.06f, z0}, {-2.20f, y1 - 0.06f, z1}, {2.20f, y1 - 0.06f, z1},
+                   {0,t0}, {2,t0}, {2,t1}, {0,t1}, steelCol * 1.2f, 0.78f, 0.78f, 0.82f, 0.82f, {0,-1,0});
+    }
+    // Roof fascia side trim beams
+    mb.addBox({-2.22f, 2.46f, -0.92f}, {-2.14f, 2.60f, 0.88f}, steelCol, 0.2f, 1.5f, 0.86f, 0.98f, true);
+    mb.addBox({ 2.14f, 2.46f, -0.92f}, { 2.22f, 2.60f, 0.88f}, steelCol, 0.2f, 1.5f, 0.86f, 0.98f, true);
+
+    // Rear framed tempered glass windscreen panel
+    mb.addBox({-1.90f, 0.22f, -0.70f}, {1.90f, 2.38f, -0.66f}, glassCol, 2.0f, 1.5f, 0.82f, 0.98f, true);
+    mb.addBox({-1.96f, 0.18f, -0.72f}, {1.96f, 0.25f, -0.64f}, steelCol, 2.0f, 0.2f, 0.72f, 0.88f, true);
+    mb.addBox({-1.96f, 2.36f, -0.72f}, {1.96f, 2.44f, -0.64f}, steelCol, 2.0f, 0.2f, 0.88f, 0.98f, true);
+
+    // Illuminated vertical City Ad-Lightbox on -X side
+    mb.addBox({-2.02f, 0.24f, -0.62f}, {-1.88f, 2.36f, 0.52f}, steelCol, 0.4f, 1.5f, 0.76f, 0.96f, true);
+    mb.addBox({-2.035f, 0.34f, -0.52f}, {-1.865f, 2.24f, 0.42f}, adBoxCol, 0.6f, 1.0f, 0.96f, 1.0f, false);
+
+    // Integrated wooden waiting bench
+    mb.addBox({-1.40f, 0.44f, -0.54f}, {1.50f, 0.50f, -0.10f}, benchWood, 1.5f, 0.3f, 0.82f, 0.98f, true);
+    mb.addBox({-1.10f, 0.00f, -0.44f}, {-1.02f, 0.44f, -0.18f}, steelCol, 0.2f, 0.4f, 0.66f, 0.84f, false);
+    mb.addBox({ 1.12f, 0.00f, -0.44f}, { 1.20f, 0.44f, -0.18f}, steelCol, 0.2f, 0.4f, 0.66f, 0.84f, false);
+    return std::move(mb.data);
+}
+
+MeshData buildBenchProp() {
+    MeshBuilder mb;
+    const Vec3 woodSlat{1.0f, 0.92f, 0.82f};
+    const Vec3 castIron{0.22f, 0.24f, 0.26f};
+
+    // Sculpted cast-iron leg & armrest frames at X = ±0.78
+    for (float sx : {-0.78f, 0.78f}) {
+        mb.addCylinder({sx, 0.00f,  0.22f}, {sx, 0.44f,  0.22f}, 0.028f, 0.025f, 8, castIron, false, true, 0.64f, 0.86f);
+        mb.addCylinder({sx, 0.00f, -0.22f}, {sx, 0.44f, -0.22f}, 0.028f, 0.025f, 8, castIron, false, true, 0.64f, 0.86f);
+        mb.addCylinder({sx, 0.44f, -0.22f}, {sx, 0.84f, -0.32f}, 0.025f, 0.022f, 8, castIron, false, true, 0.84f, 0.98f);
+        mb.addBox({sx - 0.025f, 0.41f, -0.24f}, {sx + 0.025f, 0.46f, 0.25f}, castIron, 0.2f, 0.3f, 0.78f, 0.94f, true);
+        // Curved armrest loop
+        mb.addCylinder({sx, 0.45f,  0.20f}, {sx, 0.62f,  0.18f}, 0.020f, 0.020f, 6, castIron, false, true, 0.82f, 0.96f);
+        mb.addCylinder({sx, 0.62f,  0.18f}, {sx, 0.63f, -0.26f}, 0.022f, 0.020f, 6, castIron, true, true, 0.88f, 0.98f);
+    }
+
+    // 4 contoured wooden seat slats
+    for (int i = 0; i < 4; ++i) {
+        float z = lerpf(-0.18f, 0.22f, float(i) / 3.0f);
+        float y = 0.455f + (i == 3 ? -0.012f : 0.0f);
+        mb.addBox({-0.92f, y, z - 0.042f}, {0.92f, y + 0.032f, z + 0.042f}, woodSlat, 1.5f, 0.2f, 0.84f, 0.98f, true);
+    }
+    // 3 reclined wooden backrest slats
+    for (int i = 0; i < 3; ++i) {
+        float t = float(i) / 2.0f;
+        float y = lerpf(0.56f, 0.80f, t);
+        float z = lerpf(-0.23f, -0.30f, t);
+        mb.addBox({-0.92f, y - 0.04f, z - 0.018f}, {0.92f, y + 0.04f, z + 0.018f}, woodSlat * 0.98f, 1.5f, 0.2f, 0.86f, 1.0f, true);
+    }
+    return std::move(mb.data);
+}
+
+MeshData buildTrashBin() {
+    MeshBuilder mb;
+    const Vec3 bodyCol{1.0f, 1.0f, 1.0f};
+    const Vec3 linerCol{0.18f, 0.20f, 0.22f};
+    const Vec3 rimCol{0.72f, 0.75f, 0.78f};
+
+    // Inner dark trash liner cylinder
+    mb.addCylinder({0.0f, 0.04f, 0.0f}, {0.0f, 0.72f, 0.0f}, 0.23f, 0.24f, 14, linerCol, false, true, 0.58f, 0.84f);
+
+    // Base ring & upper rim ring
+    mb.addCylinder({0.0f, 0.00f, 0.0f}, {0.0f, 0.07f, 0.0f}, 0.275f, 0.275f, 16, rimCol * 0.82f, false, true, 0.62f, 0.86f);
+    mb.addCylinder({0.0f, 0.68f, 0.0f}, {0.0f, 0.74f, 0.0f}, 0.285f, 0.285f, 16, rimCol, true, true, 0.84f, 0.98f);
+
+    // 12 vertical architectural slats around the perimeter
+    for (int i = 0; i < 12; ++i) {
+        float a = (TWO_PI * float(i)) / 12.0f;
+        float px = std::cos(a) * 0.265f;
+        float pz = std::sin(a) * 0.265f;
+        mb.addCylinder({px, 0.06f, pz}, {px, 0.70f, pz}, 0.022f, 0.022f, 6, bodyCol, false, false, 0.76f, 0.96f);
+    }
+
+    // 2 support posts holding smooth domed rain-hood lid
+    mb.addCylinder({-0.25f, 0.72f, 0.0f}, {-0.25f, 0.88f, 0.0f}, 0.020f, 0.020f, 6, rimCol, false, false, 0.86f, 0.96f);
+    mb.addCylinder({ 0.25f, 0.72f, 0.0f}, { 0.25f, 0.88f, 0.0f}, 0.020f, 0.020f, 6, rimCol, false, false, 0.86f, 0.96f);
+    std::vector<MeshBuilder::LathePt> dome = {
+        {0.84f, 0.295f, bodyCol * 0.92f, 0.88f},
+        {0.89f, 0.275f, bodyCol,         0.94f},
+        {0.94f, 0.205f, bodyCol * 1.02f, 0.98f},
+        {0.98f, 0.095f, bodyCol * 1.04f, 1.00f},
+        {0.99f, 0.001f, bodyCol * 1.04f, 1.00f}
+    };
+    mb.addLathe(dome, 16, false);
+    return std::move(mb.data);
+}
+
 MeshData buildCrateProp() {
     MeshBuilder mb;
     const Vec3 mainBody{1.0f, 1.0f, 1.0f};
     const Vec3 frameSteel{0.78f, 0.79f, 0.81f};
     const Vec3 lockBar{0.62f, 0.65f, 0.68f};
 
-    // Core container box slightly recessed inside corner structural frame
     mb.addBox({-0.475f, 0.03f, -0.475f}, {0.475f, 0.97f, 0.475f}, mainBody, 2.0f, 1.0f, 0.68f, 0.96f, true);
-
-    // Corrugated vertical steel side ribs along ±X walls
     for (int i = -4; i <= 4; ++i) {
         float rz = float(i) * 0.095f;
         mb.addBox({-0.495f, 0.06f, rz - 0.022f}, {-0.472f, 0.94f, rz + 0.022f}, mainBody * 0.96f, 0.2f, 1.0f, 0.72f, 0.96f, false);
         mb.addBox({ 0.472f, 0.06f, rz - 0.022f}, { 0.495f, 0.94f, rz + 0.022f}, mainBody * 0.96f, 0.2f, 1.0f, 0.72f, 0.96f, false);
     }
-
-    // Heavy structural corner posts & top/bottom rail beams
     for (float sx : {-1.0f, 1.0f}) {
         for (float sz : {-1.0f, 1.0f}) {
             mb.addBox({sx * 0.465f - 0.035f, 0.00f, sz * 0.465f - 0.035f},
@@ -843,296 +1483,802 @@ MeshData buildCrateProp() {
         mb.addBox({sx * 0.465f - 0.035f, 0.95f, -0.50f}, {sx * 0.465f + 0.035f, 1.00f, 0.50f}, frameSteel, 0.2f, 2.0f, 0.88f, 1.0f, true);
         mb.addBox({sx * 0.465f - 0.035f, 0.00f, -0.50f}, {sx * 0.465f + 0.035f, 0.05f, 0.50f}, frameSteel, 0.2f, 2.0f, 0.62f, 0.82f, true);
     }
-
-    // End-door vertical steel locking bars (+Z end)
     for (float bx : {-0.22f, -0.07f, 0.07f, 0.22f}) {
         mb.addBox({bx - 0.012f, 0.08f, 0.475f}, {bx + 0.012f, 0.92f, 0.502f}, lockBar, 0.1f, 1.0f, 0.80f, 0.98f, false);
     }
-
     return std::move(mb.data);
 }
 
 // ============================================================================
-// Helper for clean symmetric car body sections along Z (facing +Z)
+// 6. HIGH-RES SMOOTH CURVED AUTOMOTIVE SHELL ENGINE (14-Point Rounded Cross-Sections!)
+//    ZERO PS1 boxes: every vehicle uses welded multi-station smooth spline lofting
+//    with curved rocker panels, bulging sculpted fenders, rounded hood crowns,
+//    curved wheel arch flares, raked glass windshields, and liquid clearcoat normals!
 // ============================================================================
-struct CarSlice {
+struct SmoothCarStation {
     float z;
-    float yBot;
-    float yTop;
-    float halfWBot;
-    float halfWTop;
+    float yBot;       // Underbody sill height
+    float yMid;       // Beltline bulge height
+    float yTop;       // Fender shoulder height
+    float yCrown;     // Center hood/deck/roof crown height (higher than yTop for smooth camber!)
+    float wBot;       // Lower rocker half-width
+    float wMid;       // Widest body bulge half-width
+    float wTop;       // Fender top shoulder half-width
+    Vec3 rgb{1.0f, 1.0f, 1.0f};
 };
 
-void addCarLoft(MeshBuilder& mb, const std::vector<CarSlice>& slices, const Vec3& rgb,
-                float aoBot = 0.68f, float aoTop = 1.0f, bool capFront = true, bool capBack = true) {
-    for (size_t i = 0; i + 1 < slices.size(); ++i) {
-        const auto& a = slices[i];
-        const auto& b = slices[i + 1];
+// Generates a smooth welded 14-point closed cross-section loft with auto-averaged smooth normals!
+void addSmoothCarShell(MeshBuilder& mb, const std::vector<SmoothCarStation>& st,
+                       bool capBack = true, bool capFront = true,
+                       float aoBot = 0.62f, float aoTop = 1.0f) {
+    if (st.size() < 2) return;
+    constexpr int RING_PTS = 14;
+    size_t startV = mb.data.vertices.size();
+    size_t startI = mb.data.indices.size();
 
-        Vec3 aBL{-a.halfWBot, a.yBot, a.z}, aBR{a.halfWBot, a.yBot, a.z};
-        Vec3 aTL{-a.halfWTop, a.yTop, a.z}, aTR{a.halfWTop, a.yTop, a.z};
-        Vec3 bBL{-b.halfWBot, b.yBot, b.z}, bBR{b.halfWBot, b.yBot, b.z};
-        Vec3 bTL{-b.halfWTop, b.yTop, b.z}, bTR{b.halfWTop, b.yTop, b.z};
+    auto sampleRing = [](const SmoothCarStation& s, std::array<Vec3, RING_PTS>& pts, std::array<float, RING_PTS>& aos) {
+        float yL = lerpf(s.yBot, s.yMid, 0.38f);
+        float wL = lerpf(s.wBot, s.wMid, 0.72f);
+        float yU = lerpf(s.yMid, s.yTop, 0.65f);
+        float wU = lerpf(s.wMid, s.wTop, 0.52f);
+        float wC = s.wTop * 0.52f;
+        float yC = lerpf(s.yTop, s.yCrown, 0.78f);
 
-        float v0 = float(i) * 0.25f, v1 = float(i + 1) * 0.25f;
-        // Top hood/roof/trunk
-        mb.addQuad(aTL, aTR, bTR, bTL, {0,v0}, {1,v0}, {1,v1}, {0,v1}, rgb, aoTop, aoTop, aoTop, aoTop, {0,1,0});
-        // Bottom underbody
-        mb.addQuad(aBR, aBL, bBL, bBR, {0,v0}, {1,v0}, {1,v1}, {0,v1}, rgb * 0.35f, aoBot, aoBot, aoBot, aoBot, {0,-1,0});
-        // Right (+X)
-        mb.addQuad(aBR, bBR, bTR, aTR, {v0,0}, {v1,0}, {v1,1}, {v0,1}, rgb, aoBot, aoBot, aoTop, aoTop, {1,0.2f,0});
-        // Left (-X)
-        mb.addQuad(bBL, aBL, aTL, bTL, {v1,0}, {v0,0}, {v0,1}, {v1,1}, rgb, aoBot, aoBot, aoTop, aoTop, {-1,0.2f,0});
-    }
-    if (capBack && !slices.empty()) {
-        const auto& s = slices.front();
-        mb.addQuad({s.halfWBot, s.yBot, s.z}, {-s.halfWBot, s.yBot, s.z},
-                   {-s.halfWTop, s.yTop, s.z}, {s.halfWTop, s.yTop, s.z},
-                   {0,0}, {1,0}, {1,1}, {0,1}, rgb * 0.92f, aoBot, aoBot, aoTop, aoTop, {0,0,-1});
-    }
-    if (capFront && !slices.empty()) {
-        const auto& s = slices.back();
-        mb.addQuad({-s.halfWBot, s.yBot, s.z}, {s.halfWBot, s.yBot, s.z},
-                   {s.halfWTop, s.yTop, s.z}, {-s.halfWTop, s.yTop, s.z},
-                   {0,0}, {1,0}, {1,1}, {0,1}, rgb * 0.92f, aoBot, aoBot, aoTop, aoTop, {0,0,1});
-    }
-}
-
-// ============================================================================
-// 16. SportsCarBody: Aerodynamic Low-Slung Sports Coupe Facing +Z
-// ============================================================================
-MeshData buildSportsCarBody() {
-    MeshBuilder mb;
-    const Vec3 paintCol{1.0f, 1.0f, 1.0f};      // Tinted cleanly by RenderInstance::albedoTint
-    const Vec3 carbonTrim{0.16f, 0.17f, 0.19f};
-    const Vec3 darkGlass{0.10f, 0.14f, 0.20f};
-    const Vec3 headlightCol{1.00f, 0.96f, 0.84f};
-    const Vec3 taillightCol{1.00f, 0.10f, 0.08f};
-    const Vec3 chromeCol{0.85f, 0.88f, 0.92f};
-
-    // Sculpted lower wedge body from rear (-Z) to sharp nose (+Z)
-    std::vector<CarSlice> lowerBody = {
-        {-2.20f, 0.34f, 0.88f, 0.90f, 0.86f}, // Rear fascia
-        {-1.85f, 0.28f, 0.92f, 0.96f, 0.92f}, // Wide rear haunches
-        {-0.85f, 0.26f, 0.86f, 0.95f, 0.90f}, // Waistline
-        { 0.70f, 0.26f, 0.82f, 0.94f, 0.89f}, // Front cowl
-        { 1.65f, 0.26f, 0.72f, 0.94f, 0.88f}, // Front fenders
-        { 2.12f, 0.28f, 0.56f, 0.86f, 0.78f}, // Sloped nose
-        { 2.28f, 0.30f, 0.44f, 0.76f, 0.68f}  // Front splitter lip
+        // Counter-clockwise ring looking from +Z toward -Z:
+        // 0: bottom center -> +X side up -> top crown -> -X side down -> bottom center
+        pts[0]  = { 0.0f,   s.yBot,   s.z}; aos[0]  = 0.50f;
+        pts[1]  = { s.wBot, s.yBot,   s.z}; aos[1]  = 0.60f;
+        pts[2]  = { wL,     yL,       s.z}; aos[2]  = 0.74f;
+        pts[3]  = { s.wMid, s.yMid,   s.z}; aos[3]  = 0.86f;
+        pts[4]  = { wU,     yU,       s.z}; aos[4]  = 0.94f;
+        pts[5]  = { s.wTop, s.yTop,   s.z}; aos[5]  = 0.98f;
+        pts[6]  = { wC,     yC,       s.z}; aos[6]  = 1.00f;
+        pts[7]  = { 0.0f,   s.yCrown, s.z}; aos[7]  = 1.00f;
+        pts[8]  = {-wC,     yC,       s.z}; aos[8]  = 1.00f;
+        pts[9]  = {-s.wTop, s.yTop,   s.z}; aos[9]  = 0.98f;
+        pts[10] = {-wU,     yU,       s.z}; aos[10] = 0.94f;
+        pts[11] = {-s.wMid, s.yMid,   s.z}; aos[11] = 0.86f;
+        pts[12] = {-wL,     yL,       s.z}; aos[12] = 0.74f;
+        pts[13] = {-s.wBot, s.yBot,   s.z}; aos[13] = 0.60f;
     };
-    addCarLoft(mb, lowerBody, paintCol, 0.64f, 1.0f);
 
-    // Aerodynamic coupe greenhouse cabin (raked windshield + fastback rear deck)
-    std::vector<CarSlice> cabin = {
-        {-1.55f, 0.88f, 0.94f, 0.72f, 0.64f}, // Fastback rear tail
-        {-0.82f, 0.86f, 1.24f, 0.78f, 0.62f}, // Rear roof slope
-        { 0.15f, 0.84f, 1.25f, 0.80f, 0.64f}, // Roof crest
-        { 0.95f, 0.79f, 0.84f, 0.80f, 0.72f}  // Base of raked windshield
-    };
-    addCarLoft(mb, cabin, darkGlass, 0.82f, 1.0f);
+    const int rows = static_cast<int>(st.size());
+    const int cols = RING_PTS + 1;
 
-    // Painted roof skin & sleek A/C pillars over the glass cabin
-    mb.addBox({-0.61f, 1.23f, -0.82f}, {0.61f, 1.275f, 0.15f}, paintCol, 1.0f, 1.0f, 0.96f, 1.0f, false);
+    for (int r = 0; r < rows; ++r) {
+        std::array<Vec3, RING_PTS> pts;
+        std::array<float, RING_PTS> aos;
+        sampleRing(st[static_cast<size_t>(r)], pts, aos);
+        float v = float(r) / float(rows - 1) * 2.0f;
+        Vec3 center{0.0f, (st[static_cast<size_t>(r)].yBot + st[static_cast<size_t>(r)].yCrown) * 0.5f, st[static_cast<size_t>(r)].z};
 
-    // Front carbon aero splitter, dark grille & rear diffuser
-    mb.addBox({-0.88f, 0.22f,  2.14f}, { 0.88f, 0.30f,  2.34f}, carbonTrim, 1.0f, 0.3f, 0.58f, 0.85f, true);
-    mb.addBox({-0.66f, 0.32f,  2.26f}, { 0.66f, 0.48f,  2.31f}, carbonTrim * 0.7f, 1.0f, 0.3f, 0.65f, 0.85f, false);
-    mb.addBox({-0.84f, 0.24f, -2.26f}, { 0.84f, 0.44f, -2.14f}, carbonTrim, 1.0f, 0.3f, 0.56f, 0.82f, true);
-
-    // Side skirts & side air-intake vents
-    mb.addBox({-0.98f, 0.22f, -1.05f}, {-0.90f, 0.32f, 1.05f}, carbonTrim, 0.3f, 2.0f, 0.58f, 0.82f, true);
-    mb.addBox({ 0.90f, 0.22f, -1.05f}, { 0.98f, 0.32f, 1.05f}, carbonTrim, 0.3f, 2.0f, 0.58f, 0.82f, true);
-
-    // Sculpted wheel-arch flares over all 4 wheels (X=±0.88, Z=±1.35)
-    for (float sx : {-1.0f, 1.0f}) {
-        for (float sz : {-1.35f, 1.35f}) {
-            mb.addBox({sx * 0.95f - 0.05f, 0.58f, sz - 0.42f},
-                      {sx * 0.95f + 0.05f, 0.76f, sz + 0.42f}, paintCol * 0.96f, 0.4f, 0.4f, 0.76f, 0.96f, true);
+        for (int c = 0; c <= RING_PTS; ++c) {
+            int k = c % RING_PTS;
+            float u = float(c) / float(RING_PTS);
+            Vec3 n = normalize(pts[k] - center);
+            float ao = lerpf(aoBot, aoTop, (aos[k] - 0.5f) * 2.0f);
+            Vec3 col = (k == 0 || k == 1 || k == 13) ? (st[static_cast<size_t>(r)].rgb * 0.45f) : st[static_cast<size_t>(r)].rgb;
+            mb.addVertex(pts[k], n, computeOrthoTangent(n, {0, 0, 1}), {u, v}, Vec4(col, ao));
         }
     }
 
-    // Raised GT aerodynamic rear wing spoiler
-    mb.addBox({-0.88f, 1.05f, -2.18f}, { 0.88f, 1.11f, -1.94f}, carbonTrim, 1.0f, 0.4f, 0.88f, 1.0f, true);
-    mb.addBox({-0.91f, 0.98f, -2.20f}, {-0.86f, 1.16f, -1.92f}, paintCol, 0.2f, 0.3f, 0.88f, 1.0f, true);
-    mb.addBox({ 0.86f, 0.98f, -2.20f}, { 0.91f, 1.16f, -1.92f}, paintCol, 0.2f, 0.3f, 0.88f, 1.0f, true);
-    mb.addBox({-0.46f, 0.86f, -2.10f}, {-0.40f, 1.06f, -2.00f}, carbonTrim, 0.2f, 0.4f, 0.82f, 0.96f, false);
-    mb.addBox({ 0.40f, 0.86f, -2.10f}, { 0.46f, 1.06f, -2.00f}, carbonTrim, 0.2f, 0.4f, 0.82f, 0.96f, false);
-
-    // Sleek side mirrors
-    mb.addBox({-1.06f, 0.86f, 0.48f}, {-0.84f, 0.95f, 0.66f}, paintCol, 0.2f, 0.2f, 0.86f, 0.98f, true);
-    mb.addBox({ 0.84f, 0.86f, 0.48f}, { 1.06f, 0.95f, 0.66f}, paintCol, 0.2f, 0.2f, 0.86f, 0.98f, true);
-
-    // Bright LED headlights (+Z) & full-width crimson taillight bar (-Z)
-    mb.addBox({-0.78f, 0.48f,  2.14f}, {-0.42f, 0.59f,  2.26f}, headlightCol, 0.4f, 0.2f, 1.0f, 1.0f, false);
-    mb.addBox({ 0.42f, 0.48f,  2.14f}, { 0.78f, 0.59f,  2.26f}, headlightCol, 0.4f, 0.2f, 1.0f, 1.0f, false);
-    mb.addBox({-0.82f, 0.72f, -2.23f}, { 0.82f, 0.82f, -2.17f}, taillightCol, 1.0f, 0.2f, 1.0f, 1.0f, false);
-
-    // Quad chrome exhaust tips
-    for (float ex : {-0.54f, -0.40f, 0.40f, 0.54f}) {
-        mb.addCylinder({ex, 0.33f, -2.18f}, {ex, 0.33f, -2.30f}, 0.045f, 0.045f, 8, chromeCol, false, true, 0.80f, 0.96f);
+    // Verify outward winding
+    bool invert = false;
+    {
+        uint32_t i0 = static_cast<uint32_t>(startV + 3);
+        uint32_t i1 = i0 + 1;
+        uint32_t i2 = i0 + cols;
+        Vec3 gn = cross(mb.data.vertices[i1].pos - mb.data.vertices[i0].pos,
+                        mb.data.vertices[i2].pos - mb.data.vertices[i0].pos);
+        if (dot(gn, Vec3(1.0f, 0.2f, 0.0f)) < 0.0f) invert = true;
     }
 
+    for (int r = 0; r + 1 < rows; ++r) {
+        for (int c = 0; c < RING_PTS; ++c) {
+            uint32_t i0 = static_cast<uint32_t>(startV + r * cols + c);
+            uint32_t i1 = i0 + 1;
+            uint32_t i2 = i0 + cols;
+            uint32_t i3 = i2 + 1;
+            if (!invert) {
+                mb.data.indices.push_back(i0); mb.data.indices.push_back(i1); mb.data.indices.push_back(i2);
+                mb.data.indices.push_back(i1); mb.data.indices.push_back(i3); mb.data.indices.push_back(i2);
+            } else {
+                mb.data.indices.push_back(i0); mb.data.indices.push_back(i2); mb.data.indices.push_back(i1);
+                mb.data.indices.push_back(i1); mb.data.indices.push_back(i2); mb.data.indices.push_back(i3);
+            }
+        }
+    }
+
+    mb.recomputeSmoothNormals(startV, startI);
+
+    // Flat crisp front/rear fascia end caps
+    if (capBack) {
+        const auto& s = st.front();
+        Vec3 center{0.0f, (s.yBot + s.yCrown) * 0.5f, s.z};
+        for (int c = 0; c < RING_PTS; ++c) {
+            uint32_t i0 = static_cast<uint32_t>(startV + c);
+            uint32_t i1 = i0 + 1;
+            mb.addTri(center, mb.data.vertices[i0].pos, mb.data.vertices[i1].pos,
+                      {0.5f, 0.5f}, {0,0}, {1,0}, s.rgb * 0.94f, 0.80f, 0.85f, 0.85f, {0,0,-1});
+        }
+    }
+    if (capFront) {
+        const auto& s = st.back();
+        Vec3 center{0.0f, (s.yBot + s.yCrown) * 0.5f, s.z};
+        size_t lastRow = startV + size_t(rows - 1) * cols;
+        for (int c = 0; c < RING_PTS; ++c) {
+            uint32_t i0 = static_cast<uint32_t>(lastRow + c);
+            uint32_t i1 = i0 + 1;
+            mb.addTri(center, mb.data.vertices[i0].pos, mb.data.vertices[i1].pos,
+                      {0.5f, 0.5f}, {0,0}, {1,0}, s.rgb * 0.94f, 0.80f, 0.85f, 0.85f, {0,0,1});
+        }
+    }
+}
+
+// Sculpted curved wheel-arch flare & recessed dark wheel well liner around (sideX, wheelY, wheelZ)
+void addCurvedWheelArch(MeshBuilder& mb, float sideX, float wheelY, float wheelZ,
+                        float archR, float flareOut, const Vec3& paintCol) {
+    float sign = (sideX >= 0.0f) ? 1.0f : -1.0f;
+    const Vec3 linerCol{0.08f, 0.08f, 0.09f};
+    constexpr int SEGS = 10;
+
+    for (int i = 0; i < SEGS; ++i) {
+        float a0 = lerpf(-0.12f, PI + 0.12f, float(i) / float(SEGS));
+        float a1 = lerpf(-0.12f, PI + 0.12f, float(i + 1) / float(SEGS));
+        float c0 = std::cos(a0), s0 = std::sin(a0);
+        float c1 = std::cos(a1), s1 = std::sin(a1);
+
+        float rIn = archR;
+        float rOut = archR + 0.085f;
+        float xIn = sideX - sign * 0.12f;
+        float xMid = sideX + sign * flareOut;
+        float xRim = sideX + sign * (flareOut + 0.032f);
+
+        Vec3 pIn0{xIn,  wheelY + s0 * rIn,  wheelZ + c0 * rIn};
+        Vec3 pIn1{xIn,  wheelY + s1 * rIn,  wheelZ + c1 * rIn};
+        Vec3 pLip0{xRim, wheelY + s0 * rIn,  wheelZ + c0 * rIn};
+        Vec3 pLip1{xRim, wheelY + s1 * rIn,  wheelZ + c1 * rIn};
+        Vec3 pOut0{xMid, wheelY + s0 * rOut, wheelZ + c0 * rOut};
+        Vec3 pOut1{xMid, wheelY + s1 * rOut, wheelZ + c1 * rOut};
+
+        // Dark recessed wheel well inner barrel
+        mb.addQuad(pIn0, pIn1, pLip1, pLip0, {0,0}, {0.2f,0}, {0.2f,1}, {0,1},
+                   linerCol, 0.45f, 0.45f, 0.62f, 0.62f, {0.0f, -s0, -c0});
+        // Sculpted outward fender lip flare
+        mb.addQuad(pLip0, pLip1, pOut1, pOut0, {0,0}, {0.2f,0}, {0.2f,0.3f}, {0,0.3f},
+                   paintCol * 0.98f, 0.84f, 0.84f, 0.98f, 0.98f, {sign, 0.25f * s0, 0.25f * c0});
+    }
+}
+
+void addSleekSideMirrors(MeshBuilder& mb, float xBase, float yBase, float zBase, const Vec3& paintCol) {
+    const Vec3 stalkCol{0.14f, 0.15f, 0.17f};
+    for (float sx : {-1.0f, 1.0f}) {
+        mb.addCylinder({sx * xBase, yBase, zBase}, {sx * (xBase + 0.14f), yBase + 0.04f, zBase - 0.04f},
+                       0.022f, 0.018f, 8, stalkCol, true, true, 0.80f, 0.94f);
+        mb.addEllipsoid({sx * (xBase + 0.17f), yBase + 0.05f, zBase - 0.05f},
+                        {0.095f, 0.055f, 0.065f}, 6, 10, paintCol, 0.0f, 1, 0.86f, 1.0f);
+    }
+}
+
+// ============================================================================
+// 6a. SportsCarBody: Sleek Aerodynamic Supercar (+Z)
+// ============================================================================
+MeshData buildSportsCarBody() {
+    MeshBuilder mb;
+    const Vec3 paint{1.0f, 1.0f, 1.0f};
+    const Vec3 carbon{0.15f, 0.16f, 0.18f};
+    const Vec3 glass{0.09f, 0.13f, 0.19f};
+    const Vec3 headLED{1.00f, 0.97f, 0.86f};
+    const Vec3 tailLED{1.00f, 0.08f, 0.06f};
+    const Vec3 chrome{0.86f, 0.89f, 0.93f};
+
+    std::vector<SmoothCarStation> body = {
+        {-2.26f, 0.34f, 0.62f, 0.86f, 0.90f, 0.78f, 0.90f, 0.84f, paint},
+        {-1.95f, 0.28f, 0.62f, 0.92f, 0.96f, 0.86f, 0.98f, 0.90f, paint}, // Muscular rear haunches
+        {-1.35f, 0.26f, 0.60f, 0.91f, 0.95f, 0.88f, 1.00f, 0.92f, paint},
+        {-0.60f, 0.25f, 0.56f, 0.85f, 0.90f, 0.84f, 0.94f, 0.88f, paint}, // Sculpted waist
+        { 0.55f, 0.25f, 0.54f, 0.82f, 0.86f, 0.86f, 0.95f, 0.89f, paint},
+        { 1.35f, 0.26f, 0.52f, 0.78f, 0.81f, 0.87f, 0.97f, 0.88f, paint}, // Front fender crest
+        { 1.92f, 0.26f, 0.46f, 0.64f, 0.68f, 0.82f, 0.90f, 0.80f, paint}, // Sloped aero nose
+        { 2.24f, 0.27f, 0.38f, 0.50f, 0.53f, 0.72f, 0.78f, 0.68f, paint},
+        { 2.34f, 0.29f, 0.34f, 0.41f, 0.43f, 0.60f, 0.64f, 0.56f, paint}
+    };
+    addSmoothCarShell(mb, body, true, true);
+
+    // Smooth teardrop aerodynamic fastback glass canopy
+    std::vector<SmoothCarStation> cabin = {
+        {-1.72f, 0.90f, 0.93f, 0.95f, 0.97f, 0.64f, 0.62f, 0.52f, glass},
+        {-1.12f, 0.88f, 1.04f, 1.15f, 1.19f, 0.74f, 0.70f, 0.58f, glass},
+        {-0.45f, 0.86f, 1.08f, 1.22f, 1.26f, 0.78f, 0.74f, 0.60f, glass},
+        { 0.28f, 0.84f, 1.06f, 1.20f, 1.24f, 0.78f, 0.74f, 0.60f, glass},
+        { 0.98f, 0.79f, 0.82f, 0.85f, 0.88f, 0.76f, 0.74f, 0.66f, glass}
+    };
+    addSmoothCarShell(mb, cabin, false, false, 0.86f, 1.0f);
+
+    // Painted curved roof cap over glass canopy
+    std::vector<SmoothCarStation> roofCap = {
+        {-0.90f, 1.17f, 1.20f, 1.22f, 1.24f, 0.58f, 0.57f, 0.52f, paint},
+        {-0.35f, 1.21f, 1.24f, 1.26f, 1.28f, 0.59f, 0.58f, 0.53f, paint},
+        { 0.26f, 1.19f, 1.22f, 1.24f, 1.26f, 0.58f, 0.57f, 0.52f, paint}
+    };
+    addSmoothCarShell(mb, roofCap, true, true, 0.96f, 1.0f);
+
+    // Sculpted wheel arches over all 4 wheels (X=±0.88, Y=0.36, Z=±1.35)
+    for (float sx : {-0.92f, 0.92f}) {
+        for (float sz : {-1.35f, 1.35f}) {
+            addCurvedWheelArch(mb, sx, 0.36f, sz, 0.40f, 0.055f, paint);
+        }
+    }
+
+    // Front carbon splitter, recessed grille, rear diffuser & side air-intake scoops
+    mb.addBox({-0.88f, 0.21f,  2.14f}, { 0.88f, 0.28f,  2.39f}, carbon, 1.0f, 0.2f, 0.58f, 0.85f, true);
+    mb.addBox({-0.66f, 0.29f,  2.28f}, { 0.66f, 0.44f,  2.35f}, carbon * 0.65f, 1.0f, 0.3f, 0.62f, 0.82f, false);
+    mb.addBox({-0.86f, 0.23f, -2.31f}, { 0.86f, 0.45f, -2.18f}, carbon, 1.0f, 0.3f, 0.56f, 0.82f, true);
+    for (float sx : {-1.0f, 1.0f}) {
+        mb.addBox({sx * 0.94f - 0.04f, 0.22f, -0.95f}, {sx * 0.94f + 0.04f, 0.31f, 0.95f}, carbon, 0.3f, 2.0f, 0.58f, 0.82f, true);
+        mb.addBox({sx * 0.95f - 0.03f, 0.42f, -0.82f}, {sx * 0.95f + 0.03f, 0.72f, -0.42f}, carbon * 0.7f, 0.2f, 0.3f, 0.55f, 0.80f, false);
+    }
+
+    // Swept carbon GT rear wing with endplates & twin swan-neck pylons
+    mb.addBox({-0.90f, 1.08f, -2.24f}, { 0.90f, 1.13f, -1.98f}, carbon, 1.0f, 0.4f, 0.88f, 1.0f, true);
+    mb.addBox({-0.93f, 1.00f, -2.26f}, {-0.88f, 1.18f, -1.96f}, paint, 0.2f, 0.3f, 0.88f, 1.0f, true);
+    mb.addBox({ 0.88f, 1.00f, -2.26f}, { 0.93f, 1.18f, -1.96f}, paint, 0.2f, 0.3f, 0.88f, 1.0f, true);
+    mb.addBox({-0.44f, 0.88f, -2.16f}, {-0.39f, 1.09f, -2.04f}, carbon, 0.2f, 0.4f, 0.82f, 0.96f, false);
+    mb.addBox({ 0.39f, 0.88f, -2.16f}, { 0.44f, 1.09f, -2.04f}, carbon, 0.2f, 0.4f, 0.82f, 0.96f, false);
+
+    addSleekSideMirrors(mb, 0.86f, 0.84f, 0.52f, paint);
+
+    // Sculpted LED headlight blades & full-width taillight bar
+    mb.addBox({-0.78f, 0.48f,  2.14f}, {-0.40f, 0.57f,  2.29f}, headLED, 0.4f, 0.2f, 1.0f, 1.0f, false);
+    mb.addBox({ 0.40f, 0.48f,  2.14f}, { 0.78f, 0.57f,  2.29f}, headLED, 0.4f, 0.2f, 1.0f, 1.0f, false);
+    mb.addBox({-0.82f, 0.72f, -2.29f}, { 0.82f, 0.80f, -2.22f}, tailLED, 1.0f, 0.2f, 1.0f, 1.0f, false);
+
+    for (float ex : {-0.54f, -0.40f, 0.40f, 0.54f}) {
+        mb.addCylinder({ex, 0.32f, -2.22f}, {ex, 0.32f, -2.36f}, 0.045f, 0.045f, 10, chrome, false, true, 0.82f, 0.98f);
+    }
     return std::move(mb.data);
 }
 
 // ============================================================================
-// 17. SedanBody: Modern 4-Door Executive Urban Sedan Facing +Z
+// 6b. SedanBody: Smooth Curved 4-Door Executive Luxury Sedan (+Z)
 // ============================================================================
 MeshData buildSedanBody() {
     MeshBuilder mb;
-    const Vec3 paintCol{1.0f, 1.0f, 1.0f};
-    const Vec3 darkTrim{0.18f, 0.19f, 0.21f};
-    const Vec3 glassCol{0.12f, 0.16f, 0.22f};
-    const Vec3 headlightCol{1.00f, 0.96f, 0.86f};
-    const Vec3 taillightCol{0.96f, 0.12f, 0.10f};
-    const Vec3 chromeCol{0.84f, 0.86f, 0.90f};
+    const Vec3 paint{1.0f, 1.0f, 1.0f};
+    const Vec3 trim{0.18f, 0.19f, 0.21f};
+    const Vec3 glass{0.11f, 0.15f, 0.22f};
+    const Vec3 headLED{1.00f, 0.96f, 0.86f};
+    const Vec3 tailLED{0.96f, 0.10f, 0.08f};
+    const Vec3 chrome{0.85f, 0.88f, 0.92f};
 
-    // Main lower sedan body from rear trunk (-Z) to front hood (+Z)
-    std::vector<CarSlice> chassis = {
-        {-2.30f, 0.36f, 0.96f, 0.86f, 0.82f}, // Rear bumper / trunk edge
-        {-1.95f, 0.32f, 1.00f, 0.93f, 0.89f}, // Trunk deck
-        {-1.10f, 0.30f, 0.98f, 0.94f, 0.90f}, // Rear quarter
-        { 0.95f, 0.30f, 0.96f, 0.94f, 0.90f}, // Front cowl
-        { 1.98f, 0.32f, 0.84f, 0.92f, 0.86f}, // Hood front
-        { 2.30f, 0.34f, 0.64f, 0.84f, 0.78f}  // Front bumper nose
+    std::vector<SmoothCarStation> body = {
+        {-2.34f, 0.35f, 0.66f, 0.93f, 0.97f, 0.76f, 0.86f, 0.80f, paint},
+        {-2.02f, 0.31f, 0.66f, 0.98f, 1.02f, 0.84f, 0.94f, 0.88f, paint},
+        {-1.25f, 0.29f, 0.64f, 0.98f, 1.02f, 0.86f, 0.95f, 0.90f, paint},
+        { 0.85f, 0.29f, 0.64f, 0.96f, 1.00f, 0.86f, 0.95f, 0.90f, paint},
+        { 1.72f, 0.30f, 0.60f, 0.88f, 0.92f, 0.85f, 0.94f, 0.87f, paint},
+        { 2.18f, 0.32f, 0.54f, 0.76f, 0.80f, 0.80f, 0.88f, 0.80f, paint},
+        { 2.34f, 0.34f, 0.48f, 0.62f, 0.65f, 0.70f, 0.78f, 0.70f, paint}
     };
-    addCarLoft(mb, chassis, paintCol, 0.66f, 1.0f);
+    addSmoothCarShell(mb, body, true, true);
 
-    // Spacious 4-door greenhouse cabin
-    std::vector<CarSlice> cabin = {
-        {-1.45f, 0.97f, 1.04f, 0.82f, 0.74f}, // Rear glass base
-        {-0.96f, 0.96f, 1.44f, 0.84f, 0.70f}, // C-pillar roof rear
-        { 0.36f, 0.96f, 1.45f, 0.84f, 0.70f}, // A-pillar roof front
-        { 1.02f, 0.94f, 1.00f, 0.84f, 0.78f}  // Windshield base
+    std::vector<SmoothCarStation> cabin = {
+        {-1.58f, 0.96f, 1.02f, 1.06f, 1.08f, 0.78f, 0.76f, 0.68f, glass},
+        {-1.02f, 0.96f, 1.20f, 1.39f, 1.44f, 0.84f, 0.79f, 0.66f, glass},
+        {-0.30f, 0.96f, 1.22f, 1.43f, 1.48f, 0.85f, 0.80f, 0.68f, glass},
+        { 0.42f, 0.95f, 1.20f, 1.40f, 1.45f, 0.84f, 0.79f, 0.66f, glass},
+        { 1.08f, 0.93f, 0.96f, 0.99f, 1.02f, 0.84f, 0.82f, 0.76f, glass}
     };
-    addCarLoft(mb, cabin, glassCol, 0.82f, 1.0f);
+    addSmoothCarShell(mb, cabin, false, false, 0.86f, 1.0f);
 
-    // Painted roof panel & B-pillars
-    mb.addBox({-0.69f, 1.43f, -0.96f}, {0.69f, 1.475f, 0.36f}, paintCol, 1.0f, 1.0f, 0.96f, 1.0f, false);
-    mb.addBox({-0.84f, 0.95f, -0.34f}, {-0.72f, 1.43f, -0.22f}, darkTrim, 0.2f, 0.5f, 0.82f, 0.96f, false);
-    mb.addBox({ 0.72f, 0.95f, -0.34f}, { 0.84f, 1.43f, -0.22f}, darkTrim, 0.2f, 0.5f, 0.82f, 0.96f, false);
+    // Smoothly cambered painted roof skin + chrome greenhouse trim + B-pillars
+    std::vector<SmoothCarStation> roof = {
+        {-0.96f, 1.38f, 1.41f, 1.43f, 1.46f, 0.66f, 0.65f, 0.60f, paint},
+        {-0.28f, 1.41f, 1.44f, 1.46f, 1.49f, 0.67f, 0.66f, 0.61f, paint},
+        { 0.38f, 1.39f, 1.42f, 1.44f, 1.47f, 0.66f, 0.65f, 0.60f, paint}
+    };
+    addSmoothCarShell(mb, roof, true, true, 0.96f, 1.0f);
+    for (float sx : {-1.0f, 1.0f}) {
+        mb.addBox({sx * 0.79f - 0.04f, 0.96f, -0.34f}, {sx * 0.79f + 0.04f, 1.42f, -0.22f}, trim, 0.2f, 0.5f, 0.84f, 0.96f, false);
+    }
 
-    // Front & rear bumpers + front radiator grille
-    mb.addBox({-0.90f, 0.28f,  2.22f}, { 0.90f, 0.48f,  2.35f}, darkTrim, 1.0f, 0.3f, 0.62f, 0.86f, true);
-    mb.addBox({-0.54f, 0.52f,  2.27f}, { 0.54f, 0.74f,  2.33f}, darkTrim * 0.8f, 0.8f, 0.4f, 0.68f, 0.88f, false);
-    mb.addBox({-0.90f, 0.28f, -2.35f}, { 0.90f, 0.48f, -2.22f}, darkTrim, 1.0f, 0.3f, 0.62f, 0.86f, true);
+    for (float sx : {-0.88f, 0.88f}) {
+        for (float sz : {-1.35f, 1.35f}) {
+            addCurvedWheelArch(mb, sx, 0.36f, sz, 0.40f, 0.045f, paint);
+        }
+    }
 
-    // Side mirrors
-    mb.addBox({-1.05f, 0.98f, 0.52f}, {-0.84f, 1.08f, 0.68f}, paintCol, 0.2f, 0.2f, 0.86f, 0.98f, true);
-    mb.addBox({ 0.84f, 0.98f, 0.52f}, { 1.05f, 1.08f, 0.68f}, paintCol, 0.2f, 0.2f, 0.86f, 0.98f, true);
+    // Contoured bumpers, chrome-trimmed radiator grille, lights & dual exhaust
+    mb.addBox({-0.88f, 0.28f,  2.24f}, { 0.88f, 0.45f,  2.39f}, trim, 1.0f, 0.3f, 0.62f, 0.86f, true);
+    mb.addBox({-0.54f, 0.50f,  2.28f}, { 0.54f, 0.73f,  2.37f}, trim * 0.75f, 0.8f, 0.4f, 0.68f, 0.88f, false);
+    mb.addBox({-0.57f, 0.49f,  2.34f}, { 0.57f, 0.74f,  2.38f}, chrome, 0.8f, 0.2f, 0.86f, 0.98f, false);
+    mb.addBox({-0.88f, 0.28f, -2.39f}, { 0.88f, 0.45f, -2.24f}, trim, 1.0f, 0.3f, 0.62f, 0.86f, true);
 
-    // Headlights (+Z) & Taillights (-Z)
-    mb.addBox({-0.82f, 0.64f,  2.22f}, {-0.52f, 0.78f,  2.32f}, headlightCol, 0.3f, 0.2f, 1.0f, 1.0f, false);
-    mb.addBox({ 0.52f, 0.64f,  2.22f}, { 0.82f, 0.78f,  2.32f}, headlightCol, 0.3f, 0.2f, 1.0f, 1.0f, false);
-    mb.addBox({-0.84f, 0.74f, -2.33f}, {-0.46f, 0.88f, -2.24f}, taillightCol, 0.3f, 0.2f, 1.0f, 1.0f, false);
-    mb.addBox({ 0.46f, 0.74f, -2.33f}, { 0.84f, 0.88f, -2.24f}, taillightCol, 0.3f, 0.2f, 1.0f, 1.0f, false);
+    addSleekSideMirrors(mb, 0.84f, 0.98f, 0.56f, paint);
 
-    // Dual chrome exhaust pipes
-    mb.addCylinder({-0.55f, 0.34f, -2.28f}, {-0.55f, 0.34f, -2.40f}, 0.042f, 0.042f, 8, chromeCol, false, true, 0.78f, 0.94f);
-    mb.addCylinder({ 0.55f, 0.34f, -2.28f}, { 0.55f, 0.34f, -2.40f}, 0.042f, 0.042f, 8, chromeCol, false, true, 0.78f, 0.94f);
+    mb.addBox({-0.82f, 0.62f,  2.22f}, {-0.54f, 0.75f,  2.35f}, headLED, 0.3f, 0.2f, 1.0f, 1.0f, false);
+    mb.addBox({ 0.54f, 0.62f,  2.22f}, { 0.82f, 0.75f,  2.35f}, headLED, 0.3f, 0.2f, 1.0f, 1.0f, false);
+    mb.addBox({-0.82f, 0.72f, -2.37f}, {-0.46f, 0.85f, -2.27f}, tailLED, 0.3f, 0.2f, 1.0f, 1.0f, false);
+    mb.addBox({ 0.46f, 0.72f, -2.37f}, { 0.82f, 0.85f, -2.27f}, tailLED, 0.3f, 0.2f, 1.0f, 1.0f, false);
 
+    mb.addCylinder({-0.55f, 0.33f, -2.30f}, {-0.55f, 0.33f, -2.44f}, 0.042f, 0.042f, 10, chrome, false, true, 0.80f, 0.96f);
+    mb.addCylinder({ 0.55f, 0.33f, -2.30f}, { 0.55f, 0.33f, -2.44f}, 0.042f, 0.042f, 10, chrome, false, true, 0.80f, 0.96f);
     return std::move(mb.data);
 }
 
 // ============================================================================
-// 18. PoliceCarBody: Police Interceptor Cruiser with Push-Bar & Roof Lightbar (+Z)
+// 6c. MuscleCarBody: Wide-Body Fastback Muscle Car with Hood Scoop & Rear Louvers (+Z)
+// ============================================================================
+MeshData buildMuscleCarBody() {
+    MeshBuilder mb;
+    const Vec3 paint{1.0f, 1.0f, 1.0f};
+    const Vec3 matteBlack{0.14f, 0.14f, 0.16f};
+    const Vec3 glass{0.10f, 0.14f, 0.20f};
+    const Vec3 headLED{1.00f, 0.96f, 0.84f};
+    const Vec3 tailLED{1.00f, 0.10f, 0.08f};
+    const Vec3 chrome{0.88f, 0.90f, 0.94f};
+
+    // Aggressive wide-shoulder coke-bottle fastback profile
+    std::vector<SmoothCarStation> body = {
+        {-2.38f, 0.34f, 0.66f, 0.94f, 0.98f, 0.84f, 0.95f, 0.89f, paint},
+        {-1.85f, 0.30f, 0.66f, 0.99f, 1.03f, 0.90f, 1.02f, 0.95f, paint}, // Flared wide rear quarters!
+        {-1.15f, 0.28f, 0.63f, 0.97f, 1.01f, 0.88f, 0.98f, 0.92f, paint},
+        { 0.55f, 0.28f, 0.62f, 0.94f, 0.98f, 0.88f, 0.96f, 0.90f, paint},
+        { 1.55f, 0.29f, 0.62f, 0.92f, 0.96f, 0.89f, 0.99f, 0.91f, paint}, // Long aggressive hood
+        { 2.24f, 0.31f, 0.58f, 0.84f, 0.87f, 0.85f, 0.94f, 0.86f, paint},
+        { 2.38f, 0.34f, 0.52f, 0.74f, 0.77f, 0.80f, 0.88f, 0.82f, paint}
+    };
+    addSmoothCarShell(mb, body, true, true);
+
+    // Sweeping fastback roofline greenhouse
+    std::vector<SmoothCarStation> cabin = {
+        {-1.88f, 0.97f, 1.00f, 1.03f, 1.05f, 0.74f, 0.72f, 0.64f, glass},
+        {-1.20f, 0.96f, 1.15f, 1.28f, 1.32f, 0.82f, 0.78f, 0.66f, glass},
+        {-0.45f, 0.94f, 1.18f, 1.34f, 1.38f, 0.84f, 0.79f, 0.66f, glass},
+        { 0.20f, 0.93f, 1.16f, 1.32f, 1.36f, 0.84f, 0.79f, 0.66f, glass},
+        { 0.82f, 0.92f, 0.96f, 0.98f, 1.00f, 0.83f, 0.80f, 0.74f, glass}
+    };
+    addSmoothCarShell(mb, cabin, false, false, 0.86f, 1.0f);
+
+    std::vector<SmoothCarStation> roof = {
+        {-1.08f, 1.27f, 1.30f, 1.32f, 1.35f, 0.65f, 0.64f, 0.60f, paint},
+        {-0.40f, 1.32f, 1.35f, 1.37f, 1.40f, 0.66f, 0.65f, 0.60f, paint},
+        { 0.18f, 1.30f, 1.33f, 1.35f, 1.38f, 0.65f, 0.64f, 0.60f, paint}
+    };
+    addSmoothCarShell(mb, roof, true, true, 0.96f, 1.0f);
+
+    // Sculpted raised dual-intake muscle hood scoop!
+    mb.addFrustum(0.0f, 1.45f, 0.93f, 1.06f, 0.34f, 0.56f, 0.26f, 0.44f, paint * 0.96f, 0.5f, 0.6f, 0.88f, 1.0f, true, false);
+    mb.addBox({-0.22f, 0.96f, 1.88f}, {0.22f, 1.04f, 1.98f}, matteBlack, 0.4f, 0.2f, 0.65f, 0.88f, false);
+
+    // Iconic matte-black rear fastback window louvers!
+    for (int i = 0; i < 5; ++i) {
+        float t = float(i) / 4.0f;
+        float lz = lerpf(-1.76f, -1.12f, t);
+        float ly = lerpf(1.03f, 1.27f, t);
+        mb.addBox({-0.58f, ly, lz - 0.045f}, {0.58f, ly + 0.030f, lz + 0.045f}, matteBlack, 0.8f, 0.1f, 0.82f, 0.96f, true);
+    }
+
+    // Matte-black ducktail lip spoiler
+    mb.addBox({-0.88f, 0.96f, -2.42f}, {0.88f, 1.06f, -2.26f}, matteBlack, 1.0f, 0.2f, 0.86f, 1.0f, true);
+
+    for (float sx : {-0.92f, 0.92f}) {
+        for (float sz : {-1.38f, 1.38f}) {
+            addCurvedWheelArch(mb, sx, 0.36f, sz, 0.41f, 0.06f, paint);
+        }
+    }
+
+    // Recessed aggressive full-width front grille + quad round headlights + taillights + chrome bumpers
+    mb.addBox({-0.84f, 0.52f,  2.33f}, { 0.84f, 0.76f,  2.41f}, matteBlack, 1.0f, 0.3f, 0.62f, 0.85f, false);
+    mb.addBox({-0.90f, 0.30f,  2.32f}, { 0.90f, 0.46f,  2.44f}, chrome, 1.0f, 0.2f, 0.82f, 0.98f, true);
+    mb.addBox({-0.90f, 0.30f, -2.44f}, { 0.90f, 0.46f, -2.32f}, chrome, 1.0f, 0.2f, 0.82f, 0.98f, true);
+    for (float hx : {-0.72f, -0.54f, 0.54f, 0.72f}) {
+        mb.addCylinder({hx, 0.64f, 2.34f}, {hx, 0.64f, 2.43f}, 0.068f, 0.068f, 12, headLED, false, true, 1.0f, 1.0f);
+    }
+    mb.addBox({-0.84f, 0.70f, -2.41f}, {-0.38f, 0.84f, -2.34f}, tailLED, 0.4f, 0.2f, 1.0f, 1.0f, false);
+    mb.addBox({ 0.38f, 0.70f, -2.41f}, { 0.84f, 0.84f, -2.34f}, tailLED, 0.4f, 0.2f, 1.0f, 1.0f, false);
+
+    addSleekSideMirrors(mb, 0.88f, 0.96f, 0.44f, paint);
+    mb.addCylinder({-0.58f, 0.31f, -2.34f}, {-0.58f, 0.31f, -2.48f}, 0.050f, 0.050f, 10, chrome, false, true, 0.82f, 0.98f);
+    mb.addCylinder({ 0.58f, 0.31f, -2.34f}, { 0.58f, 0.31f, -2.48f}, 0.050f, 0.050f, 10, chrome, false, true, 0.82f, 0.98f);
+    return std::move(mb.data);
+}
+
+// ============================================================================
+// 6d. SUVBody: Tall Curved Urban Luxury SUV with Roof Rails & Tailgate (+Z)
+// ============================================================================
+MeshData buildSUVBody() {
+    MeshBuilder mb;
+    const Vec3 paint{1.0f, 1.0f, 1.0f};
+    const Vec3 cladding{0.17f, 0.18f, 0.20f};
+    const Vec3 glass{0.10f, 0.15f, 0.21f};
+    const Vec3 headLED{1.00f, 0.97f, 0.88f};
+    const Vec3 tailLED{0.96f, 0.10f, 0.08f};
+    const Vec3 silver{0.80f, 0.83f, 0.87f};
+
+    std::vector<SmoothCarStation> body = {
+        {-2.42f, 0.42f, 0.78f, 1.12f, 1.15f, 0.86f, 0.96f, 0.92f, paint},
+        {-2.05f, 0.38f, 0.78f, 1.14f, 1.18f, 0.92f, 1.02f, 0.96f, paint},
+        { 0.95f, 0.38f, 0.78f, 1.12f, 1.16f, 0.92f, 1.02f, 0.96f, paint},
+        { 1.85f, 0.40f, 0.76f, 1.08f, 1.12f, 0.90f, 1.00f, 0.92f, paint},
+        { 2.26f, 0.42f, 0.70f, 0.96f, 1.00f, 0.84f, 0.94f, 0.86f, paint},
+        { 2.40f, 0.44f, 0.62f, 0.80f, 0.84f, 0.76f, 0.84f, 0.76f, paint}
+    };
+    addSmoothCarShell(mb, body, true, true);
+
+    // Tall long panoramic SUV greenhouse
+    std::vector<SmoothCarStation> cabin = {
+        {-2.24f, 1.12f, 1.44f, 1.72f, 1.77f, 0.90f, 0.86f, 0.76f, glass},
+        {-1.80f, 1.12f, 1.48f, 1.78f, 1.83f, 0.92f, 0.88f, 0.78f, glass},
+        { 0.48f, 1.11f, 1.48f, 1.78f, 1.83f, 0.92f, 0.88f, 0.78f, glass},
+        { 1.18f, 1.08f, 1.14f, 1.18f, 1.20f, 0.90f, 0.88f, 0.82f, glass}
+    };
+    addSmoothCarShell(mb, cabin, false, false, 0.86f, 1.0f);
+
+    std::vector<SmoothCarStation> roof = {
+        {-2.10f, 1.74f, 1.78f, 1.81f, 1.84f, 0.76f, 0.75f, 0.70f, paint},
+        { 0.44f, 1.75f, 1.79f, 1.82f, 1.85f, 0.76f, 0.75f, 0.70f, paint}
+    };
+    addSmoothCarShell(mb, roof, true, true, 0.96f, 1.0f);
+
+    // Anodized silver roof rails + B/C/D pillars + side running boards
+    for (float sx : {-1.0f, 1.0f}) {
+        mb.addCylinder({sx * 0.68f, 1.87f, -2.02f}, {sx * 0.68f, 1.87f, 0.34f}, 0.025f, 0.025f, 8, silver, true, true, 0.90f, 1.0f);
+        mb.addCylinder({sx * 0.68f, 1.80f, -1.92f}, {sx * 0.68f, 1.87f, -1.92f}, 0.020f, 0.020f, 6, cladding, false, false, 0.86f, 0.96f);
+        mb.addCylinder({sx * 0.68f, 1.80f,  0.24f}, {sx * 0.68f, 1.87f,  0.24f}, 0.020f, 0.020f, 6, cladding, false, false, 0.86f, 0.96f);
+        mb.addBox({sx * 0.98f - 0.05f, 0.33f, -1.02f}, {sx * 0.98f + 0.05f, 0.40f, 1.02f}, cladding, 0.3f, 2.0f, 0.64f, 0.86f, true);
+        mb.addBox({sx * 0.88f - 0.03f, 1.12f, -0.32f}, {sx * 0.88f + 0.03f, 1.78f, -0.20f}, cladding, 0.2f, 0.6f, 0.84f, 0.96f, false);
+        mb.addBox({sx * 0.88f - 0.03f, 1.12f, -1.32f}, {sx * 0.88f + 0.03f, 1.78f, -1.18f}, cladding, 0.2f, 0.6f, 0.84f, 0.96f, false);
+    }
+
+    for (float sx : {-0.94f, 0.94f}) {
+        for (float sz : {-1.42f, 1.42f}) {
+            addCurvedWheelArch(mb, sx, 0.40f, sz, 0.44f, 0.055f, cladding);
+        }
+    }
+
+    // Bold SUV grille, skid plates, headlights, vertical LED taillights & rear spoiler
+    mb.addBox({-0.94f, 0.36f,  2.30f}, { 0.94f, 0.58f,  2.46f}, cladding, 1.0f, 0.3f, 0.65f, 0.88f, true);
+    mb.addBox({-0.60f, 0.64f,  2.36f}, { 0.60f, 0.98f,  2.44f}, cladding * 0.8f, 0.8f, 0.4f, 0.72f, 0.92f, false);
+    mb.addBox({-0.94f, 0.36f, -2.48f}, { 0.94f, 0.58f, -2.32f}, cladding, 1.0f, 0.3f, 0.65f, 0.88f, true);
+    mb.addBox({-0.78f, 1.76f, -2.38f}, { 0.78f, 1.84f, -2.18f}, paint, 0.8f, 0.2f, 0.92f, 1.0f, true);
+
+    mb.addBox({-0.88f, 0.80f,  2.28f}, {-0.62f, 0.96f,  2.42f}, headLED, 0.3f, 0.2f, 1.0f, 1.0f, false);
+    mb.addBox({ 0.62f, 0.80f,  2.28f}, { 0.88f, 0.96f,  2.42f}, headLED, 0.3f, 0.2f, 1.0f, 1.0f, false);
+    mb.addBox({-0.92f, 0.82f, -2.46f}, {-0.76f, 1.24f, -2.36f}, tailLED, 0.2f, 0.4f, 1.0f, 1.0f, false);
+    mb.addBox({ 0.76f, 0.82f, -2.46f}, { 0.92f, 1.24f, -2.36f}, tailLED, 0.2f, 0.4f, 1.0f, 1.0f, false);
+
+    addSleekSideMirrors(mb, 0.92f, 1.14f, 0.64f, paint);
+    return std::move(mb.data);
+}
+
+// ============================================================================
+// 6e. PickupTruckBody: Rugged Crew-Cab 4x4 Pickup with Open Cargo Bed & Bullbar (+Z)
+// ============================================================================
+MeshData buildPickupTruckBody() {
+    MeshBuilder mb;
+    const Vec3 paint{1.0f, 1.0f, 1.0f};
+    const Vec3 bedLiner{0.15f, 0.16f, 0.18f};
+    const Vec3 steelDark{0.18f, 0.19f, 0.21f};
+    const Vec3 glass{0.10f, 0.15f, 0.22f};
+    const Vec3 headLED{1.00f, 0.96f, 0.86f};
+    const Vec3 tailLED{0.96f, 0.10f, 0.08f};
+    const Vec3 chrome{0.86f, 0.89f, 0.93f};
+
+    // Front engine hood + crew-cab lower body (z = -0.45..+2.50)
+    std::vector<SmoothCarStation> frontHalf = {
+        {-0.45f, 0.46f, 0.84f, 1.18f, 1.20f, 0.92f, 1.02f, 0.96f, paint},
+        { 1.15f, 0.46f, 0.84f, 1.18f, 1.21f, 0.92f, 1.02f, 0.96f, paint},
+        { 2.02f, 0.48f, 0.82f, 1.14f, 1.18f, 0.90f, 1.00f, 0.92f, paint},
+        { 2.40f, 0.50f, 0.78f, 1.04f, 1.08f, 0.86f, 0.95f, 0.88f, paint},
+        { 2.52f, 0.52f, 0.72f, 0.90f, 0.94f, 0.80f, 0.88f, 0.82f, paint}
+    };
+    addSmoothCarShell(mb, frontHalf, true, true);
+
+    // Spacious 4-door crew cab greenhouse + roof (z = -0.42..+1.22)
+    std::vector<SmoothCarStation> cabGlass = {
+        {-0.42f, 1.18f, 1.54f, 1.84f, 1.89f, 0.90f, 0.86f, 0.78f, glass},
+        { 0.55f, 1.18f, 1.54f, 1.84f, 1.89f, 0.90f, 0.86f, 0.78f, glass},
+        { 1.24f, 1.16f, 1.20f, 1.24f, 1.26f, 0.90f, 0.88f, 0.82f, glass}
+    };
+    addSmoothCarShell(mb, cabGlass, true, false, 0.86f, 1.0f);
+
+    std::vector<SmoothCarStation> cabRoof = {
+        {-0.42f, 1.82f, 1.86f, 1.89f, 1.92f, 0.78f, 0.77f, 0.72f, paint},
+        { 0.52f, 1.82f, 1.86f, 1.89f, 1.92f, 0.78f, 0.77f, 0.72f, paint}
+    };
+    addSmoothCarShell(mb, cabRoof, true, true, 0.96f, 1.0f);
+
+    // TRUE RECESSED OPEN CARGO BED (z = -2.62..-0.48) with distinct floor, sidewalls & tailgate!
+    // Bed floor + heavy dark ribbed bedliner
+    mb.addBox({-0.96f, 0.46f, -2.60f}, {0.96f, 0.76f, -0.46f}, bedLiner, 1.2f, 2.0f, 0.62f, 0.86f, true);
+    // Left & right contoured cargo bed sidewalls
+    mb.addBox({-1.02f, 0.48f, -2.62f}, {-0.84f, 1.20f, -0.46f}, paint, 0.4f, 2.0f, 0.74f, 0.98f, true);
+    mb.addBox({ 0.84f, 0.48f, -2.62f}, { 1.02f, 1.20f, -0.46f}, paint, 0.4f, 2.0f, 0.74f, 0.98f, true);
+    // Front bulkhead wall + rear closed tailgate
+    mb.addBox({-0.86f, 0.74f, -0.58f}, {0.86f, 1.18f, -0.46f}, bedLiner, 1.0f, 0.4f, 0.70f, 0.90f, false);
+    mb.addBox({-0.96f, 0.50f, -2.64f}, {0.96f, 1.20f, -2.48f}, paint, 1.0f, 0.5f, 0.76f, 0.98f, true);
+    // Top bedrail dark protectors + sports tubular roll bar behind cab
+    mb.addBox({-1.03f, 1.19f, -2.62f}, {-0.83f, 1.23f, -0.46f}, steelDark, 0.2f, 2.0f, 0.86f, 0.98f, true);
+    mb.addBox({ 0.83f, 1.19f, -2.62f}, { 1.03f, 1.23f, -0.46f}, steelDark, 0.2f, 2.0f, 0.86f, 0.98f, true);
+    mb.addCylinder({-0.78f, 1.22f, -0.56f}, {-0.68f, 1.84f, -0.56f}, 0.040f, 0.040f, 10, steelDark, false, true, 0.84f, 0.98f);
+    mb.addCylinder({ 0.78f, 1.22f, -0.56f}, { 0.68f, 1.84f, -0.56f}, 0.040f, 0.040f, 10, steelDark, false, true, 0.84f, 0.98f);
+    mb.addCylinder({-0.68f, 1.84f, -0.56f}, { 0.68f, 1.84f, -0.56f}, 0.040f, 0.040f, 10, steelDark, true, true, 0.92f, 1.0f);
+
+    // Muscular curved truck wheel arches (X=±0.96, Y=0.46, Z=±1.62)
+    for (float sx : {-0.96f, 0.96f}) {
+        for (float sz : {-1.62f, 1.58f}) {
+            addCurvedWheelArch(mb, sx, 0.46f, sz, 0.50f, 0.065f, steelDark);
+        }
+    }
+
+    // Heavy chrome front/rear bumpers + tubular steel front bullbar!
+    mb.addBox({-0.98f, 0.44f,  2.42f}, { 0.98f, 0.66f,  2.60f}, chrome, 1.0f, 0.3f, 0.78f, 0.98f, true);
+    mb.addBox({-0.98f, 0.44f, -2.70f}, { 0.98f, 0.64f, -2.56f}, chrome, 1.0f, 0.3f, 0.78f, 0.98f, true);
+    mb.addBox({-0.64f, 0.72f,  2.48f}, { 0.64f, 1.06f,  2.56f}, steelDark, 0.8f, 0.4f, 0.70f, 0.92f, false);
+    // Bullbar tubes
+    mb.addCylinder({-0.46f, 0.52f, 2.66f}, {-0.46f, 1.08f, 2.66f}, 0.036f, 0.036f, 10, steelDark, true, true, 0.82f, 0.98f);
+    mb.addCylinder({ 0.46f, 0.52f, 2.66f}, { 0.46f, 1.08f, 2.66f}, 0.036f, 0.036f, 10, steelDark, true, true, 0.82f, 0.98f);
+    mb.addCylinder({-0.56f, 1.04f, 2.66f}, { 0.56f, 1.04f, 2.66f}, 0.034f, 0.034f, 10, steelDark, true, true, 0.88f, 1.0f);
+    mb.addCylinder({-0.56f, 0.76f, 2.66f}, { 0.56f, 0.76f, 2.66f}, 0.032f, 0.032f, 10, steelDark, true, true, 0.84f, 0.98f);
+
+    mb.addBox({-0.92f, 0.84f,  2.42f}, {-0.66f, 1.04f,  2.54f}, headLED, 0.3f, 0.2f, 1.0f, 1.0f, false);
+    mb.addBox({ 0.66f, 0.84f,  2.42f}, { 0.92f, 1.04f,  2.54f}, headLED, 0.3f, 0.2f, 1.0f, 1.0f, false);
+    mb.addBox({-0.98f, 0.76f, -2.67f}, {-0.82f, 1.12f, -2.56f}, tailLED, 0.2f, 0.4f, 1.0f, 1.0f, false);
+    mb.addBox({ 0.82f, 0.76f, -2.67f}, { 0.98f, 1.12f, -2.56f}, tailLED, 0.2f, 0.4f, 1.0f, 1.0f, false);
+    addSleekSideMirrors(mb, 0.94f, 1.24f, 0.72f, steelDark);
+    return std::move(mb.data);
+}
+
+// ============================================================================
+// 6f. SemiBoxTruckBody: Heavy Urban Cab-Over-Engine Delivery Box Truck (+Z)
+// ============================================================================
+MeshData buildSemiBoxTruckBody() {
+    MeshBuilder mb;
+    const Vec3 cabPaint{1.0f, 1.0f, 1.0f};
+    const Vec3 boxAlum{0.92f, 0.93f, 0.95f};
+    const Vec3 boxRib{0.80f, 0.82f, 0.86f};
+    const Vec3 chassisDark{0.18f, 0.19f, 0.21f};
+    const Vec3 glass{0.10f, 0.16f, 0.24f};
+    const Vec3 chrome{0.86f, 0.89f, 0.93f};
+    const Vec3 headLED{1.00f, 0.96f, 0.84f};
+    const Vec3 tailLED{0.98f, 0.10f, 0.08f};
+
+    // Heavy steel chassis ladder frame & underbody fuel tanks
+    mb.addBox({-0.82f, 0.56f, -3.30f}, {0.82f, 0.88f, 2.72f}, chassisDark, 1.0f, 4.0f, 0.55f, 0.78f, true);
+    mb.addCylinder({-0.92f, 0.64f, -0.35f}, {-0.92f, 0.64f, 0.65f}, 0.22f, 0.22f, 12, chrome * 0.85f, true, true, 0.72f, 0.92f);
+    mb.addCylinder({ 0.92f, 0.64f, -0.35f}, { 0.92f, 0.64f, 0.65f}, 0.22f, 0.22f, 12, chrome * 0.85f, true, true, 0.72f, 0.92f);
+
+    // Smoothly ROUNDED Cab-Over-Engine (COE) Truck Cab (z = +1.00..+2.84)
+    std::vector<SmoothCarStation> cabLower = {
+        {1.00f, 0.62f, 1.15f, 1.56f, 1.60f, 1.02f, 1.10f, 1.06f, cabPaint},
+        {2.25f, 0.62f, 1.15f, 1.56f, 1.60f, 1.02f, 1.10f, 1.06f, cabPaint},
+        {2.68f, 0.64f, 1.12f, 1.50f, 1.54f, 0.96f, 1.04f, 0.98f, cabPaint},
+        {2.84f, 0.66f, 1.02f, 1.38f, 1.42f, 0.86f, 0.94f, 0.88f, cabPaint}
+    };
+    addSmoothCarShell(mb, cabLower, true, true);
+
+    // Large panoramic curved COE windshield & cab roof (y = 1.54..2.46)
+    std::vector<SmoothCarStation> cabUpper = {
+        {1.02f, 1.56f, 2.02f, 2.40f, 2.46f, 1.04f, 1.02f, 0.96f, glass},
+        {2.24f, 1.56f, 2.02f, 2.40f, 2.46f, 1.04f, 1.02f, 0.96f, glass},
+        {2.62f, 1.54f, 1.98f, 2.34f, 2.40f, 0.98f, 0.95f, 0.88f, glass},
+        {2.80f, 1.46f, 1.58f, 1.66f, 1.70f, 0.94f, 0.92f, 0.86f, glass}
+    };
+    addSmoothCarShell(mb, cabUpper, true, false, 0.86f, 1.0f);
+
+    // Aerodynamic curved roof wind deflector fairing sweeping up to the cargo box roof!
+    std::vector<SmoothCarStation> fairing = {
+        {1.00f, 2.42f, 2.78f, 3.08f, 3.14f, 1.02f, 1.00f, 0.92f, cabPaint},
+        {1.65f, 2.42f, 2.66f, 2.86f, 2.92f, 0.98f, 0.95f, 0.86f, cabPaint},
+        {2.35f, 2.40f, 2.46f, 2.50f, 2.54f, 0.94f, 0.92f, 0.84f, cabPaint}
+    };
+    addSmoothCarShell(mb, fairing, true, true, 0.94f, 1.0f);
+
+    // Tall Ribbed Aluminum Delivery Cargo Box (z = -3.38..+0.92, y = 0.88..3.16)
+    mb.addBox({-1.12f, 0.88f, -3.36f}, {1.12f, 3.16f, 0.92f}, boxAlum, 2.0f, 1.5f, 0.78f, 1.0f, true);
+    // Vertical structural exterior aluminum side ribs
+    for (int i = 0; i < 8; ++i) {
+        float rz = lerpf(-3.24f, 0.78f, float(i) / 7.0f);
+        mb.addBox({-1.15f, 0.94f, rz - 0.03f}, {-1.11f, 3.10f, rz + 0.03f}, boxRib, 0.1f, 1.5f, 0.80f, 0.98f, false);
+        mb.addBox({ 1.11f, 0.94f, rz - 0.03f}, { 1.15f, 3.10f, rz + 0.03f}, boxRib, 0.1f, 1.5f, 0.80f, 0.98f, false);
+    }
+    // Rear roll-up cargo door horizontal slat grooves + heavy rear ICC steel bumper
+    for (int r = 0; r < 6; ++r) {
+        float ry = lerpf(1.06f, 2.88f, float(r) / 5.0f);
+        mb.addBox({-1.02f, ry, -3.385f}, {1.02f, ry + 0.035f, -3.35f}, boxRib * 0.82f, 1.0f, 0.1f, 0.76f, 0.92f, false);
+    }
+    mb.addBox({-1.08f, 0.42f, -3.46f}, {1.08f, 0.62f, -3.28f}, chrome, 1.0f, 0.2f, 0.76f, 0.96f, true);
+
+    // Heavy truck wheel arches (matching X=±1.04, Y=0.48, Z=+1.85 / -1.65)
+    for (float sx : {-1.02f, 1.02f}) {
+        addCurvedWheelArch(mb, sx, 0.48f,  1.85f, 0.54f, 0.06f, chassisDark);
+        addCurvedWheelArch(mb, sx, 0.48f, -1.65f, 0.54f, 0.06f, chassisDark);
+        // Tall vertical commercial west-coast side mirror brackets + cab boarding steps
+        mb.addCylinder({sx * 1.12f, 1.62f, 2.38f}, {sx * 1.28f, 1.62f, 2.42f}, 0.018f, 0.018f, 6, chrome, true, true, 0.84f, 0.98f);
+        mb.addCylinder({sx * 1.12f, 2.16f, 2.38f}, {sx * 1.28f, 2.16f, 2.42f}, 0.018f, 0.018f, 6, chrome, true, true, 0.84f, 0.98f);
+        mb.addBox({sx * 1.26f - 0.025f, 1.66f, 2.36f}, {sx * 1.26f + 0.025f, 2.12f, 2.48f}, chassisDark, 0.2f, 0.4f, 0.84f, 0.98f, true);
+        mb.addBox({sx * 1.08f - 0.06f, 0.46f, 1.16f}, {sx * 1.08f + 0.06f, 0.52f, 1.48f}, chrome, 0.2f, 0.3f, 0.74f, 0.94f, true);
+    }
+
+    // Front chrome grille, bumper, commercial headlights & clearance lights
+    mb.addBox({-1.08f, 0.46f, 2.74f}, {1.08f, 0.72f, 2.92f}, chrome, 1.0f, 0.3f, 0.78f, 0.98f, true);
+    mb.addBox({-0.78f, 0.86f, 2.78f}, {0.78f, 1.38f, 2.88f}, chassisDark, 1.0f, 0.5f, 0.72f, 0.92f, false);
+    mb.addBox({-0.96f, 0.76f, 2.76f}, {-0.72f, 0.96f, 2.88f}, headLED, 0.3f, 0.2f, 1.0f, 1.0f, false);
+    mb.addBox({ 0.72f, 0.76f, 2.76f}, { 0.96f, 0.96f, 2.88f}, headLED, 0.3f, 0.2f, 1.0f, 1.0f, false);
+    mb.addBox({-1.02f, 0.70f, -3.40f}, {-0.62f, 0.86f, -3.32f}, tailLED, 0.3f, 0.2f, 1.0f, 1.0f, false);
+    mb.addBox({ 0.62f, 0.70f, -3.40f}, { 1.02f, 0.86f, -3.32f}, tailLED, 0.3f, 0.2f, 1.0f, 1.0f, false);
+    return std::move(mb.data);
+}
+
+// ============================================================================
+// 6g. PoliceCarBody: Curved Black-and-White Police Interceptor + Push-Bar + Spotlights + Lightbar
 // ============================================================================
 MeshData buildPoliceCarBody() {
-    // Start with the muscular sedan base geometry, then add Police Interceptor hardware!
     MeshBuilder mb;
-    const Vec3 cruiserDark{0.22f, 0.24f, 0.28f};
+    const Vec3 cruiserDark{0.18f, 0.20f, 0.24f};
     const Vec3 cruiserWhite{0.98f, 0.98f, 1.00f};
     const Vec3 pushSteel{0.14f, 0.15f, 0.17f};
-    const Vec3 glassCol{0.10f, 0.14f, 0.20f};
-    const Vec3 redPod{1.00f, 0.10f, 0.08f};
-    const Vec3 bluePod{0.10f, 0.42f, 1.00f};
-    const Vec3 headlightCol{1.00f, 0.97f, 0.88f};
+    const Vec3 glass{0.09f, 0.13f, 0.20f};
+    const Vec3 redPod{1.00f, 0.08f, 0.06f};
+    const Vec3 bluePod{0.08f, 0.40f, 1.00f};
+    const Vec3 headLED{1.00f, 0.97f, 0.88f};
+    const Vec3 chrome{0.86f, 0.89f, 0.93f};
 
-    // Classic Black-and-White Interceptor body (dark front/rear fenders, white doors & roof)
-    std::vector<CarSlice> rearSection = {
-        {-2.35f, 0.36f, 0.98f, 0.88f, 0.84f},
-        {-1.98f, 0.32f, 1.02f, 0.95f, 0.91f},
-        {-0.96f, 0.30f, 1.00f, 0.96f, 0.92f}
+    // Smooth curved 2-tone Interceptor body (dark front/rear fenders, white doors!)
+    std::vector<SmoothCarStation> body = {
+        {-2.38f, 0.35f, 0.67f, 0.95f, 0.99f, 0.78f, 0.88f, 0.82f, cruiserDark},
+        {-2.02f, 0.31f, 0.67f, 1.00f, 1.04f, 0.86f, 0.96f, 0.90f, cruiserDark},
+        {-1.02f, 0.29f, 0.65f, 1.00f, 1.04f, 0.88f, 0.97f, 0.92f, cruiserDark},
+        {-0.96f, 0.29f, 0.65f, 1.00f, 1.04f, 0.88f, 0.97f, 0.92f, cruiserWhite},
+        { 0.92f, 0.29f, 0.65f, 0.98f, 1.02f, 0.88f, 0.97f, 0.92f, cruiserWhite},
+        { 0.98f, 0.29f, 0.65f, 0.98f, 1.02f, 0.88f, 0.97f, 0.92f, cruiserDark},
+        { 1.82f, 0.31f, 0.62f, 0.90f, 0.94f, 0.86f, 0.95f, 0.88f, cruiserDark},
+        { 2.24f, 0.33f, 0.56f, 0.78f, 0.82f, 0.82f, 0.90f, 0.82f, cruiserDark},
+        { 2.38f, 0.35f, 0.50f, 0.64f, 0.67f, 0.72f, 0.80f, 0.72f, cruiserDark}
     };
-    addCarLoft(mb, rearSection, cruiserDark, 0.65f, 0.98f, false, true);
+    addSmoothCarShell(mb, body, true, true);
 
-    std::vector<CarSlice> midDoors = {
-        {-0.96f, 0.30f, 1.00f, 0.96f, 0.92f},
-        { 0.94f, 0.30f, 0.98f, 0.96f, 0.92f}
+    // Smooth curved Interceptor greenhouse + white roof
+    std::vector<SmoothCarStation> cabin = {
+        {-1.58f, 0.98f, 1.04f, 1.08f, 1.10f, 0.80f, 0.78f, 0.70f, glass},
+        {-1.00f, 0.98f, 1.22f, 1.42f, 1.47f, 0.86f, 0.81f, 0.68f, glass},
+        { 0.42f, 0.97f, 1.22f, 1.43f, 1.48f, 0.86f, 0.81f, 0.68f, glass},
+        { 1.10f, 0.95f, 0.98f, 1.01f, 1.04f, 0.86f, 0.84f, 0.78f, glass}
     };
-    addCarLoft(mb, midDoors, cruiserWhite, 0.68f, 1.0f, false, false);
+    addSmoothCarShell(mb, cabin, false, false, 0.86f, 1.0f);
 
-    std::vector<CarSlice> frontSection = {
-        { 0.94f, 0.30f, 0.98f, 0.96f, 0.92f},
-        { 2.02f, 0.32f, 0.86f, 0.94f, 0.88f},
-        { 2.34f, 0.34f, 0.66f, 0.86f, 0.80f}
+    std::vector<SmoothCarStation> roof = {
+        {-0.96f, 1.41f, 1.44f, 1.46f, 1.49f, 0.68f, 0.67f, 0.62f, cruiserWhite},
+        { 0.38f, 1.42f, 1.45f, 1.47f, 1.50f, 0.68f, 0.67f, 0.62f, cruiserWhite}
     };
-    addCarLoft(mb, frontSection, cruiserDark, 0.65f, 0.98f, true, false);
+    addSmoothCarShell(mb, roof, true, true, 0.96f, 1.0f);
 
-    // Greenhouse cabin + white interceptor roof
-    std::vector<CarSlice> cabin = {
-        {-1.46f, 0.98f, 1.06f, 0.84f, 0.76f},
-        {-0.95f, 0.98f, 1.46f, 0.86f, 0.72f},
-        { 0.38f, 0.98f, 1.47f, 0.86f, 0.72f},
-        { 1.04f, 0.96f, 1.02f, 0.86f, 0.80f}
-    };
-    addCarLoft(mb, cabin, glassCol, 0.82f, 1.0f);
-    mb.addBox({-0.71f, 1.45f, -0.95f}, {0.71f, 1.50f, 0.38f}, cruiserWhite, 1.0f, 1.0f, 0.96f, 1.0f, false);
+    for (float sx : {-0.90f, 0.90f}) {
+        for (float sz : {-1.36f, 1.36f}) {
+            addCurvedWheelArch(mb, sx, 0.36f, sz, 0.40f, 0.045f, cruiserDark);
+        }
+    }
 
-    // Heavy-duty front police RAM push-bar / bull-bar (+Z)
-    mb.addBox({-0.44f, 0.28f, 2.34f}, {-0.34f, 0.90f, 2.52f}, pushSteel, 0.2f, 0.6f, 0.72f, 0.96f, true);
-    mb.addBox({ 0.34f, 0.28f, 2.34f}, { 0.44f, 0.90f, 2.52f}, pushSteel, 0.2f, 0.6f, 0.72f, 0.96f, true);
-    mb.addBox({-0.56f, 0.76f, 2.38f}, { 0.56f, 0.84f, 2.49f}, pushSteel, 0.8f, 0.2f, 0.80f, 0.98f, true);
-    mb.addBox({-0.56f, 0.48f, 2.38f}, { 0.56f, 0.56f, 2.49f}, pushSteel, 0.8f, 0.2f, 0.76f, 0.94f, true);
+    // Heavy curved tubular steel front RAM push-bar
+    for (float sx : {-0.40f, 0.40f}) {
+        mb.addCylinder({sx, 0.32f, 2.44f}, {sx, 0.74f, 2.54f}, 0.036f, 0.034f, 10, pushSteel, true, false, 0.74f, 0.94f);
+        mb.addCylinder({sx, 0.74f, 2.54f}, {sx, 0.92f, 2.46f}, 0.034f, 0.030f, 10, pushSteel, false, true, 0.90f, 0.98f);
+    }
+    mb.addCylinder({-0.58f, 0.78f, 2.52f}, {0.58f, 0.78f, 2.52f}, 0.028f, 0.028f, 10, pushSteel, true, true, 0.84f, 0.98f);
+    mb.addCylinder({-0.58f, 0.50f, 2.50f}, {0.58f, 0.50f, 2.50f}, 0.028f, 0.028f, 10, pushSteel, true, true, 0.78f, 0.96f);
 
-    // Iconic Roof LED Police Lightbar (Red left pod, Silver center mount, Blue right pod)
-    mb.addBox({-0.60f, 1.49f, -0.18f}, {-0.14f, 1.65f, 0.14f}, redPod, 0.4f, 0.2f, 1.0f, 1.0f, true);
-    mb.addBox({-0.14f, 1.49f, -0.16f}, { 0.14f, 1.64f, 0.12f}, {0.82f, 0.84f, 0.88f}, 0.2f, 0.2f, 0.92f, 1.0f, true);
-    mb.addBox({ 0.14f, 1.49f, -0.18f}, { 0.60f, 1.65f, 0.14f}, bluePod, 0.4f, 0.2f, 1.0f, 1.0f, true);
+    // Iconic A-pillar Police Side Spotlights!
+    for (float sx : {-1.0f, 1.0f}) {
+        mb.addCylinder({sx * 0.82f, 1.08f, 0.78f}, {sx * 0.96f, 1.12f, 0.84f}, 0.018f, 0.018f, 8, chrome, true, true, 0.84f, 0.98f);
+        mb.addEllipsoid({sx * 0.98f, 1.13f, 0.84f}, {0.068f, 0.068f, 0.085f}, 6, 10, pushSteel, 0.0f, 1, 0.86f, 1.0f);
+        mb.addCylinder({sx * 0.98f, 1.13f, 0.89f}, {sx * 0.98f, 1.13f, 0.925f}, 0.055f, 0.055f, 10, headLED, false, true, 1.0f, 1.0f);
+    }
 
-    // Headlights, Taillights & rear police whip antenna
-    mb.addBox({-0.84f, 0.66f,  2.26f}, {-0.54f, 0.80f,  2.36f}, headlightCol, 0.3f, 0.2f, 1.0f, 1.0f, false);
-    mb.addBox({ 0.54f, 0.66f,  2.26f}, { 0.84f, 0.80f,  2.36f}, headlightCol, 0.3f, 0.2f, 1.0f, 1.0f, false);
-    mb.addBox({-0.86f, 0.76f, -2.38f}, {-0.46f, 0.90f, -2.28f}, redPod, 0.3f, 0.2f, 1.0f, 1.0f, false);
-    mb.addBox({ 0.46f, 0.76f, -2.38f}, { 0.86f, 0.90f, -2.28f}, redPod, 0.3f, 0.2f, 1.0f, 1.0f, false);
-    mb.addCylinder({0.58f, 0.98f, -1.95f}, {0.58f, 1.88f, -2.05f}, 0.012f, 0.005f, 6, pushSteel, false, true, 0.90f, 1.0f);
+    // Sleek Dual-Tier Aerodynamic LED Roof Lightbar (Red Left + Silver Center + Blue Right!)
+    mb.addBox({-0.64f, 1.49f, -0.18f}, { 0.64f, 1.54f,  0.14f}, pushSteel, 1.0f, 0.2f, 0.84f, 0.98f, true);
+    mb.addBox({-0.62f, 1.54f, -0.16f}, {-0.14f, 1.67f,  0.12f}, redPod, 0.4f, 0.2f, 1.0f, 1.0f, true);
+    mb.addBox({-0.14f, 1.54f, -0.15f}, { 0.14f, 1.66f,  0.11f}, chrome, 0.2f, 0.2f, 0.94f, 1.0f, true);
+    mb.addBox({ 0.14f, 1.54f, -0.16f}, { 0.62f, 1.67f,  0.12f}, bluePod, 0.4f, 0.2f, 1.0f, 1.0f, true);
 
+    mb.addBox({-0.84f, 0.64f,  2.26f}, {-0.54f, 0.78f,  2.39f}, headLED, 0.3f, 0.2f, 1.0f, 1.0f, false);
+    mb.addBox({ 0.54f, 0.64f,  2.26f}, { 0.84f, 0.78f,  2.39f}, headLED, 0.3f, 0.2f, 1.0f, 1.0f, false);
+    mb.addBox({-0.84f, 0.74f, -2.41f}, {-0.46f, 0.88f, -2.30f}, redPod, 0.3f, 0.2f, 1.0f, 1.0f, false);
+    mb.addBox({ 0.46f, 0.74f, -2.41f}, { 0.84f, 0.88f, -2.30f}, redPod, 0.3f, 0.2f, 1.0f, 1.0f, false);
+    mb.addCylinder({0.58f, 0.98f, -1.98f}, {0.58f, 1.92f, -2.08f}, 0.012f, 0.004f, 6, pushSteel, false, true, 0.90f, 1.0f);
+    addSleekSideMirrors(mb, 0.86f, 0.99f, 0.54f, cruiserDark);
     return std::move(mb.data);
 }
 
 // ============================================================================
-// 19. CarWheel: Detailed Tire + 5-Spoke Alloy Rim (Axis along X, R=0.35m, W=0.25m)
+// 6h. CarWheel (R=0.36m, 24-seg Torus Tire + Deep-Dish 5-Spoke Alloy Rim + Brake Rotor)
+//     & TruckWheel (R=0.48m, 24-seg Heavy Wide-Tread Tire + 6-Lug Steel Rim)
+//     Axle strictly along X!
 // ============================================================================
 MeshData buildCarWheel() {
     MeshBuilder mb;
-    const Vec3 tireRubber{0.14f, 0.14f, 0.15f};
-    const Vec3 rimAlloy{0.84f, 0.86f, 0.90f};
-    const Vec3 brakeRotor{0.34f, 0.35f, 0.38f};
+    const Vec3 tire{0.13f, 0.13f, 0.14f};
+    const Vec3 sidewall{0.16f, 0.16f, 0.17f};
+    const Vec3 rimAlloy{0.86f, 0.88f, 0.92f};
+    const Vec3 rimBarrel{0.68f, 0.71f, 0.76f};
+    const Vec3 rotorSteel{0.34f, 0.36f, 0.40f};
+    const Vec3 caliperRed{0.86f, 0.14f, 0.10f};
 
-    // Main cylindrical tire tread along X axis
-    mb.addCylinder({-0.125f, 0.0f, 0.0f}, {0.125f, 0.0f, 0.0f}, 0.35f, 0.35f, 20, tireRubber, true, true, 0.78f, 0.92f, 1.0f);
-    // Slightly beveled tire shoulder sidewalls
-    mb.addCylinder({-0.138f, 0.0f, 0.0f}, {-0.122f, 0.0f, 0.0f}, 0.31f, 0.35f, 20, tireRubber * 1.08f, false, false, 0.74f, 0.86f);
-    mb.addCylinder({ 0.122f, 0.0f, 0.0f}, { 0.138f, 0.0f, 0.0f}, 0.35f, 0.31f, 20, tireRubber * 1.08f, false, false, 0.86f, 0.74f);
+    // 24-segment smooth lathe torus tire + deep-dish recessed alloy barrel profile (axis along X!)
+    std::vector<MeshBuilder::LathePt> tireProf = {
+        {-0.095f, 0.215f, rimBarrel,       0.76f},
+        {-0.135f, 0.238f, rimAlloy,        0.92f},
+        {-0.142f, 0.246f, sidewall,        0.82f},
+        {-0.148f, 0.305f, sidewall * 1.06f,0.88f},
+        {-0.132f, 0.348f, tire * 1.04f,    0.92f},
+        {-0.095f, 0.360f, tire,            0.94f},
+        { 0.000f, 0.362f, tire,            0.96f},
+        { 0.095f, 0.360f, tire,            0.94f},
+        { 0.132f, 0.348f, tire * 1.04f,    0.92f},
+        { 0.148f, 0.305f, sidewall * 1.06f,0.88f},
+        { 0.142f, 0.246f, sidewall,        0.82f},
+        { 0.135f, 0.238f, rimAlloy,        0.92f},
+        { 0.095f, 0.215f, rimBarrel,       0.76f}
+    };
+    mb.addLathe(tireProf, 24, true, {0,0,0}, true);
 
-    // Alloy rim barrel protruding slightly from both faces
-    mb.addCylinder({-0.142f, 0.0f, 0.0f}, {0.142f, 0.0f, 0.0f}, 0.235f, 0.235f, 16, rimAlloy * 0.88f, true, true, 0.85f, 0.98f);
-    mb.addCylinder({-0.145f, 0.0f, 0.0f}, {0.145f, 0.0f, 0.0f}, 0.195f, 0.195f, 16, brakeRotor, true, true, 0.65f, 0.78f);
+    // Recessed brake rotor disc + performance red brake caliper inside rim
+    mb.addCylinder({-0.065f, 0.0f, 0.0f}, {0.065f, 0.0f, 0.0f}, 0.195f, 0.195f, 20, rotorSteel, true, true, 0.66f, 0.80f);
+    mb.addBox({-0.085f, 0.08f, 0.09f}, {0.085f, 0.19f, 0.18f}, caliperRed, 0.2f, 0.2f, 0.78f, 0.96f, true);
 
-    // 5 crisp metallic star spokes + center hub on both outer & inner wheel faces
+    // Deep-dish sculpted 5-spoke Y-split alloy spokes on BOTH outer & inner wheel faces + hub cap
     for (int i = 0; i < 5; ++i) {
         float a = (TWO_PI * float(i)) / 5.0f;
-        Vec3 tip{0.0f, std::sin(a) * 0.22f, std::cos(a) * 0.22f};
-        mb.addCylinder({-0.148f, 0.0f, 0.0f}, {-0.148f, tip.y, tip.z}, 0.028f, 0.022f, 6, rimAlloy, true, true, 0.92f, 1.0f);
-        mb.addCylinder({ 0.148f, 0.0f, 0.0f}, { 0.148f, tip.y, tip.z}, 0.028f, 0.022f, 6, rimAlloy, true, true, 0.92f, 1.0f);
+        float cy = std::sin(a), cz = std::cos(a);
+        for (float side : {-1.0f, 1.0f}) {
+            Vec3 hubPt{side * 0.092f, cy * 0.055f, cz * 0.055f};
+            Vec3 rimPt{side * 0.128f, cy * 0.232f, cz * 0.232f};
+            mb.addCylinder(hubPt, rimPt, 0.030f, 0.022f, 8, rimAlloy, true, true, 0.90f, 1.0f);
+        }
     }
-    mb.addCylinder({-0.155f, 0.0f, 0.0f}, {0.155f, 0.0f, 0.0f}, 0.062f, 0.062f, 10, rimAlloy, true, true, 0.94f, 1.0f);
+    mb.addCylinder({-0.115f, 0.0f, 0.0f}, {0.115f, 0.0f, 0.0f}, 0.064f, 0.064f, 14, rimAlloy, true, true, 0.92f, 1.0f);
+    return std::move(mb.data);
+}
 
+MeshData buildTruckWheel() {
+    MeshBuilder mb;
+    const Vec3 tire{0.12f, 0.12f, 0.13f};
+    const Vec3 sidewall{0.16f, 0.16f, 0.17f};
+    const Vec3 steelRim{0.76f, 0.78f, 0.82f};
+    const Vec3 hubDark{0.34f, 0.36f, 0.40f};
+
+    // 24-segment heavy-duty wide-tread truck tire (radius 0.48m, width 0.34m)
+    std::vector<MeshBuilder::LathePt> tireProf = {
+        {-0.115f, 0.265f, hubDark,         0.72f},
+        {-0.165f, 0.295f, steelRim,        0.90f},
+        {-0.175f, 0.305f, sidewall,        0.82f},
+        {-0.185f, 0.395f, sidewall * 1.06f,0.88f},
+        {-0.165f, 0.464f, tire * 1.04f,    0.92f},
+        {-0.120f, 0.480f, tire,            0.94f},
+        { 0.000f, 0.482f, tire,            0.96f},
+        { 0.120f, 0.480f, tire,            0.94f},
+        { 0.165f, 0.464f, tire * 1.04f,    0.92f},
+        { 0.185f, 0.395f, sidewall * 1.06f,0.88f},
+        { 0.175f, 0.305f, sidewall,        0.82f},
+        { 0.165f, 0.295f, steelRim,        0.90f},
+        { 0.115f, 0.265f, hubDark,         0.72f}
+    };
+    mb.addLathe(tireProf, 24, true, {0,0,0}, true);
+
+    // Solid stamped heavy steel dish disc + raised central axle hub + 6 protruding steel lug nuts!
+    mb.addCylinder({-0.125f, 0.0f, 0.0f}, {0.125f, 0.0f, 0.0f}, 0.275f, 0.275f, 20, steelRim * 0.92f, true, true, 0.84f, 0.96f);
+    mb.addCylinder({-0.165f, 0.0f, 0.0f}, {0.165f, 0.0f, 0.0f}, 0.095f, 0.088f, 14, hubDark, true, true, 0.88f, 0.98f);
+    for (int i = 0; i < 6; ++i) {
+        float a = (TWO_PI * float(i)) / 6.0f;
+        float ly = std::sin(a) * 0.165f;
+        float lz = std::cos(a) * 0.165f;
+        mb.addCylinder({-0.155f, ly, lz}, {0.155f, ly, lz}, 0.024f, 0.024f, 8, steelRim * 1.06f, true, true, 0.92f, 1.0f);
+    }
     return std::move(mb.data);
 }
 
 // ============================================================================
-// Helper for Deep-V Marine Boat Hulls (Pointed bow facing +Z)
+// 6i. Smooth Multi-Station Curved Marine Boats: SpeedBoatHull & PatrolBoatHull (+Z)
 // ============================================================================
 struct BoatStation {
     float z;
@@ -1143,220 +2289,686 @@ struct BoatStation {
     float yKeel;
 };
 
-void addVHull(MeshBuilder& mb, const std::vector<BoatStation>& st,
-              const Vec3& upperHullCol, const Vec3& lowerHullCol, const Vec3& deckCol) {
+void addSmoothVHull(MeshBuilder& mb, const std::vector<BoatStation>& st,
+                    const Vec3& upperHullCol, const Vec3& lowerHullCol, const Vec3& deckCol) {
+    if (st.size() < 2) return;
+    // Welded smooth hull sides & deep-V bottom using 9-point cross-section
+    constexpr int PTS = 9;
+    size_t startV = mb.data.vertices.size();
+    size_t startI = mb.data.indices.size();
+
+    const int rows = static_cast<int>(st.size());
+    const int cols = PTS;
+
+    for (int r = 0; r < rows; ++r) {
+        const auto& s = st[static_cast<size_t>(r)];
+        float v = float(r) / float(rows - 1) * 2.0f;
+        float midX = lerpf(s.halfBeamChine, s.halfBeamDeck, 0.55f);
+        float midY = lerpf(s.yChine, s.yDeck, 0.52f);
+        float botX = s.halfBeamChine * 0.52f;
+        float botY = lerpf(s.yKeel, s.yChine, 0.44f);
+
+        std::array<Vec3, PTS> ring = {{
+            {-s.halfBeamDeck,  s.yDeck,  s.z},
+            {-midX,            midY,     s.z},
+            {-s.halfBeamChine, s.yChine, s.z},
+            {-botX,            botY,     s.z},
+            { 0.0f,            s.yKeel,  s.z},
+            { botX,            botY,     s.z},
+            { s.halfBeamChine, s.yChine, s.z},
+            { midX,            midY,     s.z},
+            { s.halfBeamDeck,  s.yDeck,  s.z}
+        }};
+        Vec3 center{0.0f, s.yDeck, s.z};
+        for (int c = 0; c < PTS; ++c) {
+            bool lower = (c >= 2 && c <= 6);
+            Vec3 col = lower ? lowerHullCol : upperHullCol;
+            float ao = lower ? 0.72f : 0.96f;
+            Vec3 n = normalize(ring[c] - center);
+            mb.addVertex(ring[c], n, computeOrthoTangent(n, {0,0,1}), {float(c) / float(PTS - 1), v}, Vec4(col, ao));
+        }
+    }
+
+    bool invert = false;
+    {
+        uint32_t i0 = static_cast<uint32_t>(startV + 6);
+        uint32_t i1 = i0 + 1;
+        uint32_t i2 = i0 + cols;
+        Vec3 gn = cross(mb.data.vertices[i1].pos - mb.data.vertices[i0].pos,
+                        mb.data.vertices[i2].pos - mb.data.vertices[i0].pos);
+        if (dot(gn, Vec3(1.0f, 0.0f, 0.0f)) < 0.0f) invert = true;
+    }
+
+    for (int r = 0; r + 1 < rows; ++r) {
+        for (int c = 0; c + 1 < PTS; ++c) {
+            uint32_t i0 = static_cast<uint32_t>(startV + r * cols + c);
+            uint32_t i1 = i0 + 1;
+            uint32_t i2 = i0 + cols;
+            uint32_t i3 = i2 + 1;
+            if (!invert) {
+                mb.data.indices.push_back(i0); mb.data.indices.push_back(i1); mb.data.indices.push_back(i2);
+                mb.data.indices.push_back(i1); mb.data.indices.push_back(i3); mb.data.indices.push_back(i2);
+            } else {
+                mb.data.indices.push_back(i0); mb.data.indices.push_back(i2); mb.data.indices.push_back(i1);
+                mb.data.indices.push_back(i1); mb.data.indices.push_back(i2); mb.data.indices.push_back(i3);
+            }
+        }
+    }
+    mb.recomputeSmoothNormals(startV, startI);
+
+    // Top deck surface
     for (size_t i = 0; i + 1 < st.size(); ++i) {
         const auto& a = st[i];
         const auto& b = st[i + 1];
-
-        Vec3 aK{0.0f, a.yKeel, a.z}, bK{0.0f, b.yKeel, b.z};
-        Vec3 aCL{-a.halfBeamChine, a.yChine, a.z}, aCR{a.halfBeamChine, a.yChine, a.z};
-        Vec3 bCL{-b.halfBeamChine, b.yChine, b.z}, bCR{b.halfBeamChine, b.yChine, b.z};
-        Vec3 aDL{-a.halfBeamDeck, a.yDeck, a.z},   aDR{a.halfBeamDeck, a.yDeck, a.z};
-        Vec3 bDL{-b.halfBeamDeck, b.yDeck, b.z},   bDR{b.halfBeamDeck, b.yDeck, b.z};
-
-        float v0 = float(i) * 0.25f, v1 = float(i + 1) * 0.25f;
-
-        // Starboard (+X) & Port (-X) lower V-hull bottom
-        mb.addQuad(aK, bK, bCR, aCR, {0,v0}, {0,v1}, {1,v1}, {1,v0}, lowerHullCol, 0.62f, 0.62f, 0.80f, 0.80f, { 0.55f, -0.82f, 0.0f});
-        mb.addQuad(bK, aK, aCL, bCL, {0,v1}, {0,v0}, {1,v0}, {1,v1}, lowerHullCol, 0.62f, 0.62f, 0.80f, 0.80f, {-0.55f, -0.82f, 0.0f});
-
-        // Starboard (+X) & Port (-X) upper freeboard hull sides
-        mb.addQuad(aCR, bCR, bDR, aDR, {0,v0}, {0,v1}, {1,v1}, {1,v0}, upperHullCol, 0.80f, 0.80f, 0.98f, 0.98f, { 0.95f, 0.20f, 0.0f});
-        mb.addQuad(bCL, aCL, aDL, bDL, {0,v1}, {0,v0}, {1,v0}, {1,v1}, upperHullCol, 0.80f, 0.80f, 0.98f, 0.98f, {-0.95f, 0.20f, 0.0f});
-
-        // Top deck surface
-        mb.addQuad(aDL, aDR, bDR, bDL, {0,v0}, {1,v0}, {1,v1}, {0,v1}, deckCol, 0.94f, 0.94f, 0.98f, 0.98f, {0,1,0});
+        float v0 = float(i) * 0.2f, v1 = float(i + 1) * 0.2f;
+        mb.addQuad({-a.halfBeamDeck, a.yDeck, a.z}, {a.halfBeamDeck, a.yDeck, a.z},
+                   { b.halfBeamDeck, b.yDeck, b.z}, {-b.halfBeamDeck, b.yDeck, b.z},
+                   {0,v0}, {1,v0}, {1,v1}, {0,v1}, deckCol, 0.94f, 0.94f, 0.98f, 0.98f, {0,1,0});
     }
 
-    // Flat stern transom cap at st.front()
+    // Flat stern transom cap
     const auto& s = st.front();
-    Vec3 sK{0.0f, s.yKeel, s.z};
-    Vec3 sCL{-s.halfBeamChine, s.yChine, s.z}, sCR{s.halfBeamChine, s.yChine, s.z};
-    Vec3 sDL{-s.halfBeamDeck,  s.yDeck,  s.z}, sDR{s.halfBeamDeck,  s.yDeck,  s.z};
-    mb.addTri(sK, sCL, sCR, {0.5f, 0}, {0,0.4f}, {1,0.4f}, lowerHullCol, 0.68f, 0.78f, 0.78f, {0,0,-1});
-    mb.addQuad(sCR, sCL, sDL, sDR, {0,0.4f}, {1,0.4f}, {1,1}, {0,1}, upperHullCol, 0.78f, 0.78f, 0.94f, 0.94f, {0,0,-1});
+    mb.addTri({0.0f, s.yKeel, s.z}, {-s.halfBeamChine, s.yChine, s.z}, {s.halfBeamChine, s.yChine, s.z},
+              {0.5f, 0}, {0, 0.4f}, {1, 0.4f}, lowerHullCol, 0.68f, 0.78f, 0.78f, {0,0,-1});
+    mb.addQuad({s.halfBeamChine, s.yChine, s.z}, {-s.halfBeamChine, s.yChine, s.z},
+               {-s.halfBeamDeck, s.yDeck, s.z},  { s.halfBeamDeck, s.yDeck, s.z},
+               {0, 0.4f}, {1, 0.4f}, {1, 1}, {0, 1}, upperHullCol, 0.78f, 0.78f, 0.94f, 0.94f, {0,0,-1});
 }
 
-// ============================================================================
-// 20. SpeedBoatHull: Sleek Deep-V Speedboat Facing +Z with Cockpit & Outboard Motor
-// ============================================================================
 MeshData buildSpeedBoatHull() {
     MeshBuilder mb;
     const Vec3 hullWhite{1.0f, 1.0f, 1.0f};
-    const Vec3 lowerStripe{0.18f, 0.26f, 0.38f};
+    const Vec3 lowerStripe{0.16f, 0.26f, 0.42f};
     const Vec3 deckCol{0.94f, 0.95f, 0.96f};
-    const Vec3 seatCol{0.82f, 0.76f, 0.68f};
-    const Vec3 windGlass{0.10f, 0.18f, 0.28f};
-    const Vec3 motorDark{0.16f, 0.17f, 0.20f};
+    const Vec3 seatCol{0.84f, 0.78f, 0.70f};
+    const Vec3 windGlass{0.09f, 0.17f, 0.28f};
+    const Vec3 motorDark{0.15f, 0.16f, 0.19f};
+    const Vec3 chrome{0.86f, 0.89f, 0.93f};
 
     std::vector<BoatStation> hull = {
-        {-3.40f, 1.18f, 1.02f, 0.56f, 0.04f, -0.46f}, // Stern transom
-        {-1.80f, 1.24f, 1.08f, 0.58f, 0.02f, -0.52f}, // Mid-aft
-        { 0.40f, 1.22f, 1.04f, 0.62f, 0.04f, -0.54f}, // Midship
-        { 2.15f, 0.88f, 0.68f, 0.68f, 0.14f, -0.34f}, // Bow flare
-        { 3.45f, 0.32f, 0.20f, 0.74f, 0.30f,  0.02f}, // Fine entry
-        { 4.00f, 0.03f, 0.02f, 0.78f, 0.54f,  0.34f}  // Pointed bow stem (+Z)
+        {-3.45f, 1.18f, 1.02f, 0.56f, 0.04f, -0.46f},
+        {-2.35f, 1.24f, 1.08f, 0.58f, 0.02f, -0.52f},
+        {-0.85f, 1.25f, 1.08f, 0.60f, 0.02f, -0.54f},
+        { 0.65f, 1.20f, 1.02f, 0.64f, 0.05f, -0.52f},
+        { 1.85f, 0.96f, 0.76f, 0.68f, 0.12f, -0.38f},
+        { 2.85f, 0.58f, 0.40f, 0.72f, 0.22f, -0.14f},
+        { 3.55f, 0.26f, 0.16f, 0.76f, 0.36f,  0.08f},
+        { 4.05f, 0.03f, 0.02f, 0.80f, 0.56f,  0.36f}
     };
-    addVHull(mb, hull, hullWhite, lowerStripe, deckCol);
+    addSmoothVHull(mb, hull, hullWhite, lowerStripe, deckCol);
 
-    // Raised perimeter gunwale coaming around open cockpit
+    // Sculpted cockpit coaming, padded seats, helm & stainless bow rail
     mb.addBox({-1.18f, 0.56f, -3.15f}, {-0.96f, 0.76f,  0.80f}, hullWhite, 0.3f, 2.0f, 0.88f, 1.0f, false);
     mb.addBox({ 0.96f, 0.56f, -3.15f}, { 1.18f, 0.76f,  0.80f}, hullWhite, 0.3f, 2.0f, 0.88f, 1.0f, false);
-    mb.addBox({-1.08f, 0.56f, -3.38f}, { 1.08f, 0.78f, -2.92f}, hullWhite, 1.0f, 0.3f, 0.88f, 1.0f, false);
+    mb.addBox({-1.08f, 0.56f, -3.40f}, { 1.08f, 0.78f, -2.92f}, hullWhite, 1.0f, 0.3f, 0.88f, 1.0f, false);
 
-    // Cockpit interior benches & helm dashboard
-    mb.addBox({-0.88f, 0.52f, -2.86f}, { 0.88f, 0.72f, -2.35f}, seatCol, 1.0f, 0.4f, 0.82f, 0.98f, false);
-    mb.addBox({-0.72f, 0.54f, -0.85f}, {-0.14f, 0.88f, -0.38f}, seatCol, 0.4f, 0.4f, 0.82f, 0.98f, false);
-    mb.addBox({ 0.14f, 0.54f, -0.85f}, { 0.72f, 0.88f, -0.38f}, seatCol, 0.4f, 0.4f, 0.82f, 0.98f, false);
+    mb.addBox({-0.88f, 0.52f, -2.86f}, { 0.88f, 0.74f, -2.32f}, seatCol, 1.0f, 0.4f, 0.82f, 0.98f, false);
+    mb.addEllipsoid({-0.44f, 0.72f, -0.62f}, {0.28f, 0.22f, 0.24f}, 6, 10, seatCol, 0.0f, 1, 0.84f, 0.98f);
+    mb.addEllipsoid({ 0.44f, 0.72f, -0.62f}, {0.28f, 0.22f, 0.24f}, 6, 10, seatCol, 0.0f, 2, 0.84f, 0.98f);
     mb.addBox({-0.88f, 0.58f,  0.15f}, { 0.88f, 0.94f,  0.76f}, motorDark * 1.4f, 1.0f, 0.4f, 0.80f, 0.96f, false);
 
-    // Swept-back tinted marine wraparound windshield
-    mb.addQuad({-0.96f, 0.76f, 0.65f}, {0.96f, 0.76f, 0.65f},
-               { 0.84f, 1.24f, -0.15f}, {-0.84f, 1.24f, -0.15f},
-               {0,0}, {1,0}, {1,1}, {0,1}, windGlass, 0.90f, 0.90f, 1.0f, 1.0f, {0.0f, 0.55f, 0.83f});
-    mb.addQuad({-0.96f, 0.76f, 0.65f}, {-0.84f, 1.24f, -0.15f},
-               {-0.96f, 0.76f, -0.65f}, {-0.96f, 0.76f, 0.65f},
-               {0,0}, {0.5f,1}, {1,0}, {0,0}, windGlass, 0.90f, 1.0f, 0.90f, 0.90f, {-1,0.2f,0});
-    mb.addQuad({ 0.96f, 0.76f, 0.65f}, { 0.96f, 0.76f, -0.65f},
-               { 0.84f, 1.24f, -0.15f}, { 0.96f, 0.76f, 0.65f},
-               {0,0}, {1,0}, {0.5f,1}, {0,0}, windGlass, 0.90f, 0.90f, 1.0f, 0.90f, {1,0.2f,0});
+    // Curved wraparound swept marine glass windshield (smooth arc!)
+    constexpr int WSEGS = 10;
+    for (int i = 0; i < WSEGS; ++i) {
+        float t0 = float(i) / float(WSEGS);
+        float t1 = float(i + 1) / float(WSEGS);
+        float a0 = lerpf(-HALF_PI, HALF_PI, t0);
+        float a1 = lerpf(-HALF_PI, HALF_PI, t1);
+        Vec3 b0{std::sin(a0) * 0.98f, 0.76f, -0.35f + std::cos(a0) * 1.05f};
+        Vec3 b1{std::sin(a1) * 0.98f, 0.76f, -0.35f + std::cos(a1) * 1.05f};
+        Vec3 u0{std::sin(a0) * 0.86f, 1.24f, -0.62f + std::cos(a0) * 0.58f};
+        Vec3 u1{std::sin(a1) * 0.86f, 1.24f, -0.62f + std::cos(a1) * 0.58f};
+        mb.addQuad(b0, b1, u1, u0, {t0,0}, {t1,0}, {t1,1}, {t0,1}, windGlass, 0.90f, 0.90f, 1.0f, 1.0f);
+    }
 
-    // High-power stern outboard motor (cowling + lower unit + skeg + prop hub)
-    mb.addBox({-0.24f, 0.35f, -3.96f}, {0.24f, 1.02f, -3.44f}, motorDark, 0.5f, 0.6f, 0.80f, 0.98f, true);
-    mb.addBox({-0.12f, -0.35f, -3.76f}, {0.12f, 0.36f, -3.52f}, motorDark * 1.25f, 0.3f, 0.6f, 0.68f, 0.84f, true);
-    mb.addCylinder({0.0f, -0.26f, -3.62f}, {0.0f, -0.26f, -3.96f}, 0.08f, 0.04f, 8, {0.78f, 0.80f, 0.84f}, true, true, 0.78f, 0.95f);
+    // Stainless bow rails
+    mb.addCylinder({-0.82f, 0.76f, 1.45f}, {0.0f, 0.94f, 3.85f}, 0.016f, 0.016f, 8, chrome, true, true, 0.90f, 1.0f);
+    mb.addCylinder({ 0.82f, 0.76f, 1.45f}, {0.0f, 0.94f, 3.85f}, 0.016f, 0.016f, 8, chrome, true, true, 0.90f, 1.0f);
 
+    // Sculpted rounded outboard engine cowling + lower unit + prop
+    mb.addEllipsoid({0.0f, 0.72f, -3.72f}, {0.24f, 0.34f, 0.30f}, 8, 12, motorDark, 0.0f, 3, 0.82f, 0.98f);
+    mb.addBox({-0.11f, -0.35f, -3.76f}, {0.11f, 0.42f, -3.52f}, motorDark * 1.25f, 0.3f, 0.6f, 0.68f, 0.84f, true);
+    mb.addCylinder({0.0f, -0.26f, -3.62f}, {0.0f, -0.26f, -3.98f}, 0.08f, 0.035f, 10, chrome, true, true, 0.80f, 0.96f);
     return std::move(mb.data);
 }
 
-// ============================================================================
-// 21. PatrolBoatHull: Harbor Police Patrol Boat Facing +Z with Wheelhouse & Beacon
-// ============================================================================
 MeshData buildPatrolBoatHull() {
     MeshBuilder mb;
-    const Vec3 hullNavy{0.20f, 0.28f, 0.42f};
+    const Vec3 hullNavy{0.18f, 0.26f, 0.42f};
     const Vec3 cabinWhite{0.96f, 0.97f, 0.98f};
-    const Vec3 rubberFender{0.15f, 0.16f, 0.18f};
-    const Vec3 bridgeGlass{0.10f, 0.16f, 0.24f};
-    const Vec3 redBeacon{1.00f, 0.12f, 0.10f};
-    const Vec3 blueBeacon{0.10f, 0.44f, 1.00f};
+    const Vec3 rubberFender{0.14f, 0.15f, 0.17f};
+    const Vec3 bridgeGlass{0.09f, 0.15f, 0.24f};
+    const Vec3 redBeacon{1.00f, 0.10f, 0.08f};
+    const Vec3 blueBeacon{0.08f, 0.42f, 1.00f};
 
     std::vector<BoatStation> hull = {
-        {-4.20f, 1.48f, 1.28f, 0.76f, 0.08f, -0.64f},
-        {-2.00f, 1.54f, 1.34f, 0.78f, 0.06f, -0.68f},
-        { 0.80f, 1.50f, 1.28f, 0.82f, 0.08f, -0.66f},
-        { 2.95f, 1.05f, 0.82f, 0.92f, 0.22f, -0.40f},
-        { 4.35f, 0.36f, 0.24f, 1.02f, 0.42f,  0.04f},
-        { 5.00f, 0.04f, 0.03f, 1.08f, 0.68f,  0.42f}
+        {-4.25f, 1.48f, 1.28f, 0.76f, 0.08f, -0.64f},
+        {-2.60f, 1.54f, 1.34f, 0.78f, 0.06f, -0.68f},
+        {-0.60f, 1.54f, 1.34f, 0.80f, 0.06f, -0.68f},
+        { 1.20f, 1.44f, 1.22f, 0.84f, 0.10f, -0.62f},
+        { 2.85f, 1.06f, 0.82f, 0.92f, 0.22f, -0.40f},
+        { 4.15f, 0.44f, 0.28f, 1.00f, 0.40f, -0.02f},
+        { 5.05f, 0.04f, 0.03f, 1.08f, 0.68f,  0.42f}
     };
-    addVHull(mb, hull, cabinWhite, hullNavy, {0.72f, 0.75f, 0.78f});
+    addSmoothVHull(mb, hull, cabinWhite, hullNavy, {0.72f, 0.75f, 0.78f});
 
-    // Heavy RHIB dark rubber perimeter fender bumper along both sides
-    mb.addCylinder({-1.54f, 0.68f, -4.05f}, {-1.52f, 0.74f, 0.80f}, 0.20f, 0.20f, 8, rubberFender, true, false, 0.72f, 0.90f);
-    mb.addCylinder({ 1.54f, 0.68f, -4.05f}, { 1.52f, 0.74f, 0.80f}, 0.20f, 0.20f, 8, rubberFender, true, false, 0.72f, 0.90f);
-    mb.addCylinder({-1.52f, 0.74f,  0.80f}, { 0.00f, 1.02f, 4.95f}, 0.20f, 0.14f, 8, rubberFender, false, true, 0.78f, 0.94f);
-    mb.addCylinder({ 1.52f, 0.74f,  0.80f}, { 0.00f, 1.02f, 4.95f}, 0.20f, 0.14f, 8, rubberFender, false, true, 0.78f, 0.94f);
+    // Heavy RHIB dark rubber perimeter collar tubes
+    mb.addCylinder({-1.54f, 0.68f, -4.08f}, {-1.52f, 0.74f, 0.95f}, 0.21f, 0.21f, 12, rubberFender, true, false, 0.72f, 0.90f);
+    mb.addCylinder({ 1.54f, 0.68f, -4.08f}, { 1.52f, 0.74f, 0.95f}, 0.21f, 0.21f, 12, rubberFender, true, false, 0.72f, 0.90f);
+    mb.addCylinder({-1.52f, 0.74f,  0.95f}, { 0.00f, 1.02f, 4.98f}, 0.21f, 0.14f, 12, rubberFender, false, true, 0.78f, 0.94f);
+    mb.addCylinder({ 1.52f, 0.74f,  0.95f}, { 0.00f, 1.02f, 4.98f}, 0.21f, 0.14f, 12, rubberFender, false, true, 0.78f, 0.94f);
 
-    // Armored enclosed wheelhouse cabin
+    // Armored enclosed wheelhouse + wraparound raked pilothouse glass + roof + radar & siren bar
     mb.addBox({-1.06f, 0.78f, -1.75f}, {1.06f, 1.52f, 1.25f}, cabinWhite, 1.5f, 0.8f, 0.82f, 0.98f, false);
-    // Bridge wraparound dark windows + overhanging pilothouse roof
     mb.addFrustum(0.0f, -0.22f, 1.52f, 2.24f, 1.04f, 1.48f, 0.98f, 1.54f, bridgeGlass, 1.5f, 0.6f, 0.88f, 1.0f, true, false);
     mb.addBox({-1.12f, 2.22f, -1.92f}, {1.12f, 2.34f, 1.52f}, cabinWhite, 1.5f, 1.5f, 0.92f, 1.0f, true);
 
-    // Roof radar mast, radome & Red/Blue police patrol beacon lightbar
     mb.addBox({-0.68f, 2.34f,  0.85f}, {-0.14f, 2.54f, 1.20f}, redBeacon, 0.4f, 0.2f, 1.0f, 1.0f, true);
     mb.addBox({ 0.14f, 2.34f,  0.85f}, { 0.68f, 2.54f, 1.20f}, blueBeacon, 0.4f, 0.2f, 1.0f, 1.0f, true);
-    mb.addCylinder({0.0f, 2.34f, -0.65f}, {0.0f, 2.95f, -0.80f}, 0.07f, 0.05f, 8, {0.78f, 0.80f, 0.84f}, false, true, 0.90f, 1.0f);
-    mb.addCylinder({0.0f, 2.90f, -0.78f}, {0.0f, 3.12f, -0.78f}, 0.28f, 0.26f, 12, cabinWhite, true, true, 0.94f, 1.0f);
+    mb.addCylinder({0.0f, 2.34f, -0.65f}, {0.0f, 2.95f, -0.80f}, 0.07f, 0.05f, 10, {0.78f, 0.80f, 0.84f}, false, true, 0.90f, 1.0f);
+    mb.addEllipsoid({0.0f, 3.02f, -0.78f}, {0.30f, 0.13f, 0.30f}, 8, 14, cabinWhite, 0.0f, 1, 0.94f, 1.0f);
 
-    // Twin heavy-duty patrol outboard engines
-    for (float ox : {-0.52f, 0.52f}) {
-        mb.addBox({ox - 0.22f, 0.42f, -4.78f}, {ox + 0.22f, 1.24f, -4.22f}, rubberFender * 1.15f, 0.4f, 0.6f, 0.80f, 0.98f, true);
-        mb.addBox({ox - 0.11f, -0.40f, -4.56f}, {ox + 0.11f, 0.42f, -4.32f}, rubberFender * 1.3f, 0.2f, 0.6f, 0.68f, 0.84f, true);
+    for (float ox : {-0.54f, 0.54f}) {
+        mb.addEllipsoid({ox, 0.86f, -4.52f}, {0.22f, 0.40f, 0.28f}, 8, 12, rubberFender * 1.15f, 0.0f, 2, 0.80f, 0.98f);
+        mb.addBox({ox - 0.10f, -0.40f, -4.56f}, {ox + 0.10f, 0.48f, -4.32f}, rubberFender * 1.3f, 0.2f, 0.6f, 0.68f, 0.84f, true);
     }
-
     return std::move(mb.data);
 }
 
 // ============================================================================
-// 22. CharacterBody: Articulated Humanoid Silhouette (feet Y=0, height ~1.78m, facing +Z)
+// 7. HIGH-RES SMOOTH MODULAR GPU-SKINNED HUMAN MESHES (Exact Bone IDs 0..10!)
+//    Matches shaders/common.glsl exact pivots:
+//      0=Pelvis(0,0.92,0), 1=Torso/Spine, 2=Head(neck 0,1.50,0),
+//      3=LUpperArm(-0.22,1.40,0), 4=LForearm(-0.24,1.11,0),
+//      5=RUpperArm(+0.22,1.40,0), 6=RForearm(+0.24,1.11,0),
+//      7=LThigh(-0.105,0.90,0),   8=LCalf(-0.105,0.48,0),
+//      9=RThigh(+0.105,0.90,0),  10=RCalf(+0.105,0.48,0)
+//    Feet strictly at Y = 0.0, height ~1.78m, facing +Z, smooth 16-20 seg contours!
 // ============================================================================
-MeshData buildCharacterBody() {
+
+// 7a. CharHead: Sculpted Ovoid Cranium, Anatomical Neck, Jaw Taper, Nose, Brow, Eyes & Ears
+MeshData buildCharHead() {
     MeshBuilder mb;
-    const Vec3 shoeCol{0.18f, 0.18f, 0.20f};
-    const Vec3 pantsCol{0.25f, 0.28f, 0.34f};
-    const Vec3 jacketCol{1.00f, 1.00f, 1.00f}; // Tinted cleanly by RenderInstance::albedoTint
-    const Vec3 skinCol{0.92f, 0.76f, 0.64f};
-    const Vec3 hairCol{0.20f, 0.16f, 0.13f};
+    const Vec3 skin{1.0f, 1.0f, 1.0f}; // Cleanly tinted by RenderInstance::albedoTint = skinColor!
 
-    // Boots / Shoes (feet planted solidly at Y = 0.0, toes pointing +Z)
-    for (float sx : {-0.115f, 0.115f}) {
-        mb.addBox({sx - 0.062f, 0.00f, -0.08f}, {sx + 0.062f, 0.10f, 0.14f}, shoeCol, 0.4f, 0.3f, 0.62f, 0.84f, true);
-        // Lower legs & thighs
-        mb.addCylinder({sx, 0.09f, 0.00f}, {sx, 0.48f, 0.00f}, 0.062f, 0.072f, 8, pantsCol, false, false, 0.70f, 0.86f);
-        mb.addCylinder({sx, 0.48f, 0.00f}, {sx, 0.88f, 0.00f}, 0.074f, 0.088f, 8, pantsCol * 1.05f, false, true, 0.82f, 0.92f);
+    // Smooth anatomical neck column (y = 1.44..1.57, blending bone 1 -> bone 2 smoothly across neck!)
+    std::vector<MeshBuilder::LoftRing> neckRings = {
+        {{0.0f, 1.43f, -0.004f}, 0.068f, 0.064f, skin * 0.90f, 0.78f, dualBone(1, 0.75f, 2, 0.25f)},
+        {{0.0f, 1.47f, -0.002f}, 0.058f, 0.058f, skin * 0.94f, 0.84f, dualBone(1, 0.45f, 2, 0.55f)},
+        {{0.0f, 1.51f,  0.002f}, 0.055f, 0.056f, skin * 0.97f, 0.90f, dualBone(1, 0.15f, 2, 0.85f)},
+        {{0.0f, 1.56f,  0.005f}, 0.057f, 0.058f, skin * 0.98f, 0.92f, singleBone(2)}
+    };
+    mb.addOrganicLoft(neckRings, 16, false, false, 1.0f);
+
+    // Sculpted 18-lat x 22-lon parametric anatomical human head (center ~(0, 1.655, 0.010), top ~1.785m)
+    size_t startV = mb.data.vertices.size();
+    size_t startI = mb.data.indices.size();
+    constexpr int LAT = 16;
+    constexpr int LON = 22;
+    const Vec3 headCenter{0.0f, 1.655f, 0.008f};
+
+    for (int lat = 0; lat <= LAT; ++lat) {
+        float v = float(lat) / float(LAT);
+        float theta = v * PI; // 0 = crown top (+Y), PI = chin bottom (-Y)
+        float sinT = std::sin(theta);
+        float cosT = std::cos(theta);
+
+        for (int lon = 0; lon <= LON; ++lon) {
+            float u = float(lon) / float(LON);
+            float phi = u * TWO_PI; // phi=HALF_PI => +Z face
+            float dx = std::cos(phi) * sinT;
+            float dy = cosT;
+            float dz = std::sin(phi) * sinT;
+
+            // Base cranial proportions (narrower jaw below equator, fuller cranium above)
+            float jawTaper = (dy < 0.0f) ? lerpf(1.0f, 0.72f, clampf(-dy * 1.15f, 0.0f, 1.0f)) : 1.0f;
+            float rx = 0.096f * jawTaper;
+            float ry = 0.128f;
+            float rz = 0.108f * ((dy < 0.0f && dz < 0.0f) ? 0.84f : 1.0f);
+
+            Vec3 p{
+                headCenter.x + dx * rx,
+                headCenter.y + dy * ry,
+                headCenter.z + dz * rz
+            };
+
+            Vec3 col = skin;
+            float ao = lerpf(0.84f, 1.0f, dy * 0.5f + 0.5f);
+
+            // Subtle anatomical facial sculpting on the +Z face hemisphere
+            if (dz > 0.15f) {
+                // Chin prominence
+                float chinW = std::exp(-std::pow((dy + 0.72f) / 0.22f, 2.0f) - std::pow(dx / 0.28f, 2.0f));
+                p.z += 0.012f * chinW;
+                p.y -= 0.006f * chinW;
+
+                // Cheekbone contour
+                float cheekW = std::exp(-std::pow((dy + 0.12f) / 0.24f, 2.0f) - std::pow((std::abs(dx) - 0.52f) / 0.22f, 2.0f));
+                p.z += 0.008f * cheekW;
+                p.x += (dx >= 0.0f ? 1.0f : -1.0f) * 0.005f * cheekW;
+
+                // Brow ridge above eye sockets
+                float browW = std::exp(-std::pow((dy - 0.24f) / 0.11f, 2.0f) - std::pow(dx / 0.58f, 2.0f));
+                p.z += 0.011f * browW;
+                if (browW > 0.45f && std::abs(dx) > 0.11f && std::abs(dx) < 0.50f) {
+                    col = col * 0.42f; // Subtle natural eyebrows
+                }
+
+                // Recessed eye sockets + expressive dark eyes
+                float eyeL = std::exp(-std::pow((dy - 0.08f) / 0.09f, 2.0f) - std::pow((dx + 0.30f) / 0.14f, 2.0f));
+                float eyeR = std::exp(-std::pow((dy - 0.08f) / 0.09f, 2.0f) - std::pow((dx - 0.30f) / 0.14f, 2.0f));
+                float eyeSocket = std::max(eyeL, eyeR);
+                p.z -= 0.012f * eyeSocket;
+                ao *= (1.0f - 0.20f * eyeSocket);
+                if (eyeSocket > 0.62f) {
+                    col = {0.20f, 0.20f, 0.22f}; // Dark eye iris
+                }
+
+                // Sculpted nose bridge & tip
+                float noseBridge = std::exp(-std::pow((dy + 0.04f) / 0.20f, 2.0f) - std::pow(dx / 0.11f, 2.0f));
+                float noseTip    = std::exp(-std::pow((dy + 0.20f) / 0.10f, 2.0f) - std::pow(dx / 0.13f, 2.0f));
+                p.z += 0.018f * noseBridge + 0.016f * noseTip;
+
+                // Subtle upper/lower lip ridge
+                float mouthW = std::exp(-std::pow((dy + 0.46f) / 0.085f, 2.0f) - std::pow(dx / 0.24f, 2.0f));
+                p.z += 0.008f * mouthW;
+                if (mouthW > 0.55f) {
+                    col = col * Vec3{0.88f, 0.72f, 0.70f};
+                }
+            }
+
+            Vec3 approxN = normalize(p - headCenter);
+            mb.addVertex(p, approxN, computeOrthoTangent(approxN, {-std::sin(phi), 0.0f, std::cos(phi)}),
+                         {u, v}, Vec4(col, ao), singleBone(2));
+        }
     }
 
-    // Pelvis / belt waist
-    mb.addBox({-0.185f, 0.84f, -0.105f}, {0.185f, 0.97f, 0.105f}, {0.20f, 0.20f, 0.22f}, 0.6f, 0.3f, 0.80f, 0.92f, true);
+    int stride = LON + 1;
+    for (int lat = 0; lat < LAT; ++lat) {
+        for (int lon = 0; lon < LON; ++lon) {
+            uint32_t i0 = static_cast<uint32_t>(startV + lat * stride + lon);
+            uint32_t i1 = i0 + 1;
+            uint32_t i2 = i0 + stride;
+            uint32_t i3 = i2 + 1;
+            Vec3 gn = cross(mb.data.vertices[i1].pos - mb.data.vertices[i0].pos,
+                            mb.data.vertices[i2].pos - mb.data.vertices[i0].pos);
+            Vec3 outRef = (mb.data.vertices[i0].pos + mb.data.vertices[i1].pos + mb.data.vertices[i2].pos) * (1.0f / 3.0f) - headCenter;
+            if (dot(gn, outRef) >= 0.0f) {
+                mb.data.indices.push_back(i0); mb.data.indices.push_back(i1); mb.data.indices.push_back(i2);
+                mb.data.indices.push_back(i1); mb.data.indices.push_back(i3); mb.data.indices.push_back(i2);
+            } else {
+                mb.data.indices.push_back(i0); mb.data.indices.push_back(i2); mb.data.indices.push_back(i1);
+                mb.data.indices.push_back(i1); mb.data.indices.push_back(i2); mb.data.indices.push_back(i3);
+            }
+        }
+    }
+    mb.recomputeSmoothNormals(startV, startI);
 
-    // Sculpted athletic torso / jacket (tapers slightly wider at shoulders)
-    mb.addFrustum(0.0f, 0.0f, 0.96f, 1.44f, 0.175f, 0.105f, 0.225f, 0.125f, jacketCol, 1.0f, 1.0f, 0.84f, 1.0f, true, false);
-
-    // Shoulders, upper arms, forearms & hands in ready forward stance
+    // Sculpted Left & Right Ears
     for (float sx : {-1.0f, 1.0f}) {
-        Vec3 sh{sx * 0.245f, 1.38f, 0.00f};
-        Vec3 el{sx * 0.275f, 1.10f, 0.02f};
-        Vec3 wr{sx * 0.255f, 0.86f, 0.10f};
-        mb.addEllipsoid(sh, {0.075f, 0.075f, 0.075f}, 5, 6, jacketCol * 0.96f, 0.0f, 1, 0.84f, 1.0f);
-        mb.addCylinder(sh, el, 0.062f, 0.052f, 8, jacketCol * 0.95f, false, false, 0.84f, 0.94f);
-        mb.addCylinder(el, wr, 0.050f, 0.042f, 8, jacketCol * 0.92f, false, true, 0.84f, 0.94f);
-        mb.addEllipsoid(wr + Vec3(0.0f, -0.03f, 0.02f), {0.042f, 0.055f, 0.045f}, 4, 6, skinCol, 0.0f, 2, 0.86f, 0.98f);
+        mb.addEllipsoid({sx * 0.097f, 1.648f, -0.004f}, {0.018f, 0.032f, 0.022f}, 6, 8,
+                        skin * 0.95f, 0.0f, 1, 0.80f, 0.96f, singleBone(2));
+    }
+    return std::move(mb.data);
+}
+
+// 7b. CharHairShort: Layered Swept Short Hair Volume Wrapping Cranium Cleanly (Bone 2)
+MeshData buildCharHairShort() {
+    MeshBuilder mb;
+    const Vec3 hair{1.0f, 1.0f, 1.0f};
+    const Vec3 center{0.0f, 1.668f, -0.002f};
+
+    size_t startV = mb.data.vertices.size();
+    size_t startI = mb.data.indices.size();
+    constexpr int LAT = 12;
+    constexpr int LON = 20;
+
+    for (int lat = 0; lat <= LAT; ++lat) {
+        float v = float(lat) / float(LAT);
+        float theta = v * (PI * 0.78f); // Wraps crown down to nape & temples cleanly
+        float sinT = std::sin(theta);
+        float cosT = std::cos(theta);
+
+        for (int lon = 0; lon <= LON; ++lon) {
+            float u = float(lon) / float(LON);
+            float phi = u * TWO_PI;
+            float dx = std::cos(phi) * sinT;
+            float dy = cosT;
+            float dz = std::sin(phi) * sinT;
+
+            // Lift hairline cleanly over forehead (+Z), extend lower down back nape (-Z)
+            float frontMask = clampf(dz * 1.4f, 0.0f, 1.0f);
+            float backMask  = clampf(-dz * 1.2f, 0.0f, 1.0f);
+            float yMod = dy;
+            if (yMod < 0.30f && frontMask > 0.0f) {
+                yMod = lerpf(yMod, 0.30f + 0.06f * std::sin(dx * 4.5f), frontMask);
+            }
+            if (backMask > 0.2f && theta > HALF_PI * 0.85f) {
+                yMod -= 0.16f * backMask;
+            }
+
+            // Swept styled volume quiff on upper crown
+            float quiff = std::exp(-std::pow((dy - 0.72f) / 0.35f, 2.0f)) * (0.014f + 0.010f * frontMask);
+            float strandWave = 0.004f * std::sin(phi * 9.0f + theta * 5.0f);
+
+            Vec3 p{
+                center.x + dx * (0.107f + strandWave),
+                center.y + yMod * 0.125f + quiff,
+                center.z + dz * (0.118f + quiff * 0.5f + strandWave)
+            };
+            Vec3 n = normalize(p - center);
+            float shade = lerpf(0.82f, 1.06f, clampf(dy * 0.5f + 0.5f, 0.0f, 1.0f));
+            mb.addVertex(p, n, computeOrthoTangent(n, {-std::sin(phi), 0, std::cos(phi)}),
+                         {u * 2.0f, v * 2.0f}, Vec4(hair * shade, lerpf(0.76f, 1.0f, shade - 0.1f)), singleBone(2));
+        }
     }
 
-    // Neck & sculpted head facing +Z (top of head at Y = 1.78m)
-    mb.addCylinder({0.0f, 1.42f, 0.00f}, {0.0f, 1.54f, 0.01f}, 0.062f, 0.056f, 8, skinCol * 0.94f, false, false, 0.80f, 0.92f);
-    mb.addEllipsoid({0.0f, 1.645f, 0.015f}, {0.105f, 0.132f, 0.115f}, 7, 10, skinCol, 0.0f, 3, 0.84f, 1.0f);
-    // Hair cap & subtle sunglasses/visor on +Z face so orientation reads immediately
-    mb.addEllipsoid({0.0f, 1.695f, -0.010f}, {0.110f, 0.092f, 0.118f}, 5, 8, hairCol, 0.0f, 4, 0.86f, 1.0f);
-    mb.addBox({-0.075f, 1.635f, 0.105f}, {0.075f, 1.670f, 0.132f}, {0.12f, 0.14f, 0.18f}, 0.2f, 0.1f, 0.90f, 1.0f, false);
+    int stride = LON + 1;
+    for (int lat = 0; lat < LAT; ++lat) {
+        for (int lon = 0; lon < LON; ++lon) {
+            uint32_t i0 = static_cast<uint32_t>(startV + lat * stride + lon);
+            uint32_t i1 = i0 + 1;
+            uint32_t i2 = i0 + stride;
+            uint32_t i3 = i2 + 1;
+            Vec3 gn = cross(mb.data.vertices[i1].pos - mb.data.vertices[i0].pos,
+                            mb.data.vertices[i2].pos - mb.data.vertices[i0].pos);
+            Vec3 outRef = (mb.data.vertices[i0].pos + mb.data.vertices[i1].pos + mb.data.vertices[i2].pos) * (1.0f / 3.0f) - center;
+            if (dot(gn, outRef) >= 0.0f) {
+                mb.data.indices.push_back(i0); mb.data.indices.push_back(i1); mb.data.indices.push_back(i2);
+                mb.data.indices.push_back(i1); mb.data.indices.push_back(i3); mb.data.indices.push_back(i2);
+            } else {
+                mb.data.indices.push_back(i0); mb.data.indices.push_back(i2); mb.data.indices.push_back(i1);
+                mb.data.indices.push_back(i1); mb.data.indices.push_back(i2); mb.data.indices.push_back(i3);
+            }
+        }
+    }
+    mb.recomputeSmoothNormals(startV, startI);
+    return std::move(mb.data);
+}
+
+// 7c. CharHairLong: Fuller Shoulder-Length Styled Hair/Bob (Bone 2 + subtle blend to Bone 1 at tips!)
+MeshData buildCharHairLong() {
+    MeshBuilder mb;
+    const Vec3 hair{1.0f, 1.0f, 1.0f};
+    const Vec3 center{0.0f, 1.665f, -0.008f};
+
+    // Upper crown dome (bone 2)
+    mb.addEllipsoid({0.0f, 1.695f, -0.008f}, {0.114f, 0.106f, 0.122f}, 10, 18, hair, 0.03f, 21, 0.84f, 1.0f, singleBone(2));
+
+    // Flowing curved shoulder-length curtain wrapping sides & back from temple (y=1.70) down to shoulders (y=1.41)!
+    size_t startV = mb.data.vertices.size();
+    size_t startI = mb.data.indices.size();
+    constexpr int ROWS = 10;
+    constexpr int COLS = 16;
+
+    for (int r = 0; r <= ROWS; ++r) {
+        float t = float(r) / float(ROWS); // 0=crown hairline, 1=shoulder tips
+        float y = lerpf(1.735f, 1.405f, t);
+        float flare = 1.0f + 0.14f * std::sin(t * PI) + 0.08f * (t * t);
+        float rx = 0.115f * flare;
+        float rz = 0.122f * flare;
+        float zShift = -0.010f - 0.018f * t;
+
+        // Smooth blend from bone 2 (Head) to bone 1 (Torso) near shoulder tips so hair follows body naturally
+        float wTorso = smoothstep(0.55f, 1.0f, t) * 0.45f;
+        Vec4 bone = (wTorso > 0.01f) ? dualBone(2, 1.0f - wTorso, 1, wTorso) : singleBone(2);
+
+        for (int c = 0; c <= COLS; ++c) {
+            float u = float(c) / float(COLS);
+            // Sweep from right temple (-20 deg from +Z) around the back (-Z) to left temple (+20 deg from +Z)
+            float phi = lerpf(HALF_PI + 0.62f, TWO_PI + HALF_PI - 0.62f, u);
+            float wave = 0.006f * std::sin(u * PI * 6.0f + t * 4.0f);
+            Vec3 p{
+                std::cos(phi) * (rx + wave),
+                y + 0.012f * std::sin(u * PI),
+                zShift + std::sin(phi) * (rz + wave)
+            };
+            Vec3 n = normalize(Vec3(p.x, (y - center.y) * 0.25f, p.z - zShift));
+            float shade = lerpf(1.04f, 0.80f, t);
+            mb.addVertex(p, n, computeOrthoTangent(n, {-std::sin(phi), 0, std::cos(phi)}),
+                         {u * 2.0f, t * 2.0f}, Vec4(hair * shade, lerpf(0.98f, 0.72f, t)), bone);
+        }
+    }
+
+    int stride = COLS + 1;
+    for (int r = 0; r < ROWS; ++r) {
+        for (int c = 0; c < COLS; ++c) {
+            uint32_t i0 = static_cast<uint32_t>(startV + r * stride + c);
+            uint32_t i1 = i0 + 1;
+            uint32_t i2 = i0 + stride;
+            uint32_t i3 = i2 + 1;
+            // Double-sided flow so inner neck view never looks hollow
+            mb.data.indices.push_back(i0); mb.data.indices.push_back(i2); mb.data.indices.push_back(i1);
+            mb.data.indices.push_back(i1); mb.data.indices.push_back(i2); mb.data.indices.push_back(i3);
+            mb.data.indices.push_back(i0); mb.data.indices.push_back(i1); mb.data.indices.push_back(i2);
+            mb.data.indices.push_back(i1); mb.data.indices.push_back(i3); mb.data.indices.push_back(i2);
+        }
+    }
+    mb.recomputeSmoothNormals(startV, startI);
+    return std::move(mb.data);
+}
+
+// 7d. CharCap: Detailed Baseball / Police Officer Peaked Cap with Curved Visor & Badge Crest (Bone 2)
+MeshData buildCharCap() {
+    MeshBuilder mb;
+    const Vec3 capCol{1.0f, 1.0f, 1.0f};
+    const Vec3 visorCol{0.18f, 0.19f, 0.22f};
+    const Vec3 badgeGold{0.96f, 0.80f, 0.30f};
+
+    // Smooth domed 6-panel cap crown via lathe
+    std::vector<MeshBuilder::LathePt> crown = {
+        {1.690f, 0.114f, capCol * 0.86f, 0.84f},
+        {1.715f, 0.116f, capCol * 0.94f, 0.90f},
+        {1.755f, 0.106f, capCol,         0.96f},
+        {1.788f, 0.074f, capCol * 1.04f, 0.99f},
+        {1.805f, 0.025f, capCol * 1.05f, 1.00f},
+        {1.810f, 0.001f, capCol * 1.05f, 1.00f}
+    };
+    mb.addLathe(crown, 20, false, {0.0f, 0.0f, 0.006f}, true, singleBone(2));
+
+    // Curved downward-cambered peak visor projecting toward +Z!
+    constexpr int VSEGS = 10;
+    for (int i = 0; i < VSEGS; ++i) {
+        float t0 = float(i) / float(VSEGS);
+        float t1 = float(i + 1) / float(VSEGS);
+        float a0 = lerpf(-1.05f, 1.05f, t0);
+        float a1 = lerpf(-1.05f, 1.05f, t1);
+        float c0 = std::cos(a0), s0 = std::sin(a0);
+        float c1 = std::cos(a1), s1 = std::sin(a1);
+
+        Vec3 in0{s0 * 0.110f, 1.700f, 0.010f + c0 * 0.110f};
+        Vec3 in1{s1 * 0.110f, 1.700f, 0.010f + c1 * 0.110f};
+        Vec3 out0{s0 * 0.118f, 1.676f - 0.010f * (1.0f - c0), 0.016f + c0 * 0.198f};
+        Vec3 out1{s1 * 0.118f, 1.676f - 0.010f * (1.0f - c1), 0.016f + c1 * 0.198f};
+
+        mb.addQuad(in0, in1, out1, out0, {t0,0}, {t1,0}, {t1,1}, {t0,1}, visorCol, 0.92f, 0.92f, 0.98f, 0.98f, {0,1,0.2f}, singleBone(2));
+        mb.addQuad(in1, in0, out0, out1, {t1,0}, {t0,0}, {t0,1}, {t1,1}, visorCol * 0.72f, 0.70f, 0.70f, 0.78f, 0.78f, {0,-1,-0.2f}, singleBone(2));
+    }
+
+    // Raised metallic gold/silver front officer crest emblem + cap band
+    mb.addEllipsoid({0.0f, 1.742f, 0.116f}, {0.024f, 0.026f, 0.012f}, 6, 8, badgeGold, 0.0f, 1, 0.94f, 1.0f, singleBone(2));
+    return std::move(mb.data);
+}
+
+// Helper for smooth anatomical human arms with dual-bone shoulder & elbow blending!
+// Left side: sideSign=-1, upperBone=3, foreBone=4; Right side: sideSign=+1, upperBone=5, foreBone=6.
+void addSmoothHumanArm(MeshBuilder& mb, float sideSign, int upperBone, int foreBone,
+                       const Vec3& upperCol, const Vec3& foreCol, const Vec3& handCol,
+                       bool shortSleeve, float thicknessScale) {
+    // Exact alignment with common.glsl pivots: shoulder (±0.22, 1.40, 0), elbow (±0.24, 1.11, 0)
+    const float s = sideSign;
+    const float k = thicknessScale;
+
+    std::vector<MeshBuilder::LoftRing> arm = {
+        // Deltoid cap tucked seamlessly into torso shoulder
+        {{s * 0.185f, 1.415f, 0.000f}, 0.056f * k, 0.062f * k, upperCol * 0.98f, 0.88f, dualBone(1, 0.70f, upperBone, 0.30f)},
+        {{s * 0.218f, 1.400f, 0.000f}, 0.064f * k, 0.066f * k, upperCol,         0.94f, dualBone(1, 0.32f, upperBone, 0.68f)},
+        {{s * 0.232f, 1.335f, 0.002f}, 0.058f * k, 0.060f * k, upperCol,         0.94f, singleBone(upperBone)},
+        // Mid-bicep / short-sleeve cuff boundary around y = 1.22
+        {{s * 0.238f, 1.245f, 0.004f}, 0.056f * k, 0.058f * k, upperCol * 0.98f, 0.92f, singleBone(upperBone)},
+        {{s * 0.240f, 1.215f, 0.005f}, 0.052f * (shortSleeve ? 0.92f : k), 0.054f * (shortSleeve ? 0.92f : k),
+          shortSleeve ? foreCol * 0.92f : upperCol * 0.96f, 0.88f, singleBone(upperBone)},
+        // Smooth elbow articulation zone around y = 1.11 (dual-bone blend upper <-> forearm!)
+        {{s * 0.242f, 1.145f, 0.006f}, 0.048f * (shortSleeve ? 0.94f : k), 0.050f * (shortSleeve ? 0.94f : k),
+          foreCol, 0.90f, dualBone(upperBone, 0.72f, foreBone, 0.28f)},
+        {{s * 0.244f, 1.105f, 0.008f}, 0.049f * (shortSleeve ? 0.96f : k), 0.052f * (shortSleeve ? 0.96f : k),
+          foreCol, 0.92f, dualBone(upperBone, 0.35f, foreBone, 0.65f)},
+        // Sculpted forearm muscle swell tapering smoothly to wrist at y = 0.85
+        {{s * 0.247f, 1.035f, 0.014f}, 0.047f * (shortSleeve ? 0.94f : k), 0.049f * (shortSleeve ? 0.94f : k),
+          foreCol, 0.92f, singleBone(foreBone)},
+        {{s * 0.250f, 0.935f, 0.022f}, 0.039f * (shortSleeve ? 0.94f : k), 0.041f * (shortSleeve ? 0.94f : k),
+          foreCol * 0.98f, 0.90f, singleBone(foreBone)},
+        {{s * 0.250f, 0.855f, 0.026f}, 0.033f, 0.035f,
+          shortSleeve ? foreCol * 0.96f : foreCol * 0.86f, 0.88f, singleBone(foreBone)}
+    };
+    mb.addOrganicLoft(arm, 14, true, true, 2.0f);
+
+    // Sculpted anatomical hand (palm + thumb + curled fingers)
+    mb.addEllipsoid({s * 0.250f, 0.805f, 0.030f}, {0.026f, 0.054f, 0.042f}, 7, 10, handCol, 0.0f, 1, 0.84f, 0.98f, singleBone(foreBone));
+    mb.addEllipsoid({s * 0.236f, 0.805f, 0.068f}, {0.015f, 0.024f, 0.022f}, 5, 8,  handCol * 0.96f, 0.0f, 2, 0.84f, 0.98f, singleBone(foreBone));
+}
+
+// 7e. CharTorsoShirt: Contoured Anatomical Chest/Waist/Shoulders/Collar + Short-Sleeve Arms & Bare Forearms
+MeshData buildCharTorsoShirt() {
+    MeshBuilder mb;
+    const Vec3 shirt{1.0f, 1.0f, 1.0f};
+    const Vec3 bareSkin{0.94f, 0.78f, 0.66f}; // Warm bare forearm & hand skin tint
+
+    // Smooth 18-segment anatomical lofted torso from hip hem (0.90) to collar (1.49)
+    std::vector<MeshBuilder::LoftRing> torso = {
+        {{0.0f, 0.895f,  0.000f}, 0.165f, 0.110f, shirt * 0.90f, 0.78f, dualBone(0, 0.68f, 1, 0.32f), 1.00f, 1.02f},
+        {{0.0f, 0.965f,  0.002f}, 0.158f, 0.106f, shirt * 0.94f, 0.84f, dualBone(0, 0.28f, 1, 0.72f), 1.02f, 1.00f},
+        {{0.0f, 1.070f,  0.004f}, 0.164f, 0.112f, shirt * 0.97f, 0.90f, singleBone(1), 1.06f, 1.00f},
+        {{0.0f, 1.195f,  0.006f}, 0.184f, 0.124f, shirt,         0.95f, singleBone(1), 1.12f, 1.04f}, // Ribcage / chest swell
+        {{0.0f, 1.320f,  0.004f}, 0.210f, 0.126f, shirt * 1.02f, 0.98f, singleBone(1), 1.14f, 1.06f}, // Pectorals / upper back
+        {{0.0f, 1.405f,  0.000f}, 0.218f, 0.112f, shirt * 1.02f, 1.00f, singleBone(1), 1.06f, 1.04f}, // Deltoid shoulder line
+        {{0.0f, 1.455f, -0.002f}, 0.145f, 0.088f, shirt * 0.98f, 0.98f, dualBone(1, 0.85f, 2, 0.15f)}, // Trapezius slope
+        {{0.0f, 1.488f,  0.000f}, 0.076f, 0.074f, shirt * 0.90f, 0.94f, dualBone(1, 0.72f, 2, 0.28f)}  // Shirt crew collar rim
+    };
+    mb.addOrganicLoft(torso, 18, true, true, 2.0f);
+
+    // Smooth short-sleeve arms with bare forearms & hands
+    addSmoothHumanArm(mb, -1.0f, 3, 4, shirt, bareSkin, bareSkin, true, 1.0f);
+    addSmoothHumanArm(mb,  1.0f, 5, 6, shirt, bareSkin, bareSkin, true, 1.0f);
+    return std::move(mb.data);
+}
+
+// 7f. CharTorsoJacket: Broader Tailored Jacket/Hoodie with Collar, Lapels, Pockets & Full Sleeves
+MeshData buildCharTorsoJacket() {
+    MeshBuilder mb;
+    const Vec3 jacket{1.0f, 1.0f, 1.0f};
+    const Vec3 lapelCol{0.86f, 0.87f, 0.90f};
+    const Vec3 innerShirt{0.82f, 0.84f, 0.88f};
+    const Vec3 handSkin{0.94f, 0.78f, 0.66f};
+
+    // Slightly broader structured jacket silhouette
+    std::vector<MeshBuilder::LoftRing> torso = {
+        {{0.0f, 0.865f,  0.000f}, 0.184f, 0.124f, jacket * 0.88f, 0.76f, dualBone(0, 0.65f, 1, 0.35f), 1.02f, 1.02f},
+        {{0.0f, 0.955f,  0.002f}, 0.178f, 0.122f, jacket * 0.93f, 0.84f, dualBone(0, 0.25f, 1, 0.75f), 1.04f, 1.02f},
+        {{0.0f, 1.080f,  0.004f}, 0.184f, 0.128f, jacket * 0.97f, 0.90f, singleBone(1), 1.08f, 1.02f},
+        {{0.0f, 1.220f,  0.006f}, 0.204f, 0.136f, jacket,         0.96f, singleBone(1), 1.12f, 1.05f},
+        {{0.0f, 1.350f,  0.004f}, 0.228f, 0.134f, jacket * 1.02f, 0.99f, singleBone(1), 1.12f, 1.06f},
+        {{0.0f, 1.420f,  0.000f}, 0.232f, 0.118f, jacket * 1.02f, 1.00f, singleBone(1), 1.06f, 1.04f},
+        {{0.0f, 1.468f, -0.002f}, 0.152f, 0.094f, jacket * 0.96f, 0.98f, dualBone(1, 0.85f, 2, 0.15f)},
+        {{0.0f, 1.505f, -0.004f}, 0.088f, 0.084f, lapelCol,       0.95f, dualBone(1, 0.72f, 2, 0.28f)}  // Raised jacket collar
+    };
+    mb.addOrganicLoft(torso, 18, true, true, 2.0f);
+
+    // Sculpted V-neck inner shirt panel + left/right notched jacket lapels + front hip pocket flaps
+    mb.addQuad({-0.048f, 1.26f, 0.146f}, {0.048f, 1.26f, 0.146f},
+               { 0.068f, 1.47f, 0.104f}, {-0.068f, 1.47f, 0.104f},
+               {0,0}, {1,0}, {1,1}, {0,1}, innerShirt, 0.88f, 0.88f, 0.98f, 0.98f, {0,0.2f,1}, singleBone(1));
+    for (float sx : {-1.0f, 1.0f}) {
+        mb.addCylinder({sx * 0.032f, 1.23f, 0.148f}, {sx * 0.088f, 1.465f, 0.106f},
+                       0.022f, 0.028f, 8, lapelCol, true, true, 0.90f, 1.0f, 1.0f, singleBone(1), singleBone(1));
+        mb.addBox({sx * 0.115f - 0.042f, 0.96f, 0.118f}, {sx * 0.115f + 0.042f, 1.02f, 0.142f},
+                  lapelCol * 0.94f, 0.2f, 0.2f, 0.82f, 0.94f, true, singleBone(1));
+    }
+
+    // Full-length tailored jacket sleeves down to wrist + sculpted hands
+    addSmoothHumanArm(mb, -1.0f, 3, 4, jacket, jacket * 0.98f, handSkin, false, 1.12f);
+    addSmoothHumanArm(mb,  1.0f, 5, 6, jacket, jacket * 0.98f, handSkin, false, 1.12f);
+    return std::move(mb.data);
+}
+
+// 7g. CharLegsPants: Contoured Pelvis/Hips, Belt, Sculpted Thighs, Smooth Knees, Calves & Rounded Shoes (Y=0)
+MeshData buildCharLegsPants() {
+    MeshBuilder mb;
+    const Vec3 pants{1.0f, 1.0f, 1.0f};
+    const Vec3 beltDark{0.26f, 0.24f, 0.22f};
+    const Vec3 shoeUpper{0.28f, 0.28f, 0.31f};
+    const Vec3 shoeSole{0.78f, 0.78f, 0.80f};
+
+    // Contoured pelvis/hips & waist belt (bone 0)
+    std::vector<MeshBuilder::LoftRing> pelvis = {
+        {{0.0f, 0.805f, -0.004f}, 0.174f, 0.114f, pants * 0.92f, 0.78f, singleBone(0), 1.00f, 1.12f},
+        {{0.0f, 0.875f, -0.002f}, 0.184f, 0.120f, pants * 0.96f, 0.86f, singleBone(0), 1.02f, 1.14f},
+        {{0.0f, 0.945f,  0.000f}, 0.172f, 0.112f, pants,         0.92f, singleBone(0), 1.02f, 1.06f},
+        {{0.0f, 0.968f,  0.000f}, 0.176f, 0.116f, beltDark,      0.92f, singleBone(0)},
+        {{0.0f, 1.005f,  0.000f}, 0.174f, 0.114f, beltDark,      0.94f, singleBone(0)}
+    };
+    mb.addOrganicLoft(pelvis, 18, true, true, 1.2f);
+
+    // Smooth sculpted Left (x=-0.105, bones 7/8) & Right (x=+0.105, bones 9/10) legs & rounded sneakers!
+    struct LegSpec { float x; int thighBone; int calfBone; };
+    const LegSpec legs[2] = {
+        {-0.105f, 7, 8},
+        { 0.105f, 9, 10}
+    };
+
+    for (const auto& leg : legs) {
+        std::vector<MeshBuilder::LoftRing> limb = {
+            // Ankle trouser hem cuff at y = 0.095
+            {{leg.x, 0.092f, 0.004f}, 0.056f, 0.060f, pants * 0.86f, 0.70f, singleBone(leg.calfBone)},
+            {{leg.x, 0.150f, 0.002f}, 0.056f, 0.060f, pants * 0.90f, 0.76f, singleBone(leg.calfBone)},
+            // Sculpted calf gastrocnemius swell at y = 0.33
+            {{leg.x, 0.275f, -0.004f}, 0.066f, 0.070f, pants * 0.94f, 0.82f, singleBone(leg.calfBone), 0.96f, 1.12f},
+            {{leg.x, 0.375f, -0.002f}, 0.068f, 0.072f, pants * 0.96f, 0.86f, singleBone(leg.calfBone), 0.98f, 1.08f},
+            // Smooth knee dual-bone articulation around y = 0.48!
+            {{leg.x, 0.455f,  0.004f}, 0.068f, 0.072f, pants * 0.98f, 0.88f, dualBone(leg.calfBone, 0.72f, leg.thighBone, 0.28f), 1.06f, 0.96f},
+            {{leg.x, 0.505f,  0.004f}, 0.071f, 0.075f, pants * 0.98f, 0.90f, dualBone(leg.calfBone, 0.28f, leg.thighBone, 0.72f), 1.06f, 0.98f},
+            // Muscular tapered thigh (quadriceps + hamstring contour)
+            {{leg.x, 0.650f,  0.002f}, 0.084f, 0.088f, pants,         0.92f, singleBone(leg.thighBone), 1.08f, 1.04f},
+            {{leg.x, 0.790f,  0.000f}, 0.094f, 0.098f, pants,         0.92f, singleBone(leg.thighBone), 1.05f, 1.08f},
+            // Smooth hip joint blend into pelvis around y = 0.88..0.92
+            {{leg.x, 0.865f,  0.000f}, 0.094f, 0.100f, pants * 0.98f, 0.90f, dualBone(leg.thighBone, 0.65f, 0, 0.35f)},
+            {{leg.x, 0.920f,  0.000f}, 0.086f, 0.094f, pants * 0.96f, 0.88f, dualBone(leg.thighBone, 0.25f, 0, 0.75f)}
+        };
+        mb.addOrganicLoft(limb, 16, true, true, 2.5f);
+
+        // Rounded sculpted modern sneaker / dress shoe grounded cleanly at Y = 0.00..0.11!
+        Vec4 footBone = singleBone(leg.calfBone);
+        // Rubber midsole base grounded at Y = 0.00..0.032
+        mb.addEllipsoid({leg.x, 0.018f, 0.042f}, {0.060f, 0.018f, 0.132f}, 6, 12, shoeSole, 0.0f, 1, 0.66f, 0.88f, footBone);
+        // Contoured sneaker upper + heel counter + rounded toe box
+        mb.addEllipsoid({leg.x, 0.056f, 0.036f}, {0.056f, 0.042f, 0.124f}, 8, 14, shoeUpper, 0.0f, 2, 0.72f, 0.94f, footBone);
+        mb.addEllipsoid({leg.x, 0.072f, -0.025f}, {0.052f, 0.042f, 0.064f}, 6, 10, shoeUpper * 0.96f, 0.0f, 3, 0.74f, 0.94f, footBone);
+    }
 
     return std::move(mb.data);
 }
 
 // ============================================================================
-// 23. WeaponRifle: Tactical Assault Rifle (barrel pointing +Z)
+// 8. WeaponRifle & WaterGrid
 // ============================================================================
 MeshData buildWeaponRifle() {
     MeshBuilder mb;
     const Vec3 gunMetal{0.24f, 0.25f, 0.28f};
-    const Vec3 polymerCol{0.16f, 0.17f, 0.19f};
+    const Vec3 polymerCol{0.15f, 0.16f, 0.18f};
     const Vec3 railSteel{0.34f, 0.36f, 0.40f};
 
-    // Buttstock (-Z)
     mb.addBox({-0.024f, -0.055f, -0.26f}, {0.024f, 0.032f, -0.04f}, polymerCol, 0.4f, 0.2f, 0.78f, 0.96f, true);
-    // Upper & lower receiver
     mb.addBox({-0.028f, -0.035f, -0.04f}, {0.028f, 0.055f,  0.22f}, gunMetal, 0.5f, 0.3f, 0.80f, 0.98f, true);
-    // Angled pistol grip
-    mb.addCylinder({0.0f, -0.03f, -0.01f}, {0.0f, -0.13f, -0.045f}, 0.020f, 0.022f, 6, polymerCol, true, true, 0.74f, 0.90f);
-    // Curved tactical magazine
+    mb.addCylinder({0.0f, -0.03f, -0.01f}, {0.0f, -0.13f, -0.045f}, 0.020f, 0.022f, 8, polymerCol, true, true, 0.74f, 0.90f);
     mb.addBox({-0.017f, -0.175f, 0.075f}, {0.017f, -0.032f, 0.145f}, polymerCol * 1.15f, 0.2f, 0.4f, 0.72f, 0.90f, true);
-    // Vented Picatinny rail handguard
     mb.addBox({-0.025f, -0.022f, 0.22f}, {0.025f, 0.048f, 0.46f}, railSteel, 0.5f, 0.2f, 0.82f, 0.98f, true);
-    // Precision barrel + flash suppressor muzzle (+Z)
-    mb.addCylinder({0.0f, 0.014f, 0.45f}, {0.0f, 0.014f, 0.60f}, 0.011f, 0.010f, 8, gunMetal * 1.15f, false, true, 0.86f, 1.0f);
-    mb.addCylinder({0.0f, 0.014f, 0.58f}, {0.0f, 0.014f, 0.64f}, 0.015f, 0.015f, 8, polymerCol, true, true, 0.88f, 1.0f);
-    // Top holographic red-dot optic sight & front post
+    mb.addCylinder({0.0f, 0.014f, 0.45f}, {0.0f, 0.014f, 0.60f}, 0.011f, 0.010f, 10, gunMetal * 1.15f, false, true, 0.86f, 1.0f);
+    mb.addCylinder({0.0f, 0.014f, 0.58f}, {0.0f, 0.014f, 0.64f}, 0.015f, 0.015f, 10, polymerCol, true, true, 0.88f, 1.0f);
     mb.addBox({-0.020f, 0.055f, 0.03f}, {0.020f, 0.105f, 0.13f}, polymerCol, 0.2f, 0.2f, 0.88f, 1.0f, true);
     mb.addBox({-0.008f, 0.048f, 0.42f}, {0.008f, 0.095f, 0.45f}, railSteel, 0.1f, 0.1f, 0.90f, 1.0f, false);
-
     return std::move(mb.data);
 }
 
-// ============================================================================
-// 24. WaterGrid: 160x160 Subdivided Ocean/Harbor Grid covering [-1400, +1400] at Y=0
-// ============================================================================
 MeshData buildWaterGrid() {
     MeshData mesh;
     constexpr uint32_t CELLS = 160;
@@ -1366,10 +2978,7 @@ MeshData buildWaterGrid() {
     mesh.vertices.reserve(size_t(VERTS_PER_SIDE) * VERTS_PER_SIDE);
     mesh.indices.reserve(size_t(CELLS) * CELLS * 6);
 
-    // Smooth non-linear concentration gives extra-fine vertex resolution near the harbor/coast
-    // while seamlessly covering the full [-1400, +1400] ocean horizon
     auto mapCoord = [](float t) -> float {
-        // t in [-1, +1] -> exact [-1400, +1400]
         return HALF_EXTENT * (0.58f * t + 0.42f * t * t * t);
     };
 
@@ -1384,17 +2993,16 @@ MeshData buildWaterGrid() {
             float u  = (wx / HALF_EXTENT) * 0.5f + 0.5f;
 
             Vertex vert;
-            vert.pos     = Vec3(wx, 0.0f, wz);
-            vert.normal  = Vec3(0.0f, 1.0f, 0.0f);
-            vert.tangent = Vec4(1.0f, 0.0f, 0.0f, 1.0f);
-            vert.uv      = Vec2(u, v);
-            vert.color   = Vec4(1.0f, 1.0f, 1.0f, 1.0f);
+            vert.pos      = Vec3(wx, 0.0f, wz);
+            vert.normal   = Vec3(0.0f, 1.0f, 0.0f);
+            vert.tangent  = Vec4(1.0f, 0.0f, 0.0f, 1.0f);
+            vert.uv       = Vec2(u, v);
+            vert.color    = Vec4(1.0f, 1.0f, 1.0f, 1.0f);
+            vert.boneData = rigidBone();
             mesh.vertices.push_back(vert);
         }
     }
 
-    // CCW winding when viewed from +Y above: (i0, i2, i1) and (i1, i2, i3)
-    // Verify: p0=(x0,0,z0), p2=(x0,0,z1), p1=(x1,0,z0) -> cross((0,0,dz), (dx,0,0)) = (0, +dz*dx, 0) = +Y!
     for (uint32_t gz = 0; gz < CELLS; ++gz) {
         for (uint32_t gx = 0; gx < CELLS; ++gx) {
             uint32_t i0 = gz * VERTS_PER_SIDE + gx;
@@ -1428,20 +3036,43 @@ std::vector<MeshData> MeshGenerator::generateAllMeshes() {
     meshes[size_t(MeshID::MidriseBuilding)]   = buildMidriseBuilding();
     meshes[size_t(MeshID::VillaBuilding)]     = buildVillaBuilding();
     meshes[size_t(MeshID::WarehouseBuilding)] = buildWarehouseBuilding();
+    meshes[size_t(MeshID::BankBuilding)]      = buildBankBuilding();
+    meshes[size_t(MeshID::JewelryStore)]      = buildJewelryStore();
+    meshes[size_t(MeshID::CornerStore)]       = buildCornerStore();
     meshes[size_t(MeshID::BridgeDeck)]        = buildBridgeDeck();
     meshes[size_t(MeshID::PierWood)]          = buildPierWood();
     meshes[size_t(MeshID::StreetLamp)]        = buildStreetLamp();
     meshes[size_t(MeshID::TrafficLight)]      = buildTrafficLight();
+    meshes[size_t(MeshID::TrafficSignalBulb)] = buildTrafficSignalBulb();
     meshes[size_t(MeshID::TreeTrunk)]         = buildTreeTrunk();
     meshes[size_t(MeshID::TreeCanopy)]        = buildTreeCanopy();
+    meshes[size_t(MeshID::PalmTrunk)]         = buildPalmTrunk();
+    meshes[size_t(MeshID::PalmFronds)]        = buildPalmFronds();
+    meshes[size_t(MeshID::BushCluster)]       = buildBushCluster();
+    meshes[size_t(MeshID::FireHydrant)]       = buildFireHydrant();
+    meshes[size_t(MeshID::Mailbox)]           = buildMailbox();
+    meshes[size_t(MeshID::BusStop)]           = buildBusStop();
+    meshes[size_t(MeshID::BenchProp)]         = buildBenchProp();
+    meshes[size_t(MeshID::TrashBin)]          = buildTrashBin();
     meshes[size_t(MeshID::CrateProp)]         = buildCrateProp();
     meshes[size_t(MeshID::SportsCarBody)]     = buildSportsCarBody();
     meshes[size_t(MeshID::SedanBody)]         = buildSedanBody();
+    meshes[size_t(MeshID::MuscleCarBody)]     = buildMuscleCarBody();
+    meshes[size_t(MeshID::SUVBody)]           = buildSUVBody();
+    meshes[size_t(MeshID::PickupTruckBody)]   = buildPickupTruckBody();
+    meshes[size_t(MeshID::SemiBoxTruckBody)]  = buildSemiBoxTruckBody();
     meshes[size_t(MeshID::PoliceCarBody)]     = buildPoliceCarBody();
     meshes[size_t(MeshID::CarWheel)]          = buildCarWheel();
+    meshes[size_t(MeshID::TruckWheel)]        = buildTruckWheel();
     meshes[size_t(MeshID::SpeedBoatHull)]     = buildSpeedBoatHull();
     meshes[size_t(MeshID::PatrolBoatHull)]    = buildPatrolBoatHull();
-    meshes[size_t(MeshID::CharacterBody)]     = buildCharacterBody();
+    meshes[size_t(MeshID::CharHead)]          = buildCharHead();
+    meshes[size_t(MeshID::CharHairShort)]     = buildCharHairShort();
+    meshes[size_t(MeshID::CharHairLong)]      = buildCharHairLong();
+    meshes[size_t(MeshID::CharCap)]           = buildCharCap();
+    meshes[size_t(MeshID::CharTorsoShirt)]    = buildCharTorsoShirt();
+    meshes[size_t(MeshID::CharTorsoJacket)]   = buildCharTorsoJacket();
+    meshes[size_t(MeshID::CharLegsPants)]     = buildCharLegsPants();
     meshes[size_t(MeshID::WeaponRifle)]       = buildWeaponRifle();
     meshes[size_t(MeshID::WaterGrid)]         = buildWaterGrid();
 

@@ -3,583 +3,1137 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <thread>
 #include <vector>
 
 namespace gtip {
 
 namespace {
 
-constexpr uint32_t ATLAS_SIZE = 1024;
-constexpr uint32_t TILE_SIZE  = 512;
+constexpr uint32_t LAYER_SIZE = 1024;
+constexpr uint32_t CUBE_SIZE  = 512;
 constexpr uint32_t NOISE_SIZE = 128;
 
 inline uint8_t toByte(float v) {
     return static_cast<uint8_t>(clampf(v, 0.0f, 1.0f) * 255.0f + 0.5f);
 }
 
-inline uint32_t hash2D(int x, int y, uint32_t seed) {
-    uint32_t h = uint32_t(x) * 374761393u + uint32_t(y) * 668265263u + seed * 1442695041u;
-    return hashU32(h);
+inline uint32_t fastHash2D(int x, int y, uint32_t seed) {
+    uint32_t h = static_cast<uint32_t>(x) * 374761393u
+               + static_cast<uint32_t>(y) * 668265263u
+               + seed * 1442695041u;
+    h ^= h >> 15;
+    h *= 0x2c1b3c6du;
+    h ^= h >> 12;
+    h *= 0x297a2d39u;
+    h ^= h >> 15;
+    return h;
 }
 
-inline float hash2D01(int x, int y, uint32_t seed) {
-    return float(hash2D(x, y, seed) & 0x00FFFFFFu) / float(0x01000000u);
+inline float fastHash01(int x, int y, uint32_t seed) {
+    return static_cast<float>(fastHash2D(x, y, seed) & 0x00FFFFFFu) * (1.0f / 16777216.0f);
 }
 
-// Seamlessly periodic 2D value noise over [0, 1)^2 with integer frequency period
-inline float periodicValueNoise(float u, float v, int period, uint32_t seed) {
-    float x = u * float(period);
-    float y = v * float(period);
-    int ix = int(std::floor(x));
-    int iy = int(std::floor(y));
+// Fast power-of-two seamlessly periodic value noise over [0, 1)^2
+inline float periodicNoisePow2(float u, float v, int periodPow2, uint32_t seed) {
+    const int mask = periodPow2 - 1;
+    float x = u * float(periodPow2);
+    float y = v * float(periodPow2);
+    int ix = static_cast<int>(x);
+    int iy = static_cast<int>(y);
+    if (x < 0.0f && float(ix) != x) --ix;
+    if (y < 0.0f && float(iy) != y) --iy;
     float fx = x - float(ix);
     float fy = y - float(iy);
     float ux = fx * fx * (3.0f - 2.0f * fx);
     float uy = fy * fy * (3.0f - 2.0f * fy);
 
-    auto wrap = [period](int c) {
-        int m = c % period;
-        return m < 0 ? m + period : m;
-    };
+    int x0 = ix & mask;
+    int x1 = (ix + 1) & mask;
+    int y0 = iy & mask;
+    int y1 = (iy + 1) & mask;
 
-    int x0 = wrap(ix), x1 = wrap(ix + 1);
-    int y0 = wrap(iy), y1 = wrap(iy + 1);
-
-    float a = hash2D01(x0, y0, seed);
-    float b = hash2D01(x1, y0, seed);
-    float c = hash2D01(x0, y1, seed);
-    float d = hash2D01(x1, y1, seed);
+    float a = fastHash01(x0, y0, seed);
+    float b = fastHash01(x1, y0, seed);
+    float c = fastHash01(x0, y1, seed);
+    float d = fastHash01(x1, y1, seed);
     return lerpf(lerpf(a, b, ux), lerpf(c, d, ux), uy);
 }
 
-inline float periodicFbm(float u, float v, int basePeriod, int octaves, uint32_t seed) {
+inline float periodicFbmPow2(float u, float v, int basePeriodPow2, int octaves, uint32_t seed) {
     float sum = 0.0f;
     float amp = 0.5f;
     float norm = 0.0f;
-    int period = basePeriod;
+    int period = basePeriodPow2;
     for (int i = 0; i < octaves; ++i) {
-        sum += amp * periodicValueNoise(u, v, period, seed + uint32_t(i) * 97u);
+        sum += amp * periodicNoisePow2(u, v, period, seed + static_cast<uint32_t>(i) * 131u);
         norm += amp;
         amp *= 0.5f;
-        period *= 2;
+        period <<= 1;
     }
-    return norm > 0.0f ? sum / norm : 0.0f;
+    return sum / norm;
 }
 
-struct TileBuffers {
-    std::vector<uint8_t> albedo; // 512x512 RGBA
-    std::vector<uint8_t> orm;    // 512x512 RGBA (R=AO, G=Roughness, B=Metallic, A=EmissiveMask)
-    std::vector<float>   height; // 512x512 heightfield for Sobel tangent-space normal map
+inline void initTexture(ProceduralTexture& tex, uint32_t w, uint32_t h) {
+    tex.width = w;
+    tex.height = h;
+    tex.rgba.resize(size_t(w) * size_t(h) * 4u, 255);
+}
 
-    TileBuffers()
-        : albedo(TILE_SIZE * TILE_SIZE * 4, 255),
-          orm(TILE_SIZE * TILE_SIZE * 4, 255),
-          height(TILE_SIZE * TILE_SIZE, 0.5f) {}
+// Computes seamless periodic Sobel tangent-space normal map from a 1024x1024 heightfield
+void computeNormalMapFromHeight(const std::vector<float>& height, uint32_t size,
+                                float strength, ProceduralTexture& outNormal) {
+    initTexture(outNormal, size, size);
+    const uint32_t mask = size - 1u;
 
-    void setPixel(uint32_t x, uint32_t y,
-                  float r, float g, float b,
-                  float ao, float rough, float metal, float emissive,
-                  float h) {
-        size_t idx = (size_t(y) * TILE_SIZE + x) * 4;
-        albedo[idx + 0] = toByte(r);
-        albedo[idx + 1] = toByte(g);
-        albedo[idx + 2] = toByte(b);
-        albedo[idx + 3] = 255;
+    for (uint32_t y = 0; y < size; ++y) {
+        uint32_t ym1 = (y - 1u) & mask;
+        uint32_t yp1 = (y + 1u) & mask;
+        const float* rowT = &height[size_t(ym1) * size];
+        const float* rowM = &height[size_t(y)   * size];
+        const float* rowB = &height[size_t(yp1) * size];
+        uint8_t* dstRow = &outNormal.rgba[size_t(y) * size * 4u];
 
-        orm[idx + 0] = toByte(ao);
-        orm[idx + 1] = toByte(rough);
-        orm[idx + 2] = toByte(metal);
-        orm[idx + 3] = toByte(emissive);
+        for (uint32_t x = 0; x < size; ++x) {
+            uint32_t xm1 = (x - 1u) & mask;
+            uint32_t xp1 = (x + 1u) & mask;
 
-        height[size_t(y) * TILE_SIZE + x] = h;
-    }
-};
+            float dx = (rowT[xp1] + 2.0f * rowM[xp1] + rowB[xp1]) -
+                       (rowT[xm1] + 2.0f * rowM[xm1] + rowB[xm1]);
+            float dy = (rowB[xm1] + 2.0f * rowB[x]   + rowB[xp1]) -
+                       (rowT[xm1] + 2.0f * rowT[x]   + rowT[xp1]);
 
-// Blit a 512x512 tile into a 1024x1024 atlas and compute periodic Sobel tangent-space normals
-void blitTileToAtlas(const TileBuffers& tile,
-                     uint32_t tileX, uint32_t tileY,
-                     float normalStrength,
-                     ProceduralTexture& albedoAtlas,
-                     ProceduralTexture& normalAtlas,
-                     ProceduralTexture& ormAtlas) {
-    const uint32_t ox = tileX * TILE_SIZE;
-    const uint32_t oy = tileY * TILE_SIZE;
+            float nx = -dx * strength;
+            float ny = -dy * strength;
+            float invLen = 1.0f / std::sqrt(nx * nx + ny * ny + 1.0f);
+            nx *= invLen;
+            ny *= invLen;
+            float nz = invLen;
 
-    auto sampleH = [&](int x, int y) -> float {
-        int wx = ((x % int(TILE_SIZE)) + int(TILE_SIZE)) % int(TILE_SIZE);
-        int wy = ((y % int(TILE_SIZE)) + int(TILE_SIZE)) % int(TILE_SIZE);
-        return tile.height[size_t(wy) * TILE_SIZE + size_t(wx)];
-    };
-
-    for (uint32_t y = 0; y < TILE_SIZE; ++y) {
-        for (uint32_t x = 0; x < TILE_SIZE; ++x) {
-            size_t srcIdx = (size_t(y) * TILE_SIZE + x) * 4;
-            size_t dstIdx = (size_t(oy + y) * ATLAS_SIZE + (ox + x)) * 4;
-
-            for (int c = 0; c < 4; ++c) {
-                albedoAtlas.rgba[dstIdx + c] = tile.albedo[srcIdx + c];
-                ormAtlas.rgba[dstIdx + c]    = tile.orm[srcIdx + c];
-            }
-
-            // 3x3 Sobel filter on seamlessly wrapped tile heightfield
-            int ix = int(x), iy = int(y);
-            float tl = sampleH(ix - 1, iy - 1);
-            float tc = sampleH(ix,     iy - 1);
-            float tr = sampleH(ix + 1, iy - 1);
-            float ml = sampleH(ix - 1, iy);
-            float mr = sampleH(ix + 1, iy);
-            float bl = sampleH(ix - 1, iy + 1);
-            float bc = sampleH(ix,     iy + 1);
-            float br = sampleH(ix + 1, iy + 1);
-
-            float dx = (tr + 2.0f * mr + br) - (tl + 2.0f * ml + bl);
-            float dy = (bl + 2.0f * bc + br) - (tl + 2.0f * tc + tr);
-
-            Vec3 n = normalize(Vec3(-dx * normalStrength, -dy * normalStrength, 1.0f));
-            normalAtlas.rgba[dstIdx + 0] = toByte(n.x * 0.5f + 0.5f);
-            normalAtlas.rgba[dstIdx + 1] = toByte(n.y * 0.5f + 0.5f);
-            normalAtlas.rgba[dstIdx + 2] = toByte(n.z * 0.5f + 0.5f);
-            normalAtlas.rgba[dstIdx + 3] = 255;
+            size_t o = size_t(x) * 4u;
+            dstRow[o + 0] = toByte(nx * 0.5f + 0.5f);
+            dstRow[o + 1] = toByte(ny * 0.5f + 0.5f);
+            dstRow[o + 2] = toByte(nz * 0.5f + 0.5f);
+            dstRow[o + 3] = 255;
         }
     }
 }
 
 // ============================================================================
-// Tile (0,0): Detailed Urban Asphalt with Aggregate, Tire Wear & Lane Markings
+// Layer 0: High-Res Urban Asphalt (1024x1024)
+// Aggregate speckle, tar-sealed cracks, tire wear, double-yellow & white lines
 // ============================================================================
-TileBuffers generateAsphaltTile() {
-    TileBuffers tile;
-    const float invSize = 1.0f / float(TILE_SIZE);
+void generateLayerAsphalt(ProceduralTexture& alb, ProceduralTexture& nrm, ProceduralTexture& orm) {
+    initTexture(alb, LAYER_SIZE, LAYER_SIZE);
+    initTexture(orm, LAYER_SIZE, LAYER_SIZE);
+    std::vector<float> height(size_t(LAYER_SIZE) * LAYER_SIZE, 0.5f);
+    const float invS = 1.0f / float(LAYER_SIZE);
 
-    for (uint32_t y = 0; y < TILE_SIZE; ++y) {
-        float v = float(y) * invSize;
-        for (uint32_t x = 0; x < TILE_SIZE; ++x) {
-            float u = float(x) * invSize;
+    for (uint32_t y = 0; y < LAYER_SIZE; ++y) {
+        float v = float(y) * invS;
+        for (uint32_t x = 0; x < LAYER_SIZE; ++x) {
+            float u = float(x) * invS;
 
-            // Multi-scale mineral aggregate and tar patches
-            float macro   = periodicFbm(u, v, 4, 3, 101);
-            float medium  = periodicFbm(u, v, 16, 3, 202);
-            float grit    = periodicValueNoise(u, v, 128, 303);
-            float sparkle = hash2D01(int(x), int(y), 404);
+            float macro   = periodicFbmPow2(u, v, 8, 3, 101);
+            float medium  = periodicFbmPow2(u, v, 32, 3, 202);
+            float grit    = periodicNoisePow2(u, v, 256, 303);
+            float sparkle = fastHash01(int(x), int(y), 404);
 
-            // Subtle fine asphalt cracks
-            float crackNoise = std::abs(periodicFbm(u * 1.0f, v * 1.0f, 8, 3, 505) - 0.5f);
-            float crack = 1.0f - smoothstep(0.008f, 0.022f, crackNoise);
+            // Sinuous repaired tar cracks (dark smooth tar seams!)
+            float warp = (macro - 0.5f) * 0.14f;
+            float crackF = std::abs(periodicFbmPow2(u + warp, v - warp, 8, 3, 505) - 0.5f);
+            float tarSeam = 1.0f - smoothstep(0.004f, 0.015f, crackF);
+            float deepCrack = 1.0f - smoothstep(0.001f, 0.005f, crackF);
 
-            // Subtle tire wear tracks along both lanes (around u=0.25 and u=0.75)
-            float trackL1 = std::exp(-std::pow((u - 0.19f) / 0.048f, 2.0f));
-            float trackL2 = std::exp(-std::pow((u - 0.33f) / 0.048f, 2.0f));
-            float trackR1 = std::exp(-std::pow((u - 0.67f) / 0.048f, 2.0f));
-            float trackR2 = std::exp(-std::pow((u - 0.81f) / 0.048f, 2.0f));
-            float tireWear = clampf(trackL1 + trackL2 + trackR1 + trackR2, 0.0f, 1.0f);
+            // Subtle damp / rubberized tire wear bands along lanes
+            auto gauss = [](float d, float w) { float q = d / w; return std::exp(-q * q); };
+            float wear = clampf(gauss(u - 0.18f, 0.045f) + gauss(u - 0.33f, 0.045f) +
+                                gauss(u - 0.67f, 0.045f) + gauss(u - 0.82f, 0.045f), 0.0f, 1.0f);
 
-            // Base dark asphalt albedo
-            float baseTone = 0.145f + (macro - 0.5f) * 0.055f + (medium - 0.5f) * 0.045f + (grit - 0.5f) * 0.05f;
-            if (sparkle > 0.91f) {
-                baseTone += 0.055f; // tiny light mineral stone fleck
-            }
-            baseTone *= (1.0f - 0.16f * tireWear);
-            baseTone *= (1.0f - 0.42f * crack);
+            float tone = 0.135f + (macro - 0.5f) * 0.055f + (medium - 0.5f) * 0.045f + (grit - 0.5f) * 0.055f;
+            if (sparkle > 0.90f) tone += 0.060f;
+            else if (sparkle < 0.08f) tone -= 0.030f;
 
-            float r = baseTone * 0.98f;
-            float g = baseTone * 1.00f;
-            float b = baseTone * 1.04f;
+            tone *= (1.0f - 0.14f * wear);
+            tone = lerpf(tone, 0.065f, tarSeam * 0.85f);
 
-            float rough = 0.84f - 0.18f * tireWear + (grit - 0.5f) * 0.10f - (macro - 0.5f) * 0.06f;
-            float ao = 0.94f - 0.08f * grit - 0.30f * crack;
-            float h = 0.50f + (medium - 0.5f) * 0.14f + (grit - 0.5f) * 0.24f + (sparkle - 0.5f) * 0.08f - 0.28f * crack;
+            float r = tone * 0.98f;
+            float g = tone * 1.00f;
+            float b = tone * 1.05f;
 
-            // Road lane markings with slight weathered chipping
-            float paintWear = smoothstep(0.24f, 0.62f, periodicFbm(u, v, 32, 3, 606));
+            // Realistic rough-vs-damp specular & glossy tar seam variation
+            float dampPatch = smoothstep(0.58f, 0.82f, macro);
+            float rough = 0.84f - 0.16f * wear - 0.20f * dampPatch + (grit - 0.5f) * 0.10f;
+            rough = lerpf(rough, 0.24f, tarSeam);
+            float ao = 0.95f - 0.09f * grit - 0.25f * deepCrack;
+            float h = 0.50f + (medium - 0.5f) * 0.14f + (grit - 0.5f) * 0.24f + (sparkle - 0.5f) * 0.10f
+                    - 0.22f * deepCrack + 0.05f * (tarSeam - deepCrack);
 
-            // Center double/dashed golden-yellow line at u = 0.5
-            float distCenterLeft  = std::abs(u - 0.486f);
-            float distCenterRight = std::abs(u - 0.514f);
-            float dashMask = smoothstep(0.02f, 0.05f, fractf(v * 2.0f)) *
-                             (1.0f - smoothstep(0.60f, 0.63f, fractf(v * 2.0f)));
-            float yellowSolid = (1.0f - smoothstep(0.0055f, 0.0085f, distCenterLeft));
-            float yellowDash  = (1.0f - smoothstep(0.0055f, 0.0085f, distCenterRight)) * dashMask;
-            float yellowMask  = clampf(yellowSolid + yellowDash, 0.0f, 1.0f) * (0.65f + 0.35f * paintWear);
+            // Crisp road paint with realistic micro-chipping over aggregate
+            float paintWear = smoothstep(0.20f, 0.56f, medium * 0.65f + grit * 0.35f);
+            float yellowL = 1.0f - smoothstep(0.0055f, 0.0080f, std::abs(u - 0.486f));
+            float yellowR = 1.0f - smoothstep(0.0055f, 0.0080f, std::abs(u - 0.514f));
+            float yellowMask = clampf(yellowL + yellowR, 0.0f, 1.0f) * (0.72f + 0.28f * paintWear);
 
-            // Crisp white outer shoulder lines at u = 0.055 and u = 0.945
-            float edgeL = 1.0f - smoothstep(0.006f, 0.0095f, std::abs(u - 0.055f));
-            float edgeR = 1.0f - smoothstep(0.006f, 0.0095f, std::abs(u - 0.945f));
-            float whiteMask = clampf(edgeL + edgeR, 0.0f, 1.0f) * (0.68f + 0.32f * paintWear);
+            float edgeL = 1.0f - smoothstep(0.006f, 0.009f, std::abs(u - 0.052f));
+            float edgeR = 1.0f - smoothstep(0.006f, 0.009f, std::abs(u - 0.948f));
+            float whiteMask = clampf(edgeL + edgeR, 0.0f, 1.0f) * (0.74f + 0.26f * paintWear);
 
             if (yellowMask > 0.001f) {
-                r = lerpf(r, 0.88f, yellowMask);
-                g = lerpf(g, 0.66f, yellowMask);
-                b = lerpf(b, 0.14f, yellowMask);
+                r = lerpf(r, 0.90f, yellowMask);
+                g = lerpf(g, 0.68f, yellowMask);
+                b = lerpf(b, 0.13f, yellowMask);
                 rough = lerpf(rough, 0.52f, yellowMask);
                 h += 0.025f * yellowMask;
             }
             if (whiteMask > 0.001f) {
-                r = lerpf(r, 0.86f, whiteMask);
-                g = lerpf(g, 0.86f, whiteMask);
-                b = lerpf(b, 0.84f, whiteMask);
-                rough = lerpf(rough, 0.55f, whiteMask);
+                r = lerpf(r, 0.88f, whiteMask);
+                g = lerpf(g, 0.88f, whiteMask);
+                b = lerpf(b, 0.85f, whiteMask);
+                rough = lerpf(rough, 0.54f, whiteMask);
                 h += 0.025f * whiteMask;
             }
 
-            tile.setPixel(x, y, r, g, b, clampf(ao, 0.35f, 1.0f), clampf(rough, 0.35f, 0.96f), 0.0f, 0.0f, h);
+            size_t idx = (size_t(y) * LAYER_SIZE + x) * 4u;
+            alb.rgba[idx + 0] = toByte(r);
+            alb.rgba[idx + 1] = toByte(g);
+            alb.rgba[idx + 2] = toByte(b);
+            alb.rgba[idx + 3] = 255;
+
+            orm.rgba[idx + 0] = toByte(clampf(ao, 0.35f, 1.0f));
+            orm.rgba[idx + 1] = toByte(clampf(rough, 0.22f, 0.96f));
+            orm.rgba[idx + 2] = 0;
+            orm.rgba[idx + 3] = 0; // WindowMask = 0
+
+            height[size_t(y) * LAYER_SIZE + x] = h;
         }
     }
-    return tile;
+    computeNormalMapFromHeight(height, LAYER_SIZE, 2.2f, nrm);
 }
 
 // ============================================================================
-// Tile (1,0): Urban Concrete & Sidewalk Paving Slabs with Expansion Joints
+// Layer 1: Concrete / Granite Sidewalk Paving Slabs (1024x1024)
+// 4x4 beveled paving slabs, mortar seams, micro-pitting, edge grime
 // ============================================================================
-TileBuffers generateConcreteTile() {
-    TileBuffers tile;
-    const float invSize = 1.0f / float(TILE_SIZE);
+void generateLayerConcrete(ProceduralTexture& alb, ProceduralTexture& nrm, ProceduralTexture& orm) {
+    initTexture(alb, LAYER_SIZE, LAYER_SIZE);
+    initTexture(orm, LAYER_SIZE, LAYER_SIZE);
+    std::vector<float> height(size_t(LAYER_SIZE) * LAYER_SIZE, 0.5f);
+    const float invS = 1.0f / float(LAYER_SIZE);
     constexpr int SLABS = 4;
 
-    for (uint32_t y = 0; y < TILE_SIZE; ++y) {
-        float v = float(y) * invSize;
-        for (uint32_t x = 0; x < TILE_SIZE; ++x) {
-            float u = float(x) * invSize;
+    for (uint32_t y = 0; y < LAYER_SIZE; ++y) {
+        float v = float(y) * invS;
+        for (uint32_t x = 0; x < LAYER_SIZE; ++x) {
+            float u = float(x) * invS;
 
             float su = u * float(SLABS);
             float sv = v * float(SLABS);
-            int cellX = int(std::floor(su)) % SLABS;
-            int cellY = int(std::floor(sv)) % SLABS;
+            int cx = static_cast<int>(su) & (SLABS - 1);
+            int cy = static_cast<int>(sv) & (SLABS - 1);
             float fu = su - std::floor(su);
             float fv = sv - std::floor(sv);
 
-            // Distance to slab seam in [0..0.5]
-            float edgeX = std::min(fu, 1.0f - fu);
-            float edgeY = std::min(fv, 1.0f - fv);
-            float edgeDist = std::min(edgeX, edgeY);
+            float dEdge = std::min(std::min(fu, 1.0f - fu), std::min(fv, 1.0f - fv));
+            float seam  = 1.0f - smoothstep(0.008f, 0.018f, dEdge);
+            float bevel = smoothstep(0.015f, 0.042f, dEdge);
+            float grime = (1.0f - smoothstep(0.014f, 0.14f, dEdge));
 
-            // Crisp beveled expansion joint
-            float jointMask = 1.0f - smoothstep(0.012f, 0.028f, edgeDist);
-            float bevelMask = 1.0f - smoothstep(0.028f, 0.055f, edgeDist);
+            float slabRand = fastHash01(cx, cy, 701);
+            float macro = periodicFbmPow2(u, v, 8, 3, 711);
+            float fine  = periodicNoisePow2(u, v, 128, 722);
+            float pit   = fastHash01(int(x), int(y), 733);
+            float pitHole = (pit < 0.025f) ? 1.0f : 0.0f;
 
-            // Subtle per-slab color & weathering variation
-            float slabTone = (hash2D01(cellX, cellY, 707) - 0.5f) * 0.075f;
-            float weather  = periodicFbm(u, v, 6, 4, 808);
-            float fineSand = periodicFbm(u, v, 64, 2, 909);
-            float grain    = hash2D01(int(x), int(y), 1010);
+            float base = 0.62f + (slabRand - 0.5f) * 0.075f + (macro - 0.5f) * 0.09f + (fine - 0.5f) * 0.045f;
+            base *= (1.0f - 0.12f * grime * (0.4f + 0.6f * macro));
+            base *= (1.0f - 0.44f * seam);
+            base *= (1.0f - 0.16f * pitHole);
 
-            // Subtle grime collecting near expansion joints
-            float grime = (1.0f - smoothstep(0.0f, 0.14f, edgeDist)) * (0.35f + 0.65f * weather);
+            float r = base * 1.01f;
+            float g = base * 0.99f;
+            float b = base * 0.96f;
 
-            float lum = 0.61f + slabTone + (weather - 0.5f) * 0.11f + (fineSand - 0.5f) * 0.055f + (grain - 0.5f) * 0.025f;
-            lum *= (1.0f - 0.14f * grime);
-            lum *= (1.0f - 0.45f * jointMask);
+            float ao = clampf(0.95f - 0.46f * seam - 0.12f * grime - 0.12f * pitHole, 0.35f, 1.0f);
+            float rough = clampf(0.76f + (fine - 0.5f) * 0.14f + 0.16f * seam - (macro - 0.5f) * 0.10f, 0.52f, 0.96f);
+            float h = 0.56f * bevel + 0.10f * (1.0f - seam) + (fine - 0.5f) * 0.08f + (macro - 0.5f) * 0.05f - 0.16f * pitHole;
 
-            float r = lum * 1.01f;
-            float g = lum * 0.99f;
-            float b = lum * 0.96f;
+            size_t idx = (size_t(y) * LAYER_SIZE + x) * 4u;
+            alb.rgba[idx + 0] = toByte(r);
+            alb.rgba[idx + 1] = toByte(g);
+            alb.rgba[idx + 2] = toByte(b);
+            alb.rgba[idx + 3] = 255;
 
-            float ao = 0.98f - 0.12f * grime - 0.42f * jointMask - 0.06f * bevelMask;
-            float rough = 0.78f + (fineSand - 0.5f) * 0.12f + 0.12f * jointMask + 0.06f * grime;
-            float h = 0.62f + (fineSand - 0.5f) * 0.09f + (grain - 0.5f) * 0.03f
-                      - 0.08f * bevelMask - 0.36f * jointMask;
+            orm.rgba[idx + 0] = toByte(ao);
+            orm.rgba[idx + 1] = toByte(rough);
+            orm.rgba[idx + 2] = 0;
+            orm.rgba[idx + 3] = 0;
 
-            tile.setPixel(x, y, r, g, b, clampf(ao, 0.35f, 1.0f), clampf(rough, 0.55f, 0.96f), 0.0f, 0.0f, h);
+            height[size_t(y) * LAYER_SIZE + x] = h;
         }
     }
-    return tile;
+    computeNormalMapFromHeight(height, LAYER_SIZE, 2.4f, nrm);
 }
 
 // ============================================================================
-// Tile (0,1): Skyscraper Curtain-Wall Facade (Glass, Mullions, Lit Office Windows)
+// Layer 2: Modern Skyscraper Glass Curtain Wall (1024x1024)
+// 4x4 office window bays, brushed aluminum mullions, spandrels, ORM.a = 255 on glass!
 // ============================================================================
-TileBuffers generateFacadeTile() {
-    TileBuffers tile;
-    const float invSize = 1.0f / float(TILE_SIZE);
-    constexpr int COLS = 8;
-    constexpr int ROWS = 8;
+void generateLayerGlassCurtainWall(ProceduralTexture& alb, ProceduralTexture& nrm, ProceduralTexture& orm) {
+    initTexture(alb, LAYER_SIZE, LAYER_SIZE);
+    initTexture(orm, LAYER_SIZE, LAYER_SIZE);
+    std::vector<float> height(size_t(LAYER_SIZE) * LAYER_SIZE, 0.5f);
+    const float invS = 1.0f / float(LAYER_SIZE);
+    constexpr int BAYS = 4;
 
-    for (uint32_t y = 0; y < TILE_SIZE; ++y) {
-        float v = float(y) * invSize;
-        for (uint32_t x = 0; x < TILE_SIZE; ++x) {
-            float u = float(x) * invSize;
+    for (uint32_t y = 0; y < LAYER_SIZE; ++y) {
+        float v = float(y) * invS;
+        for (uint32_t x = 0; x < LAYER_SIZE; ++x) {
+            float u = float(x) * invS;
 
-            float gu = u * float(COLS);
-            float gv = v * float(ROWS);
-            int col = int(std::floor(gu)) % COLS;
-            int row = int(std::floor(gv)) % ROWS;
-            float fu = gu - std::floor(gu);
-            float fv = gv - std::floor(gv);
+            float bu = u * float(BAYS);
+            float bv = v * float(BAYS);
+            int bx = static_cast<int>(bu) & (BAYS - 1);
+            int by = static_cast<int>(bv) & (BAYS - 1);
+            float fu = bu - std::floor(bu);
+            float fv = bv - std::floor(bv);
 
-            // Architectural spandrel beam at bottom/top of each floor & vertical aluminum mullions
-            bool isSpandrel = (fv < 0.22f || fv > 0.93f);
-            bool isMullion  = (fu < 0.085f || fu > 0.915f);
-            bool isSubBar   = (std::abs(fu - 0.5f) < 0.025f);
-            bool isGasket   = (!isSpandrel && !isMullion) &&
-                              (fu < 0.11f || fu > 0.89f || fv < 0.245f || fv > 0.905f);
+            // Brushed aluminum vertical mullions (left/right edges) & concrete/metal spandrel band (top/bottom)
+            bool isVertMullion = (fu < 0.065f || fu > 0.935f);
+            bool isSpandrel    = (fv < 0.145f || fv > 0.915f);
+            bool isThinTransom = (std::abs(fv - 0.52f) < 0.016f); // Subtle mid-window aluminum bar
+            bool isGlass       = (!isVertMullion && !isSpandrel && !isThinTransom);
 
-            float fineNoise = periodicFbm(u, v, 32, 2, 1201);
+            float brushed = periodicNoisePow2(u * 0.5f, v * 4.0f, 64, 901);
+            float cellVar = fastHash01(bx, by, 911);
 
-            if (isSpandrel || isMullion || isSubBar) {
-                // Architectural concrete spandrel vs brushed dark aluminum mullion
-                bool metalFrame = isMullion || isSubBar || (fv > 0.18f && fv < 0.22f) || (fv > 0.93f && fv < 0.96f);
-                if (metalFrame) {
-                    float brush = 0.24f + (fineNoise - 0.5f) * 0.05f;
-                    float h = isSubBar ? 0.66f : 0.78f;
-                    tile.setPixel(x, y,
-                                  brush * 0.95f, brush * 0.99f, brush * 1.06f,
-                                  0.88f, 0.34f, 0.78f, 0.0f, h);
-                } else {
-                    // Ribbed architectural concrete/granite spandrel panel
-                    float rib = 0.5f + 0.5f * std::sin(fv * 80.0f);
-                    float stone = 0.42f + (fineNoise - 0.5f) * 0.08f + (rib - 0.5f) * 0.03f;
-                    float h = 0.74f + rib * 0.04f;
-                    tile.setPixel(x, y,
-                                  stone * 0.97f, stone * 0.99f, stone * 1.03f,
-                                  0.92f, 0.66f, 0.10f, 0.0f, h);
-                }
-            } else if (isGasket) {
-                // Dark rubber window gasket recession
-                tile.setPixel(x, y, 0.06f, 0.07f, 0.08f, 0.52f, 0.58f, 0.15f, 0.0f, 0.38f);
+            float r, g, b, ao, rough, metal, winMask, h;
+
+            if (isGlass) {
+                // Crystal-clean architectural tinted glass pane -> ORM.a = 1.0 (255) for Interior Mapping!
+                float edgeAO = smoothstep(0.065f, 0.12f, fu) * smoothstep(0.065f, 0.12f, 1.0f - fu)
+                             * smoothstep(0.145f, 0.21f, fv) * smoothstep(0.085f, 0.14f, 1.0f - fv);
+                // Subtle architectural blue-teal glass tint + slight top blind shadow
+                float blindZone = (fv < 0.28f && cellVar > 0.45f) ? 0.78f : 1.0f;
+                r = (0.28f + 0.05f * cellVar) * blindZone;
+                g = (0.40f + 0.06f * cellVar) * blindZone;
+                b = (0.50f + 0.07f * cellVar) * blindZone;
+                ao = lerpf(0.74f, 1.00f, edgeAO);
+                rough = 0.065f;
+                metal = 0.16f;
+                winMask = 1.0f;
+                h = 0.22f; // Recessed glass behind mullions
+            } else if (isSpandrel) {
+                // Architectural structural spandrel beam between skyscraper stories
+                float seamLine = (std::abs(fv - 0.07f) < 0.010f) ? 0.75f : 1.0f;
+                float grain = periodicNoisePow2(u, v, 64, 922);
+                float tone = (0.30f + 0.06f * grain) * seamLine;
+                r = tone * 0.94f;
+                g = tone * 0.98f;
+                b = tone * 1.06f;
+                ao = 0.86f * seamLine;
+                rough = 0.44f;
+                metal = 0.58f;
+                winMask = 0.0f;
+                h = 0.76f * seamLine;
             } else {
-                // Reflective architectural glass pane with interior room depth & emissive mask
-                float winU = (fu - 0.11f) / 0.78f;
-                float winV = (fv - 0.245f) / 0.66f;
-
-                // Suite clustering so adjacent office bays often share lighting state
-                int suiteX = col / 2;
-                float suiteRand = hash2D01(suiteX, row, 1401);
-                float bayRand   = hash2D01(col, row, 1502);
-                float tempRand  = hash2D01(col + 17, row + 31, 1603);
-                float blindRand = hash2D01(col + 5, row + 11, 1704);
-
-                bool isLit = (suiteRand > 0.46f && bayRand > 0.28f) || (bayRand > 0.78f);
-
-                // Subtle Venetian blinds in upper part of some windows
-                float blindCoverage = (blindRand > 0.42f) ? (0.25f + 0.45f * blindRand) : 0.0f;
-                float blindMask = 0.0f;
-                if (winV > (1.0f - blindCoverage)) {
-                    float slat = 0.5f + 0.5f * std::sin(winV * 75.0f);
-                    blindMask = 0.45f + 0.35f * slat;
-                }
-
-                // Simulated office interior gradient (brighter ceiling fixture near top, darker desk zone below)
-                float ceilingGlow = smoothstep(0.52f, 0.96f, winV);
-                float floorDark   = 1.0f - 0.42f * smoothstep(0.32f, 0.0f, winV);
-
-                // Slight geometric reflection warp per pane so skyscraper glass shimmers authentically
-                float paneWarpX = (bayRand - 0.5f) * 0.03f;
-                float paneWarpY = (tempRand - 0.5f) * 0.03f;
-                float h = 0.30f + winU * paneWarpX + winV * paneWarpY;
-
-                // Tinted architectural glass base (cool steel-blue / teal slate)
-                float r = lerpf(0.08f, 0.16f, winV) * floorDark;
-                float g = lerpf(0.14f, 0.24f, winV) * floorDark;
-                float b = lerpf(0.20f, 0.33f, winV) * floorDark;
-
-                float emissive = 0.0f;
-                if (isLit) {
-                    // Warm tungsten (3000K) to crisp cool office fluorescent (5500K)
-                    Vec3 warmCol{1.00f, 0.84f, 0.56f};
-                    Vec3 coolCol{0.76f, 0.89f, 1.00f};
-                    Vec3 roomCol = lerp(warmCol, coolCol, smoothstep(0.30f, 0.82f, tempRand));
-
-                    float intensity = (0.42f + 0.58f * ceilingGlow) * floorDark * (1.0f - 0.52f * blindMask);
-                    intensity *= (0.65f + 0.35f * bayRand);
-
-                    r = lerpf(r, roomCol.x * 0.85f, 0.55f * intensity);
-                    g = lerpf(g, roomCol.y * 0.85f, 0.55f * intensity);
-                    b = lerpf(b, roomCol.z * 0.85f, 0.55f * intensity);
-                    emissive = clampf(intensity, 0.12f, 1.0f);
-                } else {
-                    // Unlit interior subtly visible through tinted glass
-                    r = lerpf(r, 0.18f, blindMask * 0.35f);
-                    g = lerpf(g, 0.20f, blindMask * 0.35f);
-                    b = lerpf(b, 0.23f, blindMask * 0.35f);
-                }
-
-                // Glossy architectural glass (low roughness, subtle metallic Fresnel feel)
-                float rough = 0.08f + 0.05f * fineNoise + 0.06f * blindMask;
-                float metal = 0.22f;
-                float ao    = 0.94f - 0.15f * (1.0f - std::min(winU, 1.0f - winU) * 4.0f);
-                tile.setPixel(x, y, r, g, b, clampf(ao, 0.65f, 1.0f), clampf(rough, 0.06f, 0.28f), metal, emissive, h);
+                // Brushed anodized aluminum vertical mullions & transoms
+                float tone = 0.56f + (brushed - 0.5f) * 0.10f;
+                r = tone * 0.95f;
+                g = tone * 0.98f;
+                b = tone * 1.04f;
+                ao = 0.94f;
+                rough = 0.26f;
+                metal = 0.86f;
+                winMask = 0.0f;
+                h = 0.92f;
             }
+
+            size_t idx = (size_t(y) * LAYER_SIZE + x) * 4u;
+            alb.rgba[idx + 0] = toByte(r);
+            alb.rgba[idx + 1] = toByte(g);
+            alb.rgba[idx + 2] = toByte(b);
+            alb.rgba[idx + 3] = 255;
+
+            orm.rgba[idx + 0] = toByte(ao);
+            orm.rgba[idx + 1] = toByte(rough);
+            orm.rgba[idx + 2] = toByte(metal);
+            orm.rgba[idx + 3] = toByte(winMask);
+
+            height[size_t(y) * LAYER_SIZE + x] = h;
         }
     }
-    return tile;
+    computeNormalMapFromHeight(height, LAYER_SIZE, 2.8f, nrm);
 }
 
 // ============================================================================
-// Tile (1,1): Weathered Architectural Brick / Stucco & Timber Plank Micro-Detail
+// Layer 3: Multi-Tone Architectural Brick Facade + Inset Windows (1024x1024)
+// Running-bond brick masonry, mortar relief, limestone sills, ORM.a = 255 on glass!
 // ============================================================================
-TileBuffers generateBrickWoodDetailTile() {
-    TileBuffers tile;
-    const float invSize = 1.0f / float(TILE_SIZE);
-    constexpr int ROWS = 16;
-    constexpr int COLS = 8;
+void generateLayerBrickFacade(ProceduralTexture& alb, ProceduralTexture& nrm, ProceduralTexture& orm) {
+    initTexture(alb, LAYER_SIZE, LAYER_SIZE);
+    initTexture(orm, LAYER_SIZE, LAYER_SIZE);
+    std::vector<float> height(size_t(LAYER_SIZE) * LAYER_SIZE, 0.5f);
+    const float invS = 1.0f / float(LAYER_SIZE);
 
-    for (uint32_t y = 0; y < TILE_SIZE; ++y) {
-        float v = float(y) * invSize;
-        for (uint32_t x = 0; x < TILE_SIZE; ++x) {
-            float u = float(x) * invSize;
+    constexpr int WIN_COLS = 4;
+    constexpr int WIN_ROWS = 4;
+    constexpr int BRICK_COLS = 16;
+    constexpr int BRICK_ROWS = 32;
 
-            float rv = v * float(ROWS);
-            int row = int(std::floor(rv)) % ROWS;
-            float fv = rv - std::floor(rv);
+    for (uint32_t y = 0; y < LAYER_SIZE; ++y) {
+        float v = float(y) * invS;
+        for (uint32_t x = 0; x < LAYER_SIZE; ++x) {
+            float u = float(x) * invS;
 
-            // Half-brick running bond stagger
-            float stagger = (row & 1) ? 0.5f : 0.0f;
-            float ru = u * float(COLS) + stagger;
-            int col = int(std::floor(ru)) % COLS;
-            float fu = ru - std::floor(ru);
+            // Check 4x4 inset apartment/commercial window bay bounds
+            float wu = u * float(WIN_COLS);
+            float wv = v * float(WIN_ROWS);
+            float fu = wu - std::floor(wu);
+            float fv = wv - std::floor(wv);
 
-            float mortarH = 1.0f - smoothstep(0.05f, 0.105f, std::min(fv, 1.0f - fv));
-            float mortarV = 1.0f - smoothstep(0.025f, 0.055f, std::min(fu, 1.0f - fu));
-            float mortar  = clampf(std::max(mortarH, mortarV), 0.0f, 1.0f);
+            bool inOpening = (fu > 0.20f && fu < 0.80f && fv > 0.16f && fv < 0.80f);
+            bool inSill    = (fu > 0.15f && fu < 0.85f && fv >= 0.80f && fv < 0.88f);
+            bool inLintel  = (fu > 0.16f && fu < 0.84f && fv > 0.09f && fv <= 0.16f);
 
-            // Per-brick / per-plank tone & horizontal grain (reads cleanly for brick, wood piers, and crates!)
-            float pieceTone = hash2D01(col, row, 2101);
-            float hGrain    = periodicFbm(u, v * 4.0f, 16, 3, 2202);
-            float weather   = periodicFbm(u, v, 8, 3, 2303);
-            float micro     = hash2D01(int(x), int(y), 2404);
+            float r, g, b, ao, rough, metal, winMask, h;
 
-            // Neutral-warm architectural surface that tints cleanly via instance albedoTint
-            float baseR = 0.66f + (pieceTone - 0.5f) * 0.16f + (hGrain - 0.5f) * 0.09f;
-            float baseG = 0.56f + (pieceTone - 0.5f) * 0.12f + (hGrain - 0.5f) * 0.08f;
-            float baseB = 0.49f + (pieceTone - 0.5f) * 0.10f + (hGrain - 0.5f) * 0.07f;
+            if (inOpening) {
+                bool frameOuter = (fu < 0.25f || fu > 0.75f || fv < 0.21f || fv > 0.75f);
+                bool mullionH   = (std::abs(fv - 0.48f) < 0.022f);
+                bool mullionV   = (std::abs(fu - 0.50f) < 0.018f);
+                if (frameOuter || mullionH || mullionV) {
+                    // Dark bronze/wood architectural window sash frame
+                    r = 0.22f; g = 0.21f; b = 0.20f;
+                    ao = 0.82f;
+                    rough = 0.42f;
+                    metal = 0.22f;
+                    winMask = 0.0f;
+                    h = 0.45f;
+                } else {
+                    // Recessed glass pane -> ORM.a = 255 for Interior Mapping!
+                    r = 0.34f; g = 0.42f; b = 0.48f;
+                    ao = 0.90f;
+                    rough = 0.09f;
+                    metal = 0.10f;
+                    winMask = 1.0f;
+                    h = 0.16f;
+                }
+            } else if (inSill || inLintel) {
+                // Carved warm limestone window sill & lintel trim
+                float grain = periodicNoisePow2(u, v, 64, 1101);
+                float tone = 0.76f + (grain - 0.5f) * 0.08f;
+                r = tone * 1.02f; g = tone * 0.98f; b = tone * 0.90f;
+                ao = 0.92f;
+                rough = 0.72f;
+                metal = 0.0f;
+                winMask = 0.0f;
+                h = 0.92f;
+            } else {
+                // Authentic running-bond brick courses with recessed mortar joints
+                float byF = v * float(BRICK_ROWS);
+                int bRow = static_cast<int>(byF);
+                float rowShift = ((bRow & 1) != 0) ? 0.5f : 0.0f;
+                float bxF = u * float(BRICK_COLS) + rowShift;
+                int bCol = static_cast<int>(std::floor(bxF));
 
-            // Subtle weathering & rain streaks
-            float stain = 0.86f + 0.20f * weather;
-            baseR *= stain;
-            baseG *= stain;
-            baseB *= stain;
+                float bfU = bxF - std::floor(bxF);
+                float bfV = byF - std::floor(byF);
+                float mortarU = 1.0f - smoothstep(0.032f, 0.056f, std::min(bfU, 1.0f - bfU));
+                float mortarV = 1.0f - smoothstep(0.065f, 0.105f, std::min(bfV, 1.0f - bfV));
+                float mortar = clampf(std::max(mortarU, mortarV), 0.0f, 1.0f);
 
-            // Recessed mortar / plank seam
-            float mortarTone = 0.44f + (micro - 0.5f) * 0.06f;
-            float r = lerpf(baseR, mortarTone * 1.02f, mortar);
-            float g = lerpf(baseG, mortarTone * 1.00f, mortar);
-            float b = lerpf(baseB, mortarTone * 0.96f, mortar);
+                float bHash = fastHash01(bCol & (BRICK_COLS - 1), bRow & (BRICK_ROWS - 1), 1151);
+                float tex   = periodicFbmPow2(u, v, 32, 3, 1163);
+                float weather = periodicNoisePow2(u, v, 8, 1171);
 
-            float ao    = lerpf(0.95f - 0.08f * (1.0f - weather), 0.56f, mortar);
-            float rough = lerpf(0.76f + (hGrain - 0.5f) * 0.12f, 0.93f, mortar);
-            float metal = 0.04f;
-            float h     = lerpf(0.66f + (hGrain - 0.5f) * 0.12f + (pieceTone - 0.5f) * 0.08f + (micro - 0.5f) * 0.03f,
-                                0.24f, mortar);
+                // Warm terracotta / heritage red-ochre / kiln-brown brick variation
+                float br = 0.56f + (bHash - 0.5f) * 0.22f + (tex - 0.5f) * 0.10f;
+                float bg = 0.27f + (bHash - 0.5f) * 0.12f + (tex - 0.5f) * 0.07f;
+                float bb = 0.20f + (bHash - 0.5f) * 0.09f + (tex - 0.5f) * 0.05f;
+                float shade = 0.88f + 0.24f * weather;
+                br *= shade; bg *= shade; bb *= shade;
 
-            tile.setPixel(x, y, r, g, b, clampf(ao, 0.40f, 1.0f), clampf(rough, 0.55f, 0.96f), metal, 0.0f, h);
+                // Sandy light-gray mortar
+                float mr = 0.64f + (tex - 0.5f) * 0.08f;
+                float mg = 0.61f + (tex - 0.5f) * 0.08f;
+                float mb = 0.56f + (tex - 0.5f) * 0.08f;
+
+                r = lerpf(br, mr, mortar);
+                g = lerpf(bg, mg, mortar);
+                b = lerpf(bb, mb, mortar);
+                ao = lerpf(0.95f - 0.08f * tex, 0.54f, mortar);
+                rough = lerpf(0.80f + (tex - 0.5f) * 0.12f, 0.94f, mortar);
+                metal = 0.0f;
+                winMask = 0.0f;
+                h = lerpf(0.78f + (tex - 0.5f) * 0.12f + (bHash - 0.5f) * 0.05f, 0.34f, mortar);
+            }
+
+            size_t idx = (size_t(y) * LAYER_SIZE + x) * 4u;
+            alb.rgba[idx + 0] = toByte(r);
+            alb.rgba[idx + 1] = toByte(g);
+            alb.rgba[idx + 2] = toByte(b);
+            alb.rgba[idx + 3] = 255;
+
+            orm.rgba[idx + 0] = toByte(ao);
+            orm.rgba[idx + 1] = toByte(rough);
+            orm.rgba[idx + 2] = toByte(metal);
+            orm.rgba[idx + 3] = toByte(winMask);
+
+            height[size_t(y) * LAYER_SIZE + x] = h;
         }
     }
-    return tile;
+    computeNormalMapFromHeight(height, LAYER_SIZE, 3.0f, nrm);
 }
 
 // ============================================================================
-// 128x128 RGBA Blue Noise (toroidal high-pass rank-equalized decorrelated noise)
+// Layer 4: Polished Veined Marble Storefront + Brass Trim + Luxury Showcase Windows (1024x1024)
+// Used by Banks & Jewelry Stores! ORM.a = 255 on large showcase glass panes!
 // ============================================================================
-ProceduralTexture generateBlueNoiseTexture() {
-    ProceduralTexture tex;
-    tex.width  = NOISE_SIZE;
-    tex.height = NOISE_SIZE;
-    tex.rgba.resize(size_t(NOISE_SIZE) * NOISE_SIZE * 4, 255);
+void generateLayerMarbleStorefront(ProceduralTexture& alb, ProceduralTexture& nrm, ProceduralTexture& orm) {
+    initTexture(alb, LAYER_SIZE, LAYER_SIZE);
+    initTexture(orm, LAYER_SIZE, LAYER_SIZE);
+    std::vector<float> height(size_t(LAYER_SIZE) * LAYER_SIZE, 0.5f);
+    const float invS = 1.0f / float(LAYER_SIZE);
 
-    constexpr size_t N = size_t(NOISE_SIZE) * NOISE_SIZE;
-    std::vector<float> field(N);
-    std::vector<float> blur(N);
-    std::vector<uint32_t> order(N);
+    for (uint32_t y = 0; y < LAYER_SIZE; ++y) {
+        float v = float(y) * invS;
+        for (uint32_t x = 0; x < LAYER_SIZE; ++x) {
+            float u = float(x) * invS;
 
-    auto wrapIdx = [](int x, int y) -> size_t {
-        int wx = ((x % int(NOISE_SIZE)) + int(NOISE_SIZE)) % int(NOISE_SIZE);
-        int wy = ((y % int(NOISE_SIZE)) + int(NOISE_SIZE)) % int(NOISE_SIZE);
-        return size_t(wy) * NOISE_SIZE + size_t(wx);
+            // 2 grand luxury showcase window bays horizontally (u in [0..0.5], [0.5..1.0]), tall window vertically (v in [0.18..0.82])
+            float su = fractf(u * 2.0f);
+            float sv = v;
+
+            bool inGlassBox  = (su > 0.12f && su < 0.88f && sv > 0.16f && sv < 0.82f);
+            bool inBrassRim  = (!inGlassBox) && (su > 0.085f && su < 0.915f && sv > 0.13f && sv < 0.85f);
+            bool inBrassBand = (std::abs(sv - 0.07f) < 0.018f || std::abs(sv - 0.92f) < 0.018f);
+
+            float r, g, b, ao, rough, metal, winMask, h;
+
+            if (inGlassBox) {
+                // Fine vertical brass showcase muntin bar at center of each large bay
+                bool thinBrass = (std::abs(su - 0.50f) < 0.012f || std::abs(sv - 0.34f) < 0.010f);
+                if (thinBrass) {
+                    r = 0.86f; g = 0.70f; b = 0.32f;
+                    ao = 0.94f; rough = 0.22f; metal = 0.92f; winMask = 0.0f; h = 0.65f;
+                } else {
+                    // Crystal clear boutique/bank showcase glass -> ORM.a = 255 for Interior Mapping!
+                    r = 0.36f; g = 0.44f; b = 0.48f;
+                    ao = 0.96f; rough = 0.05f; metal = 0.12f; winMask = 1.0f; h = 0.18f;
+                }
+            } else if (inBrassRim || inBrassBand) {
+                // Brushed architectural gold/brass trim molding
+                float br = periodicNoisePow2(u * 4.0f, v * 0.5f, 64, 1401);
+                r = 0.88f + (br - 0.5f) * 0.06f;
+                g = 0.72f + (br - 0.5f) * 0.05f;
+                b = 0.34f + (br - 0.5f) * 0.04f;
+                ao = 0.94f;
+                rough = 0.24f;
+                metal = 0.90f;
+                winMask = 0.0f;
+                h = 0.88f;
+            } else {
+                // Polished veined travertine / Carrara marble ashlar stone blocks!
+                float bx = u * 4.0f;
+                float by = v * 8.0f;
+                float bfu = bx - std::floor(bx);
+                float bfv = by - std::floor(by);
+                float joint = 1.0f - smoothstep(0.012f, 0.025f, std::min(std::min(bfu, 1.0f - bfu), std::min(bfv, 1.0f - bfv)));
+
+                float warp = periodicFbmPow2(u, v, 8, 3, 1421);
+                float veinWave = std::sin((u * 3.0f + v * 2.0f + warp * 1.45f) * TWO_PI);
+                float vein = std::pow(clampf(1.0f - std::abs(veinWave), 0.0f, 1.0f), 6.0f);
+                float blockVar = fastHash01(int(bx) & 3, int(by) & 7, 1433);
+
+                float baseR = 0.90f + (blockVar - 0.5f) * 0.06f;
+                float baseG = 0.87f + (blockVar - 0.5f) * 0.06f;
+                float baseB = 0.82f + (blockVar - 0.5f) * 0.05f;
+
+                // Subtle warm taupe-gray marble veining
+                r = lerpf(baseR, 0.56f, vein * 0.45f) * (1.0f - 0.26f * joint);
+                g = lerpf(baseG, 0.54f, vein * 0.45f) * (1.0f - 0.26f * joint);
+                b = lerpf(baseB, 0.52f, vein * 0.45f) * (1.0f - 0.26f * joint);
+                ao = lerpf(0.96f, 0.62f, joint);
+                rough = lerpf(0.26f + 0.12f * vein, 0.72f, joint);
+                metal = 0.02f;
+                winMask = 0.0f;
+                h = lerpf(0.76f - 0.04f * vein, 0.42f, joint);
+            }
+
+            size_t idx = (size_t(y) * LAYER_SIZE + x) * 4u;
+            alb.rgba[idx + 0] = toByte(r);
+            alb.rgba[idx + 1] = toByte(g);
+            alb.rgba[idx + 2] = toByte(b);
+            alb.rgba[idx + 3] = 255;
+
+            orm.rgba[idx + 0] = toByte(ao);
+            orm.rgba[idx + 1] = toByte(rough);
+            orm.rgba[idx + 2] = toByte(metal);
+            orm.rgba[idx + 3] = toByte(winMask);
+
+            height[size_t(y) * LAYER_SIZE + x] = h;
+        }
+    }
+    computeNormalMapFromHeight(height, LAYER_SIZE, 2.5f, nrm);
+}
+
+// ============================================================================
+// Layer 5: Weathered Harbor Timber Planks + Brushed Anodized Fastener Detail (1024x1024)
+// ============================================================================
+void generateLayerWoodMetal(ProceduralTexture& alb, ProceduralTexture& nrm, ProceduralTexture& orm) {
+    initTexture(alb, LAYER_SIZE, LAYER_SIZE);
+    initTexture(orm, LAYER_SIZE, LAYER_SIZE);
+    std::vector<float> height(size_t(LAYER_SIZE) * LAYER_SIZE, 0.5f);
+    const float invS = 1.0f / float(LAYER_SIZE);
+    constexpr int PLANKS = 8;
+
+    for (uint32_t y = 0; y < LAYER_SIZE; ++y) {
+        float v = float(y) * invS;
+        for (uint32_t x = 0; x < LAYER_SIZE; ++x) {
+            float u = float(x) * invS;
+
+            float pu = u * float(PLANKS);
+            int pIdx = static_cast<int>(pu) & (PLANKS - 1);
+            float fu = pu - std::floor(pu);
+
+            float pHash = fastHash01(pIdx, 0, 1701);
+            float vOff = pHash * 0.7f;
+            float pv = fractf(v * 2.0f + vOff);
+
+            float seamU = 1.0f - smoothstep(0.016f, 0.036f, std::min(fu, 1.0f - fu));
+            float seamV = 1.0f - smoothstep(0.008f, 0.020f, std::min(pv, 1.0f - pv));
+            float seam  = clampf(std::max(seamU, seamV), 0.0f, 1.0f);
+
+            // Flowing longitudinal wood grain / brushed metallic streaks
+            float warp = periodicFbmPow2(u * 2.0f, v * 0.5f, 8, 3, 1721);
+            float rings = std::sin((fu * 3.5f + warp * 2.2f + pHash * 4.0f) * TWO_PI) * 0.5f + 0.5f;
+            float fiber = periodicNoisePow2(u * 8.0f, v * 0.5f, 32, 1733);
+
+            // Subtle steel fastener bolt heads near plank ends
+            float boltD1 = std::hypot((fu - 0.25f) * 0.65f, (pv - 0.06f) * 2.2f);
+            float boltD2 = std::hypot((fu - 0.75f) * 0.65f, (pv - 0.06f) * 2.2f);
+            float bolt = 1.0f - smoothstep(0.026f, 0.040f, std::min(boltD1, boltD2));
+
+            float base = 0.68f + (pHash - 0.5f) * 0.14f + (rings - 0.5f) * 0.14f + (fiber - 0.5f) * 0.08f;
+            float r = base * 1.06f;
+            float g = base * 0.96f;
+            float b = base * 0.84f;
+
+            r = lerpf(r, 0.36f, bolt * 0.85f) * (1.0f - 0.52f * seam);
+            g = lerpf(g, 0.38f, bolt * 0.85f) * (1.0f - 0.52f * seam);
+            b = lerpf(b, 0.40f, bolt * 0.85f) * (1.0f - 0.52f * seam);
+
+            float ao = clampf(lerpf(0.95f - 0.10f * (1.0f - rings), 0.36f, seam), 0.30f, 1.0f);
+            float rough = lerpf(clampf(0.68f + (fiber - 0.5f) * 0.18f, 0.45f, 0.92f), 0.30f, bolt);
+            float metal = lerpf(0.05f, 0.88f, bolt);
+            float h = lerpf(0.62f + (rings - 0.5f) * 0.14f + (fiber - 0.5f) * 0.10f + 0.18f * bolt, 0.18f, seam);
+
+            size_t idx = (size_t(y) * LAYER_SIZE + x) * 4u;
+            alb.rgba[idx + 0] = toByte(r);
+            alb.rgba[idx + 1] = toByte(g);
+            alb.rgba[idx + 2] = toByte(b);
+            alb.rgba[idx + 3] = 255;
+
+            orm.rgba[idx + 0] = toByte(ao);
+            orm.rgba[idx + 1] = toByte(rough);
+            orm.rgba[idx + 2] = toByte(metal);
+            orm.rgba[idx + 3] = 0;
+
+            height[size_t(y) * LAYER_SIZE + x] = h;
+        }
+    }
+    computeNormalMapFromHeight(height, LAYER_SIZE, 2.4f, nrm);
+}
+
+// ============================================================================
+// Layer 6: Lush Botanical Foliage & Grass Blade Detail (1024x1024)
+// Multi-shade overlapping organic leaf/blade texture with rich normal & AO!
+// ============================================================================
+void generateLayerFoliage(ProceduralTexture& alb, ProceduralTexture& nrm, ProceduralTexture& orm) {
+    initTexture(alb, LAYER_SIZE, LAYER_SIZE);
+    initTexture(orm, LAYER_SIZE, LAYER_SIZE);
+    std::vector<float> height(size_t(LAYER_SIZE) * LAYER_SIZE, 0.5f);
+    const float invS = 1.0f / float(LAYER_SIZE);
+
+    for (uint32_t y = 0; y < LAYER_SIZE; ++y) {
+        float v = float(y) * invS;
+        for (uint32_t x = 0; x < LAYER_SIZE; ++x) {
+            float u = float(x) * invS;
+
+            float macro  = periodicFbmPow2(u, v, 8, 3, 2101);
+            float mid    = periodicFbmPow2(u, v, 32, 3, 2113);
+            float fine   = periodicNoisePow2(u, v, 128, 2129);
+            // Directional overlapping botanical leaf/blade ridges at 2 crossed angles
+            float leafA  = std::sin((u * 24.0f + v * 16.0f + mid * 2.4f) * TWO_PI) * 0.5f + 0.5f;
+            float leafB  = std::sin((u * 16.0f - v * 24.0f + macro * 2.8f) * TWO_PI) * 0.5f + 0.5f;
+            float canopy = std::max(leafA * 0.65f + fine * 0.35f, leafB * 0.65f + mid * 0.35f);
+
+            // Sunlit emerald & olive botanical foliage tones (bright enough to blend cleanly with vertex tints!)
+            float r = lerpf(0.32f, 0.62f, canopy * 0.65f + macro * 0.35f);
+            float g = lerpf(0.56f, 0.90f, canopy * 0.65f + macro * 0.35f);
+            float b = lerpf(0.24f, 0.44f, canopy * 0.60f + fine * 0.40f);
+
+            float ao = clampf(0.46f + 0.54f * canopy, 0.38f, 1.0f);
+            float rough = clampf(0.76f - 0.16f * canopy + (fine - 0.5f) * 0.10f, 0.54f, 0.92f);
+            float h = 0.25f + 0.55f * canopy + 0.20f * fine;
+
+            size_t idx = (size_t(y) * LAYER_SIZE + x) * 4u;
+            alb.rgba[idx + 0] = toByte(r);
+            alb.rgba[idx + 1] = toByte(g);
+            alb.rgba[idx + 2] = toByte(b);
+            alb.rgba[idx + 3] = 255;
+
+            orm.rgba[idx + 0] = toByte(ao);
+            orm.rgba[idx + 1] = toByte(rough);
+            orm.rgba[idx + 2] = 0;
+            orm.rgba[idx + 3] = 0;
+
+            height[size_t(y) * LAYER_SIZE + x] = h;
+        }
+    }
+    computeNormalMapFromHeight(height, LAYER_SIZE, 2.2f, nrm);
+}
+
+// ============================================================================
+// Layer 7: Fine Woven Textile / Denim & Automotive Metallic Micro-Flake (1024x1024)
+// Bright neutral albedo so clothing, skin & glossy car paint tints stay pure!
+// ============================================================================
+void generateLayerFabricSkin(ProceduralTexture& alb, ProceduralTexture& nrm, ProceduralTexture& orm) {
+    initTexture(alb, LAYER_SIZE, LAYER_SIZE);
+    initTexture(orm, LAYER_SIZE, LAYER_SIZE);
+    std::vector<float> height(size_t(LAYER_SIZE) * LAYER_SIZE, 0.5f);
+    const float invS = 1.0f / float(LAYER_SIZE);
+
+    for (uint32_t y = 0; y < LAYER_SIZE; ++y) {
+        float v = float(y) * invS;
+        for (uint32_t x = 0; x < LAYER_SIZE; ++x) {
+            float u = float(x) * invS;
+
+            // Crisp diagonal twill fabric micro-weave + fine metallic micro-flake sparkle
+            float warpT = std::sin(u * 128.0f * TWO_PI) * 0.5f + 0.5f;
+            float weftT = std::sin((v * 128.0f + u * 32.0f) * TWO_PI) * 0.5f + 0.5f;
+            float weave = 0.5f * (warpT + weftT);
+            float softVar = periodicFbmPow2(u, v, 16, 2, 2501);
+            float flake = fastHash01(int(x), int(y), 2521);
+
+            // Bright neutral 0.90..1.00 albedo so skin, fabric & clearcoat car paint keep exact color
+            float tone = 0.93f + (weave - 0.5f) * 0.06f + (softVar - 0.5f) * 0.05f;
+            float ao = 0.92f + 0.08f * weave;
+            float rough = clampf(0.68f + (1.0f - weave) * 0.14f + (flake - 0.5f) * 0.06f, 0.52f, 0.88f);
+            float h = 0.50f + (weave - 0.5f) * 0.18f + (flake - 0.5f) * 0.12f;
+
+            size_t idx = (size_t(y) * LAYER_SIZE + x) * 4u;
+            alb.rgba[idx + 0] = toByte(tone);
+            alb.rgba[idx + 1] = toByte(tone);
+            alb.rgba[idx + 2] = toByte(tone);
+            alb.rgba[idx + 3] = 255;
+
+            orm.rgba[idx + 0] = toByte(ao);
+            orm.rgba[idx + 1] = toByte(rough);
+            orm.rgba[idx + 2] = 0;
+            orm.rgba[idx + 3] = 0;
+
+            height[size_t(y) * LAYER_SIZE + x] = h;
+        }
+    }
+    computeNormalMapFromHeight(height, LAYER_SIZE, 1.35f, nrm);
+}
+
+// ============================================================================
+// 6 Faces of 512x512 Furnished Modern Office / Lobby Interior Cubemap!
+// Vulkan/OpenGL standard right-handed face convention (+X, -X, +Y, -Y, +Z, -Z):
+//   Face 0 (+X): right wall  (y=0 top, y=511 bottom)
+//   Face 1 (-X): left wall   (y=0 top, y=511 bottom)
+//   Face 2 (+Y): ceiling     (acoustic grid + glowing recessed LED troffer panels!)
+//   Face 3 (-Y): floor       (warm executive hardwood / carpet tiles + desk shadows!)
+//   Face 4 (+Z): front wall  (plaster, bookshelves/luxury showcase, artwork, blinds)
+//   Face 5 (-Z): back wall   (executive desk, glowing dual monitors, artwork, plant!)
+// ============================================================================
+inline void setCubePixel(ProceduralTexture& face, uint32_t x, uint32_t y, float r, float g, float b) {
+    size_t idx = (size_t(y) * CUBE_SIZE + x) * 4u;
+    face.rgba[idx + 0] = toByte(r);
+    face.rgba[idx + 1] = toByte(g);
+    face.rgba[idx + 2] = toByte(b);
+    face.rgba[idx + 3] = 255;
+}
+
+void paintOfficeWallBase(float u, float v, float& r, float& g, float& b, int wallSeed) {
+    // v=0 is ceiling (+Y), v=1 is floor (-Y)
+    float plaster = periodicFbmPow2(u, v, 8, 2, static_cast<uint32_t>(3100 + wallSeed * 37));
+    // Soft warm gradient lit from ceiling LED troffers down toward floor
+    float lightFalloff = lerpf(1.06f, 0.72f, smoothstep(0.08f, 0.95f, v));
+    // Subtle corner AO darkening near u=0 and u=1
+    float cornerAO = smoothstep(0.0f, 0.14f, u) * smoothstep(0.0f, 0.14f, 1.0f - u);
+    float shade = lightFalloff * lerpf(0.74f, 1.0f, cornerAO);
+
+    // Warm modern gallery/office architectural plaster
+    r = (0.74f + (plaster - 0.5f) * 0.05f) * shade;
+    g = (0.71f + (plaster - 0.5f) * 0.05f) * shade;
+    b = (0.65f + (plaster - 0.5f) * 0.04f) * shade;
+
+    // Crown molding at top (v < 0.045) & dark walnut wood baseboard at bottom (v > 0.935)
+    if (v < 0.042f) {
+        r = 0.86f * shade; g = 0.85f * shade; b = 0.82f * shade;
+    } else if (v > 0.935f) {
+        r = 0.24f * shade; g = 0.17f * shade; b = 0.12f * shade;
+    }
+
+    // Subtle vertical architectural Venetian blind edge silhouettes on far left/right sides
+    if (u < 0.065f || u > 0.935f) {
+        float slat = std::sin(v * 38.0f * TWO_PI) * 0.5f + 0.5f;
+        r *= lerpf(0.76f, 0.96f, slat);
+        g *= lerpf(0.76f, 0.96f, slat);
+        b *= lerpf(0.78f, 0.98f, slat);
+    }
+}
+
+void generateInteriorCubemap(std::array<ProceduralTexture, 6>& faces) {
+    const float invS = 1.0f / float(CUBE_SIZE);
+    for (int f = 0; f < 6; ++f) {
+        initTexture(faces[f], CUBE_SIZE, CUBE_SIZE);
+    }
+
+    // ---- Face 2 (+Y): Suspended Acoustic Ceiling Grid + 4 Bright Glowing LED Troffers ----
+    for (uint32_t y = 0; y < CUBE_SIZE; ++y) {
+        float v = float(y) * invS;
+        for (uint32_t x = 0; x < CUBE_SIZE; ++x) {
+            float u = float(x) * invS;
+
+            float gu = fractf(u * 6.0f);
+            float gv = fractf(v * 6.0f);
+            float gridBar = 1.0f - smoothstep(0.025f, 0.055f, std::min(std::min(gu, 1.0f - gu), std::min(gv, 1.0f - gv)));
+            float grain = periodicNoisePow2(u, v, 64, 3201);
+
+            // Base off-white acoustic ceiling tile
+            float r = (0.78f + (grain - 0.5f) * 0.06f) * (1.0f - 0.28f * gridBar);
+            float g = (0.77f + (grain - 0.5f) * 0.06f) * (1.0f - 0.28f * gridBar);
+            float b = (0.74f + (grain - 0.5f) * 0.05f) * (1.0f - 0.28f * gridBar);
+
+            // 4 bright recessed LED troffer light panels at (0.28,0.28), (0.72,0.28), (0.28,0.72), (0.72,0.72)
+            float glow = 0.0f;
+            for (float lx : {0.28f, 0.72f}) {
+                for (float ly : {0.28f, 0.72f}) {
+                    float dx = std::abs(u - lx);
+                    float dy = std::abs(v - ly);
+                    if (dx < 0.115f && dy < 0.085f) {
+                        glow = 1.0f; // Pure glowing LED diffuser panel
+                    } else {
+                        float dist = std::hypot(std::max(0.0f, dx - 0.115f), std::max(0.0f, dy - 0.085f));
+                        glow = std::max(glow, std::exp(-dist * 14.0f) * 0.55f);
+                    }
+                }
+            }
+
+            r = lerpf(r, 1.00f, glow);
+            g = lerpf(g, 0.97f, glow);
+            b = lerpf(b, 0.89f, glow);
+            setCubePixel(faces[2], x, y, r, g, b);
+        }
+    }
+
+    // ---- Face 3 (-Y): Warm Executive Hardwood & Modern Office Carpet Floor + Desk Shadows ----
+    for (uint32_t y = 0; y < CUBE_SIZE; ++y) {
+        float v = float(y) * invS;
+        for (uint32_t x = 0; x < CUBE_SIZE; ++x) {
+            float u = float(x) * invS;
+
+            // Warm oak floorboards + inset modern charcoal-blue office rug in center
+            float pu = fractf(u * 12.0f);
+            float pv = fractf(v * 3.0f + float(int(u * 12.0f) & 1) * 0.5f);
+            float seam = 1.0f - smoothstep(0.02f, 0.05f, std::min(std::min(pu, 1.0f - pu), std::min(pv, 1.0f - pv)));
+            float grain = periodicNoisePow2(u * 8.0f, v * 2.0f, 32, 3301);
+
+            float r = (0.44f + (grain - 0.5f) * 0.08f) * (1.0f - 0.30f * seam);
+            float g = (0.31f + (grain - 0.5f) * 0.06f) * (1.0f - 0.30f * seam);
+            float b = (0.20f + (grain - 0.5f) * 0.04f) * (1.0f - 0.30f * seam);
+
+            // Woven slate-blue central office area rug
+            if (u > 0.18f && u < 0.82f && v > 0.18f && v < 0.82f) {
+                float weave = periodicNoisePow2(u, v, 128, 3317);
+                bool border = (u < 0.21f || u > 0.79f || v < 0.21f || v > 0.79f);
+                r = border ? 0.32f : (0.24f + (weave - 0.5f) * 0.05f);
+                g = border ? 0.34f : (0.28f + (weave - 0.5f) * 0.05f);
+                b = border ? 0.38f : (0.34f + (weave - 0.5f) * 0.05f);
+            }
+
+            // Soft contact AO around room perimeter + shadow under back-wall desk
+            float edgeAO = smoothstep(0.0f, 0.16f, u) * smoothstep(0.0f, 0.16f, 1.0f - u)
+                         * smoothstep(0.0f, 0.16f, v) * smoothstep(0.0f, 0.16f, 1.0f - v);
+            float deskShadow = (u > 0.22f && u < 0.76f && v > 0.70f) ? 0.62f : 1.0f;
+            float sh = lerpf(0.55f, 1.0f, edgeAO) * deskShadow;
+            setCubePixel(faces[3], x, y, r * sh, g * sh, b * sh);
+        }
+    }
+
+    // ---- Face 5 (-Z): Back Office Wall (Executive Desk, Dual Glowing Monitors, Artwork, Potted Plant!) ----
+    for (uint32_t y = 0; y < CUBE_SIZE; ++y) {
+        float v = float(y) * invS;
+        for (uint32_t x = 0; x < CUBE_SIZE; ++x) {
+            float u = float(x) * invS;
+            float r, g, b;
+            paintOfficeWallBase(u, v, r, g, b, 5);
+
+            // Warm desk-lamp light pool on back wall behind left side of desk
+            float lampDist = std::hypot((u - 0.28f) * 1.1f, (v - 0.54f) * 1.3f);
+            float lampPool = std::exp(-lampDist * 5.2f) * 0.35f;
+            r += lampPool * 1.0f; g += lampPool * 0.78f; b += lampPool * 0.42f;
+
+            // Framed modern golden-hour cityscape painting centered on upper wall (u: 0.30..0.70, v: 0.17..0.46)
+            if (u > 0.29f && u < 0.71f && v > 0.16f && v < 0.47f) {
+                bool frame = (u < 0.31f || u > 0.69f || v < 0.18f || v > 0.45f);
+                if (frame) {
+                    r = 0.20f; g = 0.16f; b = 0.12f;
+                } else {
+                    float pu = (u - 0.31f) / 0.38f;
+                    float pv = (v - 0.18f) / 0.27f;
+                    // Abstract sunset sky + dark city skyline silhouettes
+                    r = lerpf(0.24f, 0.94f, pv);
+                    g = lerpf(0.42f, 0.58f, pv);
+                    b = lerpf(0.74f, 0.32f, pv);
+                    float skyH = 0.55f + 0.25f * std::sin(std::floor(pu * 11.0f) * 2.3f);
+                    if (pv > skyH) {
+                        r = 0.14f; g = 0.16f; b = 0.22f;
+                    }
+                }
+            }
+
+            // Executive walnut wooden desk (u: 0.18..0.78, v: 0.68..0.95)
+            if (u > 0.18f && u < 0.78f && v > 0.68f && v < 0.95f) {
+                bool deskTop = (v < 0.72f);
+                bool legL = (u < 0.24f), legR = (u > 0.72f);
+                bool modesty = (v < 0.87f);
+                if (deskTop) {
+                    r = 0.42f; g = 0.28f; b = 0.18f;
+                } else if (legL || legR) {
+                    r = 0.26f; g = 0.18f; b = 0.12f;
+                } else if (modesty) {
+                    r = 0.20f; g = 0.14f; b = 0.10f;
+                } else {
+                    r *= 0.45f; g *= 0.45f; b *= 0.45f; // Shadow under desk
+                }
+            }
+
+            // Dual glowing widescreen computer monitors on desk! (Monitor L: 0.34..0.50, Monitor R: 0.52..0.68, v: 0.52..0.64)
+            for (float mx0 : {0.34f, 0.52f}) {
+                float mx1 = mx0 + 0.155f;
+                // Monitor stand
+                if (std::abs(u - (mx0 + 0.077f)) < 0.015f && v >= 0.64f && v <= 0.685f) {
+                    r = 0.22f; g = 0.24f; b = 0.27f;
+                }
+                if (u > mx0 && u < mx1 && v > 0.525f && v < 0.645f) {
+                    bool bezel = (u < mx0 + 0.008f || u > mx1 - 0.008f || v < 0.533f || v > 0.637f);
+                    if (bezel) {
+                        r = 0.12f; g = 0.13f; b = 0.15f;
+                    } else {
+                        // Bright glowing cyan/blue IDE/financial dashboard screen!
+                        float su = (u - mx0) / 0.155f;
+                        float sv = (v - 0.525f) / 0.12f;
+                        float line = (std::sin(sv * 24.0f) > 0.2f && su > 0.15f && su < 0.85f) ? 1.0f : 0.0f;
+                        r = lerpf(0.20f, 0.55f, line);
+                        g = lerpf(0.62f, 0.90f, line);
+                        b = lerpf(0.95f, 1.00f, line);
+                    }
+                }
+            }
+
+            // Warm brass desk lamp at u = 0.25, v = 0.56..0.68
+            if (u > 0.21f && u < 0.30f && v > 0.55f && v < 0.61f) {
+                r = 1.00f; g = 0.88f; b = 0.52f; // Glowing lamp shade
+            } else if (std::abs(u - 0.255f) < 0.008f && v >= 0.61f && v < 0.685f) {
+                r = 0.72f; g = 0.58f; b = 0.26f;
+            }
+
+            // Lush potted green ficus office plant in right corner (u: 0.80..0.93, v: 0.45..0.94)
+            if (u > 0.83f && u < 0.91f && v > 0.78f && v < 0.94f) {
+                // Ceramic planter pot
+                r = 0.76f; g = 0.74f; b = 0.70f;
+            } else {
+                float pd = std::hypot((u - 0.87f) * 1.4f, (v - 0.62f) * 0.85f);
+                float leafN = periodicNoisePow2(u * 4.0f, v * 4.0f, 16, 3401);
+                if (pd < 0.105f + (leafN - 0.5f) * 0.035f) {
+                    r = 0.16f + 0.12f * leafN;
+                    g = 0.40f + 0.24f * leafN;
+                    b = 0.14f + 0.08f * leafN;
+                }
+            }
+
+            setCubePixel(faces[5], x, y, r, g, b);
+        }
+    }
+
+    // ---- Face 0 (+X): Right Wall (Tall Bookshelf with Colorful Books + Framed Art + Credenza) ----
+    for (uint32_t y = 0; y < CUBE_SIZE; ++y) {
+        float v = float(y) * invS;
+        for (uint32_t x = 0; x < CUBE_SIZE; ++x) {
+            float u = float(x) * invS;
+            float r, g, b;
+            paintOfficeWallBase(u, v, r, g, b, 0);
+
+            // Tall walnut office bookcase (u: 0.14..0.52, v: 0.18..0.94)
+            if (u > 0.14f && u < 0.52f && v > 0.18f && v < 0.94f) {
+                float su = (u - 0.14f) / 0.38f;
+                float sv = (v - 0.18f) / 0.76f;
+                bool outerFrame = (su < 0.05f || su > 0.95f || sv < 0.03f || sv > 0.96f);
+                float shelfPos = fractf(sv * 5.0f);
+                bool shelfBoard = (shelfPos > 0.88f);
+                if (outerFrame || shelfBoard) {
+                    r = 0.34f; g = 0.22f; b = 0.14f;
+                } else {
+                    // Colorful vertical book spines on each shelf!
+                    int bookId = int(su * 16.0f);
+                    int shelfId = int(sv * 5.0f);
+                    float bh = fastHash01(bookId, shelfId, 3501);
+                    float bookTop = 0.18f + bh * 0.26f;
+                    if (shelfPos > bookTop && bh > 0.14f) {
+                        float hue = fastHash01(bookId + 13, shelfId + 7, 3511);
+                        if (hue < 0.25f)      { r = 0.68f; g = 0.20f; b = 0.18f; }
+                        else if (hue < 0.50f) { r = 0.18f; g = 0.34f; b = 0.56f; }
+                        else if (hue < 0.75f) { r = 0.76f; g = 0.64f; b = 0.34f; }
+                        else                  { r = 0.24f; g = 0.44f; b = 0.30f; }
+                    } else {
+                        r = 0.18f; g = 0.13f; b = 0.10f; // Shelf recess shadow
+                    }
+                }
+            }
+
+            // Modern office sofa/bench on right side (u: 0.58..0.90, v: 0.66..0.94)
+            if (u > 0.58f && u < 0.90f && v > 0.66f && v < 0.94f) {
+                if (v < 0.80f) { r = 0.24f; g = 0.28f; b = 0.34f; }
+                else if (v < 0.89f) { r = 0.28f; g = 0.32f; b = 0.38f; }
+                else { r = 0.16f; g = 0.12f; b = 0.09f; }
+            }
+
+            setCubePixel(faces[0], x, y, r, g, b);
+        }
+    }
+
+    // ---- Face 1 (-X): Left Wall (Large Glass Whiteboard + Colorful Charts + Filing Cabinet) ----
+    for (uint32_t y = 0; y < CUBE_SIZE; ++y) {
+        float v = float(y) * invS;
+        for (uint32_t x = 0; x < CUBE_SIZE; ++x) {
+            float u = float(x) * invS;
+            float r, g, b;
+            paintOfficeWallBase(u, v, r, g, b, 1);
+
+            // Large conference whiteboard (u: 0.18..0.76, v: 0.20..0.58)
+            if (u > 0.18f && u < 0.76f && v > 0.20f && v < 0.58f) {
+                bool frame = (u < 0.195f || u > 0.745f || v < 0.215f || v > 0.565f);
+                if (frame) {
+                    r = 0.56f; g = 0.58f; b = 0.62f;
+                } else {
+                    r = 0.93f; g = 0.94f; b = 0.95f;
+                    // Subtle colorful marker chart / sticky notes
+                    if (u > 0.24f && u < 0.31f && v > 0.26f && v < 0.34f) { r = 0.98f; g = 0.84f; b = 0.28f; }
+                    if (u > 0.33f && u < 0.40f && v > 0.27f && v < 0.35f) { r = 0.40f; g = 0.82f; b = 0.96f; }
+                    if (u > 0.48f && u < 0.70f && std::abs(v - (0.48f - (u - 0.48f) * 0.75f)) < 0.010f) {
+                        r = 0.86f; g = 0.22f; b = 0.22f; // Upward financial chart line!
+                    }
+                }
+            }
+
+            // Steel credenza / storage cabinets along bottom (u: 0.18..0.82, v: 0.68..0.94)
+            if (u > 0.18f && u < 0.82f && v > 0.68f && v < 0.94f) {
+                float dJoint = fractf((u - 0.18f) / 0.16f);
+                bool seam = (dJoint < 0.04f || dJoint > 0.96f || std::abs(v - 0.81f) < 0.012f);
+                r = seam ? 0.22f : 0.46f;
+                g = seam ? 0.23f : 0.48f;
+                b = seam ? 0.25f : 0.51f;
+            }
+
+            setCubePixel(faces[1], x, y, r, g, b);
+        }
+    }
+
+    // ---- Face 4 (+Z): Front/Opposite Wall (Luxury Showcase Display Pedestals & Warm Paneling) ----
+    for (uint32_t y = 0; y < CUBE_SIZE; ++y) {
+        float v = float(y) * invS;
+        for (uint32_t x = 0; x < CUBE_SIZE; ++x) {
+            float u = float(x) * invS;
+            float r, g, b;
+            paintOfficeWallBase(u, v, r, g, b, 4);
+
+            // Warm architectural wood slat accent wall panel + lit display niches
+            float slat = std::sin(u * 44.0f * TWO_PI) * 0.5f + 0.5f;
+            if (u > 0.15f && u < 0.85f && v > 0.12f && v < 0.92f) {
+                r = lerpf(0.32f, 0.50f, slat);
+                g = lerpf(0.22f, 0.36f, slat);
+                b = lerpf(0.14f, 0.24f, slat);
+            }
+            // Twin illuminated boutique/lobby display vitrine alcoves!
+            for (float cx : {0.34f, 0.66f}) {
+                if (std::abs(u - cx) < 0.11f && v > 0.24f && v < 0.74f) {
+                    float glow = 1.0f - smoothstep(0.24f, 0.74f, v) * 0.45f;
+                    r = 0.95f * glow; g = 0.88f * glow; b = 0.74f * glow;
+                    // Gold/diamond luxury display pedestal silhouette inside alcove
+                    if (std::abs(u - cx) < 0.045f && v > 0.56f) {
+                        r = 0.24f; g = 0.22f; b = 0.20f;
+                    } else if (std::hypot(u - cx, v - 0.50f) < 0.032f) {
+                        r = 0.96f; g = 0.84f; b = 0.36f; // Gleaming gold/jewel centerpiece
+                    }
+                }
+            }
+
+            setCubePixel(faces[4], x, y, r, g, b);
+        }
+    }
+}
+
+// ============================================================================
+// 128x128 RGBA High-Frequency Decorrelated Blue-Noise Texture
+// ============================================================================
+void generateBlueNoise(ProceduralTexture& outNoise) {
+    initTexture(outNoise, NOISE_SIZE, NOISE_SIZE);
+
+    // Interleaved gradient + high-pass decorrelated spatial noise per RGBA channel
+    auto sampleRaw = [](int x, int y, uint32_t ch) -> float {
+        int wx = x & int(NOISE_SIZE - 1u);
+        int wy = y & int(NOISE_SIZE - 1u);
+        float ig = fractf(52.9829189f * fractf(0.06711056f * float(wx + ch * 17u) + 0.00583715f * float(wy + ch * 31u)));
+        float h = fastHash01(wx, wy, 9001u + ch * 257u);
+        return fractf(ig + h * 0.35f);
     };
 
-    // Separable 5-tap Gaussian weights
-    constexpr float kW[5] = { 0.06136f, 0.24477f, 0.38774f, 0.24477f, 0.06136f };
-
-    for (uint32_t ch = 0; ch < 4; ++ch) {
-        uint32_t seed = 9100u + ch * 1337u;
-        for (uint32_t y = 0; y < NOISE_SIZE; ++y) {
-            for (uint32_t x = 0; x < NOISE_SIZE; ++x) {
-                // Seed with Interleaved Gradient Noise + hash perturbation for crisp initial high-freq energy
-                float ign = fractf(52.9829189f * fractf(0.06711056f * float(x + ch * 19u) +
-                                                        0.00583715f * float(y + ch * 37u)));
-                float rnd = hash2D01(int(x), int(y), seed);
-                field[size_t(y) * NOISE_SIZE + x] = 0.45f * ign + 0.55f * rnd;
+    for (uint32_t y = 0; y < NOISE_SIZE; ++y) {
+        for (uint32_t x = 0; x < NOISE_SIZE; ++x) {
+            size_t idx = (size_t(y) * NOISE_SIZE + x) * 4u;
+            for (uint32_t ch = 0; ch < 4; ++ch) {
+                float c = sampleRaw(int(x), int(y), ch);
+                float avg = 0.25f * (sampleRaw(int(x) - 1, int(y), ch) + sampleRaw(int(x) + 1, int(y), ch)
+                                   + sampleRaw(int(x), int(y) - 1, ch) + sampleRaw(int(x), int(y) + 1, ch));
+                float hp = clampf(0.5f + (c - avg) * 1.15f, 0.0f, 1.0f);
+                outNoise.rgba[idx + ch] = toByte(hp);
             }
-        }
-
-        // 3 toroidal high-pass + rank-histogram equalization passes push energy cleanly to high frequencies
-        for (int iter = 0; iter < 3; ++iter) {
-            // Horizontal blur
-            for (int y = 0; y < int(NOISE_SIZE); ++y) {
-                for (int x = 0; x < int(NOISE_SIZE); ++x) {
-                    float s = 0.0f;
-                    for (int k = -2; k <= 2; ++k) {
-                        s += kW[k + 2] * field[wrapIdx(x + k, y)];
-                    }
-                    blur[size_t(y) * NOISE_SIZE + size_t(x)] = s;
-                }
-            }
-            // Vertical blur + subtract low-frequency energy
-            for (int y = 0; y < int(NOISE_SIZE); ++y) {
-                for (int x = 0; x < int(NOISE_SIZE); ++x) {
-                    float s = 0.0f;
-                    for (int k = -2; k <= 2; ++k) {
-                        s += kW[k + 2] * blur[wrapIdx(x, y + k)];
-                    }
-                    size_t idx = size_t(y) * NOISE_SIZE + size_t(x);
-                    field[idx] = field[idx] - s;
-                }
-            }
-            // Rank-equalize back to uniform [0, 1) distribution
-            for (size_t i = 0; i < N; ++i) order[i] = uint32_t(i);
-            std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) {
-                return field[a] < field[b];
-            });
-            const float invN = 1.0f / float(N);
-            for (size_t rank = 0; rank < N; ++rank) {
-                field[order[rank]] = (float(rank) + 0.5f) * invN;
-            }
-        }
-
-        for (size_t i = 0; i < N; ++i) {
-            tex.rgba[i * 4 + ch] = toByte(field[i]);
         }
     }
-
-    return tex;
 }
 
 } // namespace
 
 ProceduralTextureSet TextureGenerator::generateAll() {
-    ProceduralTextureSet out;
+    ProceduralTextureSet set;
 
-    out.albedoAtlas.width  = ATLAS_SIZE;
-    out.albedoAtlas.height = ATLAS_SIZE;
-    out.albedoAtlas.rgba.resize(size_t(ATLAS_SIZE) * ATLAS_SIZE * 4, 255);
+    // Launch all 8 independent 1024x1024 PBR material layers + 6x512x512 cubemap in parallel!
+    std::vector<std::thread> workers;
+    workers.reserve(9);
 
-    out.normalAtlas.width  = ATLAS_SIZE;
-    out.normalAtlas.height = ATLAS_SIZE;
-    out.normalAtlas.rgba.resize(size_t(ATLAS_SIZE) * ATLAS_SIZE * 4, 255);
+    workers.emplace_back([&]() { generateLayerAsphalt(set.albedoLayers[0], set.normalLayers[0], set.ormLayers[0]); });
+    workers.emplace_back([&]() { generateLayerConcrete(set.albedoLayers[1], set.normalLayers[1], set.ormLayers[1]); });
+    workers.emplace_back([&]() { generateLayerGlassCurtainWall(set.albedoLayers[2], set.normalLayers[2], set.ormLayers[2]); });
+    workers.emplace_back([&]() { generateLayerBrickFacade(set.albedoLayers[3], set.normalLayers[3], set.ormLayers[3]); });
+    workers.emplace_back([&]() { generateLayerMarbleStorefront(set.albedoLayers[4], set.normalLayers[4], set.ormLayers[4]); });
+    workers.emplace_back([&]() { generateLayerWoodMetal(set.albedoLayers[5], set.normalLayers[5], set.ormLayers[5]); });
+    workers.emplace_back([&]() { generateLayerFoliage(set.albedoLayers[6], set.normalLayers[6], set.ormLayers[6]); });
+    workers.emplace_back([&]() { generateLayerFabricSkin(set.albedoLayers[7], set.normalLayers[7], set.ormLayers[7]); });
+    workers.emplace_back([&]() { generateInteriorCubemap(set.interiorCubeFaces); });
 
-    out.ormAtlas.width  = ATLAS_SIZE;
-    out.ormAtlas.height = ATLAS_SIZE;
-    out.ormAtlas.rgba.resize(size_t(ATLAS_SIZE) * ATLAS_SIZE * 4, 255);
+    generateBlueNoise(set.blueNoise);
 
-    // Tile (0,0): Asphalt road surface
-    TileBuffers asphalt = generateAsphaltTile();
-    blitTileToAtlas(asphalt, 0, 0, 2.2f, out.albedoAtlas, out.normalAtlas, out.ormAtlas);
+    for (auto& t : workers) {
+        t.join();
+    }
 
-    // Tile (1,0): Urban concrete & sidewalk paving slabs
-    TileBuffers concrete = generateConcreteTile();
-    blitTileToAtlas(concrete, 1, 0, 2.6f, out.albedoAtlas, out.normalAtlas, out.ormAtlas);
-
-    // Tile (0,1): Architectural skyscraper curtain-wall facade
-    TileBuffers facade = generateFacadeTile();
-    blitTileToAtlas(facade, 0, 1, 2.8f, out.albedoAtlas, out.normalAtlas, out.ormAtlas);
-
-    // Tile (1,1): Weathered brick / timber / architectural detail
-    TileBuffers brickWood = generateBrickWoodDetailTile();
-    blitTileToAtlas(brickWood, 1, 1, 2.8f, out.albedoAtlas, out.normalAtlas, out.ormAtlas);
-
-    // 128x128 RGBA Blue Noise
-    out.blueNoise = generateBlueNoiseTexture();
-
-    return out;
+    return set;
 }
 
 } // namespace gtip

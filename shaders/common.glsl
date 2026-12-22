@@ -1,4 +1,4 @@
-// GTIP Shared GLSL 460 Definitions & Descriptor Contracts
+// GTIP Shared GLSL 460 Definitions, GPU Human Skinning & Descriptor Contracts
 // Included by all vertex, fragment, and compute shaders via #include "common.glsl"
 
 #define MAX_CSM_CASCADES 4
@@ -13,7 +13,8 @@ struct GpuInstanceData {
     mat4 model;
     mat4 prevModel;
     vec4 albedoTint;
-    vec4 pbrParams; // x=roughness, y=metallic, z=emissive, w=materialType
+    vec4 pbrParams;  // x=roughness, y=metallic, z=emissive, w=materialType
+    vec4 animParams; // x=walkPhase, y=strideAmp, z=aimPitch/seed, w=skinFlag (>0.5 skinned)
 };
 
 struct GpuDynamicLight {
@@ -30,7 +31,7 @@ struct GpuGIProbe {
 };
 
 // ============================================================================
-// SET 0: Global Scene UBOs, SSBOs, and Procedural PBR Texture Atlases
+// SET 0: Global Scene UBOs, SSBOs, Mipmapped PBR 2D Texture Arrays & Interior Cubemap
 // ============================================================================
 layout(set = 0, binding = 0, std140) uniform SceneUBO {
     mat4 view;
@@ -87,10 +88,13 @@ layout(set = 0, binding = 5, std430) buffer ExposureSSBO {
     uint histogram[64];
 } exposureData;
 
-layout(set = 0, binding = 6) uniform sampler2D uAlbedoAtlas;
-layout(set = 0, binding = 7) uniform sampler2D uNormalAtlas;
-layout(set = 0, binding = 8) uniform sampler2D uOrmAtlas;
+// 8-layer 1024x1024 full-mipmap PBR Texture2DArrays (ZERO atlas mip-bleed!)
+layout(set = 0, binding = 6) uniform sampler2DArray uAlbedoArray;
+layout(set = 0, binding = 7) uniform sampler2DArray uNormalArray;
+layout(set = 0, binding = 8) uniform sampler2DArray uOrmArray;
 layout(set = 0, binding = 9) uniform sampler2D uBlueNoise;
+// 512x512x6 mipmapped procedural office/storefront room cubemap for Interior Mapping!
+layout(set = 0, binding = 10) uniform samplerCube uInteriorCube;
 
 layout(push_constant) uniform PushDraw {
     uint instanceOffset;
@@ -98,6 +102,150 @@ layout(push_constant) uniform PushDraw {
     float param0;
     float param1;
 } pc;
+
+// ============================================================================
+// Procedural 10-Bone Smooth GPU Human Skinning (Shared by G-Buffer & CSM!)
+// Bone IDs:
+//   0=Pelvis, 1=Torso/Spine, 2=Head,
+//   3=LeftUpperArm, 4=LeftForearm, 5=RightUpperArm, 6=RightForearm,
+//   7=LeftThigh, 8=LeftCalf, 9=RightThigh, 10=RightCalf
+// ============================================================================
+vec3 rotXAround(vec3 p, vec3 pivot, float angle) {
+    vec3 q = p - pivot;
+    float c = cos(angle), s = sin(angle);
+    return pivot + vec3(q.x, q.y * c - q.z * s, q.y * s + q.z * c);
+}
+vec3 rotYAround(vec3 p, vec3 pivot, float angle) {
+    vec3 q = p - pivot;
+    float c = cos(angle), s = sin(angle);
+    return pivot + vec3(q.x * c + q.z * s, q.y, -q.x * s + q.z * c);
+}
+vec3 rotZAround(vec3 p, vec3 pivot, float angle) {
+    vec3 q = p - pivot;
+    float c = cos(angle), s = sin(angle);
+    return pivot + vec3(q.x * c - q.y * s, q.x * s + q.y * c, q.z);
+}
+vec3 rotXDir(vec3 v, float angle) {
+    float c = cos(angle), s = sin(angle);
+    return vec3(v.x, v.y * c - v.z * s, v.y * s + v.z * c);
+}
+vec3 rotYDir(vec3 v, float angle) {
+    float c = cos(angle), s = sin(angle);
+    return vec3(v.x * c + v.z * s, v.y, -v.x * s + v.z * c);
+}
+
+void evalSingleBone(int boneId, vec3 p, vec3 n, float phase, float stride, float aimPitch, out vec3 outP, out vec3 outN) {
+    float s = sin(phase);
+    float c = cos(phase);
+    float bobY = abs(c) * 0.045 * stride;
+    float hipSwayX = s * 0.025 * stride;
+    float spineTwist = s * 0.14 * stride;
+    float breath = sin(phase * 0.35 + 1.0) * 0.008;
+
+    outP = p;
+    outN = n;
+
+    vec3 hipL = vec3(-0.105, 0.90, 0.0);
+    vec3 hipR = vec3( 0.105, 0.90, 0.0);
+    vec3 kneeL = vec3(-0.105, 0.48, 0.0);
+    vec3 kneeR = vec3( 0.105, 0.48, 0.0);
+    vec3 shL = vec3(-0.22, 1.40, 0.0);
+    vec3 shR = vec3( 0.22, 1.40, 0.0);
+    vec3 elbL = vec3(-0.24, 1.11, 0.0);
+    vec3 elbR = vec3( 0.24, 1.11, 0.0);
+    vec3 pelvis = vec3(0.0, 0.92, 0.0);
+    vec3 neck = vec3(0.0, 1.50, 0.0);
+
+    if (boneId == 0) { // Pelvis
+        outP += vec3(hipSwayX, bobY, 0.0);
+    } else if (boneId == 1) { // Torso/Spine
+        outP = rotYAround(outP, pelvis, spineTwist);
+        outP = rotXAround(outP, pelvis, 0.06 * stride + breath);
+        outP += vec3(hipSwayX * 0.8, bobY, 0.0);
+        outN = rotYDir(outN, spineTwist);
+    } else if (boneId == 2) { // Head
+        float headTurn = -spineTwist * 0.45;
+        outP = rotYAround(outP, neck, headTurn);
+        outP = rotXAround(outP, neck, clamp(aimPitch * 0.4, -0.35, 0.35));
+        outP += vec3(hipSwayX * 0.6, bobY, 0.0);
+        outN = rotYDir(outN, headTurn);
+    } else if (boneId == 3) { // Left Upper Arm
+        float swing = -s * 0.58 * stride;
+        outP = rotXAround(outP, shL, swing);
+        outP = rotYAround(outP, pelvis, spineTwist);
+        outP += vec3(hipSwayX * 0.8, bobY, 0.0);
+        outN = rotYDir(rotXDir(outN, swing), spineTwist);
+    } else if (boneId == 4) { // Left Forearm
+        float swing = -s * 0.58 * stride;
+        float bend = -(0.18 + max(0.0, -s) * 0.42) * stride;
+        outP = rotXAround(outP, elbL, bend);
+        outP = rotXAround(outP, shL, swing);
+        outP = rotYAround(outP, pelvis, spineTwist);
+        outP += vec3(hipSwayX * 0.8, bobY, 0.0);
+        outN = rotYDir(rotXDir(outN, swing + bend), spineTwist);
+    } else if (boneId == 5) { // Right Upper Arm
+        float swing = s * 0.58 * stride;
+        outP = rotXAround(outP, shR, swing);
+        outP = rotYAround(outP, pelvis, spineTwist);
+        outP += vec3(hipSwayX * 0.8, bobY, 0.0);
+        outN = rotYDir(rotXDir(outN, swing), spineTwist);
+    } else if (boneId == 6) { // Right Forearm
+        float swing = s * 0.58 * stride;
+        float bend = -(0.18 + max(0.0, s) * 0.42) * stride;
+        outP = rotXAround(outP, elbR, bend);
+        outP = rotXAround(outP, shR, swing);
+        outP = rotYAround(outP, pelvis, spineTwist);
+        outP += vec3(hipSwayX * 0.8, bobY, 0.0);
+        outN = rotYDir(rotXDir(outN, swing + bend), spineTwist);
+    } else if (boneId == 7) { // Left Thigh
+        float swing = s * 0.62 * stride;
+        outP = rotXAround(outP, hipL, swing);
+        outP += vec3(hipSwayX, bobY, 0.0);
+        outN = rotXDir(outN, swing);
+    } else if (boneId == 8) { // Left Calf + Foot
+        float swing = s * 0.62 * stride;
+        float kneeBend = max(0.0, -c) * 0.68 * stride;
+        outP = rotXAround(outP, kneeL, kneeBend);
+        outP = rotXAround(outP, hipL, swing);
+        outP += vec3(hipSwayX, bobY, 0.0);
+        outN = rotXDir(outN, swing + kneeBend);
+    } else if (boneId == 9) { // Right Thigh
+        float swing = -s * 0.62 * stride;
+        outP = rotXAround(outP, hipR, swing);
+        outP += vec3(hipSwayX, bobY, 0.0);
+        outN = rotXDir(outN, swing);
+    } else if (boneId == 10) { // Right Calf + Foot
+        float swing = -s * 0.62 * stride;
+        float kneeBend = max(0.0, c) * 0.68 * stride;
+        outP = rotXAround(outP, kneeR, kneeBend);
+        outP = rotXAround(outP, hipR, swing);
+        outP += vec3(hipSwayX, bobY, 0.0);
+        outN = rotXDir(outN, swing + kneeBend);
+    }
+}
+
+void applyHumanSkinning(inout vec3 pos, inout vec3 nrm, vec4 boneData, vec4 animParams) {
+    if (animParams.w < 0.5) return;
+    float wA = boneData.y;
+    float wB = boneData.w;
+    float wSum = wA + wB;
+    if (wSum < 0.001) return;
+
+    float phase = animParams.x;
+    float stride = clamp(animParams.y, 0.0, 1.35);
+    float aimPitch = animParams.z;
+
+    vec3 pA, nA, pB, nB;
+    evalSingleBone(int(boneData.x + 0.5), pos, nrm, phase, stride, aimPitch, pA, nA);
+    if (wB > 0.001) {
+        evalSingleBone(int(boneData.z + 0.5), pos, nrm, phase, stride, aimPitch, pB, nB);
+        pos = (pA * wA + pB * wB) / wSum;
+        nrm = normalize((nA * wA + nB * wB) / wSum);
+    } else {
+        pos = pA;
+        nrm = normalize(nA);
+    }
+}
 
 // ============================================================================
 // Common Helper Functions
@@ -154,19 +302,17 @@ vec3 sampleDynamicGI(vec3 worldPos, vec3 N) {
     return accum / max(totalW, 1e-4);
 }
 
-// Analytical atmospheric sky color (shared by sky probe, water reflections, fog, volumetric pass)
+// Analytical atmospheric sky color
 vec3 evalAtmosphericSky(vec3 dir, vec3 sunDir, vec3 sunColor, vec3 zenithCol, vec3 horizonCol) {
     vec3 d = normalize(dir);
     float up = clamp(d.y, -0.2, 1.0);
     float horizonFactor = pow(1.0 - max(up, 0.0), 3.2);
     vec3 sky = mix(zenithCol, horizonCol, horizonFactor);
 
-    // Subtle below-horizon ground/ocean bounce
     if (d.y < 0.0) {
         sky = mix(horizonCol * 0.45, zenithCol * 0.15, clamp(-d.y * 3.0, 0.0, 1.0));
     }
 
-    // Mie forward scattering aureole around sun
     float sunCos = max(dot(d, normalize(sunDir)), 0.0);
     float mieHalo = pow(sunCos, 12.0) * 0.45 + pow(sunCos, 128.0) * 1.8;
     float sunDisk = smoothstep(0.99935, 0.99975, sunCos) * 28.0;

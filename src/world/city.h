@@ -2,6 +2,7 @@
 #include "../core/math.h"
 #include "../core/types.h"
 #include <vector>
+#include <string>
 #include <cstdint>
 
 namespace gtip {
@@ -14,6 +15,32 @@ enum class DistrictType : uint8_t {
     IndustrialDocks,
     ResidentialHills,
     BeachCoast
+};
+
+enum class StoreType : uint8_t {
+    Bank = 0,
+    JewelryStore = 1,
+    GeneralStore = 2
+};
+
+struct StoreLocation {
+    uint32_t id = 0;
+    std::string name;
+    StoreType type = StoreType::GeneralStore;
+    Vec3 buildingPos;
+    Vec3 entrancePos;   // Clear sidewalk trigger spot in front of doors
+    Vec3 alarmPos;      // Flashing red alarm beacon mount above storefront
+    float facingYaw = 0.0f;
+    int maxLoot = 15000;
+    int wantedStarsOnRob = 3;
+};
+
+struct TrafficSignalMount {
+    int nodeIndex = 0;
+    Vec3 redBulbPos;
+    Vec3 yellowBulbPos;
+    Vec3 greenBulbPos;
+    bool controlsXAxis = true; // true = faces drivers traveling along X, false = along Z
 };
 
 struct BuildingCollider {
@@ -63,7 +90,9 @@ public:
     bool isOnRoad(float x, float z) const;
     bool isOnSidewalk(float x, float z) const;
 
-    // Traffic signals (true = X-axis green, false = Z-axis green)
+    // Traffic signals:
+    // getTrafficPhase: 0 = X Green / Z Red, 1 = X Yellow / Z Red, 2 = X Red / Z Green, 3 = X Red / Z Yellow
+    int getTrafficPhase(int nodeIdx, float simTime) const;
     bool isTrafficGreenX(int nodeIdx, float simTime) const;
 
     const std::vector<RenderInstance>& staticInstances() const { return m_staticInstances; }
@@ -73,6 +102,8 @@ public:
     const std::vector<DockSpawn>& dockSpawns() const { return m_dockSpawns; }
     const std::vector<Vec3>& parkedCarSpawns() const { return m_parkedCarSpawns; }
     const std::vector<Vec3>& pedSpawnPoints() const { return m_pedSpawnPoints; }
+    const std::vector<StoreLocation>& stores() const { return m_stores; }
+    const std::vector<TrafficSignalMount>& trafficSignals() const { return m_trafficSignals; }
 
 private:
     std::vector<RenderInstance> m_staticInstances;
@@ -82,6 +113,8 @@ private:
     std::vector<DockSpawn> m_dockSpawns;
     std::vector<Vec3> m_parkedCarSpawns;
     std::vector<Vec3> m_pedSpawnPoints;
+    std::vector<StoreLocation> m_stores;
+    std::vector<TrafficSignalMount> m_trafficSignals;
 
     // Spatial hash grid for fast collision/raycast
     static constexpr int GRID_DIM = 48;

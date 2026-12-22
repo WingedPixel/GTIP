@@ -30,7 +30,8 @@ powershell -ExecutionPolicy Bypass -File build.ps1 -Config Release
 | --- | --- |
 | **W A S D** | Move / Drive / Pilot Boat |
 | **Mouse** | Look / Aim Camera |
-| **F** | Enter or Exit Nearest Car / Police Cruiser / Harbor Boat |
+| **F** | Enter or Exit Nearest Car / Truck / Police Cruiser / Harbor Boat |
+| **E** | Rob Bank, Jewelry Store, or Corner Store (look for `$` & diamond icons on minimap!) |
 | **Left Click** | Fire Weapon |
 | **Right Click** | Aim Down Sights (ADS) |
 | **1 / 2 / 3** or **Scroll** | Switch Weapon (Pistol / Assault Rifle / Shotgun) |

@@ -1,8 +1,11 @@
 #pragma once
 #include <cstdint>
 #include <vector>
+#include <array>
 
 namespace gtip {
+
+static constexpr uint32_t PBR_MATERIAL_LAYER_COUNT = 8;
 
 struct ProceduralTexture {
     uint32_t width = 0;
@@ -11,11 +14,19 @@ struct ProceduralTexture {
 };
 
 struct ProceduralTextureSet {
-    // 2D texture array or atlas slices: 4 slices (Asphalt, Concrete/City, Facade/Windows, Noise/Detail)
-    ProceduralTexture albedoAtlas;   // 1024x1024 (2x2 tiles of 512x512)
-    ProceduralTexture normalAtlas;   // 1024x1024 tangent-space normals
-    ProceduralTexture ormAtlas;      // 1024x1024 R=AO, G=Roughness, B=Metallic, A=EmissiveWindowMask
-    ProceduralTexture blueNoise;     // 128x128 RGBA noise for volumetric clouds/SSAO/SSR jitter
+    // 8 independent 1024x1024 procedural PBR material layers (each gets a full GPU mipmap chain!)
+    // 0=Asphalt, 1=Concrete/Sidewalk, 2=GlassCurtainWall, 3=BrickFacade,
+    // 4=MarbleStorefront, 5=WoodMetal, 6=Foliage/Grass, 7=Fabric/CarFlake
+    std::array<ProceduralTexture, PBR_MATERIAL_LAYER_COUNT> albedoLayers;
+    std::array<ProceduralTexture, PBR_MATERIAL_LAYER_COUNT> normalLayers;
+    std::array<ProceduralTexture, PBR_MATERIAL_LAYER_COUNT> ormLayers; // R=AO, G=Roughness, B=Metallic, A=WindowMask
+
+    // 6 faces of 512x512 procedural 3D Office/Lobby Interior Cubemap (+X, -X, +Y, -Y, +Z, -Z)
+    // Used for real-time parallax cubemap Interior Mapping on skyscrapers, banks & jewelry stores!
+    std::array<ProceduralTexture, 6> interiorCubeFaces;
+
+    // 128x128 RGBA decorrelated blue noise
+    ProceduralTexture blueNoise;
 };
 
 class TextureGenerator {

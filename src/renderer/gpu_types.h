@@ -6,7 +6,7 @@ namespace gtip {
 
 static constexpr uint32_t MAX_CSM_CASCADES = 4;
 static constexpr uint32_t MAX_DYNAMIC_LIGHTS = 64;
-static constexpr uint32_t MAX_INSTANCES = 8192;
+static constexpr uint32_t MAX_INSTANCES = 32768;
 static constexpr uint32_t GI_GRID_X = 16;
 static constexpr uint32_t GI_GRID_Y = 6;
 static constexpr uint32_t GI_GRID_Z = 16;
@@ -51,7 +51,8 @@ struct alignas(16) GpuInstanceData {
     Mat4 model;
     Mat4 prevModel;
     Vec4 albedoTint;
-    Vec4 pbrParams; // x=roughness, y=metallic, z=emissive, w=materialType
+    Vec4 pbrParams;  // x=roughness, y=metallic, z=emissive, w=materialType
+    Vec4 animParams; // x=walkPhase, y=strideAmp, z=aimPitch/seed, w=skinFlag (>0.5 skinned)
 };
 
 struct alignas(16) GpuDynamicLight {

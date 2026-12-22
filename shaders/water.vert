@@ -7,6 +7,7 @@ layout(location = 1) in vec3 inNormal;
 layout(location = 2) in vec4 inTangent;
 layout(location = 3) in vec2 inUV;
 layout(location = 4) in vec4 inColor;
+layout(location = 5) in vec4 inBoneData;
 
 layout(location = 0) out vec3 vWorldPos;
 layout(location = 1) out vec3 vWaveNormal;

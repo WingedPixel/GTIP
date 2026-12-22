@@ -7,6 +7,7 @@ layout(location = 1) in vec3 inNormal;
 layout(location = 2) in vec4 inTangent;
 layout(location = 3) in vec2 inUV;
 layout(location = 4) in vec4 inColor;
+layout(location = 5) in vec4 inBoneData;
 
 layout(location = 0) out vec3 vWorldPos;
 layout(location = 1) out vec3 vWorldNormal;
@@ -17,23 +18,41 @@ layout(location = 5) out vec4 vCurrClipUnjittered;
 layout(location = 6) out vec4 vPrevClipUnjittered;
 layout(location = 7) out vec4 vAlbedoTint;
 layout(location = 8) out vec4 vPbrParams;
+layout(location = 9) out vec4 vAnimParams;
+layout(location = 10) out vec3 vModelOrigin;
 
 void main() {
     uint instIdx = uint(gl_InstanceIndex) + pc.instanceOffset;
     GpuInstanceData inst = instances[instIdx];
 
-    vec4 worldPos = inst.model * vec4(inPos, 1.0);
-    vec4 prevWorldPos = inst.prevModel * vec4(inPos, 1.0);
+    // Current-frame GPU skeletal skinning for pedestrians, cops, and player
+    vec3 localPos = inPos;
+    vec3 localNrm = inNormal;
+    applyHumanSkinning(localPos, localNrm, inBoneData, inst.animParams);
+
+    // Previous-frame GPU skeletal skinning for zero-ghosting TAA limb motion vectors
+    vec3 prevLocalPos = inPos;
+    vec3 prevLocalNrm = inNormal;
+    vec4 prevAnim = vec4(
+        inst.animParams.x - 0.12 * inst.animParams.y,
+        inst.animParams.y,
+        inst.animParams.z,
+        inst.animParams.w
+    );
+    applyHumanSkinning(prevLocalPos, prevLocalNrm, inBoneData, prevAnim);
+
+    vec4 worldPos = inst.model * vec4(localPos, 1.0);
+    vec4 prevWorldPos = inst.prevModel * vec4(prevLocalPos, 1.0);
 
     mat3 model3 = mat3(inst.model);
     mat3 normalMat = transpose(inverse(model3));
 
-    vec3 N = normalize(normalMat * inNormal);
+    vec3 N = normalize(normalMat * localNrm);
     vec3 T = model3 * inTangent.xyz;
+    T = T - N * dot(T, N);
     float tLen = length(T);
-    if (tLen > 1e-5) {
+    if (tLen > 1e-4) {
         T /= tLen;
-        T = normalize(T - N * dot(T, N));
     } else {
         vec3 upRef = abs(N.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
         T = normalize(cross(upRef, N));
@@ -48,6 +67,8 @@ void main() {
     vPrevClipUnjittered = scene.prevViewProj * prevWorldPos;
     vAlbedoTint = inst.albedoTint;
     vPbrParams = inst.pbrParams;
+    vAnimParams = inst.animParams;
+    vModelOrigin = inst.model[3].xyz;
 
     gl_Position = scene.viewProj * worldPos;
 }

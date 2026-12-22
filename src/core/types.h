@@ -6,13 +6,14 @@
 
 namespace gtip {
 
-// Standard PBR vertex used across all procedural 3D meshes
+// Standard PBR + GPU-Skinned vertex (80 bytes, 16-byte aligned)
 struct Vertex {
     Vec3 pos;
     Vec3 normal;
     Vec4 tangent;   // xyz = tangent, w = handedness
     Vec2 uv;
     Vec4 color;     // rgb = per-vertex tint, a = ambient occlusion
+    Vec4 boneData;  // x = boneIdA, y = weightA, z = boneIdB, w = weightB (weightA+weightB=0 => rigid)
 };
 
 enum class MeshID : uint32_t {
@@ -24,45 +25,70 @@ enum class MeshID : uint32_t {
     MidriseBuilding,
     VillaBuilding,
     WarehouseBuilding,
+    BankBuilding,
+    JewelryStore,
+    CornerStore,
     BridgeDeck,
     PierWood,
     StreetLamp,
     TrafficLight,
+    TrafficSignalBulb,
     TreeTrunk,
     TreeCanopy,
+    PalmTrunk,
+    PalmFronds,
+    BushCluster,
+    FireHydrant,
+    Mailbox,
+    BusStop,
+    BenchProp,
+    TrashBin,
     CrateProp,
     SportsCarBody,
     SedanBody,
+    MuscleCarBody,
+    SUVBody,
+    PickupTruckBody,
+    SemiBoxTruckBody,
     PoliceCarBody,
     CarWheel,
+    TruckWheel,
     SpeedBoatHull,
     PatrolBoatHull,
-    CharacterBody,
+    CharHead,
+    CharHairShort,
+    CharHairLong,
+    CharCap,
+    CharTorsoShirt,
+    CharTorsoJacket,
+    CharLegsPants,
     WeaponRifle,
     WaterGrid,
     Count
 };
 
+// Maps cleanly to 8 mipmapped 1024x1024 PBR texture array layers + procedural shading modes
 enum class MaterialType : uint32_t {
-    Asphalt = 0,
-    Concrete = 1,
-    GlassFacade = 2,
-    BrickFacade = 3,
-    MetalPainted = 4,
-    CarPaint = 5,
-    WoodPier = 6,
-    Foliage = 7,
-    SkinCloth = 8,
-    EmissiveNeon = 9,
-    ChromeMetal = 10,
-    TerrainGrass = 11
+    Asphalt = 0,          // Layer 0
+    Concrete = 1,         // Layer 1
+    GlassFacade = 2,      // Layer 2 + Cubemap Interior Mapping
+    BrickFacade = 3,      // Layer 3 + Cubemap Interior Mapping on windows
+    MarbleStorefront = 4, // Layer 4 + Bank/Jewelry Showcase Interior Mapping
+    WoodMetal = 5,        // Layer 5
+    Foliage = 6,          // Layer 6
+    FabricSkin = 7,       // Layer 7
+    CarPaint = 8,         // Layer 7 micro-flake + Automotive Clearcoat
+    ChromeMetal = 9,      // Layer 5 brushed/polished chrome
+    EmissiveNeon = 10,    // Self-illuminated signs/lights/traffic bulbs
+    TerrainGrass = 11     // Layer 6 grass/park turf
 };
 
 struct RenderInstance {
     Mat4 model;
     Mat4 prevModel;
-    Vec4 albedoTint{1.0f, 1.0f, 1.0f, 1.0f}; // rgb tint, a = roughness override (<0 uses default)
+    Vec4 albedoTint{1.0f, 1.0f, 1.0f, 1.0f}; // rgb tint, a = roughness override (<0 uses texture)
     Vec4 pbrParams{0.5f, 0.0f, 0.0f, 0.0f};  // x=roughness, y=metallic, z=emissive, w=materialType
+    Vec4 animParams{0.0f, 0.0f, 0.0f, 0.0f}; // x=walkPhase, y=strideAmp, z=aimPitch/seed, w=skinFlag(>0.5 skinned)
     MeshID mesh = MeshID::GroundQuad;
     bool castShadow = true;
 };
@@ -77,7 +103,7 @@ struct ParticleVertex {
     Vec3 pos;
     float size;
     Vec4 color; // rgba HDR color
-    float type; // 0=soft smoke/spray, 1=bright spark/muzzle/tracer, 2=siren glow
+    float type; // 0=soft smoke/spray, 1=bright spark/muzzle/tracer, 2=siren/alarm glow
     float pad[3];
 };
 
@@ -123,7 +149,7 @@ enum class WeaponType : uint32_t {
 struct MinimapBlip {
     float worldX = 0.0f;
     float worldZ = 0.0f;
-    uint32_t kind = 0; // 0=civilian car, 1=police car, 2=boat, 3=police boat, 4=pedestrian
+    uint32_t kind = 0; // 0=civilian car, 1=police car, 2=boat, 3=police boat, 4=pedestrian, 5=Bank, 6=Jewelry Store, 7=Store
 };
 
 struct HUDState {
@@ -150,6 +176,10 @@ struct HUDState {
     int activePedCount = 0;
     int activePoliceCount = 0;
     int score = 0;
+    int cash = 500;
+    bool robbingActive = false;
+    float robberyProgress = 0.0f; // 0..1
+    std::string robberyTargetName;
     Vec3 playerPos{};
     float playerYaw = 0.0f;
     std::string statusBanner;

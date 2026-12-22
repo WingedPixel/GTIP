@@ -26,6 +26,7 @@ struct Vehicle {
     MeshID bodyMesh = MeshID::SedanBody;
     bool isPolice = false;
     bool isBoat = false;
+    bool isTruck = false;
     bool sirenOn = false;
     bool playerControlled = false;
     bool occupiedByAI = true;
@@ -46,9 +47,17 @@ struct Pedestrian {
     Vec3 prevPos;
     Vec3 vel;
     float yaw = 0.0f;
+    float prevYaw = 0.0f;
     float walkPhase = 0.0f;
+    float strideAmp = 0.0f;
     float health = 100.0f;
+    float heightScale = 1.0f;
+    Vec3 skinColor{0.82f, 0.64f, 0.52f};
     Vec3 shirtColor{0.3f, 0.5f, 0.7f};
+    Vec3 pantsColor{0.16f, 0.22f, 0.34f};
+    Vec3 hairColor{0.12f, 0.09f, 0.07f};
+    uint8_t hairStyle = 0;   // 0=short, 1=long, 2=cap
+    uint8_t torsoStyle = 0;  // 0=shirt, 1=jacket
     bool isCop = false;
     bool alive = true;
     bool panicked = false;
@@ -73,7 +82,7 @@ struct Particle {
     float size = 0.3f;
     float life = 0.0f;
     float maxLife = 1.0f;
-    float type = 0.0f; // 0=smoke, 1=spark/tracer/muzzle, 2=siren glow
+    float type = 0.0f; // 0=smoke, 1=spark/tracer/muzzle, 2=siren/alarm glow
 };
 
 class GameWorld {
@@ -103,9 +112,18 @@ private:
     Vec3 m_playerPrevPos{0.0f, 2.4f, 0.0f};
     Vec3 m_playerVel{0.0f, 0.0f, 0.0f};
     float m_playerYaw = 0.0f;
+    float m_playerPrevYaw = 0.0f;
     float m_playerWalkPhase = 0.0f;
+    float m_playerStrideAmp = 0.0f;
     bool m_playerGrounded = true;
     int m_activeVehicleIdx = -1; // index into m_vehicles (-1 if on foot)
+
+    // Heist & Robbery state
+    int m_playerCash = 500;
+    int m_activeRobberyStoreIdx = -1;
+    float m_robberyProgress = 0.0f;
+    std::vector<float> m_storeCooldowns;
+    std::vector<float> m_storeAlarmTimers;
 
     // Weapons
     WeaponType m_weapon = WeaponType::AssaultRifle;
@@ -138,6 +156,7 @@ private:
 
     void spawnInitialWorldEntities();
     void updatePlayerOnFoot(float dt, const InputState& input);
+    void updateStoreRobberies(float dt, const InputState& input);
     void updateVehiclePhysics(Vehicle& v, float dt, float throttle, float steer, bool handbrake, bool boost);
     void updateBoatPhysics(Vehicle& b, float dt, float throttle, float steer);
     void updateTrafficAI(float dt);
@@ -151,6 +170,11 @@ private:
     void addWantedHeat(float amount, const char* reason);
     void spawnParticle(const Vec3& pos, const Vec3& vel, const Vec4& color, float size, float life, float type);
     void spawnExplosion(const Vec3& pos);
+    void appendCharacterInstances(
+        const Vec3& pos, const Vec3& prevPos, float yaw, float prevYaw,
+        float walkPhase, float strideAmp, float aimPitch, float heightScale,
+        const Vec3& skinCol, const Vec3& shirtCol, const Vec3& pantsCol, const Vec3& hairCol,
+        uint8_t hairStyle, uint8_t torsoStyle, bool drawWeapon);
     void buildRenderOutputs(const GraphicsSettings& gfx);
 };
 

@@ -66,11 +66,23 @@ vec2 approxEnvBRDF(float roughness, float NdotV) {
 
 vec3 evaluateDirectPBR(
     vec3 N, vec3 V, vec3 L,
-    vec3 albedo, float roughness, float metallic, float coat,
+    vec3 albedo, float roughness, float metallic, float coat, float coatRough,
+    float diffuseScale, float wrapSSS,
     vec3 F0, vec3 radiance
 ) {
-    float NdotL = max(dot(N, L), 0.0);
-    if (NdotL <= 1e-4) return vec3(0.0);
+    float rawNdotL = dot(N, L);
+    float NdotL = max(rawNdotL, 0.0);
+
+    // Subtle wrap/subsurface scatter for FabricSkin (matType == 7) even near terminator
+    vec3 wrapTerm = vec3(0.0);
+    if (wrapSSS > 0.01) {
+        float w = wrapSSS * 0.75;
+        float wrapNdotL = clamp((rawNdotL + w) / ((1.0 + w) * (1.0 + w)), 0.0, 1.0);
+        float scatterBand = max(wrapNdotL - NdotL, 0.0);
+        wrapTerm = (albedo / PI) * vec3(1.05, 0.86, 0.76) * (scatterBand * 0.65) * radiance;
+    }
+
+    if (NdotL <= 1e-4) return wrapTerm;
 
     float NdotV = max(dot(N, V), 1e-4);
     vec3 H = normalize(V + L);
@@ -83,14 +95,13 @@ vec3 evaluateDirectPBR(
     vec3  F = F_Schlick(HdotV, F0);
 
     vec3 spec = (D * G * F) / max(4.0 * NdotV * NdotL, 1e-4);
-    vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
+    vec3 kD = (vec3(1.0) - F) * (1.0 - metallic) * diffuseScale;
     vec3 diff = kD * (albedo / PI);
 
     vec3 color = diff + spec;
 
-    // Clearcoat lobe (automotive car paint, glossy glass facades, wet surfaces)
+    // Clearcoat lobe (CarPaint == 8, GlassFacade == 2, MarbleStorefront == 4, wet surfaces)
     if (coat > 0.01) {
-        const float coatRough = 0.075;
         float Dc = D_GGX(NdotH, coatRough);
         float Gc = G_Smith(NdotV, NdotL, coatRough);
         float Fc = F_Schlick(HdotV, vec3(0.04)).r * coat;
@@ -98,7 +109,7 @@ vec3 evaluateDirectPBR(
         color = color * (1.0 - Fc * 0.85) + vec3(coatSpec);
     }
 
-    return color * radiance * NdotL;
+    return color * radiance * NdotL + wrapTerm;
 }
 
 float sampleCascadePCF(int cascadeIdx, vec3 worldPos, vec3 N, vec3 sunDir, vec2 rotCS) {
@@ -179,13 +190,24 @@ void main() {
     vec4 gNormR  = texture(uGBufNormal, vUV);
     vec4 gMat    = texture(uGBufMaterial, vUV);
 
-    vec3 albedo    = gAlbedo.rgb;
-    float matAO    = gAlbedo.a;
-    vec3 N         = normalize(gNormR.xyz);
+    vec3 albedo     = gAlbedo.rgb;
+    float matAO     = gAlbedo.a;
+    vec3 N          = normalize(gNormR.xyz);
     float roughness = clamp(gNormR.a, 0.04, 0.98);
     float metallic  = clamp(gMat.r, 0.0, 1.0);
-    float emissive  = gMat.g * 8.0;
-    float coat      = gMat.a;
+    float emissive  = gMat.g * 12.0; // Matches gbuffer.frag packing (emissive / 12.0)
+    int matType     = int(round(gMat.b * 16.0));
+
+    // MaterialType-specific BRDF traits:
+    // 2=GlassFacade, 3=BrickFacade, 4=MarbleStorefront, 7=FabricSkin, 8=CarPaint, 10=EmissiveNeon
+    float wrapSSS = (matType == 7) ? gMat.a * 1.25 : 0.0;
+    float coat    = (matType == 7) ? 0.0 : gMat.a;
+    float coatRough = (matType == 8) ? 0.055 : ((matType == 2 || matType == 4) ? 0.065 : 0.075);
+
+    // Exterior window panes on GlassFacade / BrickFacade / MarbleStorefront reflect sky/city
+    // while transmitting the 3D parallax interior radiance cleanly without sun-diffuse washout
+    bool isInteriorWindow = (matType == 2 || matType == 3 || matType == 4) && (roughness < 0.14) && (coat > 0.65);
+    float diffuseScale = isInteriorWindow ? 0.18 : 1.0;
 
     vec3 worldPos = reconstructWorldPos(vUV, depth);
     vec3 camPos   = scene.cameraPosTime.xyz;
@@ -205,11 +227,17 @@ void main() {
 
     // Gentle moonlit directional fill when sun is below horizon
     float sunUp = smoothstep(-0.08, 0.12, sunDir.y);
-    vec3 directSun = evaluateDirectPBR(N, V, sunDir, albedo, roughness, metallic, coat, F0, sunColor * sunIntensity * sunUp) * sunVisibility;
+    vec3 directSun = evaluateDirectPBR(
+        N, V, sunDir, albedo, roughness, metallic, coat, coatRough, diffuseScale, wrapSSS, F0,
+        sunColor * sunIntensity * sunUp
+    ) * sunVisibility;
 
     vec3 moonDir = normalize(vec3(-sunDir.x, max(-sunDir.y, 0.32), -sunDir.z));
     vec3 moonRad = vec3(0.18, 0.24, 0.38) * (1.0 - sunUp) * 0.42;
-    vec3 directMoon = evaluateDirectPBR(N, V, moonDir, albedo, roughness, metallic, coat, F0, moonRad);
+    vec3 directMoon = evaluateDirectPBR(
+        N, V, moonDir, albedo, roughness, metallic, coat, coatRough, diffuseScale, wrapSSS, F0,
+        moonRad
+    );
 
     // 2. Dynamic Lights (headlights, flashing police sirens, streetlamps, muzzle flashes, explosions)
     vec3 directDynamic = vec3(0.0);
@@ -243,7 +271,9 @@ void main() {
 
         if (atten > 1e-4) {
             vec3 rad = L.colorIntensity.rgb * (L.colorIntensity.w * atten);
-            directDynamic += evaluateDirectPBR(N, V, lDir, albedo, roughness, metallic, coat, F0, rad);
+            directDynamic += evaluateDirectPBR(
+                N, V, lDir, albedo, roughness, metallic, coat, coatRough, diffuseScale, wrapSSS, F0, rad
+            );
         }
     }
 
@@ -264,7 +294,7 @@ void main() {
 
     float NdotV = max(dot(N, V), 1e-4);
     vec3 F_ibl = F_SchlickRoughness(NdotV, F0, roughness);
-    vec3 kD_ibl = (vec3(1.0) - F_ibl) * (1.0 - metallic);
+    vec3 kD_ibl = (vec3(1.0) - F_ibl) * (1.0 - metallic) * diffuseScale;
     vec3 indirectDiffuse = kD_ibl * albedo * giIrradiance * multiBounceAO;
 
     // Specular IBL from 64x64x6 dynamic reflection probe cubemap
@@ -276,15 +306,18 @@ void main() {
     float specAO = clamp(pow(NdotV + ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ao, 0.0, 1.0);
     vec3 indirectSpec = prefilteredEnv * (F_ibl * envBRDF.x + envBRDF.y) * specAO;
 
-    // Clearcoat IBL reflection
+    // Clearcoat IBL reflection (automotive CarPaint == 8, glossy architectural glass & marble)
     if (coat > 0.01) {
-        float Fc_ibl = F_SchlickRoughness(NdotV, vec3(0.04), 0.075).r * coat;
-        vec3 coatEnv = textureLod(uEnvProbeCube, R, 0.0).rgb;
+        float Fc_ibl = F_SchlickRoughness(NdotV, vec3(0.04), coatRough).r * coat;
+        vec3 coatEnv = textureLod(uEnvProbeCube, R, coatRough * 2.0).rgb;
         indirectSpec = indirectSpec * (1.0 - Fc_ibl * 0.75) + coatEnv * Fc_ibl * specAO;
     }
 
-    // 4. Emissive surface contribution (skyscraper night windows, headlights, neon, sirens)
-    vec3 emissiveCol = albedo * (emissive * 1.6);
+    // 4. High Dynamic Range Emissive contribution
+    //    - EmissiveNeon (10): vivid neon signage, traffic signals, headlights, taillights & police lightbars
+    //    - Parallax Interior Windows (2, 3, 4): crisp HDR 3D furnished offices, banks & jewelry showcases
+    float emissiveBoost = (matType == 10) ? 1.45 : (isInteriorWindow ? 1.15 : 1.0);
+    vec3 emissiveCol = albedo * (emissive * emissiveBoost);
 
     vec3 totalHDR = directSun + directMoon + directDynamic + indirectDiffuse + indirectSpec + emissiveCol;
     outColor = vec4(max(totalHDR, vec3(0.0)), 1.0);

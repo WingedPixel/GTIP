@@ -51,7 +51,8 @@ struct HudVertex {
     Vec4 color;
 };
 
-static_assert(sizeof(Vertex) == 64, "gtip::Vertex must be 64 bytes");
+static_assert(sizeof(Vertex) == 80, "gtip::Vertex must be 80 bytes");
+static_assert(sizeof(GpuInstanceData) == 176, "gtip::GpuInstanceData must be 176 bytes");
 static_assert(sizeof(ParticleVertex) == 48, "gtip::ParticleVertex must be 48 bytes");
 static_assert(sizeof(HudVertex) == 24, "HudVertex must be 24 bytes");
 static_assert(sizeof(PushDraw) == 16, "PushDraw must be 16 bytes");
@@ -92,6 +93,28 @@ bool vkCheck(VkResult res, const char* context) {
 
 uint32_t divUp(uint32_t n, uint32_t d) {
     return (n + d - 1u) / std::max(d, 1u);
+}
+
+uint32_t calcMipLevels(uint32_t w, uint32_t h) {
+    const uint32_t maxDim = std::max(1u, std::max(w, h));
+    return static_cast<uint32_t>(std::floor(std::log2(static_cast<double>(maxDim)))) + 1u;
+}
+
+std::string formatCash(int amount) {
+    const bool neg = amount < 0;
+    const uint64_t absVal = neg ? static_cast<uint64_t>(-static_cast<int64_t>(amount))
+                                : static_cast<uint64_t>(amount);
+    const std::string digits = std::to_string(absVal);
+    std::string out;
+    out.reserve(digits.size() + digits.size() / 3 + 2);
+    if (neg) out.push_back('-');
+    out.push_back('$');
+    const size_t n = digits.size();
+    for (size_t i = 0; i < n; ++i) {
+        if (i > 0 && ((n - i) % 3 == 0)) out.push_back(',');
+        out.push_back(digits[i]);
+    }
+    return out;
 }
 
 std::string getExecutableDir() {
@@ -324,6 +347,15 @@ struct HudBuilder {
         }
     }
 
+    void addDiamond(float cx, float cy, float r, const Vec4& col) {
+        Vec2 top{cx, cy - r};
+        Vec2 right{cx + r, cy};
+        Vec2 bot{cx, cy + r};
+        Vec2 left{cx - r, cy};
+        pushTri(top, right, bot, col);
+        pushTri(top, bot, left, col);
+    }
+
     float measureText(const std::string& s, float scale) const {
         return static_cast<float>(s.size()) * 6.0f * scale;
     }
@@ -369,6 +401,7 @@ struct GpuImage {
     uint32_t width = 0;
     uint32_t height = 0;
     uint32_t layers = 1;
+    uint32_t mipLevels = 1;
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
 };
 
@@ -445,6 +478,7 @@ struct VulkanRenderer::Impl {
     VkSampler samplerLinearClamp = VK_NULL_HANDLE;
     VkSampler samplerNearestClamp = VK_NULL_HANDLE;
     VkSampler samplerShadow = VK_NULL_HANDLE;
+    VkSampler samplerCubeLinear = VK_NULL_HANDLE;
 
     // Descriptor layouts & pool
     VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
@@ -458,10 +492,11 @@ struct VulkanRenderer::Impl {
     GpuBuffer indexBuffer;
     std::array<MeshSlice, static_cast<size_t>(MeshID::Count)> meshSlices{};
 
-    GpuImage albedoAtlas;
-    GpuImage normalAtlas;
-    GpuImage ormAtlas;
+    GpuImage albedoArray;
+    GpuImage normalArray;
+    GpuImage ormArray;
     GpuImage blueNoiseTex;
+    GpuImage interiorCube;
     GpuImage dummyWhiteTex;
     GpuImage dummyBlackTex;
 
@@ -619,10 +654,11 @@ struct VulkanRenderer::Impl {
 
     bool createImage(uint32_t w, uint32_t h, uint32_t layers, VkFormat fmt, VkImageUsageFlags usage,
                      VkImageAspectFlags aspect, VkImageViewType viewType, VkImageCreateFlags flags,
-                     GpuImage& outImg) {
+                     GpuImage& outImg, uint32_t mipLevels = 1) {
         outImg.width = std::max(1u, w);
         outImg.height = std::max(1u, h);
         outImg.layers = std::max(1u, layers);
+        outImg.mipLevels = std::max(1u, mipLevels);
         outImg.format = fmt;
         outImg.layout = VK_IMAGE_LAYOUT_UNDEFINED;
 
@@ -631,7 +667,7 @@ struct VulkanRenderer::Impl {
         ici.imageType = VK_IMAGE_TYPE_2D;
         ici.format = fmt;
         ici.extent = {outImg.width, outImg.height, 1u};
-        ici.mipLevels = 1;
+        ici.mipLevels = outImg.mipLevels;
         ici.arrayLayers = outImg.layers;
         ici.samples = VK_SAMPLE_COUNT_1_BIT;
         ici.tiling = VK_IMAGE_TILING_OPTIMAL;
@@ -661,7 +697,7 @@ struct VulkanRenderer::Impl {
         ivci.format = fmt;
         ivci.subresourceRange.aspectMask = aspect;
         ivci.subresourceRange.baseMipLevel = 0;
-        ivci.subresourceRange.levelCount = 1;
+        ivci.subresourceRange.levelCount = outImg.mipLevels;
         ivci.subresourceRange.baseArrayLayer = 0;
         ivci.subresourceRange.layerCount = outImg.layers;
 
@@ -682,6 +718,7 @@ struct VulkanRenderer::Impl {
             vkFreeMemory(device, img.memory, nullptr);
             img.memory = VK_NULL_HANDLE;
         }
+        img.mipLevels = 1;
         img.layout = VK_IMAGE_LAYOUT_UNDEFINED;
     }
 
@@ -720,7 +757,8 @@ struct VulkanRenderer::Impl {
     void transitionImageRaw(VkCommandBuffer cmd, VkImage image, VkImageLayout oldLayout, VkImageLayout newLayout,
                             VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess,
                             VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess,
-                            VkImageAspectFlags aspect, uint32_t layerCount = 1) {
+                            VkImageAspectFlags aspect, uint32_t layerCount = 1,
+                            uint32_t baseMipLevel = 0, uint32_t levelCount = 1) {
         VkImageMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
         barrier.srcStageMask = srcStage;
         barrier.srcAccessMask = srcAccess;
@@ -732,8 +770,8 @@ struct VulkanRenderer::Impl {
         barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         barrier.image = image;
         barrier.subresourceRange.aspectMask = aspect;
-        barrier.subresourceRange.baseMipLevel = 0;
-        barrier.subresourceRange.levelCount = 1;
+        barrier.subresourceRange.baseMipLevel = baseMipLevel;
+        barrier.subresourceRange.levelCount = levelCount;
         barrier.subresourceRange.baseArrayLayer = 0;
         barrier.subresourceRange.layerCount = layerCount;
 
@@ -749,7 +787,8 @@ struct VulkanRenderer::Impl {
                          VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT) {
         if (img.layout == newLayout && srcAccess == 0) return;
         transitionImageRaw(cmd, img.image, img.layout, newLayout,
-                           srcStage, srcAccess, dstStage, dstAccess, aspect, img.layers);
+                           srcStage, srcAccess, dstStage, dstAccess,
+                           aspect, img.layers, 0, img.mipLevels);
         img.layout = newLayout;
     }
 
@@ -848,6 +887,153 @@ struct VulkanRenderer::Impl {
         bool ok = endOneTimeCommands(cmd);
         destroyBuffer(staging);
         return ok;
+    }
+
+    bool uploadLayeredTextureWithMips(const ProceduralTexture* layers, uint32_t layerCount,
+                                      VkFormat fmt, VkImageViewType viewType, VkImageCreateFlags flags,
+                                      GpuImage& outImg) {
+        if (!layers || layerCount == 0 || layers[0].width == 0 || layers[0].height == 0) {
+            logMsg("ERROR: uploadLayeredTextureWithMips received empty texture layer data.");
+            return false;
+        }
+        const uint32_t w = layers[0].width;
+        const uint32_t h = layers[0].height;
+        const uint32_t mipLevels = calcMipLevels(w, h);
+        const VkDeviceSize layerByteSize = VkDeviceSize(w) * VkDeviceSize(h) * 4u;
+        const VkDeviceSize totalByteSize = layerByteSize * VkDeviceSize(layerCount);
+
+        for (uint32_t l = 0; l < layerCount; ++l) {
+            if (layers[l].width != w || layers[l].height != h || layers[l].rgba.size() < layerByteSize) {
+                logMsg("ERROR: uploadLayeredTextureWithMips layer " + std::to_string(l) + " size mismatch.");
+                return false;
+            }
+        }
+
+        VkFormatProperties fmtProps{};
+        vkGetPhysicalDeviceFormatProperties(physicalDevice, fmt, &fmtProps);
+        const VkFilter blitFilter =
+            (fmtProps.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)
+                ? VK_FILTER_LINEAR
+                : VK_FILTER_NEAREST;
+
+        GpuBuffer staging;
+        if (!createBuffer(totalByteSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                          VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                          staging, true)) {
+            return false;
+        }
+        auto* dstBytes = static_cast<uint8_t*>(staging.mapped);
+        for (uint32_t l = 0; l < layerCount; ++l) {
+            std::memcpy(dstBytes + l * layerByteSize, layers[l].rgba.data(), static_cast<size_t>(layerByteSize));
+        }
+
+        if (!createImage(w, h, layerCount, fmt,
+                         VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                         VK_IMAGE_ASPECT_COLOR_BIT, viewType, flags, outImg, mipLevels)) {
+            destroyBuffer(staging);
+            return false;
+        }
+
+        VkCommandBuffer cmd = beginOneTimeCommands();
+        if (!cmd) {
+            destroyBuffer(staging);
+            return false;
+        }
+
+        // Transition all mip levels (0..mipLevels-1) of all layers UNDEFINED -> TRANSFER_DST_OPTIMAL
+        transitionImageRaw(cmd, outImg.image,
+                           VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                           VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
+                           VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                           VK_IMAGE_ASPECT_COLOR_BIT, layerCount, 0, mipLevels);
+
+        // Copy mip 0 for every layer from staging buffer
+        std::vector<VkBufferImageCopy> copies(layerCount);
+        for (uint32_t l = 0; l < layerCount; ++l) {
+            copies[l] = {};
+            copies[l].bufferOffset = l * layerByteSize;
+            copies[l].bufferRowLength = 0;
+            copies[l].bufferImageHeight = 0;
+            copies[l].imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            copies[l].imageSubresource.mipLevel = 0;
+            copies[l].imageSubresource.baseArrayLayer = l;
+            copies[l].imageSubresource.layerCount = 1;
+            copies[l].imageOffset = {0, 0, 0};
+            copies[l].imageExtent = {w, h, 1u};
+        }
+        vkCmdCopyBufferToImage(cmd, staging.buffer, outImg.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                               static_cast<uint32_t>(copies.size()), copies.data());
+
+        // Generate full GPU mipmap chain via vkCmdBlitImage with exact per-mip Synchronization2 barriers
+        int32_t mipW = static_cast<int32_t>(w);
+        int32_t mipH = static_cast<int32_t>(h);
+        for (uint32_t mip = 1; mip < mipLevels; ++mip) {
+            // Transition mip - 1 from TRANSFER_DST_OPTIMAL -> TRANSFER_SRC_OPTIMAL
+            transitionImageRaw(cmd, outImg.image,
+                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                               VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                               VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
+                               VK_IMAGE_ASPECT_COLOR_BIT, layerCount, mip - 1u, 1u);
+
+            const int32_t nextW = std::max(1, mipW / 2);
+            const int32_t nextH = std::max(1, mipH / 2);
+
+            VkImageBlit blit{};
+            blit.srcOffsets[0] = {0, 0, 0};
+            blit.srcOffsets[1] = {mipW, mipH, 1};
+            blit.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            blit.srcSubresource.mipLevel = mip - 1u;
+            blit.srcSubresource.baseArrayLayer = 0;
+            blit.srcSubresource.layerCount = layerCount;
+
+            blit.dstOffsets[0] = {0, 0, 0};
+            blit.dstOffsets[1] = {nextW, nextH, 1};
+            blit.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            blit.dstSubresource.mipLevel = mip;
+            blit.dstSubresource.baseArrayLayer = 0;
+            blit.dstSubresource.layerCount = layerCount;
+
+            vkCmdBlitImage(cmd,
+                           outImg.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                           outImg.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                           1, &blit, blitFilter);
+
+            // Transition mip - 1 from TRANSFER_SRC_OPTIMAL -> SHADER_READ_ONLY_OPTIMAL
+            transitionImageRaw(cmd, outImg.image,
+                               VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                               VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
+                               VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                               VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                               VK_IMAGE_ASPECT_COLOR_BIT, layerCount, mip - 1u, 1u);
+
+            mipW = nextW;
+            mipH = nextH;
+        }
+
+        // Transition final mip level (mipLevels - 1) from TRANSFER_DST_OPTIMAL -> SHADER_READ_ONLY_OPTIMAL
+        transitionImageRaw(cmd, outImg.image,
+                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                           VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                           VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                           VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                           VK_IMAGE_ASPECT_COLOR_BIT, layerCount, mipLevels - 1u, 1u);
+        outImg.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+        bool ok = endOneTimeCommands(cmd);
+        destroyBuffer(staging);
+        return ok;
+    }
+
+    bool uploadTexture2DArrayWithMips(const std::array<ProceduralTexture, PBR_MATERIAL_LAYER_COUNT>& layersTex,
+                                      VkFormat fmt, GpuImage& outImg) {
+        return uploadLayeredTextureWithMips(layersTex.data(), static_cast<uint32_t>(layersTex.size()),
+                                            fmt, VK_IMAGE_VIEW_TYPE_2D_ARRAY, 0, outImg);
+    }
+
+    bool uploadCubemapWithMips(const std::array<ProceduralTexture, 6>& faceTex,
+                               VkFormat fmt, GpuImage& outImg) {
+        return uploadLayeredTextureWithMips(faceTex.data(), 6u,
+                                            fmt, VK_IMAGE_VIEW_TYPE_CUBE, VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT, outImg);
     }
 
     // ========================================================================
@@ -977,7 +1163,7 @@ struct VulkanRenderer::Impl {
         VkPhysicalDeviceFeatures supportedFeatures{};
         vkGetPhysicalDeviceFeatures(physicalDevice, &supportedFeatures);
         samplerAnisotropySupported = (supportedFeatures.samplerAnisotropy == VK_TRUE);
-        maxAnisotropy = samplerAnisotropySupported ? std::min(8.0f, props.limits.maxSamplerAnisotropy) : 1.0f;
+        maxAnisotropy = samplerAnisotropySupported ? std::min(16.0f, props.limits.maxSamplerAnisotropy) : 1.0f;
 
         logMsg("Selected GPU: " + gpuDeviceName + " (Vulkan " +
                std::to_string(VK_API_VERSION_MAJOR(props.apiVersion)) + "." +
@@ -1046,6 +1232,11 @@ struct VulkanRenderer::Impl {
         sci.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
         sci.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
         sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        sci.anisotropyEnable = samplerAnisotropySupported ? VK_TRUE : VK_FALSE;
+        sci.maxAnisotropy = maxAnisotropy;
+        sci.maxLod = VK_LOD_CLAMP_NONE;
+        if (!vkCheck(vkCreateSampler(device, &sci, nullptr, &samplerCubeLinear), "vkCreateSampler(cubeLinear)")) return false;
+
         sci.anisotropyEnable = VK_FALSE;
         sci.maxAnisotropy = 1.0f;
         if (!vkCheck(vkCreateSampler(device, &sci, nullptr, &samplerLinearClamp), "vkCreateSampler(clamp)")) return false;
@@ -1067,9 +1258,9 @@ struct VulkanRenderer::Impl {
     }
 
     bool createDescriptorLayoutsAndPool() {
-        // Set 0: 0..1 UBO, 2..5 SSBO, 6..9 Combined Image Samplers
-        std::array<VkDescriptorSetLayoutBinding, 10> b0{};
-        for (uint32_t i = 0; i < 10; ++i) {
+        // Set 0: 0..1 UBO, 2..5 SSBO, 6..10 Combined Image Samplers (including binding 10 uInteriorCube)
+        std::array<VkDescriptorSetLayoutBinding, 11> b0{};
+        for (uint32_t i = 0; i < 11; ++i) {
             b0[i].binding = i;
             b0[i].descriptorCount = 1;
             b0[i].stageFlags = VK_SHADER_STAGE_ALL;
@@ -1123,7 +1314,7 @@ struct VulkanRenderer::Impl {
         std::array<VkDescriptorPoolSize, 4> poolSizes = {{
             {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 16},
             {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 32},
-            {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 256},
+            {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 320},
             {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 32}
         }};
         VkDescriptorPoolCreateInfo dpci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
@@ -1171,16 +1362,20 @@ struct VulkanRenderer::Impl {
         if (!uploadToDeviceBuffer(allIndices.data(), allIndices.size() * sizeof(uint32_t),
                                   VK_BUFFER_USAGE_INDEX_BUFFER_BIT, indexBuffer)) return false;
 
-        // 2. Procedural PBR Texture Set + 1x1 dummy textures
+        // 2. Procedural Mipmapped PBR Texture2DArrays (8x 1024^2), Interior Cubemap (6x 512^2) + Blue Noise + 1x1 Dummies
         auto texSet = TextureGenerator::generateAll();
-        if (!uploadTexture2D(texSet.albedoAtlas.width, texSet.albedoAtlas.height,
-                             texSet.albedoAtlas.rgba.data(), VK_FORMAT_R8G8B8A8_UNORM, albedoAtlas)) return false;
-        if (!uploadTexture2D(texSet.normalAtlas.width, texSet.normalAtlas.height,
-                             texSet.normalAtlas.rgba.data(), VK_FORMAT_R8G8B8A8_UNORM, normalAtlas)) return false;
-        if (!uploadTexture2D(texSet.ormAtlas.width, texSet.ormAtlas.height,
-                             texSet.ormAtlas.rgba.data(), VK_FORMAT_R8G8B8A8_UNORM, ormAtlas)) return false;
+        if (!uploadTexture2DArrayWithMips(texSet.albedoLayers, VK_FORMAT_R8G8B8A8_UNORM, albedoArray)) return false;
+        if (!uploadTexture2DArrayWithMips(texSet.normalLayers, VK_FORMAT_R8G8B8A8_UNORM, normalArray)) return false;
+        if (!uploadTexture2DArrayWithMips(texSet.ormLayers,    VK_FORMAT_R8G8B8A8_UNORM, ormArray))    return false;
         if (!uploadTexture2D(texSet.blueNoise.width, texSet.blueNoise.height,
                              texSet.blueNoise.rgba.data(), VK_FORMAT_R8G8B8A8_UNORM, blueNoiseTex)) return false;
+        if (!uploadCubemapWithMips(texSet.interiorCubeFaces, VK_FORMAT_R8G8B8A8_UNORM, interiorCube)) return false;
+        logMsg("Uploaded mipmapped PBR Texture2DArrays (" + std::to_string(albedoArray.width) + "x" +
+               std::to_string(albedoArray.height) + "x" + std::to_string(albedoArray.layers) + ", " +
+               std::to_string(albedoArray.mipLevels) + " mips, " +
+               std::to_string(static_cast<int>(maxAnisotropy)) + "x AF) + Interior Cubemap (" +
+               std::to_string(interiorCube.width) + "x" + std::to_string(interiorCube.height) + "x6, " +
+               std::to_string(interiorCube.mipLevels) + " mips).");
 
         const uint8_t whitePx[4] = {255, 255, 255, 255};
         const uint8_t blackPx[4] = {0, 0, 0, 0};
@@ -1277,14 +1472,15 @@ struct VulkanRenderer::Impl {
                 {giProbeSSBO.buffer, 0, giProbeSSBO.size},
                 {exposureSSBO.buffer, 0, exposureSSBO.size}
             };
-            VkDescriptorImageInfo ii[4] = {
-                {samplerLinearRepeat, albedoAtlas.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-                {samplerLinearRepeat, normalAtlas.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-                {samplerLinearRepeat, ormAtlas.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-                {samplerLinearRepeat, blueNoiseTex.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}
+            VkDescriptorImageInfo ii[5] = {
+                {samplerLinearRepeat, albedoArray.view,  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 6
+                {samplerLinearRepeat, normalArray.view,  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 7
+                {samplerLinearRepeat, ormArray.view,     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 8
+                {samplerLinearRepeat, blueNoiseTex.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 9
+                {samplerCubeLinear,   interiorCube.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}  // binding 10
             };
 
-            std::array<VkWriteDescriptorSet, 10> writes{};
+            std::array<VkWriteDescriptorSet, 11> writes{};
             for (uint32_t b = 0; b < 6; ++b) {
                 writes[b].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
                 writes[b].dstSet = f.set0;
@@ -1293,7 +1489,7 @@ struct VulkanRenderer::Impl {
                 writes[b].descriptorType = (b <= 1) ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
                 writes[b].pBufferInfo = &bi[b];
             }
-            for (uint32_t t = 0; t < 4; ++t) {
+            for (uint32_t t = 0; t < 5; ++t) {
                 writes[6 + t].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
                 writes[6 + t].dstSet = f.set0;
                 writes[6 + t].dstBinding = 6 + t;
@@ -1743,7 +1939,8 @@ struct VulkanRenderer::Impl {
                 {1, 0, VK_FORMAT_R32G32B32_SFLOAT,    static_cast<uint32_t>(offsetof(Vertex, normal))},
                 {2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, static_cast<uint32_t>(offsetof(Vertex, tangent))},
                 {3, 0, VK_FORMAT_R32G32_SFLOAT,       static_cast<uint32_t>(offsetof(Vertex, uv))},
-                {4, 0, VK_FORMAT_R32G32B32A32_SFLOAT, static_cast<uint32_t>(offsetof(Vertex, color))}
+                {4, 0, VK_FORMAT_R32G32B32A32_SFLOAT, static_cast<uint32_t>(offsetof(Vertex, color))},
+                {5, 0, VK_FORMAT_R32G32B32A32_SFLOAT, static_cast<uint32_t>(offsetof(Vertex, boneData))}
             };
             vis.vertexBindingDescriptionCount = 1;
             vis.pVertexBindingDescriptions = &binding;
@@ -2320,7 +2517,7 @@ struct VulkanRenderer::Impl {
             for (const RenderInstance* inst : bucket) {
                 if (!inst->castShadow) continue;
                 if (cpuInstances.size() + 2 >= MAX_INSTANCES) break;
-                cpuInstances.push_back({inst->model, inst->prevModel, inst->albedoTint, inst->pbrParams});
+                cpuInstances.push_back({inst->model, inst->prevModel, inst->albedoTint, inst->pbrParams, inst->animParams});
                 bucketShadowCount[m]++;
                 bucketTotalCount[m]++;
             }
@@ -2328,7 +2525,7 @@ struct VulkanRenderer::Impl {
             for (const RenderInstance* inst : bucket) {
                 if (inst->castShadow) continue;
                 if (cpuInstances.size() + 2 >= MAX_INSTANCES) break;
-                cpuInstances.push_back({inst->model, inst->prevModel, inst->albedoTint, inst->pbrParams});
+                cpuInstances.push_back({inst->model, inst->prevModel, inst->albedoTint, inst->pbrParams, inst->animParams});
                 bucketTotalCount[m]++;
             }
         }
@@ -2340,7 +2537,7 @@ struct VulkanRenderer::Impl {
         if (!waterBucket.empty()) {
             for (const RenderInstance* inst : waterBucket) {
                 if (cpuInstances.size() >= MAX_INSTANCES) break;
-                cpuInstances.push_back({inst->model, inst->prevModel, inst->albedoTint, inst->pbrParams});
+                cpuInstances.push_back({inst->model, inst->prevModel, inst->albedoTint, inst->pbrParams, inst->animParams});
                 outWaterInstanceCount++;
             }
         } else if (cpuInstances.size() < MAX_INSTANCES) {
@@ -2350,6 +2547,7 @@ struct VulkanRenderer::Impl {
             waterInst.prevModel = waterInst.model;
             waterInst.albedoTint = Vec4(0.05f, 0.24f, 0.36f, 1.0f);
             waterInst.pbrParams = Vec4(0.06f, 0.0f, 0.0f, 0.0f);
+            waterInst.animParams = Vec4(0.0f, 0.0f, 0.0f, 0.0f);
             cpuInstances.push_back(waterInst);
             outWaterInstanceCount = 1;
         }
@@ -2403,21 +2601,23 @@ struct VulkanRenderer::Impl {
             hb.addRect(W - edge, edge, edge, H - 2.0f * edge, dmgCol);
         }
 
-        // 2. Top-Right: Wanted Stars (1-5) + Score + Weapon & Ammo
+        // 2. Top-Right: Wanted Stars (1-5) + Cash + Score + Weapon & Ammo
         {
-            const float panelW = 280.0f;
-            const float panelH = 114.0f;
+            const Vec4 colEmerald{0.16f, 0.96f, 0.50f, 0.98f};
+            const float panelW = 296.0f;
+            const float panelH = 136.0f;
             const float px = W - panelW - 22.0f;
             const float py = 20.0f;
             hb.addRect(px, py, panelW, panelH, colBgDark);
             hb.addRect(px, py, panelW, 3.0f, colGold);
+            hb.addRectOutline(px, py, panelW, panelH, 1.0f, Vec4{0.88f, 0.72f, 0.26f, 0.32f});
 
             // 5 Wanted Stars
             const bool sirenToggle = std::fmod(simTime * 5.0f, 1.0f) < 0.5f;
-            const float starStartX = px + 28.0f;
+            const float starStartX = px + 32.0f;
             const float starY = py + 24.0f;
             for (int s = 0; s < 5; ++s) {
-                const float sx = starStartX + float(s) * 44.0f;
+                const float sx = starStartX + float(s) * 46.0f;
                 const bool active = s < hud.wantedLevel;
                 Vec4 starCol{0.25f, 0.28f, 0.34f, 0.45f};
                 if (active) {
@@ -2433,24 +2633,28 @@ struct VulkanRenderer::Impl {
                 hb.addStar(sx, starY, 15.0f, 6.8f, starCol);
             }
 
-            // Score readout
+            // Cash readout in crisp emerald green
+            const std::string cashStr = formatCash(hud.cash);
+            hb.addText(px + 14.0f, py + 46.0f, 2.4f, cashStr, colEmerald);
+
+            // Score readout alongside cash
             char scoreBuf[64];
-            std::snprintf(scoreBuf, sizeof(scoreBuf), "$ %07d", hud.score);
-            hb.addText(px + 14.0f, py + 48.0f, 2.2f, scoreBuf, colGreen);
+            std::snprintf(scoreBuf, sizeof(scoreBuf), "SCORE %07d", hud.score);
+            hb.addText(px + 14.0f, py + 71.0f, 1.6f, scoreBuf, colGold);
 
             // Weapon & Ammo readout
             const char* wName = "PISTOL";
             if (hud.weapon == WeaponType::AssaultRifle) wName = "ASSAULT RIFLE";
             else if (hud.weapon == WeaponType::Shotgun) wName = "SHOTGUN";
-            hb.addText(px + 14.0f, py + 74.0f, 1.6f, wName, colMuted);
+            hb.addText(px + 14.0f, py + 92.0f, 1.6f, wName, colMuted);
 
             char ammoBuf[64];
             if (hud.reloading) {
                 std::snprintf(ammoBuf, sizeof(ammoBuf), "RELOADING...");
-                hb.addText(px + 14.0f, py + 92.0f, 1.8f, ammoBuf, colGold);
+                hb.addText(px + 14.0f, py + 111.0f, 1.8f, ammoBuf, colGold);
             } else {
                 std::snprintf(ammoBuf, sizeof(ammoBuf), "AMMO  %d / %d", hud.ammoInMag, hud.ammoReserve);
-                hb.addText(px + 14.0f, py + 92.0f, 1.8f, ammoBuf, colWhite);
+                hb.addText(px + 14.0f, py + 111.0f, 1.8f, ammoBuf, colWhite);
             }
         }
 
@@ -2497,11 +2701,12 @@ struct VulkanRenderer::Impl {
             hb.addRing(cx, cy, radarR * 0.49f, radarR * 0.505f, 32, Vec4{0.45f, 0.58f, 0.70f, 0.25f});
             hb.addRing(cx, cy, radarR - 2.5f, radarR + 1.0f, 40, colBorder);
 
-            // Live blips (cars, police, boats, peds)
+            // Live blips: Pass 1 (cars, police, boats, peds)
             const bool flashRed = std::fmod(simTime * 7.0f, 1.0f) < 0.5f;
             for (const auto& b : hud.blips) {
+                if (b.kind >= 5) continue; // Heist targets rendered on top in Pass 2
                 Vec2 rp = worldToRadar(b.worldX, b.worldZ);
-                float dist = rp.length();
+                const float dist = rp.length();
                 if (dist > radarR - 6.0f) {
                     if (b.kind == 1 || b.kind == 3) {
                         // Clamp police blips to radar rim so player always sees direction
@@ -2522,6 +2727,43 @@ struct VulkanRenderer::Impl {
                     hb.addCircle(bx, by, 2.8f, 8, Vec4{0.86f, 0.84f, 0.55f, 0.85f});
                 } else {
                     hb.addCircle(bx, by, 2.0f, 6, Vec4{0.82f, 0.86f, 0.90f, 0.65f});
+                }
+            }
+
+            // Live blips: Pass 2 (Heist Targets: 5=Bank, 6=Jewelry Store, 7=Store)
+            const Vec4 colEmerald{0.14f, 0.96f, 0.48f, 0.98f};
+            const Vec4 colAmber{0.98f, 0.64f, 0.16f, 0.96f};
+            for (const auto& b : hud.blips) {
+                if (b.kind < 5) continue;
+                Vec2 rp = worldToRadar(b.worldX, b.worldZ);
+                const float dist = rp.length();
+                const float maxR = radarR - 7.0f;
+                if (dist > maxR) {
+                    if (b.kind == 5 || b.kind == 6) {
+                        // Clamp major heist targets (Banks & Jewelry Stores) to radar rim
+                        rp = rp * (maxR / dist);
+                    } else {
+                        continue;
+                    }
+                }
+                const float bx = cx + rp.x;
+                const float by = cy + rp.y;
+                if (b.kind == 5) {
+                    // Bank: bright emerald green diamond + crisp $ glyph
+                    hb.addDiamond(bx, by, 8.2f, Vec4{0.02f, 0.08f, 0.04f, 0.92f});
+                    hb.addDiamond(bx, by, 6.8f, colEmerald);
+                    hb.addText(bx - 2.5f, by - 3.5f, 1.0f, "$", Vec4{0.02f, 0.06f, 0.03f, 0.98f}, false);
+                } else if (b.kind == 6) {
+                    // Jewelry Store: gleaming gold/cyan layered diamond
+                    hb.addDiamond(bx, by, 7.6f, Vec4{0.04f, 0.06f, 0.10f, 0.92f});
+                    hb.addDiamond(bx, by, 6.2f, colGold);
+                    hb.addDiamond(bx, by, 3.8f, colCyan);
+                    hb.addRect(bx - 1.0f, by - 1.0f, 2.0f, 2.0f, colWhite);
+                } else if (b.kind == 7) {
+                    // Store: warm amber square with dark outline & bright core
+                    hb.addRect(bx - 4.8f, by - 4.8f, 9.6f, 9.6f, Vec4{0.08f, 0.05f, 0.02f, 0.90f});
+                    hb.addRect(bx - 3.6f, by - 3.6f, 7.2f, 7.2f, colAmber);
+                    hb.addRect(bx - 1.4f, by - 1.4f, 2.8f, 2.8f, Vec4{1.0f, 0.90f, 0.62f, 0.96f});
                 }
             }
 
@@ -2640,6 +2882,58 @@ struct VulkanRenderer::Impl {
                 hb.addRect(bx, by, bw, 38.0f, Vec4{0.08f, 0.04f, 0.04f, 0.80f});
                 hb.addRect(bx, by, bw, 3.0f, colGold);
                 hb.addText(bx + 17.0f, by + 11.0f, sc, hud.statusBanner, colGold);
+            }
+
+            // Center-Bottom: Sleek HEIST IN PROGRESS Bar
+            if (hud.robbingActive) {
+                const float progress = clampf(hud.robberyProgress, 0.0f, 1.0f);
+                const float pulse = 0.5f + 0.5f * std::sin(simTime * 7.5f);
+                const std::string targetTitle = "ROBBING " +
+                    (hud.robberyTargetName.empty() ? std::string("VAULT") : hud.robberyTargetName);
+                char pctBuf[16];
+                std::snprintf(pctBuf, sizeof(pctBuf), "%3d%%", static_cast<int>(std::round(progress * 100.0f)));
+
+                const float titleScale = 1.75f;
+                const float titleW = hb.measureText(targetTitle, titleScale);
+                const float pctW = hb.measureText(pctBuf, titleScale);
+                const float barW = std::max(420.0f, titleW + pctW + 56.0f);
+                const float barH = 68.0f;
+                const float bx = cx - barW * 0.5f;
+                const float by = H - barH - 42.0f;
+
+                // Outer soft gold glow + dark glass frame
+                hb.addRect(bx - 3.0f, by - 3.0f, barW + 6.0f, barH + 6.0f,
+                           Vec4{1.0f, 0.76f, 0.16f, 0.14f + 0.10f * pulse});
+                hb.addRect(bx, by, barW, barH, Vec4{0.04f, 0.05f, 0.08f, 0.86f});
+                hb.addRect(bx, by, barW, 3.0f, Vec4{1.0f, 0.82f, 0.24f, 0.85f + 0.15f * pulse});
+                hb.addRectOutline(bx, by, barW, barH, 1.2f, colBorder);
+
+                // Label + percentage
+                hb.addText(bx + 16.0f, by + 12.0f, titleScale, targetTitle, colGold);
+                hb.addText(bx + barW - pctW - 16.0f, by + 12.0f, titleScale, pctBuf, colWhite);
+
+                // Progress bar track
+                const float trackX = bx + 16.0f;
+                const float trackY = by + 36.0f;
+                const float trackW = barW - 32.0f;
+                const float trackH = 18.0f;
+                hb.addRect(trackX, trackY, trackW, trackH, Vec4{0.10f, 0.12f, 0.16f, 0.94f});
+                hb.addRectOutline(trackX, trackY, trackW, trackH, 1.2f, Vec4{0.88f, 0.72f, 0.26f, 0.55f});
+
+                // Glowing gold fill bar
+                const float fillW = (trackW - 4.0f) * progress;
+                if (fillW > 0.5f) {
+                    const float fx = trackX + 2.0f;
+                    const float fy = trackY + 2.0f;
+                    const float fh = trackH - 4.0f;
+                    hb.addRect(fx - 2.0f, fy - 2.0f, fillW + 4.0f, fh + 4.0f,
+                               Vec4{1.0f, 0.78f, 0.18f, 0.24f + 0.14f * pulse});
+                    hb.addRect(fx, fy, fillW, fh, Vec4{0.98f, 0.74f, 0.14f, 0.96f});
+                    hb.addRect(fx, fy, fillW, 4.0f, Vec4{1.0f, 0.94f, 0.62f, 0.85f});
+                    // Leading edge specular cap
+                    const float capW = std::min(4.0f, fillW);
+                    hb.addRect(fx + fillW - capW, fy, capW, fh, Vec4{1.0f, 0.98f, 0.85f, 0.95f});
+                }
             }
         }
 
@@ -3325,10 +3619,11 @@ struct VulkanRenderer::Impl {
 
         destroyImage(csmShadowMap);
         destroyImage(envProbeCube);
-        destroyImage(albedoAtlas);
-        destroyImage(normalAtlas);
-        destroyImage(ormAtlas);
+        destroyImage(albedoArray);
+        destroyImage(normalArray);
+        destroyImage(ormArray);
         destroyImage(blueNoiseTex);
+        destroyImage(interiorCube);
         destroyImage(dummyWhiteTex);
         destroyImage(dummyBlackTex);
 
@@ -3344,6 +3639,7 @@ struct VulkanRenderer::Impl {
         killSamp(samplerLinearClamp);
         killSamp(samplerNearestClamp);
         killSamp(samplerShadow);
+        killSamp(samplerCubeLinear);
 
         if (descriptorPool) { vkDestroyDescriptorPool(device, descriptorPool, nullptr); descriptorPool = VK_NULL_HANDLE; }
         auto killDsl = [&](VkDescriptorSetLayout& l) {

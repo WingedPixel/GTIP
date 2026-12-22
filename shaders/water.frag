@@ -15,47 +15,135 @@ layout(set = 1, binding = 9) uniform sampler2D uSsrTex;
 layout(set = 1, binding = 12) uniform samplerCube uEnvProbeCube;
 
 float hash21(vec2 p) {
-    p = fract(p * vec2(234.34, 435.345));
-    p += dot(p, p + 34.23);
+    p = fract(p * vec2(234.347, 435.345));
+    p += dot(p, p + 34.231);
     return fract(p.x * p.y);
 }
 
-float noise2D(vec2 p) {
+vec2 hash22(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.xx + p3.yz) * p3.zy);
+}
+
+// Quintic value noise with analytical gradient (zero grid-axis artifacts when rotated!)
+vec3 noise2DGrad(vec2 p) {
     vec2 i = floor(p);
     vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
+    vec2 u  = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    vec2 du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
+
     float a = hash21(i);
     float b = hash21(i + vec2(1.0, 0.0));
     float c = hash21(i + vec2(0.0, 1.0));
     float d = hash21(i + vec2(1.0, 1.0));
-    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+
+    float k0 = a;
+    float k1 = b - a;
+    float k2 = c - a;
+    float k3 = a - b - c + d;
+
+    float val = k0 + k1 * u.x + k2 * u.y + k3 * u.x * u.y;
+    vec2 grad = du * vec2(k1 + k3 * u.y, k2 + k3 * u.x);
+    return vec3(val, grad);
 }
 
-float fbm2(vec2 p) {
+float noise2D(vec2 p) {
+    return noise2DGrad(p).x;
+}
+
+// Irrationally rotated multi-octave domain-warped FBM for tile-free ocean foam
+float fbmFoam(vec2 p) {
     float v = 0.0;
     float a = 0.5;
-    mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+    // Irrational rotation (~37.3 deg) + non-integer lacunarity breaks all repetition
+    const mat2 rot = mat2(0.7955, 0.6060, -0.6060, 0.7955);
     for (int i = 0; i < 4; ++i) {
         v += a * noise2D(p);
-        p = rot * p * 2.05 + vec2(17.3, 9.2);
-        a *= 0.5;
+        p = rot * p * 2.073 + vec2(17.31, 9.17);
+        a *= 0.49;
     }
     return v;
 }
 
-// Multi-octave animated capillary ripple normal in world space
-vec3 evalCapillaryNormal(vec2 xz, float time, float distFade) {
-    float e = 0.14;
-    vec2 p1 = xz * 0.42 + vec2(time * 0.55,  time * 0.31);
-    vec2 p2 = xz * 1.15 + vec2(-time * 0.72, time * 0.48);
-    vec2 p3 = xz * 2.85 + vec2(time * 0.95, -time * 0.85);
+// 6-Octave Irrational-Angle Domain-Warped Multi-Scale Ocean Wave Normal Field
+// Wavelengths: 0.85m, 1.93m, 4.37m, 9.71m, 21.3m, 47.9m (ZERO tiling at any altitude!)
+// Returns world-space wave normal and accumulates sub-pixel normal variance for specular AA!
+vec3 evalAperiodicOceanNormal(vec2 xz, float time, float camDist, float footprint, out float outSpecVar) {
+    const float GOLDEN_ANGLE = 2.39996323; // ~137.50776 deg non-repeating irrational angle step
+    const float WAVELENGTHS[6] = float[6](0.85, 1.93, 4.37, 9.71, 21.3, 47.9);
+    const float STEEPNESS[6]   = float[6](0.042, 0.056, 0.068, 0.074, 0.062, 0.044);
+    const float SPEEDS[6]      = float[6](2.65, 2.15, 1.72, 1.38, 1.08, 0.82);
 
-    float h0 = noise2D(p1) * 0.55 + noise2D(p2) * 0.30 + noise2D(p3) * 0.15;
-    float hx = noise2D(p1 + vec2(e, 0.0)) * 0.55 + noise2D(p2 + vec2(e * 2.5, 0.0)) * 0.30 + noise2D(p3 + vec2(e * 5.0, 0.0)) * 0.15;
-    float hz = noise2D(p1 + vec2(0.0, e)) * 0.55 + noise2D(p2 + vec2(0.0, e * 2.5)) * 0.30 + noise2D(p3 + vec2(0.0, e * 5.0)) * 0.15;
+    // Two irrationally rotated slow domain-warp fields prevent any straight repeating wave bands
+    const mat2 warpRotA = mat2( 0.8480,  0.5299, -0.5299,  0.8480); // 32 deg
+    const mat2 warpRotB = mat2(-0.3746,  0.9272, -0.9272, -0.3746); // 112 deg
+    vec2 wA = vec2(
+        noise2D(warpRotA * xz * 0.023 + vec2(time * 0.07, -time * 0.05)),
+        noise2D(warpRotA * xz * 0.023 + vec2(31.7 - time * 0.04, 14.3 + time * 0.06))
+    ) - 0.5;
+    vec2 wB = vec2(
+        noise2D(warpRotB * xz * 0.087 + vec2(-time * 0.14, time * 0.11)),
+        noise2D(warpRotB * xz * 0.087 + vec2(53.1 + time * 0.12, 27.9 - time * 0.09))
+    ) - 0.5;
 
-    float strength = 0.28 * distFade;
-    return normalize(vec3((h0 - hx) * strength / e, 1.0, (h0 - hz) * strength / e));
+    vec2 totalSlope = vec2(0.0);
+    float filteredVar = 0.0;
+    float filterScale = max(footprint, camDist * 0.0020);
+
+    for (int i = 0; i < 6; ++i) {
+        float L = WAVELENGTHS[i];
+        float k = (2.0 * PI) / L;
+        float ang = 0.41 + float(i) * GOLDEN_ANGLE;
+        vec2 dir = vec2(cos(ang), sin(ang));
+        vec2 perp = vec2(-dir.y, dir.x);
+
+        // Nyquist-aware per-octave AA attenuation + variance conservation
+        float aaKeep = 1.0 - smoothstep(L * 0.14, L * 0.72, filterScale);
+        float baseSlopeAmp = STEEPNESS[i];
+        filteredVar += (1.0 - aaKeep) * (baseSlopeAmp * baseSlopeAmp * 1.45);
+
+        if (aaKeep > 0.002) {
+            // Domain-warped wave coordinates (curved, organic wave fronts!)
+            vec2 warpOffset = wA * (L * 0.42) + wB * (L * 0.16);
+            vec2 wp = xz + warpOffset;
+
+            // Slow stochastic swell-packet envelope breaks infinite wave trains into natural groups
+            vec2 envCoord = vec2(dot(wp, dir), dot(wp, perp) * 1.37) * (k * 0.14) + vec2(time * 0.09, float(i) * 19.7);
+            float packetEnv = 0.52 + 0.96 * noise2D(envCoord);
+
+            // Asymmetric trochoidal wave profile (sharper crests, broader troughs)
+            float phase = dot(wp, dir) * k + time * SPEEDS[i] + float(i) * 1.618034;
+            float dPhase = cos(phase) + 0.32 * cos(2.0 * phase + 0.4);
+            // Cross-wave modulation adds authentic 3D choppiness
+            float crossMod = 0.85 + 0.30 * sin(dot(wp, perp) * (k * 0.618) - time * SPEEDS[i] * 0.53);
+
+            totalSlope += dir * (dPhase * baseSlopeAmp * packetEnv * crossMod * aaKeep);
+        }
+    }
+
+    // Dual-layer stochastic hash-noise perturbation in irrationally rotated frames (eliminates any micro-regularity)
+    float microKeepA = 1.0 - smoothstep(0.08, 0.55, filterScale);
+    float microKeepB = 1.0 - smoothstep(0.03, 0.25, filterScale);
+    filteredVar += (1.0 - microKeepA) * 0.0045 + (1.0 - microKeepB) * 0.0025;
+
+    if (microKeepA > 0.002) {
+        const mat2 mRot1 = mat2( 0.8746,  0.4848, -0.4848,  0.8746); // 29 deg
+        vec2 mp1 = mRot1 * (xz + wB * 0.65) * 0.73 + vec2(time * 0.48, -time * 0.31);
+        vec3 n1 = noise2DGrad(mp1);
+        vec2 g1 = transpose(mRot1) * n1.yz;
+        totalSlope += g1 * (0.048 * microKeepA);
+    }
+    if (microKeepB > 0.002) {
+        const mat2 mRot2 = mat2(-0.3907,  0.9205, -0.9205, -0.3907); // 113 deg
+        vec2 mp2 = mRot2 * (xz - wB * 0.35) * 1.97 + vec2(-time * 0.79, time * 0.61);
+        vec3 n2 = noise2DGrad(mp2);
+        vec2 g2 = transpose(mRot2) * n2.yz;
+        totalSlope += g2 * (0.032 * microKeepB);
+    }
+
+    outSpecVar = filteredVar;
+    return normalize(vec3(-totalSlope.x, 1.0, -totalSlope.y));
 }
 
 float D_GGX_Water(float NdotH, float rough) {
@@ -75,14 +163,27 @@ void main() {
     float camDist = length(toCam);
     vec3 V = toCam / max(camDist, 1e-4);
 
-    // Distance-attenuated capillary micro-waves blended with Gerstner macro normal
-    float detailFade = 1.0 - smoothstep(35.0, 260.0, camDist);
-    vec3 capN = evalCapillaryNormal(vWorldPos.xz, time, detailFade);
+    // Pixel footprint on water plane for exact Toksvig specular anti-aliasing to the horizon
+    float footprint = max(length(dFdx(vWorldPos.xz)), length(dFdy(vWorldPos.xz)));
+
+    // 6-octave irrational-angle domain-warped multi-scale normal blended with Gerstner macro swell normal
+    float specVar = 0.0;
+    vec3 multiScaleN = evalAperiodicOceanNormal(vWorldPos.xz, time, camDist, footprint, specVar);
+
+    // Smoothly calm Gerstner macro normal at extreme horizon distances to prevent horizon jitter
+    float macroCalm = 1.0 - smoothstep(260.0, 900.0, camDist);
     vec3 N = normalize(vec3(
-        vWaveNormal.x + capN.x * 0.72,
-        vWaveNormal.y,
-        vWaveNormal.z + capN.z * 0.72
+        vWaveNormal.x * macroCalm + multiScaleN.x * 0.92,
+        max(vWaveNormal.y, 0.35),
+        vWaveNormal.z * macroCalm + multiScaleN.z * 0.92
     ));
+
+    // Smooth distance-based specular roughness growth (silky horizon sheen, crisp close-up sparkle)
+    float distRoughGrow = smoothstep(35.0, 520.0, camDist);
+    float specAA = sqrt(clamp(specVar * 1.8, 0.0, 0.25));
+    float roughSharp = clamp(0.028 + specAA * 0.38 + distRoughGrow * 0.14, 0.028, 0.32);
+    float roughBroad = clamp(0.135 + specAA * 0.45 + distRoughGrow * 0.20, 0.135, 0.45);
+    float detailFade = 1.0 - smoothstep(40.0, 280.0, camDist);
 
     // Real scene depth behind water surface
     float sceneDepth = texture(uDepthTex, screenUV).r;
@@ -112,15 +213,15 @@ void main() {
 
     // Beer-Lambert turquoise-to-deep-navy water absorption
     vec3 transmittance = exp(-opticalDepth * vec3(0.32, 0.105, 0.055));
-    vec3 shallowColor = vec3(0.04, 0.26, 0.30);
-    vec3 deepColor    = vec3(0.008, 0.042, 0.085);
+    vec3 shallowColor = vec3(0.04, 0.27, 0.31);
+    vec3 deepColor    = vec3(0.008, 0.042, 0.088);
     vec3 waterScatter = mix(deepColor, shallowColor, exp(-opticalDepth * 0.22));
     waterScatter *= (scene.skyZenithColor.rgb * 0.55 + sunCol * (sunInt * 0.38 * sunUp) + vec3(0.03, 0.05, 0.08));
 
-    // Subsurface wave-crest scattering when sun backlights translucent crests
+    // Subsurface backlit wave crest glow
     float sssBack = pow(clamp(dot(V, -sunDir + N * 0.45), 0.0, 1.0), 3.2);
     float sssCrest = smoothstep(-0.12, 0.62, vWaveHeight) * (0.35 + 0.65 * sssBack);
-    vec3 sssCol = vec3(0.05, 0.42, 0.38) * sunCol * (sunInt * sunUp * 0.55 * sssCrest);
+    vec3 sssCol = vec3(0.05, 0.44, 0.39) * sunCol * (sunInt * sunUp * 0.58 * sssCrest);
 
     vec3 refractedBody = mix(waterScatter, underwaterHDR, transmittance) + sssCol;
 
@@ -128,10 +229,11 @@ void main() {
     float NdotV = max(dot(N, V), 0.001);
     float fresnel = 0.02 + 0.98 * pow(1.0 - NdotV, 5.0);
 
-    // Dynamic Reflection Probe cubemap + dedicated Water Screen-Space Reflections for harbor skyline/boats/piers
+    // Dynamic Reflection Probe cubemap (with distance-filtered mip LOD) + dedicated Water SSR
     vec3 R = reflect(-V, N);
     R.y = max(R.y, 0.012);
-    vec3 probeRefl = textureLod(uEnvProbeCube, R, 0.0).rgb;
+    float envLod = clamp(distRoughGrow * 1.8 + specAA * 2.2, 0.0, 2.5);
+    vec3 probeRefl = textureLod(uEnvProbeCube, R, envLod).rgb;
 
     vec3 reflectionCol = probeRefl;
     if (scene.featureFlags1.x > 0.5 && camDist < 320.0) {
@@ -167,17 +269,18 @@ void main() {
         }
     }
 
-    // Crisp GGX sun glitter sparkle across ripples
+    // Distance-antialiased GGX sun glitter sparkle across waves
     vec3 H = normalize(V + sunDir);
     float NdotH = max(dot(N, H), 0.0);
     float NdotL = max(dot(N, sunDir), 0.0);
-    float glitterSharp = D_GGX_Water(NdotH, 0.032) * 0.14;
-    float glitterBroad = D_GGX_Water(NdotH, 0.140) * 0.05;
+    float glitterSharp = D_GGX_Water(NdotH, roughSharp) * 0.14;
+    float glitterBroad = D_GGX_Water(NdotH, roughBroad) * 0.055;
     vec3 sunGlitter = sunCol * (sunInt * sunUp * (glitterSharp + glitterBroad) * NdotL);
 
     // Dynamic light reflections on harbor water (police sirens, boat spotlights, pier lamps)
     vec3 dynWaterSpec = vec3(0.0);
     uint count = min(scene.lightCount, uint(MAX_DYNAMIC_LIGHTS));
+    float dynRough = clamp(0.10 + distRoughGrow * 0.14, 0.10, 0.28);
     for (uint i = 0u; i < count; ++i) {
         GpuDynamicLight L = lights[i];
         vec3 toL = L.posRadius.xyz - vWorldPos;
@@ -187,7 +290,7 @@ void main() {
             float d = sqrt(max(dSq, 0.25));
             vec3 lDir = toL / d;
             vec3 hL = normalize(V + lDir);
-            float specL = D_GGX_Water(max(dot(N, hL), 0.0), 0.11) * 0.06;
+            float specL = D_GGX_Water(max(dot(N, hL), 0.0), dynRough) * 0.065;
             float att = clamp(1.0 - d / maxR, 0.0, 1.0);
             att *= att;
             dynWaterSpec += L.colorIntensity.rgb * (L.colorIntensity.w * att * specL * max(dot(N, lDir), 0.0));
@@ -196,14 +299,15 @@ void main() {
 
     vec3 waterRGB = mix(refractedBody, reflectionCol, clamp(fresnel * 0.92 + 0.04, 0.0, 0.96)) + sunGlitter + dynWaterSpec;
 
-    // 1. Shoreline & pier contact foam
-    float foamNoise = fbm2(vWorldPos.xz * 0.85 + vec2(time * 0.25, -time * 0.18));
+    // 1. Shoreline & pier contact foam (domain-warped, zero repetition)
+    vec2 foamWarp = vec2(noise2D(vWorldPos.xz * 0.17 + time * 0.08), noise2D(vWorldPos.xz * 0.17 - time * 0.06 + 19.3));
+    float foamNoise = fbmFoam((vWorldPos.xz + foamWarp * 1.4) * 0.68 + vec2(time * 0.22, -time * 0.17));
     float shoreMask = (1.0 - smoothstep(0.05, 1.45, opticalDepth)) * step(0.001, opticalDepth);
-    float shoreWave = sin(opticalDepth * 7.0 - time * 3.2) * 0.5 + 0.5;
+    float shoreWave = sin(opticalDepth * 7.0 - time * 3.2 + foamWarp.x * 2.4) * 0.5 + 0.5;
     float shoreFoam = shoreMask * smoothstep(0.32, 0.72, foamNoise + shoreWave * 0.32);
 
-    // 2. Ocean wave-crest whitecaps
-    float crestFoam = vCrestFactor * smoothstep(0.46, 0.78, foamNoise);
+    // 2. Ocean wave-crest whitecaps (smoothly attenuated toward horizon)
+    float crestFoam = vCrestFactor * macroCalm * smoothstep(0.46, 0.78, foamNoise);
 
     // 3. Dynamic Boat Wake Foam V-Trail driven by scene.boatWakePosDir (xy=boat XZ, zw=vel XZ)
     float wakeFoam = 0.0;
@@ -227,7 +331,7 @@ void main() {
             float propWidth = mix(0.85, 2.1, alongT);
             float propWash = exp(-pow(lateral / propWidth, 2.0)) * (1.0 - alongT * 0.75);
 
-            float wakeTex = fbm2(vec2(lateral * 1.1, behind * 0.55 - time * 2.6));
+            float wakeTex = fbmFoam(vec2(lateral * 1.1, behind * 0.55 - time * 2.6));
             float speedScale = smoothstep(0.6, 5.5, boatSpeed);
             float bowMask = smoothstep(-1.5, 0.6, behind);
             float tailFade = (1.0 - alongT) * (1.0 - alongT);
