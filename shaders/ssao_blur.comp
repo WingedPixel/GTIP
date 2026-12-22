@@ -4,6 +4,7 @@
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
+layout(set = 1, binding = 1) uniform sampler2D uGBufNormal;
 layout(set = 1, binding = 4) uniform sampler2D uDepthTex;
 layout(set = 1, binding = 6) uniform sampler2D uSsaoTex;
 layout(set = 2, binding = 0, r16f) uniform writeonly image2D uOutR16F;
@@ -25,10 +26,12 @@ void main() {
     }
 
     float centerLinZ = linearizeDepth(centerDepth);
+    vec3 centerN = normalize(texture(uGBufNormal, uv).xyz);
     float centerAO = texture(uSsaoTex, uv).r;
 
-    const float gauss[3] = float[](1.0, 0.68, 0.28);
-    float depthSigma = max(0.35, centerLinZ * 0.045);
+    const float gauss[3] = float[](1.0, 0.65, 0.25);
+    // Tight depth sigma + joint normal weight prevents AO bleeding across object silhouettes and corners!
+    float depthSigma = max(0.14, centerLinZ * 0.018);
 
     float accum = 0.0;
     float weightSum = 0.0;
@@ -37,13 +40,17 @@ void main() {
         for (int dx = -2; dx <= 2; ++dx) {
             vec2 sUV = clamp(uv + vec2(float(dx), float(dy)) * texelSize, vec2(0.001), vec2(0.999));
             float sDepth = texture(uDepthTex, sUV).r;
+            if (sDepth >= 0.9999) continue;
+
             float sLinZ = linearizeDepth(sDepth);
+            vec3 sN = normalize(texture(uGBufNormal, sUV).xyz);
             float sAO = texture(uSsaoTex, sUV).r;
 
             float spatialW = gauss[abs(dx)] * gauss[abs(dy)];
             float zDiff = abs(sLinZ - centerLinZ) / depthSigma;
-            float depthW = exp(-zDiff * zDiff * 2.5);
-            float w = spatialW * depthW;
+            float depthW = exp(-zDiff * zDiff * 4.0);
+            float normalW = pow(max(dot(centerN, sN), 0.0), 8.0);
+            float w = spatialW * depthW * normalW;
 
             accum += sAO * w;
             weightSum += w;

@@ -1025,6 +1025,37 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
     toggleFlag(VK_F11, gfx.enableLensFlare,        "Anamorphic Lens Flare & Glare");
     toggleFlag('T',    gfx.autoCycleTime,          "Auto Time-of-Day Cycle");
 
+    // F12 cycles through 16 Live Offscreen & Post-Processing Debug Views (Shift+F12 previous, Backspace reset)
+    static const char* kDebugViewNames[16] = {
+        "00: FINAL LIT + POST-FX",
+        "01: G-BUFFER ALBEDO",
+        "02: G-BUFFER WORLD NORMALS",
+        "03: G-BUFFER ROUGH / METAL / COAT",
+        "04: G-BUFFER EMISSIVE & INTERIORS",
+        "05: G-BUFFER MOTION VECTORS (TAA)",
+        "06: LINEARIZED SCENE DEPTH",
+        "07: GTAO / SSAO (BLURRED)",
+        "08: SCREEN-SPACE CONTACT SHADOWS",
+        "09: SCREEN-SPACE REFLECTIONS (SSR)",
+        "10: SSR CONFIDENCE MASK",
+        "11: DYNAMIC 3D GI / ENV PROBE",
+        "12: HDR BLOOM BUFFER",
+        "13: GLARE & LENS FLARE ISOLATED",
+        "14: 4-CASCADE SHADOW MAPS (2X2)",
+        "15: 2X2 SPLIT-SCREEN INSPECTOR"
+    };
+    if (input.wasPressed(VK_F12)) {
+        const int dir = input.isDown(VK_SHIFT) ? 15 : 1;
+        gfx.debugViewMode = (gfx.debugViewMode + dir) % 16;
+        m_hud.statusBanner = std::string("DEBUG VIEW  |  ") + kDebugViewNames[gfx.debugViewMode];
+        m_bannerTimer = 3.2f;
+    }
+    if (input.wasPressed(VK_BACK) && gfx.debugViewMode != 0) {
+        gfx.debugViewMode = 0;
+        m_hud.statusBanner = "DEBUG VIEW  |  00: FINAL LIT + POST-FX";
+        m_bannerTimer = 2.0f;
+    }
+
     if (input.isDown(VK_OEM_4)) { // '[' scrub time backward
         gfx.timeOfDay = std::fmod(gfx.timeOfDay - 3.0f * dt + 24.0f, 24.0f);
     }

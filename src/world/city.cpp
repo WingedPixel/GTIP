@@ -1049,12 +1049,15 @@ void CityWorld::generate(uint32_t seed) {
                     0.85f, true
                 ));
 
-                // Glowing HDR Neon / Gold Architectural Storefront Signage Strip!
-                Vec3 signPos = bPos + fwd * (bp->depth * 0.5f + 0.16f) + Vec3(0.0f, bp->height * 0.70f, 0.0f);
+                // Glowing HDR Neon / Gold Architectural Storefront Signage Strip (proud of fascia & awning!)
+                float signOut = (bp->type == StoreType::JewelryStore) ? (bp->depth * 0.5f + 0.36f)
+                                                                      : (bp->depth * 0.5f + 0.24f);
+                float signY = (bp->type == StoreType::Bank) ? (bp->height * 0.80f) : (bp->height * 0.72f);
+                Vec3 signPos = bPos + fwd * signOut + Vec3(0.0f, signY, 0.0f);
                 m_staticInstances.push_back(makeStaticInst(
                     MeshID::GroundQuad,
-                    Mat4::trs(signPos, bp->facingYaw, 0.0f, 0.0f, {bp->width * 0.72f, 0.58f, 0.24f}),
-                    bp->neonColor, MaterialType::EmissiveNeon, 0.20f, 0.10f, 4.5f, false
+                    Mat4::trs(signPos, bp->facingYaw, 0.0f, 0.0f, {bp->width * 0.70f, 0.52f, 0.18f}),
+                    bp->neonColor, MaterialType::EmissiveNeon, 0.20f, 0.10f, 3.2f, false
                 ));
 
                 // Accurate rotated building AABB collider

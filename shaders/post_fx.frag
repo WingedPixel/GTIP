@@ -5,9 +5,19 @@
 layout(location = 0) in vec2 vUV;
 layout(location = 0) out vec4 outColor;
 
+// All Set 1 offscreen render targets bound for both Final PostFX and live Debug Target Visualization (F12)!
+layout(set = 1, binding = 0) uniform sampler2D uGBufAlbedo;
+layout(set = 1, binding = 1) uniform sampler2D uGBufNormal;
+layout(set = 1, binding = 2) uniform sampler2D uGBufMaterial;
+layout(set = 1, binding = 3) uniform sampler2D uGBufVelocity;
 layout(set = 1, binding = 4) uniform sampler2D uDepthTex;
+layout(set = 1, binding = 5) uniform sampler2DArray uCsmShadowMap;
+layout(set = 1, binding = 6) uniform sampler2D uSsaoTex;
+layout(set = 1, binding = 7) uniform sampler2D uSsssTex;
+layout(set = 1, binding = 9) uniform sampler2D uSsrTex;
 layout(set = 1, binding = 10) uniform sampler2D uTaaHistoryTex;
 layout(set = 1, binding = 11) uniform sampler2D uBloomTex;
+layout(set = 1, binding = 12) uniform samplerCube uEnvProbeCube;
 
 // Fitted ACES Filmic Tone Mapping (Stephen Hill RRT + ODT)
 vec3 acesFilmic(vec3 x) {
@@ -34,33 +44,34 @@ vec3 linearToSRGB(vec3 c) {
     return mix(lo, hi, step(vec3(0.0031308), c));
 }
 
-// Multi-tap Anamorphic Horizontal Glare on ultra-bright HDR highlights (headlights, sirens, sun)
+// Smooth, Subtle Continuous Anamorphic Horizontal Glare (strictly high-energy sources, ZERO ghosted copies!)
 vec3 evalAnamorphicGlare(vec2 uv) {
     vec3 streak = vec3(0.0);
-    const int TAPS = 7;
+    float weightSum = 0.0;
+    const int TAPS = 8;
+    // Tightly spaced continuous Gaussian kernel (total half-width 0.036 UV = smooth continuous streak)
     for (int i = -TAPS; i <= TAPS; ++i) {
         float fi = float(i) / float(TAPS);
-        vec2 sUV = clamp(uv + vec2(fi * 0.11, 0.0), vec2(0.001), vec2(0.999));
+        vec2 sUV = clamp(uv + vec2(fi * 0.036, 0.0), vec2(0.001), vec2(0.999));
         vec3 b = texture(uBloomTex, sUV).rgb;
-        // Isolate ultra-bright glare sources
-        vec3 bright = max(b - vec3(0.25), vec3(0.0));
-        float w = exp(-abs(fi) * 2.6);
+        // High threshold (2.2 HDR) so ONLY genuine ultra-bright sources (sun, headlights, sirens, muzzle flash) streak
+        vec3 bright = max(b - vec3(2.2), vec3(0.0));
+        float w = exp(-fi * fi * 4.5);
         streak += bright * w;
+        weightSum += w;
     }
-    streak /= float(TAPS);
-    // Subtle cinema anamorphic lens coating tint (cool cyan-blue streak)
-    return streak * vec3(0.62, 0.84, 1.25) * 0.22;
+    streak /= max(weightSum, 1e-4);
+    // Delicate cinema anamorphic lens coating tint
+    return streak * vec3(0.70, 0.88, 1.18) * 0.045;
 }
 
-// Physically Modelled Camera Lens Flare:
-// - Occluded sun 6-blade diffraction starburst
-// - 5 chromatic-dispersed aperture ghosts across optical center
-// - Optical halo ring
-// - Secondary screen-space bright highlight ghosts (headlights/sirens at night)
+// Refined Physically Modelled Camera Lens Flare:
+// - Depth-occluded subtle 6-blade sun diffraction starburst
+// - 3 delicate chromatic aperture ghosts along optical axis
+// - Subtle optical halo ring (no noisy full-screen bloom mirroring copies!)
 vec3 evalPhysicalLensFlare(vec2 uv, float aspect) {
     vec3 flare = vec3(0.0);
 
-    // 1. Sun optical flare (properly occluded by buildings/terrain via uDepthTex!)
     vec3 sunDir = normalize(scene.sunDirIntensity.xyz);
     float sunUp = smoothstep(-0.04, 0.14, sunDir.y);
     if (sunUp > 0.01) {
@@ -71,15 +82,14 @@ vec3 evalPhysicalLensFlare(vec2 uv, float aspect) {
             vec2 sunNDC = sunClip.xy / sunClip.w;
             vec2 sunUV = sunNDC * 0.5 + 0.5;
 
-            if (all(greaterThan(sunUV, vec2(-0.25))) && all(lessThan(sunUV, vec2(1.25)))) {
-                // 5-tap sun disk occlusion check against scene depth buffer
+            if (all(greaterThan(sunUV, vec2(-0.20))) && all(lessThan(sunUV, vec2(1.20)))) {
                 float vis = 0.0;
                 const vec2 occOff[5] = vec2[](
                     vec2( 0.0,    0.0),
-                    vec2( 0.008,  0.0),
-                    vec2(-0.008,  0.0),
-                    vec2( 0.0,    0.008),
-                    vec2( 0.0,   -0.008)
+                    vec2( 0.007,  0.0),
+                    vec2(-0.007,  0.0),
+                    vec2( 0.0,    0.007),
+                    vec2( 0.0,   -0.007)
                 );
                 for (int k = 0; k < 5; ++k) {
                     vec2 testUV = sunUV + occOff[k];
@@ -90,90 +100,61 @@ vec3 evalPhysicalLensFlare(vec2 uv, float aspect) {
                 }
                 vis *= 0.2;
 
-                // Soft vignette fade when sun approaches screen edge
-                float screenFade = 1.0 - smoothstep(0.55, 1.15, length(sunUV - 0.5) * 1.45);
-                float sunEnergy = vis * sunUp * screenFade * clamp(scene.sunDirIntensity.w * 0.22, 0.0, 2.5);
+                float screenFade = 1.0 - smoothstep(0.55, 1.05, length(sunUV - 0.5) * 1.45);
+                float sunEnergy = vis * sunUp * screenFade * clamp(scene.sunDirIntensity.w * 0.14, 0.0, 1.2);
 
                 if (sunEnergy > 0.002) {
                     vec3 sunCol = scene.sunColorTimeOfDay.rgb;
 
-                    // A. 6-Blade Aperture Diffraction Starburst around visible sun disk
+                    // A. Subtle 6-blade diffraction starburst + soft solar corona
                     vec2 toSun = (uv - sunUV) * vec2(aspect, 1.0);
                     float distSun = length(toSun);
                     float angle = atan(toSun.y, toSun.x);
-                    float blades = pow(abs(cos(angle * 3.0)), 14.0) + pow(abs(cos(angle * 3.0 + 0.5236)), 24.0) * 0.45;
-                    float starburst = blades * exp(-distSun * 6.5) * 0.85;
-                    float corona = exp(-distSun * 11.0) * 0.55;
+                    float blades = pow(abs(cos(angle * 3.0)), 22.0);
+                    float starburst = blades * exp(-distSun * 9.5) * 0.22;
+                    float corona = exp(-distSun * 14.0) * 0.20;
                     flare += sunCol * (starburst + corona) * sunEnergy;
 
-                    // B. 5 Chromatic-Dispersed Optical Aperture Ghosts along axis through (0.5, 0.5)
+                    // B. 3 Delicate Chromatic-Dispersed Optical Aperture Ghosts
                     vec2 ghostAxis = vec2(0.5) - sunUV;
-                    const float ghostDisp[5]  = float[](0.38, 0.72, 1.15, 1.62, 2.15);
-                    const float ghostRad[5]   = float[](0.055, 0.095, 0.042, 0.135, 0.075);
-                    const float ghostGain[5]  = float[](0.22, 0.14, 0.26, 0.10, 0.16);
-                    const vec3  ghostTint[5]  = vec3[](
-                        vec3(1.00, 0.78, 0.52),
-                        vec3(0.62, 0.92, 1.00),
-                        vec3(0.95, 0.65, 1.00),
-                        vec3(0.55, 0.85, 0.65),
-                        vec3(1.00, 0.72, 0.48)
+                    const float ghostDisp[3] = float[](0.55, 1.18, 1.82);
+                    const float ghostRad[3]  = float[](0.048, 0.072, 0.095);
+                    const float ghostGain[3] = float[](0.065, 0.045, 0.038);
+                    const vec3  ghostTint[3] = vec3[](
+                        vec3(1.00, 0.84, 0.62),
+                        vec3(0.68, 0.90, 1.00),
+                        vec3(0.88, 0.72, 0.96)
                     );
 
                     vec2 axisDir = normalize(ghostAxis + vec2(1e-5));
-                    for (int g = 0; g < 5; ++g) {
+                    for (int g = 0; g < 3; ++g) {
                         vec2 gPos = sunUV + ghostAxis * ghostDisp[g];
-                        // Spectral RGB dispersion shift along the optical axis
-                        float rD = length(((uv + axisDir * 0.008) - gPos) * vec2(aspect, 1.0));
+                        float rD = length(((uv + axisDir * 0.005) - gPos) * vec2(aspect, 1.0));
                         float gD = length(( uv                    - gPos) * vec2(aspect, 1.0));
-                        float bD = length(((uv - axisDir * 0.008) - gPos) * vec2(aspect, 1.0));
+                        float bD = length(((uv - axisDir * 0.005) - gPos) * vec2(aspect, 1.0));
                         float rad = ghostRad[g];
                         vec3 disc = vec3(
-                            smoothstep(rad, rad * 0.18, rD),
-                            smoothstep(rad, rad * 0.18, gD),
-                            smoothstep(rad, rad * 0.18, bD)
+                            smoothstep(rad, rad * 0.25, rD),
+                            smoothstep(rad, rad * 0.25, gD),
+                            smoothstep(rad, rad * 0.25, bD)
                         );
-                        // Subtle iris ring brightening at ghost edge
-                        vec3 ring = vec3(
-                            exp(-pow((rD - rad * 0.72) * 32.0, 2.0)),
-                            exp(-pow((gD - rad * 0.72) * 32.0, 2.0)),
-                            exp(-pow((bD - rad * 0.72) * 32.0, 2.0))
-                        ) * 0.45;
-                        flare += (disc * 0.55 + ring) * ghostTint[g] * sunCol * (ghostGain[g] * sunEnergy);
+                        flare += disc * ghostTint[g] * sunCol * (ghostGain[g] * sunEnergy);
                     }
 
-                    // C. Chromatic Optical Halo Ring across optical center
-                    vec2 haloCenter = vec2(0.5) + ghostAxis * 0.48;
-                    vec2 toHalo = (uv - haloCenter) * vec2(aspect, 1.0);
-                    float hDist = length(toHalo);
+                    // C. Subtle Chromatic Optical Halo Ring
+                    vec2 haloCenter = vec2(0.5) + ghostAxis * 0.45;
+                    float hDist = length((uv - haloCenter) * vec2(aspect, 1.0));
                     float haloR = 0.24;
                     vec3 haloRing = vec3(
-                        exp(-pow((hDist - (haloR + 0.009)) * 28.0, 2.0)),
-                        exp(-pow((hDist -  haloR         ) * 28.0, 2.0)),
-                        exp(-pow((hDist - (haloR - 0.009)) * 28.0, 2.0))
+                        exp(-pow((hDist - (haloR + 0.006)) * 34.0, 2.0)),
+                        exp(-pow((hDist -  haloR         ) * 34.0, 2.0)),
+                        exp(-pow((hDist - (haloR - 0.006)) * 34.0, 2.0))
                     );
-                    flare += haloRing * sunCol * (0.14 * sunEnergy);
+                    flare += haloRing * sunCol * (0.045 * sunEnergy);
                 }
             }
         }
     }
-
-    // 2. Screen-space bright-highlight ghosts (headlights, sirens, neon mirrored across center)
-    vec2 invUV = vec2(1.0) - uv;
-    vec2 ghostStep = (vec2(0.5) - invUV) * 0.42;
-    vec3 highlightGhosts = vec3(0.0);
-    for (int i = 0; i < 3; ++i) {
-        vec2 gUV = fract(invUV + ghostStep * float(i));
-        vec2 distC = gUV - 0.5;
-        float w = pow(clamp(1.0 - length(distC) * 1.45, 0.0, 1.0), 3.0);
-        // Chromatic sample from bloom mip
-        vec3 s = vec3(
-            texture(uBloomTex, clamp(gUV + ghostStep * 0.03, 0.001, 0.999)).r,
-            texture(uBloomTex, clamp(gUV,                    0.001, 0.999)).g,
-            texture(uBloomTex, clamp(gUV - ghostStep * 0.03, 0.001, 0.999)).b
-        );
-        highlightGhosts += max(s - vec3(1.1), vec3(0.0)) * w;
-    }
-    flare += highlightGhosts * 0.055;
 
     return flare;
 }
@@ -184,29 +165,24 @@ float filmGrainHash(vec2 p) {
     return fract((p3.x + p3.y) * p3.z);
 }
 
-void main() {
-    vec2 res = max(scene.jitterResolution.zw, vec2(1.0));
-    float aspect = res.x / res.y;
-
-    // 1. Subtle radial optical chromatic aberration (zero at screen center, crisp toward corners)
-    vec2 centered = vUV - 0.5;
+vec3 computeFinalSrgb(vec2 uv, float aspect, out vec3 outBloom, out vec3 outGlareFlare) {
+    vec2 centered = uv - 0.5;
     float r2 = dot(centered, centered);
-    vec2 caOffset = centered * (r2 * 0.0042);
+    vec2 caOffset = centered * (r2 * 0.0028);
 
     vec3 hdr;
-    hdr.r = texture(uTaaHistoryTex, clamp(vUV + caOffset, vec2(0.001), vec2(0.999))).r;
-    hdr.g = texture(uTaaHistoryTex, vUV).g;
-    hdr.b = texture(uTaaHistoryTex, clamp(vUV - caOffset, vec2(0.001), vec2(0.999))).b;
+    hdr.r = texture(uTaaHistoryTex, clamp(uv + caOffset, vec2(0.001), vec2(0.999))).r;
+    hdr.g = texture(uTaaHistoryTex, uv).g;
+    hdr.b = texture(uTaaHistoryTex, clamp(uv - caOffset, vec2(0.001), vec2(0.999))).b;
     hdr = max(hdr, vec3(0.0));
 
-    // 2. Bloom + Anamorphic Glare + Physically Modelled Lens Flare
-    vec3 bloom = max(texture(uBloomTex, vUV).rgb, vec3(0.0));
-    vec3 anamorphic = evalAnamorphicGlare(vUV);
-    vec3 lensFlare = (scene.featureFlags2.x > 0.5) ? evalPhysicalLensFlare(vUV, aspect) : vec3(0.0);
+    outBloom = max(texture(uBloomTex, uv).rgb, vec3(0.0));
+    vec3 anamorphic = (scene.featureFlags2.x > 0.5) ? evalAnamorphicGlare(uv) : vec3(0.0);
+    vec3 lensFlare  = (scene.featureFlags2.x > 0.5) ? evalPhysicalLensFlare(uv, aspect) : vec3(0.0);
+    outGlareFlare = anamorphic + lensFlare;
 
-    vec3 combinedHDR = hdr + bloom * 0.24 + anamorphic + lensFlare;
+    vec3 combinedHDR = hdr + outBloom * 0.10 + outGlareFlare;
 
-    // 3. Dynamic Auto-Exposure + user exposureBias EV
     float adaptedExp = (scene.featureFlags2.y > 0.5) ? exposureData.adaptedExposure : 1.0;
     if (!(adaptedExp > 0.02 && adaptedExp < 50.0) || isnan(adaptedExp)) {
         adaptedExp = 1.0;
@@ -214,19 +190,109 @@ void main() {
     float totalExposure = adaptedExp * exp2(scene.featureFlags2.w);
     vec3 exposed = combinedHDR * totalExposure;
 
-    // 4. Natural optical lens vignette
-    float vig = clamp(1.0 - r2 * 0.55, 0.55, 1.0);
+    float vig = clamp(1.0 - r2 * 0.45, 0.62, 1.0);
     vig = vig * vig;
-    exposed *= mix(1.0, vig, 0.55);
+    exposed *= mix(1.0, vig, 0.45);
 
-    // 5. ACES Filmic Tone Mapping
     vec3 mapped = acesFilmic(exposed);
-
-    // 6. Subtle temporal film grain to eliminate 8-bit sky/fog banding
-    float grain = (filmGrainHash(gl_FragCoord.xy + vec2(float(scene.frameIndex % 128u) * 19.3, float(scene.frameIndex % 64u) * 7.1)) - 0.5) * 0.012;
+    float grain = (filmGrainHash(gl_FragCoord.xy + vec2(float(scene.frameIndex % 128u) * 19.3, float(scene.frameIndex % 64u) * 7.1)) - 0.5) * 0.010;
     mapped = clamp(mapped + vec3(grain), 0.0, 1.0);
+    return linearToSRGB(mapped);
+}
 
-    // 7. Linear -> sRGB encoding for UNORM swapchain output
-    vec3 srgb = linearToSRGB(mapped);
-    outColor = vec4(srgb, 1.0);
+// Evaluate any of the 15 Offscreen & Post-Processing Debug Views at UV
+vec3 evalDebugView(uint mode, vec2 uv, float aspect) {
+    vec3 bloomTmp, glareTmp;
+    if (mode == 0u) {
+        return computeFinalSrgb(uv, aspect, bloomTmp, glareTmp);
+    } else if (mode == 1u) {
+        // G-Buffer Albedo (sRGB)
+        return linearToSRGB(texture(uGBufAlbedo, uv).rgb);
+    } else if (mode == 2u) {
+        // G-Buffer World Normals
+        float d = texture(uDepthTex, uv).r;
+        if (d >= 0.9999) return vec3(0.05, 0.06, 0.09);
+        return clamp(normalize(texture(uGBufNormal, uv).xyz) * 0.5 + 0.5, 0.0, 1.0);
+    } else if (mode == 3u) {
+        // G-Buffer PBR Material: R=Roughness, G=Metallic, B=Clearcoat
+        float rough = texture(uGBufNormal, uv).a;
+        vec4 mat = texture(uGBufMaterial, uv);
+        return vec3(rough, mat.r, mat.a);
+    } else if (mode == 4u) {
+        // G-Buffer Emissive & Building Interiors Radiance
+        vec3 alb = texture(uGBufAlbedo, uv).rgb;
+        float em = texture(uGBufMaterial, uv).g * 12.0;
+        return linearToSRGB(acesFilmic(alb * em));
+    } else if (mode == 5u) {
+        // G-Buffer Motion Vectors (TAA Velocity)
+        vec2 vel = texture(uGBufVelocity, uv).rg;
+        return vec3(abs(vel.x) * 45.0, abs(vel.y) * 45.0, length(vel) * 20.0);
+    } else if (mode == 6u) {
+        // Linearized Scene Depth (log visualization)
+        float d = texture(uDepthTex, uv).r;
+        if (d >= 0.9999) return vec3(0.0);
+        float linZ = linearizeDepth(d);
+        float vis = 1.0 - clamp(log2(max(linZ, 0.25)) / log2(800.0), 0.0, 1.0);
+        return vec3(vis);
+    } else if (mode == 7u) {
+        // GTAO / SSAO (Blurred)
+        return vec3(texture(uSsaoTex, uv).r);
+    } else if (mode == 8u) {
+        // Screen-Space Contact Shadows (SSSS)
+        return vec3(texture(uSsssTex, uv).r);
+    } else if (mode == 9u) {
+        // Screen-Space Reflections (SSR RGB)
+        vec4 ssr = texture(uSsrTex, uv);
+        return linearToSRGB(acesFilmic(ssr.rgb * ssr.a));
+    } else if (mode == 10u) {
+        // SSR Confidence Mask (Alpha)
+        return vec3(texture(uSsrTex, uv).a);
+    } else if (mode == 11u) {
+        // Dynamic 3D GI Probe Irradiance (or Reflection Cubemap on sky!)
+        float d = texture(uDepthTex, uv).r;
+        if (d >= 0.9999) {
+            vec3 farW = reconstructWorldPos(uv, 0.9999);
+            vec3 dir = normalize(farW - scene.cameraPosTime.xyz);
+            return linearToSRGB(acesFilmic(textureLod(uEnvProbeCube, dir, 0.0).rgb));
+        }
+        vec3 wp = reconstructWorldPos(uv, d);
+        vec3 wn = normalize(texture(uGBufNormal, uv).xyz);
+        return linearToSRGB(acesFilmic(sampleDynamicGI(wp, wn) * 1.6));
+    } else if (mode == 12u) {
+        // HDR Bloom Buffer
+        vec3 b = max(texture(uBloomTex, uv).rgb, vec3(0.0));
+        return linearToSRGB(acesFilmic(b * 1.5));
+    } else if (mode == 13u) {
+        // Glare & Physical Lens Flare Isolation
+        vec3 g = evalAnamorphicGlare(uv) + evalPhysicalLensFlare(uv, aspect);
+        return linearToSRGB(acesFilmic(g * 4.0));
+    } else if (mode == 14u) {
+        // 4-Cascade Shadow Map (2x2 CSM Atlas)
+        vec2 qUV = fract(uv * 2.0);
+        int cIdx = (uv.x >= 0.5 ? 1 : 0) + (uv.y >= 0.5 ? 2 : 0);
+        float sd = texture(uCsmShadowMap, vec3(qUV, float(cIdx))).r;
+        // Thin border lines between quadrants
+        if (abs(uv.x - 0.5) < 0.002 || abs(uv.y - 0.5) < 0.002) return vec3(1.0, 0.85, 0.2);
+        return vec3(pow(clamp(sd, 0.0, 1.0), 0.7));
+    } else {
+        // Mode 15: 2x2 Split-Screen Inspector (TL=Final, TR=SSAO, BL=SSR, BR=Bloom+Glare)
+        if (abs(uv.x - 0.5) < 0.002 || abs(uv.y - 0.5) < 0.002) return vec3(1.0, 0.85, 0.2);
+        vec2 qUV = fract(uv * 2.0);
+        if (uv.x < 0.5 && uv.y < 0.5) return computeFinalSrgb(qUV, aspect, bloomTmp, glareTmp);
+        if (uv.x >= 0.5 && uv.y < 0.5) return vec3(texture(uSsaoTex, qUV).r);
+        if (uv.x < 0.5 && uv.y >= 0.5) {
+            vec4 ssr = texture(uSsrTex, qUV);
+            return linearToSRGB(acesFilmic(ssr.rgb * ssr.a));
+        }
+        vec3 b = max(texture(uBloomTex, qUV).rgb, vec3(0.0));
+        vec3 g = evalAnamorphicGlare(qUV) + evalPhysicalLensFlare(qUV, aspect);
+        return linearToSRGB(acesFilmic(b * 0.6 + g * 3.0));
+    }
+}
+
+void main() {
+    vec2 res = max(scene.jitterResolution.zw, vec2(1.0));
+    float aspect = res.x / res.y;
+    vec3 color = evalDebugView(scene.debugViewMode, vUV, aspect);
+    outColor = vec4(color, 1.0);
 }

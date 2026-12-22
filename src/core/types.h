@@ -113,7 +113,7 @@ struct CameraState {
     Vec3 right{1.0f, 0.0f, 0.0f};
     Vec3 up{0.0f, 1.0f, 0.0f};
     float fovY = 62.0f * DEG2RAD;
-    float nearZ = 0.15f;
+    float nearZ = 0.28f;
     float farZ = 2200.0f;
     float yaw = 0.0f;
     float pitch = -0.15f;
@@ -138,6 +138,7 @@ struct GraphicsSettings {
     float cloudCoverage = 0.52f;
     float fogDensity = 0.0011f;
     float exposureBias = 0.0f;
+    int debugViewMode = 0; // 0=Final, 1..15=Offscreen/PostFX Visualizer
 };
 
 enum class WeaponType : uint32_t {

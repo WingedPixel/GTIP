@@ -59,7 +59,7 @@ layout(set = 0, binding = 0, std140) uniform SceneUBO {
     vec4 boatWakePosDir;      // xy = boat XZ, zw = velocity XZ
     uint lightCount;
     uint frameIndex;
-    uint pad0;
+    uint debugViewMode;
     uint pad1;
 } scene;
 

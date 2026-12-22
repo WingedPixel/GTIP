@@ -38,7 +38,7 @@ struct alignas(16) SceneUBO {
     Vec4 boatWakePosDir;      // xy = player/boat XZ, zw = velocity XZ
     uint32_t lightCount;
     uint32_t frameIndex;
-    uint32_t pad0;
+    uint32_t debugViewMode;
     uint32_t pad1;
 };
 

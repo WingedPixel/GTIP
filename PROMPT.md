@@ -261,6 +261,42 @@ Updated PROMPT.md to include verbatim Assistant Responses (alongside response ch
 
 ---
 
+### Prompt #7 — Rendering Bug Fixes & Offscreen/Post-FX Debug Visualizer
+- **Timestamp (Start)**: `2026-12-22T18:27:55-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-22T18:34:00-05:00`
+- **Duration**: `~6m 05s`
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `365 chars` / `60 words` (`~92 est. input tokens`)
+- **Code Delta**: 12 files modified (interior mapping math & lighting, GTAO horizon sign & silhouette rejection + joint depth-normal blur, glare/flare cleanup, building Z-fighting fixes, 16-mode F12 debug visualizer)
+- **Verified Runtime & Validation**: **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **124.2 FPS @ 1600×900** under validation on NVIDIA GeForce RTX 3060 (`62,419` vertices, `246,606` indices)
+- **Exact API Tokens (In / Out / Thinking)**: *(Optional: fill from Antigravity billing/usage panel)*
+
+#### Exact Prompt
+```text
+there are numerous graphics issues still:
+- interior mapping is not correct, the rooms tilt based on view
+- building windows are too bright, interor mapping should act like there are lights inside the buildings
+- the glare effect is too pronounced with too many copies
+- there are z-fighting effects on some building windows
+- ssao has terrible halo artifacts
+- add a mode to visualize the post processing and offscreen rendering targets
+```
+
+#### Assistant Response
+```text
+Fixed all 5 rendering bugs at their root causes, added a 16-mode live Offscreen & Post-Processing Debug Visualizer (F12 / Shift+F12, Backspace to reset), rebuilt Release x64 GTIP.exe, verified 0 Khronos Vulkan Validation errors on your RTX 3060, logged Prompt #7 + response in PROMPT.md, and pushed to https://github.com/WingedPixel/GTIP.
+
+Root Causes Fixed:
+1. Interior Mapping Tilting (shaders/gbuffer.frag): Fixed inverted vertical room UV (cellY = 1.0 - cellFrac.y matching top-to-bottom facade UVs), locked room basis strictly to horizontal wallN + true world-up (0,1,0) so tapered glass towers never tilt floors, scaled the ray into room-box coordinates using real-world cell dimensions from dFdx/dFdy, and excluded horizontal roofs/ledges.
+2. Over-Bright Building Windows (shaders/gbuffer.frag): Eliminated blanket vPbrParams.z emissive bleed on exterior facades/mullions, added physical interior fixture contrast (bright recessed ceiling LEDs/monitors with shaded corners and depth falloff), and calibrated indoor lighting radiance (daytime 0.24 lit / 0.06 unlit behind sky Fresnel reflections; night 0.95 lit / 0.018 unlit; Banks/Jewelry 0.38 day -> 1.25 night).
+3. Over-Pronounced Glare & Multiple Copies (shaders/post_fx.frag): Replaced wide 25px-step bloom taps and 3-copy full-screen bloom mirroring with a tightly-spaced continuous 17-tap Gaussian anamorphic streak gated strictly to ultra-bright HDR sources (> 2.2) at subtle gain (0.045), refined depth-occluded sun flare to 3 delicate ghosts + gentle starburst, and lowered bloom mix to 0.10.
+4. Building Window Z-Fighting (src/world/mesh_generator.cpp, src/world/city.cpp, src/core/types.h): Replaced overlapping vertical mullions on tapered SkyscraperGlass with cleanly proud tapered fins, eliminated coplanar Z=0.48 showcase-bay/pilaster overlap on JewelryStore, separated coplanar pilasters/cornices/doors/rooftop units on SkyscraperTower, MidriseBuilding, BankBuilding, and CornerStore, moved neon store signs proud of awnings/friezes, and raised nearZ from 0.15m to 0.28m for ~2x better distant depth precision.
+5. SSAO Halo Artifacts (shaders/ssao.comp, shaders/ssao_blur.comp): Fixed swapped horizon angle signs (h1/h2 vs +sliceDir/-sliceDir that caused tilted walls to self-occlude), added normal-plane origin bias, tightened contact radius (0.55m-1.18m, max 3.6% screen) with foreground-silhouette depth-jump rejection, and upgraded ssao_blur.comp to a joint Depth + Normal bilateral blur.
+6. Offscreen & Post-Processing Debug Visualizer (F12 / Shift+F12 / Backspace): Cycles through 16 live modes with a top-center HUD label: Final Output, G-Buffer Albedo, World Normals, Rough/Metal/Coat, Emissive & Interiors, Motion Vectors, Linear Depth, Blurred SSAO, SSSS Contact Shadows, SSR RGB, SSR Confidence, Dynamic GI / Env Probe, HDR Bloom, Isolated Glare & Lens Flare, 2x2 CSM Shadow Atlas, and 2x2 Split-Screen Inspector (Final | SSAO | SSR | Bloom+Glare).
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

@@ -2412,6 +2412,7 @@ struct VulkanRenderer::Impl {
         ubo.boatWakePosDir = game.boatWakeData();
         ubo.lightCount = lightCount;
         ubo.frameIndex = frameCounter;
+        ubo.debugViewMode = static_cast<uint32_t>(std::clamp(settings.debugViewMode, 0, 15));
 
         std::memcpy(frame.sceneUBO.mapped, &ubo, sizeof(SceneUBO));
 
@@ -2990,14 +2991,42 @@ struct VulkanRenderer::Impl {
             }
 
             hb.addText(px + 12.0f, py + 168.0f, 1.35f,
-                       "WASD MOVE | F CAR/BOAT | V CAM | 1-3 GUNS | [ ] TIME", colMuted);
+                       "WASD MOVE | F CAR/BOAT | E ROB | V CAM | 1-3 GUNS", colMuted);
             hb.addText(px + 12.0f, py + 184.0f, 1.35f,
-                       "LMB FIRE | RMB AIM | R RELOAD | F1 TELEMETRY | ESC MOUSE", colMuted);
+                       "F1 HUD | F12 DEBUG BUFFERS | BKSP FINAL | [ ] TIME", colMuted);
         } else {
             hb.addRect(18.0f, 18.0f, 152.0f, 24.0f, colBgDark);
             char miniBuf[48];
             std::snprintf(miniBuf, sizeof(miniBuf), "%.0f FPS | F1 HUD", fpsSmooth);
             hb.addText(26.0f, 24.0f, 1.5f, miniBuf, colGold);
+        }
+
+        // Prominent Top-Center Offscreen / PostFX Debug Buffer Indicator when F12 Debug View is active!
+        if (settings.debugViewMode > 0 && settings.debugViewMode <= 15) {
+            static const char* kHudViewLabels[16] = {
+                "FINAL OUTPUT",
+                "01/15 G-BUFFER ALBEDO",
+                "02/15 G-BUFFER WORLD NORMALS",
+                "03/15 G-BUFFER ROUGH/METAL/COAT",
+                "04/15 G-BUFFER EMISSIVE & INTERIORS",
+                "05/15 G-BUFFER MOTION VECTORS",
+                "06/15 LINEARIZED SCENE DEPTH",
+                "07/15 GTAO / SSAO (BLURRED)",
+                "08/15 SCREEN-SPACE CONTACT SHADOWS",
+                "09/15 SCREEN-SPACE REFLECTIONS",
+                "10/15 SSR CONFIDENCE MASK",
+                "11/15 DYNAMIC GI / ENV PROBE",
+                "12/15 HDR BLOOM BUFFER",
+                "13/15 GLARE & LENS FLARE ONLY",
+                "14/15 4-CASCADE SHADOW MAPS (2X2)",
+                "15/15 SPLIT: FINAL|SSAO|SSR|BLOOM"
+            };
+            const std::string dbgTxt = std::string("VIEW [F12]: ") + kHudViewLabels[settings.debugViewMode] + "  (BKSP RESET)";
+            const float dw = std::min(W - 40.0f, static_cast<float>(dbgTxt.size()) * 9.5f + 26.0f);
+            const float dx = (W - dw) * 0.5f;
+            hb.addRect(dx, 14.0f, dw, 28.0f, Vec4{0.05f, 0.08f, 0.14f, 0.88f});
+            hb.addRectOutline(dx, 14.0f, dw, 28.0f, 1.5f, colCyan);
+            hb.addText(dx + 13.0f, 22.0f, 1.5f, dbgTxt, colCyan);
         }
 
         const uint32_t vertCount = static_cast<uint32_t>(std::min<size_t>(cpuHudVerts.size(), MAX_HUD_VERTICES));
