@@ -6,6 +6,7 @@
 namespace gtip {
 
 static constexpr uint32_t PBR_MATERIAL_LAYER_COUNT = 8;
+static constexpr uint32_t INTERIOR_CUBE_VARIATIONS = 4;
 
 struct ProceduralTexture {
     uint32_t width = 0;
@@ -21,9 +22,12 @@ struct ProceduralTextureSet {
     std::array<ProceduralTexture, PBR_MATERIAL_LAYER_COUNT> normalLayers;
     std::array<ProceduralTexture, PBR_MATERIAL_LAYER_COUNT> ormLayers; // R=AO, G=Roughness, B=Metallic, A=WindowMask
 
-    // 6 faces of 512x512 procedural 3D Office/Lobby Interior Cubemap (+X, -X, +Y, -Y, +Z, -Z)
-    // Used for real-time parallax cubemap Interior Mapping on skyscrapers, banks & jewelry stores!
-    std::array<ProceduralTexture, 6> interiorCubeFaces;
+    // 4 distinct 512x512x6 procedural 3D Interior Cubemaps (24 array faces for samplerCubeArray!):
+    //   0 = Executive Corner Office
+    //   1 = Modern Tech & Conference Suite
+    //   2 = Warm Residential Loft / Apartment
+    //   3 = Luxury Bank & Jewelry Showcase Lobby
+    std::array<ProceduralTexture, INTERIOR_CUBE_VARIATIONS * 6> interiorCubeArrayFaces;
 
     // 128x128 RGBA decorrelated blue noise
     ProceduralTexture blueNoise;

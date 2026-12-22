@@ -527,7 +527,7 @@ void CityWorld::generate(uint32_t seed) {
     // ------------------------------------------------------------------------
     // 3. Continuous Asphalt Roadways, Working Traffic Light Gantries, Lamps & Roadside Decor
     // ------------------------------------------------------------------------
-    constexpr float ROAD_Y = GROUND_LEVEL + 0.03f;
+    constexpr float ROAD_Y = GROUND_LEVEL + 0.08f;
     constexpr float SW_TOP = GROUND_LEVEL + 0.22f;
 
     // Helper: Mounts a cantilever TrafficLight pole + registers exact world bulb positions!
@@ -624,7 +624,7 @@ void CityWorld::generate(uint32_t seed) {
         if (nbX >= 0) {
             const auto& m = m_roadNodes[size_t(nbX)];
             float midX = (n.pos.x + m.pos.x) * 0.5f;
-            float segLen = (m.pos.x - n.pos.x) - ROAD_WIDTH;
+            float segLen = (m.pos.x - n.pos.x) - ROAD_WIDTH - 0.06f;
             m_staticInstances.push_back(makeStaticInst(
                 MeshID::RoadSegment,
                 Mat4::trs({midX, ROAD_Y, n.pos.y}, HALF_PI, 0.0f, 0.0f, {ROAD_WIDTH, 1.0f, segLen}),
@@ -699,7 +699,7 @@ void CityWorld::generate(uint32_t seed) {
         if (nbZ >= 0) {
             const auto& m = m_roadNodes[size_t(nbZ)];
             float midZ = (n.pos.y + m.pos.y) * 0.5f;
-            float segLen = (m.pos.y - n.pos.y) - ROAD_WIDTH;
+            float segLen = (m.pos.y - n.pos.y) - ROAD_WIDTH - 0.06f;
             m_staticInstances.push_back(makeStaticInst(
                 MeshID::RoadSegment,
                 Mat4::trs({n.pos.x, ROAD_Y, midZ}, 0.0f, 0.0f, 0.0f, {ROAD_WIDTH, 1.0f, segLen}),
@@ -931,7 +931,7 @@ void CityWorld::generate(uint32_t seed) {
 
             m_staticInstances.push_back(makeStaticInst(
                 MeshID::GroundQuad,
-                Mat4::trs({slabCX, GROUND_LEVEL, slabCZ}, 0.0f, 0.0f, 0.0f, {slabW + 0.4f, 7.5f, slabD + 0.4f}),
+                Mat4::trs({slabCX, GROUND_LEVEL, slabCZ}, 0.0f, 0.0f, 0.0f, {slabW, 7.5f, slabD}),
                 groundTint, groundMat, 0.88f, 0.0f, 0.0f, false
             ));
 
@@ -1001,9 +1001,9 @@ void CityWorld::generate(uint32_t seed) {
 
             if (slabW < 42.0f || slabD < 42.0f) continue;
 
-            // Raised Sidewalk Block inside the 72x72 street grid (inner 56m x 56m)
-            float swW = BLOCK_SIZE - ROAD_WIDTH; // 56.0m
-            float swD = BLOCK_SIZE - ROAD_WIDTH;
+            // Raised Sidewalk Block inset cleanly 0.08m from road curb edges (zero coplanar curb Z-fighting!)
+            float swW = BLOCK_SIZE - ROAD_WIDTH - 0.08f; // 55.92m
+            float swD = BLOCK_SIZE - ROAD_WIDTH - 0.08f;
             m_staticInstances.push_back(makeStaticInst(
                 MeshID::SidewalkBlock,
                 Mat4::trs({cx, GROUND_LEVEL, cz}, 0.0f, 0.0f, 0.0f, {swW, 0.22f, swD}),
@@ -1186,7 +1186,7 @@ void CityWorld::generate(uint32_t seed) {
                     // Lush urban green pocket park with trees, hedges, benches & strolling pedestrians!
                     m_staticInstances.push_back(makeStaticInst(
                         MeshID::GroundQuad,
-                        Mat4::trs({cx, GROUND_LEVEL + 0.26f, cz}, 0.0f, 0.0f, 0.0f, {44.0f, 0.25f, 44.0f}),
+                        Mat4::trs({cx, GROUND_LEVEL + 0.30f, cz}, 0.0f, 0.0f, 0.0f, {44.0f, 0.25f, 44.0f}),
                         {0.36f, 0.58f, 0.30f}, MaterialType::TerrainGrass, 0.90f, 0.0f, 0.0f, false
                     ));
                     for (float tx : {-15.0f, 0.0f, 15.0f}) {

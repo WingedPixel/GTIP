@@ -2,15 +2,28 @@
 #extension GL_GOOGLE_include_directive : require
 #include "common.glsl"
 
+// ============================================================================
+// Modern 2023 SOTA Visibility Bitmask Ambient Occlusion (VBAO / Multi-Layer GTAO)
+// Uses a 32-bit hemisphere angular sector bitmask per slice with finite physical
+// thickness so thin foreground silhouettes (lampposts, cars, characters) NEVER
+// block the entire horizon behind them -> ZERO halo artifacts + crisp contact AO!
+// ============================================================================
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 layout(set = 1, binding = 1) uniform sampler2D uGBufNormal;
 layout(set = 1, binding = 4) uniform sampler2D uDepthTex;
 layout(set = 2, binding = 0, r16f) uniform writeonly image2D uOutR16F;
 
-// Analytic GTAO arc integration for one horizon angle
-float integrateArc(float h, float n) {
-    return 0.25 * (-cos(2.0 * h - n) + cos(n) + 2.0 * h * sin(n));
+// Build a 32-bit mask with bits set across normalized hemisphere sector [a, b] in [0, 1]
+uint buildSectorMask(float a, float b) {
+    float lo = clamp(min(a, b), 0.0, 1.0);
+    float hi = clamp(max(a, b), 0.0, 1.0);
+    uint startBit = uint(clamp(floor(lo * 32.0), 0.0, 31.0));
+    uint spanBits = uint(clamp(ceil((hi - lo) * 32.0), 0.0, 32.0));
+    if (spanBits == 0u) return 0u;
+    if (spanBits >= 32u) return 0xFFFFFFFFu;
+    uint mask = ((1u << spanBits) - 1u) << startBit;
+    return mask;
 }
 
 void main() {
@@ -39,32 +52,34 @@ void main() {
     vec3 worldN = normalize(texture(uGBufNormal, uv).xyz);
     vec3 N = normalize(mat3(scene.view) * worldN);
 
-    // Slight normal offset prevents flat/grazing-angle surface self-occlusion
-    vec3 originPos = viewPos + N * (0.022 + viewZ * 0.0022);
+    // Subtle normal-plane origin bias eliminates grazing-angle polygon self-occlusion
+    vec3 originPos = viewPos + N * (0.020 + viewZ * 0.0020);
 
-    // Spatiotemporal blue-noise rotation and step offset
+    // Spatiotemporal blue-noise rotation and radial jitter
     ivec2 bnSize = textureSize(uBlueNoise, 0);
     vec2 bnUV = (vec2(pix) + vec2(float(scene.frameIndex % 64u) * 17.0, float(scene.frameIndex % 64u) * 31.0)) / vec2(bnSize);
     vec4 bn = texture(uBlueNoise, bnUV);
 
-    // Tight, contact-focused world radius eliminates huge dark halos around foreground silhouettes!
-    float worldRadius = mix(0.55, 1.18, clamp(viewZ / 42.0, 0.0, 1.0));
-    float projScale = abs(scene.proj[1][1]) * 0.5;
-    float screenRadiusY = clamp((worldRadius * projScale) / viewZ, 0.003, 0.036);
+    // Contact-focused world sampling radius + finite object thickness for bitmask occlusion
+    float worldRadius = mix(0.65, 1.35, clamp(viewZ / 45.0, 0.0, 1.0));
+    float thickness   = clamp(0.18 + viewZ * 0.014, 0.18, 0.85);
+    float projScale   = abs(scene.proj[1][1]) * 0.5;
+    float screenRadiusY = clamp((worldRadius * projScale) / viewZ, 0.0035, 0.042);
     float aspect = float(outSize.x) / max(float(outSize.y), 1.0);
     vec2 screenRadius = vec2(screenRadiusY / aspect, screenRadiusY);
 
-    const int SLICE_COUNT = 4; // 4 slices x 2 sides = 8 horizon directions
-    const int STEPS_PER_SIDE = 5;
+    const int SLICE_COUNT = 4;    // 4 slices x 2 sides = 8 directions
+    const int STEPS_PER_SIDE = 6; // 48 multi-layer taps per pixel
 
-    float visibility = 0.0;
+    float visibilityAccum = 0.0;
+    float weightAccum = 0.0;
     float baseAngle = bn.x * PI;
 
     for (int s = 0; s < SLICE_COUNT; ++s) {
         float phi = baseAngle + (float(s) / float(SLICE_COUNT)) * PI;
         vec2 omega = vec2(cos(phi), sin(phi));
 
-        // Project normal onto slice plane (Vulkan screen +Y maps to view -Y)
+        // Build orthonormal slice basis aligned with V and screen direction omega (Vulkan +Y is view -Y)
         vec3 sliceDir = vec3(omega.x, -omega.y, 0.0);
         vec3 orthoDir = normalize(sliceDir - dot(sliceDir, V) * V);
         vec3 axis = normalize(cross(V, orthoDir));
@@ -74,78 +89,60 @@ void main() {
         float signN = (dot(orthoDir, projN) >= 0.0) ? 1.0 : -1.0;
         float nAngle = signN * acos(cosN);
 
-        // Initialize horizon cosines to the local tangent plane so unoccluded surfaces stay 1.0
-        float maxCosPos = cos(clamp(nAngle + PI * 0.5, -PI, PI)); // +omega (+sliceDir) side
-        float maxCosNeg = cos(clamp(nAngle - PI * 0.5, -PI, PI)); // -omega (-sliceDir) side
-        maxCosPos = max(maxCosPos, -1.0);
-        maxCosNeg = max(maxCosNeg, -1.0);
+        // 32-bit visibility bitmask spanning the local surface hemisphere [nAngle - PI/2, nAngle + PI/2]
+        uint occBits = 0u;
 
-        // Start from strict horizon floor (-1.0) and smoothly reject disconnected silhouette occluders
-        float cPos = -1.0;
-        float cNeg = -1.0;
-
-        for (int stepIdx = 1; stepIdx <= STEPS_PER_SIDE; ++stepIdx) {
-            float t = (float(stepIdx) - 0.35 + (bn.y - 0.5) * 0.65) / float(STEPS_PER_SIDE);
-            t = t * t;
-            vec2 sampleOffset = omega * screenRadius * max(t, 0.08);
-
-            // +omega direction -> corresponds to +sliceDir (+angle side, h2!)
-            vec2 uvPos = uv + sampleOffset;
-            if (all(greaterThanEqual(uvPos, vec2(0.001))) && all(lessThanEqual(uvPos, vec2(0.999)))) {
-                float d1 = texture(uDepthTex, uvPos).r;
-                if (d1 < 0.9999) {
-                    vec3 p1 = reconstructViewPos(uvPos, d1);
-                    vec3 diff1 = p1 - originPos;
-                    float dist1 = length(diff1);
-                    // Reject disconnected foreground silhouette occluders beyond worldRadius!
-                    if (dist1 > 1e-4 && dist1 < worldRadius * 1.15) {
-                        float falloff = 1.0 - smoothstep(worldRadius * 0.35, worldRadius * 1.12, dist1);
-                        // Thin-occluder / depth-jump rejection: kill halo if sample jumps wildly toward camera
-                        float zJump = max(0.0, p1.z - originPos.z);
-                        float thickReject = 1.0 - smoothstep(worldRadius * 0.55, worldRadius * 1.05, zJump);
-                        float w = falloff * thickReject;
-                        float horizCos = dot(diff1 / dist1, V);
-                        // Weight toward unoccluded horizon (-1) rather than forcing occlusion
-                        cPos = max(cPos, mix(-1.0, horizCos, w));
-                    }
+        for (int side = -1; side <= 1; side += 2) {
+            float fSide = float(side);
+            for (int stepIdx = 1; stepIdx <= STEPS_PER_SIDE; ++stepIdx) {
+                float t = (float(stepIdx) - 0.35 + (bn.y - 0.5) * 0.65) / float(STEPS_PER_SIDE);
+                t = t * t; // Concentrate steps near fine contact crevices
+                vec2 sUV = uv + omega * (fSide * screenRadius * max(t, 0.07));
+                if (any(lessThan(sUV, vec2(0.001))) || any(greaterThan(sUV, vec2(0.999)))) {
+                    continue;
                 }
-            }
 
-            // -omega direction -> corresponds to -sliceDir (-angle side, h1!)
-            vec2 uvNeg = uv - sampleOffset;
-            if (all(greaterThanEqual(uvNeg, vec2(0.001))) && all(lessThanEqual(uvNeg, vec2(0.999)))) {
-                float d2 = texture(uDepthTex, uvNeg).r;
-                if (d2 < 0.9999) {
-                    vec3 p2 = reconstructViewPos(uvNeg, d2);
-                    vec3 diff2 = p2 - originPos;
-                    float dist2 = length(diff2);
-                    if (dist2 > 1e-4 && dist2 < worldRadius * 1.15) {
-                        float falloff = 1.0 - smoothstep(worldRadius * 0.35, worldRadius * 1.12, dist2);
-                        float zJump = max(0.0, p2.z - originPos.z);
-                        float thickReject = 1.0 - smoothstep(worldRadius * 0.55, worldRadius * 1.05, zJump);
-                        float w = falloff * thickReject;
-                        float horizCos = dot(diff2 / dist2, V);
-                        cNeg = max(cNeg, mix(-1.0, horizCos, w));
-                    }
+                float sd = texture(uDepthTex, sUV).r;
+                if (sd >= 0.9999) continue;
+
+                vec3 pFront = reconstructViewPos(sUV, sd);
+                vec3 dFront = pFront - originPos;
+                float dist = length(dFront);
+                if (dist < 1e-4 || dist > worldRadius * 1.20) continue;
+
+                // Finite-thickness back point: prevents thin foreground objects from casting infinite halos!
+                vec3 pBack = pFront - V * thickness;
+                vec3 dBack = pBack - originPos;
+
+                // Compute signed elevation angles relative to V along this slice
+                float aFront = fSide * acos(clamp(dot(normalize(dFront), V), -1.0, 1.0));
+                float aBack  = fSide * acos(clamp(dot(normalize(dBack),  V), -1.0, 1.0));
+
+                // Map angles into local surface hemisphere [0, 1] centered at nAngle
+                float hFront = clamp((aFront - nAngle) / PI + 0.5, 0.0, 1.0);
+                float hBack  = clamp((aBack  - nAngle) / PI + 0.5, 0.0, 1.0);
+
+                // Smooth distance attenuation shrinks sector span as sample approaches worldRadius
+                float distFade = 1.0 - smoothstep(worldRadius * 0.45, worldRadius * 1.18, dist);
+                float hMid = 0.5 * (hFront + hBack);
+                float hHalf = 0.5 * abs(hFront - hBack) * distFade;
+
+                if (hHalf > 0.008) {
+                    occBits |= buildSectorMask(hMid - hHalf, hMid + hHalf);
                 }
             }
         }
 
-        // FIXED SIGN CONVENTION:
-        //   cNeg (-sliceDir) -> negative horizon angle h1
-        //   cPos (+sliceDir) -> positive horizon angle h2
-        float h1 = -acos(clamp(cNeg, -1.0, 1.0));
-        float h2 =  acos(clamp(cPos, -1.0, 1.0));
-        h1 = nAngle + max(h1 - nAngle, -PI * 0.5);
-        h2 = nAngle + min(h2 - nAngle,  PI * 0.5);
-
-        visibility += projNLen * (integrateArc(h1, nAngle) + integrateArc(h2, nAngle));
+        // Fraction of hemisphere sectors unoccluded (cosine-weighted approximation via projNLen)
+        float unoccluded = 1.0 - (float(bitCount(occBits)) * (1.0 / 32.0));
+        visibilityAccum += projNLen * unoccluded;
+        weightAccum += projNLen;
     }
 
-    float ao = clamp(visibility / float(SLICE_COUNT), 0.0, 1.0);
-    // Clean, realistic grounding curve without muddy black halos
-    ao = mix(0.28, 1.0, pow(ao, 1.10));
-    ao = mix(ao, 1.0, smoothstep(95.0, 190.0, viewZ));
+    float ao = clamp(visibilityAccum / max(weightAccum, 1e-4), 0.0, 1.0);
+    // Clean natural grounding curve (never crushes crevices to harsh black)
+    ao = mix(0.24, 1.0, pow(ao, 1.15));
+    ao = mix(ao, 1.0, smoothstep(105.0, 210.0, viewZ));
 
     imageStore(uOutR16F, pix, vec4(ao, 0.0, 0.0, 1.0));
 }

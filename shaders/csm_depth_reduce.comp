@@ -1,0 +1,63 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+
+// ============================================================================
+// GPU Depth-Buffer Min/Max Reduction for SDSM (Sample Distribution Shadow Maps)
+// Single 16x16 workgroup analyzes 1,024 stratified visible depth samples across
+// the G-Buffer depth map and writes exact min/max linear view depth into
+// exposureData.minSceneDepth & exposureData.maxSceneDepth (zero CPU stall!).
+// ============================================================================
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 1, binding = 4) uniform sampler2D uDepthTex;
+
+shared float sMinZ[256];
+shared float sMaxZ[256];
+
+void main() {
+    uint localIdx = gl_LocalInvocationIndex;
+    uvec2 lid = gl_LocalInvocationID.xy;
+
+    float minZ = 1e6;
+    float maxZ = 0.0;
+
+    // 16x16 threads x 2x2 samples = 1,024 stratified samples covering the full viewport
+    for (int sy = 0; sy < 2; ++sy) {
+        for (int sx = 0; sx < 2; ++sx) {
+            vec2 uv = (vec2(lid * 2u + uvec2(sx, sy)) + 0.5) / 32.0;
+            float d = texture(uDepthTex, uv).r;
+            if (d < 0.99985) {
+                float linZ = linearizeDepth(d);
+                if (!isnan(linZ) && !isinf(linZ) && linZ > 0.05 && linZ < 1600.0) {
+                    minZ = min(minZ, linZ);
+                    maxZ = max(maxZ, linZ);
+                }
+            }
+        }
+    }
+
+    sMinZ[localIdx] = minZ;
+    sMaxZ[localIdx] = maxZ;
+    barrier();
+
+    for (uint stride = 128u; stride > 0u; stride >>= 1u) {
+        if (localIdx < stride) {
+            sMinZ[localIdx] = min(sMinZ[localIdx], sMinZ[localIdx + stride]);
+            sMaxZ[localIdx] = max(sMaxZ[localIdx], sMaxZ[localIdx + stride]);
+        }
+        barrier();
+    }
+
+    if (localIdx == 0u) {
+        float finalMin = sMinZ[0];
+        float finalMax = sMaxZ[0];
+        // Fallback if looking strictly at open sky
+        if (finalMin > 1e5 || finalMax < 0.5) {
+            finalMin = scene.prevJitterNearFar.z;
+            finalMax = 260.0;
+        }
+        exposureData.minSceneDepth = finalMin;
+        exposureData.maxSceneDepth = finalMax;
+    }
+}

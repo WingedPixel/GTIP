@@ -78,8 +78,8 @@ struct alignas(16) PushDraw {
 struct alignas(16) ExposureBuffer {
     float avgLuminance;
     float adaptedExposure;
-    float pad0;
-    float pad1;
+    float minSceneDepth;
+    float maxSceneDepth;
     uint32_t histogram[64];
 };
 

@@ -83,8 +83,8 @@ layout(set = 0, binding = 4, std430) buffer GIProbeBuffer {
 layout(set = 0, binding = 5, std430) buffer ExposureSSBO {
     float avgLuminance;
     float adaptedExposure;
-    float expPad0;
-    float expPad1;
+    float minSceneDepth;
+    float maxSceneDepth;
     uint histogram[64];
 } exposureData;
 
@@ -93,8 +93,8 @@ layout(set = 0, binding = 6) uniform sampler2DArray uAlbedoArray;
 layout(set = 0, binding = 7) uniform sampler2DArray uNormalArray;
 layout(set = 0, binding = 8) uniform sampler2DArray uOrmArray;
 layout(set = 0, binding = 9) uniform sampler2D uBlueNoise;
-// 512x512x6 mipmapped procedural office/storefront room cubemap for Interior Mapping!
-layout(set = 0, binding = 10) uniform samplerCube uInteriorCube;
+// 4-variation 512x512x6 mipmapped procedural room cubemap array for Interior Mapping!
+layout(set = 0, binding = 10) uniform samplerCubeArray uInteriorCubes;
 
 layout(push_constant) uniform PushDraw {
     uint instanceOffset;

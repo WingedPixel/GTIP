@@ -40,7 +40,7 @@ namespace gtip {
 namespace {
 
 constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
-constexpr uint32_t CSM_RESOLUTION = 2048;
+constexpr uint32_t CSM_RESOLUTION = 4096;
 constexpr uint32_t ENV_PROBE_RESOLUTION = 64;
 constexpr uint32_t MAX_PARTICLES = 4096;
 constexpr uint32_t MAX_HUD_VERTICES = 65536;
@@ -571,7 +571,11 @@ struct VulkanRenderer::Impl {
     ComputePipelineObj pipeSsao;
     ComputePipelineObj pipeSsaoBlur;
     ComputePipelineObj pipeSsss;
+    ComputePipelineObj pipeCsmDepthReduce;
     ComputePipelineObj pipeAutoExposure;
+    float sdsmNearSmooth = 0.35f;
+    float sdsmFarSmooth = 280.0f;
+    float adaptedExposureEV = 0.0f;
 
     // Graphics pipelines
     VkPipeline pipeShadowCsm = VK_NULL_HANDLE;
@@ -1030,10 +1034,10 @@ struct VulkanRenderer::Impl {
                                             fmt, VK_IMAGE_VIEW_TYPE_2D_ARRAY, 0, outImg);
     }
 
-    bool uploadCubemapWithMips(const std::array<ProceduralTexture, 6>& faceTex,
-                               VkFormat fmt, GpuImage& outImg) {
-        return uploadLayeredTextureWithMips(faceTex.data(), 6u,
-                                            fmt, VK_IMAGE_VIEW_TYPE_CUBE, VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT, outImg);
+    bool uploadCubemapArrayWithMips(const std::array<ProceduralTexture, INTERIOR_CUBE_VARIATIONS * 6>& faceTex,
+                                    VkFormat fmt, GpuImage& outImg) {
+        return uploadLayeredTextureWithMips(faceTex.data(), static_cast<uint32_t>(faceTex.size()),
+                                            fmt, VK_IMAGE_VIEW_TYPE_CUBE_ARRAY, VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT, outImg);
     }
 
     // ========================================================================
@@ -1191,6 +1195,7 @@ struct VulkanRenderer::Impl {
         enable2.pNext = &enable13;
         enable2.features.samplerAnisotropy = samplerAnisotropySupported ? VK_TRUE : VK_FALSE;
         enable2.features.fragmentStoresAndAtomics = supportedFeatures.fragmentStoresAndAtomics;
+        enable2.features.imageCubeArray = supportedFeatures.imageCubeArray;
 
         const char* devExts[] = { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
 
@@ -1369,12 +1374,13 @@ struct VulkanRenderer::Impl {
         if (!uploadTexture2DArrayWithMips(texSet.ormLayers,    VK_FORMAT_R8G8B8A8_UNORM, ormArray))    return false;
         if (!uploadTexture2D(texSet.blueNoise.width, texSet.blueNoise.height,
                              texSet.blueNoise.rgba.data(), VK_FORMAT_R8G8B8A8_UNORM, blueNoiseTex)) return false;
-        if (!uploadCubemapWithMips(texSet.interiorCubeFaces, VK_FORMAT_R8G8B8A8_UNORM, interiorCube)) return false;
+        if (!uploadCubemapArrayWithMips(texSet.interiorCubeArrayFaces, VK_FORMAT_R8G8B8A8_UNORM, interiorCube)) return false;
         logMsg("Uploaded mipmapped PBR Texture2DArrays (" + std::to_string(albedoArray.width) + "x" +
                std::to_string(albedoArray.height) + "x" + std::to_string(albedoArray.layers) + ", " +
                std::to_string(albedoArray.mipLevels) + " mips, " +
-               std::to_string(static_cast<int>(maxAnisotropy)) + "x AF) + Interior Cubemap (" +
-               std::to_string(interiorCube.width) + "x" + std::to_string(interiorCube.height) + "x6, " +
+               std::to_string(static_cast<int>(maxAnisotropy)) + "x AF) + Interior Cubemap Array (" +
+               std::to_string(interiorCube.width) + "x" + std::to_string(interiorCube.height) + "x" +
+               std::to_string(INTERIOR_CUBE_VARIATIONS) + "x6, " +
                std::to_string(interiorCube.mipLevels) + " mips).");
 
         const uint8_t whitePx[4] = {255, 255, 255, 255};
@@ -1396,8 +1402,13 @@ struct VulkanRenderer::Impl {
         ExposureBuffer initExp{};
         initExp.avgLuminance = 0.18f;
         initExp.adaptedExposure = 1.0f;
-        if (!uploadToDeviceBuffer(&initExp, sizeof(ExposureBuffer),
-                                  VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, exposureSSBO)) return false;
+        initExp.minSceneDepth = 0.35f;
+        initExp.maxSceneDepth = 280.0f;
+        // Host-visible coherent SSBO enables zero-stall GPU->CPU SDSM depth bounds & exposure readback!
+        if (!createBuffer(sizeof(ExposureBuffer), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                          VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                          exposureSSBO, true)) return false;
+        std::memcpy(exposureSSBO.mapped, &initExp, sizeof(ExposureBuffer));
 
         // 4. Fixed-Size CSM Shadow Map (2048x2048, 4 layers, D32_SFLOAT)
         if (!createImage(CSM_RESOLUTION, CSM_RESOLUTION, MAX_CSM_CASCADES, VK_FORMAT_D32_SFLOAT,
@@ -2065,8 +2076,9 @@ struct VulkanRenderer::Impl {
         if (!createComputePipeline("gi_sky_probes.comp", layoutSet0Set1Set2Push, pipeGiSkyProbes)) return false;
         if (!createComputePipeline("ssao.comp",          layoutSet0Set1Set2Push, pipeSsao)) return false;
         if (!createComputePipeline("ssao_blur.comp",     layoutSet0Set1Set2Push, pipeSsaoBlur)) return false;
-        if (!createComputePipeline("ssss.comp",          layoutSet0Set1Set2Push, pipeSsss)) return false;
-        if (!createComputePipeline("auto_exposure.comp", layoutSet0Set1Push,     pipeAutoExposure)) return false;
+        if (!createComputePipeline("ssss.comp",             layoutSet0Set1Set2Push, pipeSsss)) return false;
+        if (!createComputePipeline("csm_depth_reduce.comp", layoutSet0Set1Push,     pipeCsmDepthReduce)) return false;
+        if (!createComputePipeline("auto_exposure.comp",    layoutSet0Set1Push,     pipeAutoExposure)) return false;
 
         // 1. Shadow CSM
         {
@@ -2219,6 +2231,7 @@ struct VulkanRenderer::Impl {
         killP(pipeSsao.pipeline);
         killP(pipeSsaoBlur.pipeline);
         killP(pipeSsss.pipeline);
+        killP(pipeCsmDepthReduce.pipeline);
         killP(pipeAutoExposure.pipeline);
         killP(pipeShadowCsm);
         killP(pipeGBuffer);
@@ -2419,11 +2432,30 @@ struct VulkanRenderer::Impl {
         prevViewProjUnjittered = viewProjUnjit;
         prevJitterNDC = jitterNDC;
 
-        // Compute 4-Cascade Shadow Map Matrices (Practical Split Scheme lambda=0.75 + texel snapping)
+        // Compute 4-Cascade Shadow Map Matrices (4096x4096x4 + GPU Depth-Analysis SDSM + Tight Light-Space Fit!)
+        if (exposureSSBO.mapped && frameCounter > 2u) {
+            const auto* expRead = reinterpret_cast<const ExposureBuffer*>(exposureSSBO.mapped);
+            const float gpuMinZ = expRead->minSceneDepth;
+            const float gpuMaxZ = expRead->maxSceneDepth;
+            if (std::isfinite(gpuMinZ) && std::isfinite(gpuMaxZ) && gpuMaxZ > gpuMinZ + 2.0f) {
+                const float targetNear = clampf(gpuMinZ * 0.85f, cam.nearZ, 16.0f);
+                const float targetFar  = clampf(gpuMaxZ * 1.12f, std::max(targetNear + 48.0f, 65.0f), 320.0f);
+                const float alpha = clampf(dt * 5.0f, 0.05f, 0.35f);
+                sdsmNearSmooth = lerpf(sdsmNearSmooth, targetNear, alpha);
+                sdsmFarSmooth  = lerpf(sdsmFarSmooth,  targetFar,  alpha);
+            }
+            if (std::isfinite(expRead->adaptedExposure) && expRead->adaptedExposure > 0.01f) {
+                adaptedExposureEV = std::log2(expRead->adaptedExposure);
+            }
+        } else {
+            sdsmNearSmooth = cam.nearZ;
+            sdsmFarSmooth  = 280.0f;
+        }
+
         CascadeUBO csm{};
-        const float shadowNear = cam.nearZ;
-        const float shadowFar = 440.0f;
-        const float lambda = 0.75f;
+        const float shadowNear = std::max(cam.nearZ, sdsmNearSmooth);
+        const float shadowFar  = std::max(shadowNear + 48.0f, sdsmFarSmooth);
+        const float lambda     = 0.88f;
         float splits[MAX_CSM_CASCADES]{};
         for (uint32_t c = 0; c < MAX_CSM_CASCADES; ++c) {
             const float p = static_cast<float>(c + 1) / static_cast<float>(MAX_CSM_CASCADES);
@@ -2449,7 +2481,7 @@ struct VulkanRenderer::Impl {
 
         for (uint32_t c = 0; c < MAX_CSM_CASCADES; ++c) {
             const float cNear = (c == 0) ? shadowNear : splits[c - 1];
-            const float cFar = splits[c];
+            const float cFar  = splits[c];
             Mat4 sliceProj = Mat4::perspectiveVulkan(cam.fovY, aspect, cNear, cFar);
             Mat4 invSliceVP = (sliceProj * view).inverse();
 
@@ -2470,11 +2502,21 @@ struct VulkanRenderer::Impl {
             }
             center = center * (1.0f / 8.0f);
 
-            float radius = 0.0f;
+            // Tight light-space AABB blended conservatively with sphere + discrete 0.5m quantization & texel snapping
+            float minLX =  1e30f, maxLX = -1e30f;
+            float minLY =  1e30f, maxLY = -1e30f;
+            float sphereR = 0.0f;
             for (int i = 0; i < 8; ++i) {
-                radius = std::max(radius, distance(corners[i], center));
+                Vec3 rel = corners[i] - center;
+                sphereR = std::max(sphereR, rel.length());
+                float lx = dot(rel, lightRight);
+                float ly = dot(rel, lightUp);
+                minLX = std::min(minLX, lx); maxLX = std::max(maxLX, lx);
+                minLY = std::min(minLY, ly); maxLY = std::max(maxLY, ly);
             }
-            radius = std::ceil(radius * 16.0f) / 16.0f;
+            float aabbR = std::max((maxLX - minLX) * 0.5f, (maxLY - minLY) * 0.5f);
+            float radius = lerpf(aabbR, sphereR, 0.35f);
+            radius = std::max(6.0f, std::ceil(radius * 2.0f) * 0.5f);
 
             // Texel-snap cascade center in light basis to eliminate shadow edge swimming
             const float texelSize = (radius * 2.0f) / static_cast<float>(CSM_RESOLUTION);
@@ -2483,9 +2525,9 @@ struct VulkanRenderer::Impl {
             const float sz = dot(center, lightFwd);
             const Vec3 snappedCenter = lightRight * sx + lightUp * sy + lightFwd * sz;
 
-            const float zBack = radius + 260.0f;
+            const float zBack = radius + 240.0f;
             Mat4 lightView = Mat4::lookAt(snappedCenter + lightDir * zBack, snappedCenter, lightUp);
-            Mat4 lightProj = Mat4::orthoVulkan(-radius, radius, -radius, radius, 1.0f, zBack + radius + 240.0f);
+            Mat4 lightProj = Mat4::orthoVulkan(-radius, radius, -radius, radius, 1.0f, zBack + radius + 220.0f);
             csm.lightViewProj[c] = lightProj * lightView;
         }
         std::memcpy(frame.cascadeUBO.mapped, &csm, sizeof(CascadeUBO));
@@ -2960,8 +3002,8 @@ struct VulkanRenderer::Impl {
             hb.addText(px + 12.0f, py + 50.0f, 1.5f, perfBuf, colGreen);
 
             char entBuf[128];
-            std::snprintf(entBuf, sizeof(entBuf), "TRAFFIC: %d   PEDS: %d   POLICE: %d   WANTED: %d",
-                          hud.activeTrafficCount, hud.activePedCount, hud.activePoliceCount, hud.wantedLevel);
+            std::snprintf(entBuf, sizeof(entBuf), "CSM: 4096X4 SDSM %.1f-%.0fM | VBAO 32B | PEDS %d",
+                          sdsmNearSmooth, sdsmFarSmooth, hud.activePedCount);
             hb.addText(px + 12.0f, py + 68.0f, 1.5f, entBuf, colMuted);
 
             // Live 11 AAA graphics toggles
@@ -3291,6 +3333,18 @@ struct VulkanRenderer::Impl {
         transitionImage(cmd, ssssTex, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
                         VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+
+        // 4d. GPU Depth-Buffer Analysis for SDSM (writes minSceneDepth / maxSceneDepth into exposureSSBO)
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeCsmDepthReduce.pipeline);
+        {
+            VkDescriptorSet sets[2] = {frame.set0, set1SsaoGen};
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeCsmDepthReduce.layout, 0, 2, sets, 0, nullptr);
+            vkCmdDispatch(cmd, 1, 1, 1);
+        }
+        bufferBarrier(cmd, exposureSSBO.buffer, exposureSSBO.size,
+                      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_HOST_BIT,
+                      VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_HOST_READ_BIT);
 
         // Helper for Fullscreen Triangle Graphics Passes
         auto runFullscreenPass = [&](GpuImage& dst, VkPipeline pipe, VkPipelineLayout layout,

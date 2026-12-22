@@ -788,294 +788,433 @@ void paintOfficeWallBase(float u, float v, float& r, float& g, float& b, int wal
     }
 }
 
-void generateInteriorCubemap(std::array<ProceduralTexture, 6>& faces) {
+// Helper: Generate 4 distinct 512x512x6 interior cubemaps (24 faces total for samplerCubeArray):
+//   Theme 0: Executive Corner Office
+//   Theme 1: Modern Tech & Conference Suite
+//   Theme 2: Warm Residential Loft / Apartment
+//   Theme 3: Luxury Bank & Jewelry Showcase Lobby
+void generateInteriorCubemapTheme(ProceduralTexture* faces, int theme) {
     const float invS = 1.0f / float(CUBE_SIZE);
     for (int f = 0; f < 6; ++f) {
         initTexture(faces[f], CUBE_SIZE, CUBE_SIZE);
     }
 
-    // ---- Face 2 (+Y): Suspended Acoustic Ceiling Grid + 4 Bright Glowing LED Troffers ----
-    for (uint32_t y = 0; y < CUBE_SIZE; ++y) {
-        float v = float(y) * invS;
-        for (uint32_t x = 0; x < CUBE_SIZE; ++x) {
-            float u = float(x) * invS;
-
-            float gu = fractf(u * 6.0f);
-            float gv = fractf(v * 6.0f);
-            float gridBar = 1.0f - smoothstep(0.025f, 0.055f, std::min(std::min(gu, 1.0f - gu), std::min(gv, 1.0f - gv)));
-            float grain = periodicNoisePow2(u, v, 64, 3201);
-
-            // Base off-white acoustic ceiling tile
-            float r = (0.78f + (grain - 0.5f) * 0.06f) * (1.0f - 0.28f * gridBar);
-            float g = (0.77f + (grain - 0.5f) * 0.06f) * (1.0f - 0.28f * gridBar);
-            float b = (0.74f + (grain - 0.5f) * 0.05f) * (1.0f - 0.28f * gridBar);
-
-            // 4 bright recessed LED troffer light panels at (0.28,0.28), (0.72,0.28), (0.28,0.72), (0.72,0.72)
-            float glow = 0.0f;
-            for (float lx : {0.28f, 0.72f}) {
-                for (float ly : {0.28f, 0.72f}) {
-                    float dx = std::abs(u - lx);
-                    float dy = std::abs(v - ly);
-                    if (dx < 0.115f && dy < 0.085f) {
-                        glow = 1.0f; // Pure glowing LED diffuser panel
-                    } else {
-                        float dist = std::hypot(std::max(0.0f, dx - 0.115f), std::max(0.0f, dy - 0.085f));
-                        glow = std::max(glow, std::exp(-dist * 14.0f) * 0.55f);
+    if (theme == 0) {
+        // ---- THEME 0: Executive Corner Office ----
+        // Face 2 (+Y): Acoustic Ceiling Grid + 4 Glowing LED Troffers
+        for (uint32_t y = 0; y < CUBE_SIZE; ++y) {
+            float v = float(y) * invS;
+            for (uint32_t x = 0; x < CUBE_SIZE; ++x) {
+                float u = float(x) * invS;
+                float gu = fractf(u * 6.0f), gv = fractf(v * 6.0f);
+                float gridBar = 1.0f - smoothstep(0.025f, 0.055f, std::min(std::min(gu, 1.0f - gu), std::min(gv, 1.0f - gv)));
+                float grain = periodicNoisePow2(u, v, 64, 3201);
+                float r = (0.76f + (grain - 0.5f) * 0.06f) * (1.0f - 0.28f * gridBar);
+                float g = (0.75f + (grain - 0.5f) * 0.06f) * (1.0f - 0.28f * gridBar);
+                float b = (0.72f + (grain - 0.5f) * 0.05f) * (1.0f - 0.28f * gridBar);
+                float glow = 0.0f;
+                for (float lx : {0.28f, 0.72f}) {
+                    for (float ly : {0.28f, 0.72f}) {
+                        float dx = std::abs(u - lx), dy = std::abs(v - ly);
+                        if (dx < 0.115f && dy < 0.085f) glow = 1.0f;
+                        else {
+                            float dist = std::hypot(std::max(0.0f, dx - 0.115f), std::max(0.0f, dy - 0.085f));
+                            glow = std::max(glow, std::exp(-dist * 14.0f) * 0.52f);
+                        }
                     }
                 }
+                setCubePixel(faces[2], x, y, lerpf(r, 1.00f, glow), lerpf(g, 0.97f, glow), lerpf(b, 0.89f, glow));
             }
-
-            r = lerpf(r, 1.00f, glow);
-            g = lerpf(g, 0.97f, glow);
-            b = lerpf(b, 0.89f, glow);
-            setCubePixel(faces[2], x, y, r, g, b);
         }
+        // Face 3 (-Y): Warm Oak Hardwood + Slate Rug
+        for (uint32_t y = 0; y < CUBE_SIZE; ++y) {
+            float v = float(y) * invS;
+            for (uint32_t x = 0; x < CUBE_SIZE; ++x) {
+                float u = float(x) * invS;
+                float pu = fractf(u * 12.0f), pv = fractf(v * 3.0f + float(int(u * 12.0f) & 1) * 0.5f);
+                float seam = 1.0f - smoothstep(0.02f, 0.05f, std::min(std::min(pu, 1.0f - pu), std::min(pv, 1.0f - pv)));
+                float grain = periodicNoisePow2(u * 8.0f, v * 2.0f, 32, 3301);
+                float r = (0.44f + (grain - 0.5f) * 0.08f) * (1.0f - 0.30f * seam);
+                float g = (0.31f + (grain - 0.5f) * 0.06f) * (1.0f - 0.30f * seam);
+                float b = (0.20f + (grain - 0.5f) * 0.04f) * (1.0f - 0.30f * seam);
+                if (u > 0.18f && u < 0.82f && v > 0.18f && v < 0.82f) {
+                    float weave = periodicNoisePow2(u, v, 128, 3317);
+                    bool border = (u < 0.21f || u > 0.79f || v < 0.21f || v > 0.79f);
+                    r = border ? 0.32f : (0.24f + (weave - 0.5f) * 0.05f);
+                    g = border ? 0.34f : (0.28f + (weave - 0.5f) * 0.05f);
+                    b = border ? 0.38f : (0.34f + (weave - 0.5f) * 0.05f);
+                }
+                float edgeAO = smoothstep(0.0f, 0.16f, u) * smoothstep(0.0f, 0.16f, 1.0f - u)
+                             * smoothstep(0.0f, 0.16f, v) * smoothstep(0.0f, 0.16f, 1.0f - v);
+                float deskShadow = (u > 0.22f && u < 0.76f && v > 0.70f) ? 0.62f : 1.0f;
+                float sh = lerpf(0.55f, 1.0f, edgeAO) * deskShadow;
+                setCubePixel(faces[3], x, y, r * sh, g * sh, b * sh);
+            }
+        }
+        // Face 5 (-Z): Executive Desk, Dual Monitors, Painting, Desk Lamp, Ficus
+        for (uint32_t y = 0; y < CUBE_SIZE; ++y) {
+            float v = float(y) * invS;
+            for (uint32_t x = 0; x < CUBE_SIZE; ++x) {
+                float u = float(x) * invS;
+                float r, g, b;
+                paintOfficeWallBase(u, v, r, g, b, 5);
+                float lampPool = std::exp(-std::hypot((u - 0.28f) * 1.1f, (v - 0.54f) * 1.3f) * 5.2f) * 0.35f;
+                r += lampPool * 1.0f; g += lampPool * 0.78f; b += lampPool * 0.42f;
+                if (u > 0.29f && u < 0.71f && v > 0.16f && v < 0.47f) {
+                    bool frame = (u < 0.31f || u > 0.69f || v < 0.18f || v > 0.45f);
+                    if (frame) { r = 0.20f; g = 0.16f; b = 0.12f; }
+                    else {
+                        float pu = (u - 0.31f) / 0.38f, pv = (v - 0.18f) / 0.27f;
+                        r = lerpf(0.24f, 0.94f, pv); g = lerpf(0.42f, 0.58f, pv); b = lerpf(0.74f, 0.32f, pv);
+                        if (pv > 0.55f + 0.25f * std::sin(std::floor(pu * 11.0f) * 2.3f)) { r = 0.14f; g = 0.16f; b = 0.22f; }
+                    }
+                }
+                if (u > 0.18f && u < 0.78f && v > 0.68f && v < 0.95f) {
+                    if (v < 0.72f) { r = 0.42f; g = 0.28f; b = 0.18f; }
+                    else if (u < 0.24f || u > 0.72f) { r = 0.26f; g = 0.18f; b = 0.12f; }
+                    else if (v < 0.87f) { r = 0.20f; g = 0.14f; b = 0.10f; }
+                    else { r *= 0.45f; g *= 0.45f; b *= 0.45f; }
+                }
+                for (float mx0 : {0.34f, 0.52f}) {
+                    float mx1 = mx0 + 0.155f;
+                    if (std::abs(u - (mx0 + 0.077f)) < 0.015f && v >= 0.64f && v <= 0.685f) { r = 0.22f; g = 0.24f; b = 0.27f; }
+                    if (u > mx0 && u < mx1 && v > 0.525f && v < 0.645f) {
+                        bool bezel = (u < mx0 + 0.008f || u > mx1 - 0.008f || v < 0.533f || v > 0.637f);
+                        if (bezel) { r = 0.12f; g = 0.13f; b = 0.15f; }
+                        else {
+                            float su = (u - mx0) / 0.155f, sv = (v - 0.525f) / 0.12f;
+                            float line = (std::sin(sv * 24.0f) > 0.2f && su > 0.15f && su < 0.85f) ? 1.0f : 0.0f;
+                            r = lerpf(0.20f, 0.55f, line); g = lerpf(0.62f, 0.90f, line); b = lerpf(0.95f, 1.00f, line);
+                        }
+                    }
+                }
+                if (u > 0.21f && u < 0.30f && v > 0.55f && v < 0.61f) { r = 1.00f; g = 0.88f; b = 0.52f; }
+                else if (std::abs(u - 0.255f) < 0.008f && v >= 0.61f && v < 0.685f) { r = 0.72f; g = 0.58f; b = 0.26f; }
+                if (u > 0.83f && u < 0.91f && v > 0.78f && v < 0.94f) { r = 0.76f; g = 0.74f; b = 0.70f; }
+                else {
+                    float pd = std::hypot((u - 0.87f) * 1.4f, (v - 0.62f) * 0.85f);
+                    float leafN = periodicNoisePow2(u * 4.0f, v * 4.0f, 16, 3401);
+                    if (pd < 0.105f + (leafN - 0.5f) * 0.035f) { r = 0.16f + 0.12f * leafN; g = 0.40f + 0.24f * leafN; b = 0.14f + 0.08f * leafN; }
+                }
+                setCubePixel(faces[5], x, y, r, g, b);
+            }
+        }
+        // Face 0 (+X): Bookcase + Sofa
+        for (uint32_t y = 0; y < CUBE_SIZE; ++y) {
+            float v = float(y) * invS;
+            for (uint32_t x = 0; x < CUBE_SIZE; ++x) {
+                float u = float(x) * invS;
+                float r, g, b;
+                paintOfficeWallBase(u, v, r, g, b, 0);
+                if (u > 0.14f && u < 0.52f && v > 0.18f && v < 0.94f) {
+                    float su = (u - 0.14f) / 0.38f, sv = (v - 0.18f) / 0.76f;
+                    float shelfPos = fractf(sv * 5.0f);
+                    if (su < 0.05f || su > 0.95f || sv < 0.03f || sv > 0.96f || shelfPos > 0.88f) { r = 0.34f; g = 0.22f; b = 0.14f; }
+                    else {
+                        int bookId = int(su * 16.0f), shelfId = int(sv * 5.0f);
+                        float bh = fastHash01(bookId, shelfId, 3501);
+                        if (shelfPos > 0.18f + bh * 0.26f && bh > 0.14f) {
+                            float hue = fastHash01(bookId + 13, shelfId + 7, 3511);
+                            if (hue < 0.25f) { r = 0.68f; g = 0.20f; b = 0.18f; }
+                            else if (hue < 0.50f) { r = 0.18f; g = 0.34f; b = 0.56f; }
+                            else if (hue < 0.75f) { r = 0.76f; g = 0.64f; b = 0.34f; }
+                            else { r = 0.24f; g = 0.44f; b = 0.30f; }
+                        } else { r = 0.18f; g = 0.13f; b = 0.10f; }
+                    }
+                }
+                if (u > 0.58f && u < 0.90f && v > 0.66f && v < 0.94f) {
+                    if (v < 0.80f) { r = 0.24f; g = 0.28f; b = 0.34f; }
+                    else if (v < 0.89f) { r = 0.28f; g = 0.32f; b = 0.38f; }
+                    else { r = 0.16f; g = 0.12f; b = 0.09f; }
+                }
+                setCubePixel(faces[0], x, y, r, g, b);
+            }
+        }
+        // Face 1 (-X): Whiteboard + Cabinets
+        for (uint32_t y = 0; y < CUBE_SIZE; ++y) {
+            float v = float(y) * invS;
+            for (uint32_t x = 0; x < CUBE_SIZE; ++x) {
+                float u = float(x) * invS;
+                float r, g, b;
+                paintOfficeWallBase(u, v, r, g, b, 1);
+                if (u > 0.18f && u < 0.76f && v > 0.20f && v < 0.58f) {
+                    if (u < 0.195f || u > 0.745f || v < 0.215f || v > 0.565f) { r = 0.56f; g = 0.58f; b = 0.62f; }
+                    else {
+                        r = 0.93f; g = 0.94f; b = 0.95f;
+                        if (u > 0.24f && u < 0.31f && v > 0.26f && v < 0.34f) { r = 0.98f; g = 0.84f; b = 0.28f; }
+                        if (u > 0.33f && u < 0.40f && v > 0.27f && v < 0.35f) { r = 0.40f; g = 0.82f; b = 0.96f; }
+                        if (u > 0.48f && u < 0.70f && std::abs(v - (0.48f - (u - 0.48f) * 0.75f)) < 0.010f) { r = 0.86f; g = 0.22f; b = 0.22f; }
+                    }
+                }
+                if (u > 0.18f && u < 0.82f && v > 0.68f && v < 0.94f) {
+                    float dj = fractf((u - 0.18f) / 0.16f);
+                    bool seam = (dj < 0.04f || dj > 0.96f || std::abs(v - 0.81f) < 0.012f);
+                    r = seam ? 0.22f : 0.46f; g = seam ? 0.23f : 0.48f; b = seam ? 0.25f : 0.51f;
+                }
+                setCubePixel(faces[1], x, y, r, g, b);
+            }
+        }
+        // Face 4 (+Z): Wood Slat Accent Wall & Credenza
+        for (uint32_t y = 0; y < CUBE_SIZE; ++y) {
+            float v = float(y) * invS;
+            for (uint32_t x = 0; x < CUBE_SIZE; ++x) {
+                float u = float(x) * invS;
+                float r, g, b;
+                paintOfficeWallBase(u, v, r, g, b, 4);
+                float slat = std::sin(u * 44.0f * TWO_PI) * 0.5f + 0.5f;
+                if (u > 0.12f && u < 0.88f && v > 0.12f && v < 0.93f) {
+                    r = lerpf(0.28f, 0.46f, slat); g = lerpf(0.19f, 0.32f, slat); b = lerpf(0.12f, 0.22f, slat);
+                }
+                if (u > 0.34f && u < 0.66f && v > 0.24f && v < 0.58f) {
+                    bool fr = (u < 0.36f || u > 0.64f || v < 0.26f || v > 0.56f);
+                    r = fr ? 0.18f : 0.78f; g = fr ? 0.16f : 0.82f; b = fr ? 0.15f : 0.86f;
+                }
+                setCubePixel(faces[4], x, y, r, g, b);
+            }
+        }
+        return;
     }
 
-    // ---- Face 3 (-Y): Warm Executive Hardwood & Modern Office Carpet Floor + Desk Shadows ----
+    if (theme == 1) {
+        // ---- THEME 1: Modern Tech & Conference Suite (Cool Linear LEDs, Giant Presentation Screen, Glass Partitions) ----
+        // Ceiling (+Y): Sleek dark-slate architectural baffles + 3 bright cool-white linear LED strip bars
+        for (uint32_t y = 0; y < CUBE_SIZE; ++y) {
+            float v = float(y) * invS;
+            for (uint32_t x = 0; x < CUBE_SIZE; ++x) {
+                float u = float(x) * invS;
+                float baffle = 0.5f + 0.5f * std::sin(u * 28.0f * TWO_PI);
+                float r = lerpf(0.32f, 0.44f, baffle), g = lerpf(0.35f, 0.48f, baffle), b = lerpf(0.40f, 0.54f, baffle);
+                float glow = 0.0f;
+                for (float ly : {0.24f, 0.50f, 0.76f}) {
+                    float dy = std::abs(v - ly);
+                    if (dy < 0.032f && u > 0.14f && u < 0.86f) glow = 1.0f;
+                    else if (u > 0.10f && u < 0.90f) glow = std::max(glow, std::exp(-dy * 22.0f) * 0.45f);
+                }
+                setCubePixel(faces[2], x, y, lerpf(r, 0.92f, glow), lerpf(g, 0.97f, glow), lerpf(b, 1.00f, glow));
+            }
+        }
+        // Floor (-Y): Cool charcoal carpet tiles + central conference table shadow
+        for (uint32_t y = 0; y < CUBE_SIZE; ++y) {
+            float v = float(y) * invS;
+            for (uint32_t x = 0; x < CUBE_SIZE; ++x) {
+                float u = float(x) * invS;
+                float tx = fractf(u * 8.0f), ty = fractf(v * 8.0f);
+                float seam = 1.0f - smoothstep(0.02f, 0.045f, std::min(std::min(tx, 1.0f - tx), std::min(ty, 1.0f - ty)));
+                float checker = float((int(u * 8.0f) + int(v * 8.0f)) & 1);
+                float base = lerpf(0.20f, 0.25f, checker) * (1.0f - 0.22f * seam);
+                float tableSh = (u > 0.24f && u < 0.76f && v > 0.22f && v < 0.78f) ? 0.58f : 1.0f;
+                setCubePixel(faces[3], x, y, base * 0.94f * tableSh, base * 0.98f * tableSh, base * 1.08f * tableSh);
+            }
+        }
+        // Walls (0,1,4,5): Cool architectural gray walls + giant glowing wall dashboard screen + glass conference partition + server rack
+        for (int faceIdx : {0, 1, 4, 5}) {
+            for (uint32_t y = 0; y < CUBE_SIZE; ++y) {
+                float v = float(y) * invS;
+                for (uint32_t x = 0; x < CUBE_SIZE; ++x) {
+                    float u = float(x) * invS;
+                    float lightFall = lerpf(0.95f, 0.62f, smoothstep(0.08f, 0.95f, v));
+                    float cornerAO = smoothstep(0.0f, 0.14f, u) * smoothstep(0.0f, 0.14f, 1.0f - u);
+                    float sh = lightFall * lerpf(0.70f, 1.0f, cornerAO);
+                    float r = 0.62f * sh, g = 0.66f * sh, b = 0.72f * sh;
+                    if (v > 0.93f) { r = 0.16f * sh; g = 0.18f * sh; b = 0.22f * sh; }
+
+                    if (faceIdx == 5 || faceIdx == 0) {
+                        // Giant glowing widescreen TV / analytics display + conference table silhouette below
+                        if (u > 0.18f && u < 0.82f && v > 0.20f && v < 0.58f) {
+                            bool bz = (u < 0.195f || u > 0.805f || v < 0.215f || v > 0.565f);
+                            if (bz) { r = 0.09f; g = 0.10f; b = 0.12f; }
+                            else {
+                                float su = (u - 0.195f) / 0.61f, sv = (v - 0.215f) / 0.35f;
+                                r = 0.10f; g = 0.26f; b = 0.42f;
+                                // Bar charts & telemetry lines
+                                float barH = 0.25f + 0.55f * fastHash01(int(su * 12.0f), faceIdx, 4101);
+                                if (sv > (1.0f - barH) && fractf(su * 12.0f) > 0.22f && fractf(su * 12.0f) < 0.78f) {
+                                    r = 0.24f; g = 0.78f; b = 0.96f;
+                                }
+                                if (sv < 0.18f && su > 0.06f && su < 0.55f) { r = 0.82f; g = 0.92f; b = 1.0f; }
+                            }
+                        }
+                        // Long oak/glass conference table + ergonomic chairs
+                        if (u > 0.14f && u < 0.86f && v > 0.72f && v < 0.94f) {
+                            r = (v < 0.76f) ? 0.50f : 0.22f;
+                            g = (v < 0.76f) ? 0.44f : 0.24f;
+                            b = (v < 0.76f) ? 0.36f : 0.28f;
+                        }
+                    } else {
+                        // Frosted glass office partition with dark aluminum mullions + hallway glow behind
+                        float panelU = fractf(u * 4.0f);
+                        bool mullion = (panelU < 0.055f || panelU > 0.945f || v < 0.08f || (v > 0.48f && v < 0.51f));
+                        if (mullion) { r = 0.16f * sh; g = 0.18f * sh; b = 0.20f * sh; }
+                        else if (v > 0.10f && v < 0.90f) {
+                            float frost = 0.5f + 0.5f * std::sin(v * 6.0f);
+                            r = lerpf(0.42f, 0.62f, frost) * sh;
+                            g = lerpf(0.50f, 0.70f, frost) * sh;
+                            b = lerpf(0.58f, 0.78f, frost) * sh;
+                        }
+                    }
+                    setCubePixel(faces[faceIdx], x, y, r, g, b);
+                }
+            }
+        }
+        return;
+    }
+
+    if (theme == 2) {
+        // ---- THEME 2: Warm Residential Loft / Apartment (Exposed Brick, Warm Pendant Light, Sofa, Floor Lamp, Kitchen) ----
+        // Ceiling (+Y): Warm plaster ceiling with central warm tungsten pendant lamp glow
+        for (uint32_t y = 0; y < CUBE_SIZE; ++y) {
+            float v = float(y) * invS;
+            for (uint32_t x = 0; x < CUBE_SIZE; ++x) {
+                float u = float(x) * invS;
+                float d = std::hypot(u - 0.5f, v - 0.5f);
+                float lamp = smoothstep(0.16f, 0.07f, d);
+                float halo = std::exp(-d * 4.2f) * 0.55f;
+                float r = 0.56f + halo * 0.42f, g = 0.50f + halo * 0.34f, b = 0.42f + halo * 0.20f;
+                setCubePixel(faces[2], x, y, lerpf(r, 1.00f, lamp), lerpf(g, 0.90f, lamp), lerpf(b, 0.66f, lamp));
+            }
+        }
+        // Floor (-Y): Warm honey hardwood planks + cozy cream woven rug
+        for (uint32_t y = 0; y < CUBE_SIZE; ++y) {
+            float v = float(y) * invS;
+            for (uint32_t x = 0; x < CUBE_SIZE; ++x) {
+                float u = float(x) * invS;
+                float pu = fractf(u * 10.0f);
+                float seam = 1.0f - smoothstep(0.02f, 0.05f, std::min(pu, 1.0f - pu));
+                float r = 0.52f * (1.0f - 0.25f * seam), g = 0.36f * (1.0f - 0.25f * seam), b = 0.22f * (1.0f - 0.25f * seam);
+                if (u > 0.22f && u < 0.78f && v > 0.22f && v < 0.78f) {
+                    r = 0.74f; g = 0.67f; b = 0.56f;
+                }
+                float edgeAO = smoothstep(0.0f, 0.18f, u) * smoothstep(0.0f, 0.18f, 1.0f - u)
+                             * smoothstep(0.0f, 0.18f, v) * smoothstep(0.0f, 0.18f, 1.0f - v);
+                float sh = lerpf(0.50f, 0.96f, edgeAO);
+                setCubePixel(faces[3], x, y, r * sh, g * sh, b * sh);
+            }
+        }
+        // Walls: Exposed loft brick on Face 5 & 0, warm apartment plaster + sofa/lamp/kitchen on Face 1 & 4
+        for (int faceIdx : {0, 1, 4, 5}) {
+            for (uint32_t y = 0; y < CUBE_SIZE; ++y) {
+                float v = float(y) * invS;
+                for (uint32_t x = 0; x < CUBE_SIZE; ++x) {
+                    float u = float(x) * invS;
+                    float fall = lerpf(0.95f, 0.62f, smoothstep(0.10f, 0.95f, v));
+                    float corner = smoothstep(0.0f, 0.14f, u) * smoothstep(0.0f, 0.14f, 1.0f - u);
+                    float sh = fall * lerpf(0.68f, 1.0f, corner);
+                    float r = 0.78f * sh, g = 0.71f * sh, b = 0.61f * sh;
+
+                    if (faceIdx == 5 || faceIdx == 0) {
+                        // Warm exposed red-brown loft brick wall!
+                        int row = int(v * 20.0f);
+                        float bu = fractf(u * 10.0f + float(row & 1) * 0.5f);
+                        float bv = fractf(v * 20.0f);
+                        bool mortar = (bu < 0.06f || bv < 0.10f);
+                        float bvH = fastHash01(int(u * 10.0f + float(row & 1) * 0.5f), row, 5201);
+                        if (mortar) { r = 0.46f * sh; g = 0.42f * sh; b = 0.37f * sh; }
+                        else { r = lerpf(0.48f, 0.64f, bvH) * sh; g = lerpf(0.24f, 0.34f, bvH) * sh; b = lerpf(0.18f, 0.25f, bvH) * sh; }
+                        // Warm glowing floor lamp in corner (u=0.20, v=0.38..0.94)
+                        float lGlow = std::exp(-std::hypot((u - 0.20f) * 1.4f, (v - 0.42f) * 1.2f) * 4.5f) * 0.45f;
+                        r += lGlow * 1.0f; g += lGlow * 0.72f; b += lGlow * 0.32f;
+                        if (u > 0.15f && u < 0.25f && v > 0.36f && v < 0.48f) { r = 1.0f; g = 0.88f; b = 0.54f; }
+                        else if (std::abs(u - 0.20f) < 0.008f && v >= 0.48f && v < 0.94f) { r = 0.22f; g = 0.18f; b = 0.14f; }
+                        // Plush living-room sofa (u: 0.32..0.84, v: 0.64..0.94)
+                        if (u > 0.32f && u < 0.84f && v > 0.64f && v < 0.94f) {
+                            r = (v < 0.78f) ? 0.44f * sh : 0.38f * sh;
+                            g = (v < 0.78f) ? 0.34f * sh : 0.28f * sh;
+                            b = (v < 0.78f) ? 0.26f * sh : 0.22f * sh;
+                        }
+                    } else {
+                        // Modern kitchen counter + upper wood cabinets + glowing under-cabinet strip!
+                        if (u > 0.14f && u < 0.86f && v > 0.18f && v < 0.46f) {
+                            float cu = fractf((u - 0.14f) / 0.18f);
+                            bool seam = (cu < 0.04f || cu > 0.96f);
+                            r = seam ? 0.20f : 0.56f * sh; g = seam ? 0.16f : 0.42f * sh; b = seam ? 0.12f : 0.28f * sh;
+                        }
+                        if (u > 0.14f && u < 0.86f && v >= 0.46f && v < 0.495f) {
+                            r = 1.0f; g = 0.88f; b = 0.62f; // Warm under-cabinet LED strip
+                        }
+                        if (u > 0.14f && u < 0.86f && v > 0.66f && v < 0.94f) {
+                            r = (v < 0.70f) ? 0.86f * sh : 0.32f * sh;
+                            g = (v < 0.70f) ? 0.85f * sh : 0.34f * sh;
+                            b = (v < 0.70f) ? 0.82f * sh : 0.36f * sh;
+                        }
+                    }
+                    setCubePixel(faces[faceIdx], x, y, r, g, b);
+                }
+            }
+        }
+        return;
+    }
+
+    // ---- THEME 3: Luxury Bank & Jewelry Showcase Lobby (Coffered Chandelier Ceiling, Marble Floor, Gold Display Vitrines) ----
+    // Ceiling (+Y): Coffered plaster & brass ceiling with radiant central chandelier glow
     for (uint32_t y = 0; y < CUBE_SIZE; ++y) {
         float v = float(y) * invS;
         for (uint32_t x = 0; x < CUBE_SIZE; ++x) {
             float u = float(x) * invS;
-
-            // Warm oak floorboards + inset modern charcoal-blue office rug in center
-            float pu = fractf(u * 12.0f);
-            float pv = fractf(v * 3.0f + float(int(u * 12.0f) & 1) * 0.5f);
-            float seam = 1.0f - smoothstep(0.02f, 0.05f, std::min(std::min(pu, 1.0f - pu), std::min(pv, 1.0f - pv)));
-            float grain = periodicNoisePow2(u * 8.0f, v * 2.0f, 32, 3301);
-
-            float r = (0.44f + (grain - 0.5f) * 0.08f) * (1.0f - 0.30f * seam);
-            float g = (0.31f + (grain - 0.5f) * 0.06f) * (1.0f - 0.30f * seam);
-            float b = (0.20f + (grain - 0.5f) * 0.04f) * (1.0f - 0.30f * seam);
-
-            // Woven slate-blue central office area rug
-            if (u > 0.18f && u < 0.82f && v > 0.18f && v < 0.82f) {
-                float weave = periodicNoisePow2(u, v, 128, 3317);
-                bool border = (u < 0.21f || u > 0.79f || v < 0.21f || v > 0.79f);
-                r = border ? 0.32f : (0.24f + (weave - 0.5f) * 0.05f);
-                g = border ? 0.34f : (0.28f + (weave - 0.5f) * 0.05f);
-                b = border ? 0.38f : (0.34f + (weave - 0.5f) * 0.05f);
-            }
-
-            // Soft contact AO around room perimeter + shadow under back-wall desk
-            float edgeAO = smoothstep(0.0f, 0.16f, u) * smoothstep(0.0f, 0.16f, 1.0f - u)
-                         * smoothstep(0.0f, 0.16f, v) * smoothstep(0.0f, 0.16f, 1.0f - v);
-            float deskShadow = (u > 0.22f && u < 0.76f && v > 0.70f) ? 0.62f : 1.0f;
-            float sh = lerpf(0.55f, 1.0f, edgeAO) * deskShadow;
+            float cu = fractf(u * 3.0f), cv = fractf(v * 3.0f);
+            float beam = 1.0f - smoothstep(0.06f, 0.10f, std::min(std::min(cu, 1.0f - cu), std::min(cv, 1.0f - cv)));
+            float d = std::hypot(u - 0.5f, v - 0.5f);
+            float chand = smoothstep(0.20f, 0.08f, d);
+            float halo = std::exp(-d * 3.8f) * 0.45f;
+            float r = lerpf(0.84f, 0.68f, beam) + halo * 0.30f;
+            float g = lerpf(0.80f, 0.58f, beam) + halo * 0.24f;
+            float b = lerpf(0.72f, 0.36f, beam) + halo * 0.12f;
+            setCubePixel(faces[2], x, y, lerpf(r, 1.00f, chand), lerpf(g, 0.92f, chand), lerpf(b, 0.68f, chand));
+        }
+    }
+    // Floor (-Y): Polished cream & onyx checkerboard marble lobby floor
+    for (uint32_t y = 0; y < CUBE_SIZE; ++y) {
+        float v = float(y) * invS;
+        for (uint32_t x = 0; x < CUBE_SIZE; ++x) {
+            float u = float(x) * invS;
+            bool dark = ((int(u * 6.0f) + int(v * 6.0f)) & 1) != 0;
+            float vein = periodicFbmPow2(u, v, 8, 2, 6201);
+            float r = dark ? (0.16f + vein * 0.06f) : (0.78f + vein * 0.08f);
+            float g = dark ? (0.16f + vein * 0.06f) : (0.75f + vein * 0.08f);
+            float b = dark ? (0.18f + vein * 0.06f) : (0.68f + vein * 0.07f);
+            float edgeAO = smoothstep(0.0f, 0.14f, u) * smoothstep(0.0f, 0.14f, 1.0f - u)
+                         * smoothstep(0.0f, 0.14f, v) * smoothstep(0.0f, 0.14f, 1.0f - v);
+            float sh = lerpf(0.58f, 1.0f, edgeAO);
             setCubePixel(faces[3], x, y, r * sh, g * sh, b * sh);
         }
     }
-
-    // ---- Face 5 (-Z): Back Office Wall (Executive Desk, Dual Glowing Monitors, Artwork, Potted Plant!) ----
-    for (uint32_t y = 0; y < CUBE_SIZE; ++y) {
-        float v = float(y) * invS;
-        for (uint32_t x = 0; x < CUBE_SIZE; ++x) {
-            float u = float(x) * invS;
-            float r, g, b;
-            paintOfficeWallBase(u, v, r, g, b, 5);
-
-            // Warm desk-lamp light pool on back wall behind left side of desk
-            float lampDist = std::hypot((u - 0.28f) * 1.1f, (v - 0.54f) * 1.3f);
-            float lampPool = std::exp(-lampDist * 5.2f) * 0.35f;
-            r += lampPool * 1.0f; g += lampPool * 0.78f; b += lampPool * 0.42f;
-
-            // Framed modern golden-hour cityscape painting centered on upper wall (u: 0.30..0.70, v: 0.17..0.46)
-            if (u > 0.29f && u < 0.71f && v > 0.16f && v < 0.47f) {
-                bool frame = (u < 0.31f || u > 0.69f || v < 0.18f || v > 0.45f);
-                if (frame) {
-                    r = 0.20f; g = 0.16f; b = 0.12f;
-                } else {
-                    float pu = (u - 0.31f) / 0.38f;
-                    float pv = (v - 0.18f) / 0.27f;
-                    // Abstract sunset sky + dark city skyline silhouettes
-                    r = lerpf(0.24f, 0.94f, pv);
-                    g = lerpf(0.42f, 0.58f, pv);
-                    b = lerpf(0.74f, 0.32f, pv);
-                    float skyH = 0.55f + 0.25f * std::sin(std::floor(pu * 11.0f) * 2.3f);
-                    if (pv > skyH) {
-                        r = 0.14f; g = 0.16f; b = 0.22f;
+    // Walls (0,1,4,5): Travertine marble paneling + brass pilasters + illuminated velvet-lined jewelry/gold vitrine alcoves!
+    for (int faceIdx : {0, 1, 4, 5}) {
+        for (uint32_t y = 0; y < CUBE_SIZE; ++y) {
+            float v = float(y) * invS;
+            for (uint32_t x = 0; x < CUBE_SIZE; ++x) {
+                float u = float(x) * invS;
+                float vein = periodicFbmPow2(u, v, 8, 2, static_cast<uint32_t>(6300 + faceIdx * 23));
+                float fall = lerpf(0.96f, 0.72f, smoothstep(0.10f, 0.95f, v));
+                float r = (0.76f + (vein - 0.5f) * 0.08f) * fall;
+                float g = (0.73f + (vein - 0.5f) * 0.08f) * fall;
+                float b = (0.65f + (vein - 0.5f) * 0.07f) * fall;
+                // Brass architectural pilasters
+                if (u < 0.09f || u > 0.91f || std::abs(u - 0.50f) < 0.032f) {
+                    r = 0.78f * fall; g = 0.62f * fall; b = 0.30f * fall;
+                }
+                // Illuminated showcase display vitrines on left & right bays!
+                for (float cx : {0.29f, 0.71f}) {
+                    if (std::abs(u - cx) < 0.13f && v > 0.22f && v < 0.78f) {
+                        bool trim = (std::abs(u - cx) > 0.118f || v < 0.24f || v > 0.76f);
+                        if (trim) { r = 0.84f; g = 0.68f; b = 0.32f; }
+                        else {
+                            float spot = 1.0f - smoothstep(0.24f, 0.76f, v) * 0.45f;
+                            r = 0.96f * spot; g = 0.88f * spot; b = 0.70f * spot;
+                            if (std::abs(u - cx) < 0.055f && v > 0.58f) { r = 0.14f; g = 0.15f; b = 0.20f; } // Velvet pedestal
+                            else if (std::hypot(u - cx, v - 0.51f) < 0.038f) { r = 1.00f; g = 0.92f; b = 0.48f; } // Gold/diamond piece
+                        }
                     }
                 }
+                if (v > 0.92f) { r = 0.22f * fall; g = 0.19f * fall; b = 0.15f * fall; }
+                setCubePixel(faces[faceIdx], x, y, r, g, b);
             }
-
-            // Executive walnut wooden desk (u: 0.18..0.78, v: 0.68..0.95)
-            if (u > 0.18f && u < 0.78f && v > 0.68f && v < 0.95f) {
-                bool deskTop = (v < 0.72f);
-                bool legL = (u < 0.24f), legR = (u > 0.72f);
-                bool modesty = (v < 0.87f);
-                if (deskTop) {
-                    r = 0.42f; g = 0.28f; b = 0.18f;
-                } else if (legL || legR) {
-                    r = 0.26f; g = 0.18f; b = 0.12f;
-                } else if (modesty) {
-                    r = 0.20f; g = 0.14f; b = 0.10f;
-                } else {
-                    r *= 0.45f; g *= 0.45f; b *= 0.45f; // Shadow under desk
-                }
-            }
-
-            // Dual glowing widescreen computer monitors on desk! (Monitor L: 0.34..0.50, Monitor R: 0.52..0.68, v: 0.52..0.64)
-            for (float mx0 : {0.34f, 0.52f}) {
-                float mx1 = mx0 + 0.155f;
-                // Monitor stand
-                if (std::abs(u - (mx0 + 0.077f)) < 0.015f && v >= 0.64f && v <= 0.685f) {
-                    r = 0.22f; g = 0.24f; b = 0.27f;
-                }
-                if (u > mx0 && u < mx1 && v > 0.525f && v < 0.645f) {
-                    bool bezel = (u < mx0 + 0.008f || u > mx1 - 0.008f || v < 0.533f || v > 0.637f);
-                    if (bezel) {
-                        r = 0.12f; g = 0.13f; b = 0.15f;
-                    } else {
-                        // Bright glowing cyan/blue IDE/financial dashboard screen!
-                        float su = (u - mx0) / 0.155f;
-                        float sv = (v - 0.525f) / 0.12f;
-                        float line = (std::sin(sv * 24.0f) > 0.2f && su > 0.15f && su < 0.85f) ? 1.0f : 0.0f;
-                        r = lerpf(0.20f, 0.55f, line);
-                        g = lerpf(0.62f, 0.90f, line);
-                        b = lerpf(0.95f, 1.00f, line);
-                    }
-                }
-            }
-
-            // Warm brass desk lamp at u = 0.25, v = 0.56..0.68
-            if (u > 0.21f && u < 0.30f && v > 0.55f && v < 0.61f) {
-                r = 1.00f; g = 0.88f; b = 0.52f; // Glowing lamp shade
-            } else if (std::abs(u - 0.255f) < 0.008f && v >= 0.61f && v < 0.685f) {
-                r = 0.72f; g = 0.58f; b = 0.26f;
-            }
-
-            // Lush potted green ficus office plant in right corner (u: 0.80..0.93, v: 0.45..0.94)
-            if (u > 0.83f && u < 0.91f && v > 0.78f && v < 0.94f) {
-                // Ceramic planter pot
-                r = 0.76f; g = 0.74f; b = 0.70f;
-            } else {
-                float pd = std::hypot((u - 0.87f) * 1.4f, (v - 0.62f) * 0.85f);
-                float leafN = periodicNoisePow2(u * 4.0f, v * 4.0f, 16, 3401);
-                if (pd < 0.105f + (leafN - 0.5f) * 0.035f) {
-                    r = 0.16f + 0.12f * leafN;
-                    g = 0.40f + 0.24f * leafN;
-                    b = 0.14f + 0.08f * leafN;
-                }
-            }
-
-            setCubePixel(faces[5], x, y, r, g, b);
         }
     }
+}
 
-    // ---- Face 0 (+X): Right Wall (Tall Bookshelf with Colorful Books + Framed Art + Credenza) ----
-    for (uint32_t y = 0; y < CUBE_SIZE; ++y) {
-        float v = float(y) * invS;
-        for (uint32_t x = 0; x < CUBE_SIZE; ++x) {
-            float u = float(x) * invS;
-            float r, g, b;
-            paintOfficeWallBase(u, v, r, g, b, 0);
-
-            // Tall walnut office bookcase (u: 0.14..0.52, v: 0.18..0.94)
-            if (u > 0.14f && u < 0.52f && v > 0.18f && v < 0.94f) {
-                float su = (u - 0.14f) / 0.38f;
-                float sv = (v - 0.18f) / 0.76f;
-                bool outerFrame = (su < 0.05f || su > 0.95f || sv < 0.03f || sv > 0.96f);
-                float shelfPos = fractf(sv * 5.0f);
-                bool shelfBoard = (shelfPos > 0.88f);
-                if (outerFrame || shelfBoard) {
-                    r = 0.34f; g = 0.22f; b = 0.14f;
-                } else {
-                    // Colorful vertical book spines on each shelf!
-                    int bookId = int(su * 16.0f);
-                    int shelfId = int(sv * 5.0f);
-                    float bh = fastHash01(bookId, shelfId, 3501);
-                    float bookTop = 0.18f + bh * 0.26f;
-                    if (shelfPos > bookTop && bh > 0.14f) {
-                        float hue = fastHash01(bookId + 13, shelfId + 7, 3511);
-                        if (hue < 0.25f)      { r = 0.68f; g = 0.20f; b = 0.18f; }
-                        else if (hue < 0.50f) { r = 0.18f; g = 0.34f; b = 0.56f; }
-                        else if (hue < 0.75f) { r = 0.76f; g = 0.64f; b = 0.34f; }
-                        else                  { r = 0.24f; g = 0.44f; b = 0.30f; }
-                    } else {
-                        r = 0.18f; g = 0.13f; b = 0.10f; // Shelf recess shadow
-                    }
-                }
-            }
-
-            // Modern office sofa/bench on right side (u: 0.58..0.90, v: 0.66..0.94)
-            if (u > 0.58f && u < 0.90f && v > 0.66f && v < 0.94f) {
-                if (v < 0.80f) { r = 0.24f; g = 0.28f; b = 0.34f; }
-                else if (v < 0.89f) { r = 0.28f; g = 0.32f; b = 0.38f; }
-                else { r = 0.16f; g = 0.12f; b = 0.09f; }
-            }
-
-            setCubePixel(faces[0], x, y, r, g, b);
-        }
-    }
-
-    // ---- Face 1 (-X): Left Wall (Large Glass Whiteboard + Colorful Charts + Filing Cabinet) ----
-    for (uint32_t y = 0; y < CUBE_SIZE; ++y) {
-        float v = float(y) * invS;
-        for (uint32_t x = 0; x < CUBE_SIZE; ++x) {
-            float u = float(x) * invS;
-            float r, g, b;
-            paintOfficeWallBase(u, v, r, g, b, 1);
-
-            // Large conference whiteboard (u: 0.18..0.76, v: 0.20..0.58)
-            if (u > 0.18f && u < 0.76f && v > 0.20f && v < 0.58f) {
-                bool frame = (u < 0.195f || u > 0.745f || v < 0.215f || v > 0.565f);
-                if (frame) {
-                    r = 0.56f; g = 0.58f; b = 0.62f;
-                } else {
-                    r = 0.93f; g = 0.94f; b = 0.95f;
-                    // Subtle colorful marker chart / sticky notes
-                    if (u > 0.24f && u < 0.31f && v > 0.26f && v < 0.34f) { r = 0.98f; g = 0.84f; b = 0.28f; }
-                    if (u > 0.33f && u < 0.40f && v > 0.27f && v < 0.35f) { r = 0.40f; g = 0.82f; b = 0.96f; }
-                    if (u > 0.48f && u < 0.70f && std::abs(v - (0.48f - (u - 0.48f) * 0.75f)) < 0.010f) {
-                        r = 0.86f; g = 0.22f; b = 0.22f; // Upward financial chart line!
-                    }
-                }
-            }
-
-            // Steel credenza / storage cabinets along bottom (u: 0.18..0.82, v: 0.68..0.94)
-            if (u > 0.18f && u < 0.82f && v > 0.68f && v < 0.94f) {
-                float dJoint = fractf((u - 0.18f) / 0.16f);
-                bool seam = (dJoint < 0.04f || dJoint > 0.96f || std::abs(v - 0.81f) < 0.012f);
-                r = seam ? 0.22f : 0.46f;
-                g = seam ? 0.23f : 0.48f;
-                b = seam ? 0.25f : 0.51f;
-            }
-
-            setCubePixel(faces[1], x, y, r, g, b);
-        }
-    }
-
-    // ---- Face 4 (+Z): Front/Opposite Wall (Luxury Showcase Display Pedestals & Warm Paneling) ----
-    for (uint32_t y = 0; y < CUBE_SIZE; ++y) {
-        float v = float(y) * invS;
-        for (uint32_t x = 0; x < CUBE_SIZE; ++x) {
-            float u = float(x) * invS;
-            float r, g, b;
-            paintOfficeWallBase(u, v, r, g, b, 4);
-
-            // Warm architectural wood slat accent wall panel + lit display niches
-            float slat = std::sin(u * 44.0f * TWO_PI) * 0.5f + 0.5f;
-            if (u > 0.15f && u < 0.85f && v > 0.12f && v < 0.92f) {
-                r = lerpf(0.32f, 0.50f, slat);
-                g = lerpf(0.22f, 0.36f, slat);
-                b = lerpf(0.14f, 0.24f, slat);
-            }
-            // Twin illuminated boutique/lobby display vitrine alcoves!
-            for (float cx : {0.34f, 0.66f}) {
-                if (std::abs(u - cx) < 0.11f && v > 0.24f && v < 0.74f) {
-                    float glow = 1.0f - smoothstep(0.24f, 0.74f, v) * 0.45f;
-                    r = 0.95f * glow; g = 0.88f * glow; b = 0.74f * glow;
-                    // Gold/diamond luxury display pedestal silhouette inside alcove
-                    if (std::abs(u - cx) < 0.045f && v > 0.56f) {
-                        r = 0.24f; g = 0.22f; b = 0.20f;
-                    } else if (std::hypot(u - cx, v - 0.50f) < 0.032f) {
-                        r = 0.96f; g = 0.84f; b = 0.36f; // Gleaming gold/jewel centerpiece
-                    }
-                }
-            }
-
-            setCubePixel(faces[4], x, y, r, g, b);
-        }
+void generateAllInteriorCubemaps(std::array<ProceduralTexture, INTERIOR_CUBE_VARIATIONS * 6>& allFaces) {
+    for (uint32_t t = 0; t < INTERIOR_CUBE_VARIATIONS; ++t) {
+        generateInteriorCubemapTheme(&allFaces[t * 6], static_cast<int>(t));
     }
 }
 
@@ -1113,9 +1252,9 @@ void generateBlueNoise(ProceduralTexture& outNoise) {
 ProceduralTextureSet TextureGenerator::generateAll() {
     ProceduralTextureSet set;
 
-    // Launch all 8 independent 1024x1024 PBR material layers + 6x512x512 cubemap in parallel!
+    // Launch all 8 PBR material layers + 4x6 interior cubemap themes in parallel!
     std::vector<std::thread> workers;
-    workers.reserve(9);
+    workers.reserve(12);
 
     workers.emplace_back([&]() { generateLayerAsphalt(set.albedoLayers[0], set.normalLayers[0], set.ormLayers[0]); });
     workers.emplace_back([&]() { generateLayerConcrete(set.albedoLayers[1], set.normalLayers[1], set.ormLayers[1]); });
@@ -1125,7 +1264,9 @@ ProceduralTextureSet TextureGenerator::generateAll() {
     workers.emplace_back([&]() { generateLayerWoodMetal(set.albedoLayers[5], set.normalLayers[5], set.ormLayers[5]); });
     workers.emplace_back([&]() { generateLayerFoliage(set.albedoLayers[6], set.normalLayers[6], set.ormLayers[6]); });
     workers.emplace_back([&]() { generateLayerFabricSkin(set.albedoLayers[7], set.normalLayers[7], set.ormLayers[7]); });
-    workers.emplace_back([&]() { generateInteriorCubemap(set.interiorCubeFaces); });
+    for (uint32_t t = 0; t < INTERIOR_CUBE_VARIATIONS; ++t) {
+        workers.emplace_back([&, t]() { generateInteriorCubemapTheme(&set.interiorCubeArrayFaces[t * 6], static_cast<int>(t)); });
+    }
 
     generateBlueNoise(set.blueNoise);
 

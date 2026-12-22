@@ -113,8 +113,8 @@ struct CameraState {
     Vec3 right{1.0f, 0.0f, 0.0f};
     Vec3 up{0.0f, 1.0f, 0.0f};
     float fovY = 62.0f * DEG2RAD;
-    float nearZ = 0.28f;
-    float farZ = 2200.0f;
+    float nearZ = 0.35f;
+    float farZ = 1800.0f;
     float yaw = 0.0f;
     float pitch = -0.15f;
     bool firstPerson = false;

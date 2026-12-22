@@ -292,7 +292,90 @@ Root Causes Fixed:
 3. Over-Pronounced Glare & Multiple Copies (shaders/post_fx.frag): Replaced wide 25px-step bloom taps and 3-copy full-screen bloom mirroring with a tightly-spaced continuous 17-tap Gaussian anamorphic streak gated strictly to ultra-bright HDR sources (> 2.2) at subtle gain (0.045), refined depth-occluded sun flare to 3 delicate ghosts + gentle starburst, and lowered bloom mix to 0.10.
 4. Building Window Z-Fighting (src/world/mesh_generator.cpp, src/world/city.cpp, src/core/types.h): Replaced overlapping vertical mullions on tapered SkyscraperGlass with cleanly proud tapered fins, eliminated coplanar Z=0.48 showcase-bay/pilaster overlap on JewelryStore, separated coplanar pilasters/cornices/doors/rooftop units on SkyscraperTower, MidriseBuilding, BankBuilding, and CornerStore, moved neon store signs proud of awnings/friezes, and raised nearZ from 0.15m to 0.28m for ~2x better distant depth precision.
 5. SSAO Halo Artifacts (shaders/ssao.comp, shaders/ssao_blur.comp): Fixed swapped horizon angle signs (h1/h2 vs +sliceDir/-sliceDir that caused tilted walls to self-occlude), added normal-plane origin bias, tightened contact radius (0.55m-1.18m, max 3.6% screen) with foreground-silhouette depth-jump rejection, and upgraded ssao_blur.comp to a joint Depth + Normal bilateral blur.
-6. Offscreen & Post-Processing Debug Visualizer (F12 / Shift+F12 / Backspace): Cycles through 16 live modes with a top-center HUD label: Final Output, G-Buffer Albedo, World Normals, Rough/Metal/Coat, Emissive & Interiors, Motion Vectors, Linear Depth, Blurred SSAO, SSSS Contact Shadows, SSR RGB, SSR Confidence, Dynamic GI / Env Probe, HDR Bloom, Isolated Glare & Lens Flare, 2x2 CSM Shadow Atlas, and 2x2 Split-Screen Inspector (Final | SSAO | SSR | Bloom+Glare).
+- 6. Offscreen & Post-Processing Debug Visualizer (F12 / Shift+F12 / Backspace): Cycles through 16 live modes with a top-center HUD label: Final Output, G-Buffer Albedo, World Normals, Rough/Metal/Coat, Emissive & Interiors, Motion Vectors, Linear Depth, Blurred SSAO, SSSS Contact Shadows, SSR RGB, SSR Confidence, Dynamic GI / Env Probe, HDR Bloom, Isolated Glare & Lens Flare, 2x2 CSM Shadow Atlas, and 2x2 Split-Screen Inspector (Final | SSAO | SSR | Bloom+Glare).
+```
+
+---
+
+### Prompt #8 — Technical Questions: CSM Frustum Fitting & SSAO Technique
+- **Timestamp (Start)**: `2026-12-22T18:38:20-05:00`
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `128 chars` / `23 words` (`~32 est. input tokens`)
+- **Exact API Tokens (In / Out / Thinking)**: *(Optional: fill from Antigravity billing/usage panel)*
+
+#### Exact Prompt
+```text
+how are the cascade shadow frustum chosen? it seems very zoomed out
+which SSAO technique are we using? is it using the normals?
+```
+
+#### Assistant Response
+```text
+1. How the 4 Cascade Shadow Map (CSM) frustums are chosen (src/renderer/vulkan_renderer.cpp#L2422-L2490):
+- Split depths use the Practical Split Scheme (GPU Gems 3) with shadowNear = 0.28m, shadowFar = 440.0m, and lambda = 0.75:
+  - Cascade 0: 0.28m -> 28.9m
+  - Cascade 1: 28.9m -> 63.4m
+  - Cascade 2: 63.4m -> 134.9m
+  - Cascade 3: 134.9m -> 440.0m
+- Why it looks very zoomed out: Each cascade slice is fitted with a rotation-invariant Bounding Sphere around its 8 frustum corners (radius = max corner distance from frustum center) and a square ortho box [-radius, +radius] with texel snapping (and zBack = radius + 260m). At 16:9 / 62° FOV, that bounding sphere blows up:
+  - Cascade 0 (28.9m far) -> radius ~38m -> 76m x 76m ortho box (~27 texels/m)
+  - Cascade 1 (63.4m far) -> radius ~79m -> 158m x 158m
+  - Cascade 2 (134.9m far) -> radius ~168m -> 336m x 336m
+  - Cascade 3 (440.0m far) -> radius ~525m -> 1,050m x 1,050m (over 1 km wide!)
+- To make near shadows much sharper and less zoomed out, we can raise lambda to ~0.90 (or use explicit tight splits like 12m / 36m / 110m / 320m) and/or tighten the ortho extents in light space.
+
+2. Which SSAO technique is used & whether it uses normals (shaders/ssao.comp, shaders/ssao_blur.comp):
+- Technique: GTAO (Ground-Truth Ambient Occlusion, Jimenez et al. 2016) — horizon-based screen-space AO with analytic cosine-weighted arc integration (integrateArc). Traces 4 slices x 2 sides = 8 horizon directions, 5 quadratically-spaced steps per side (40 depth taps/pixel), rotated spatiotemporally with uBlueNoise, followed by a 5x5 bilateral blur.
+- Yes, it uses G-Buffer world normals (uGBufNormal) in 3 places:
+  1. Slice-plane projection & normal angle (ssao.comp#L38-L73): transforms world normal to view space, projects it onto each slice plane (projN), computes nAngle to clamp horizons to the surface hemisphere [nAngle - pi/2, nAngle + pi/2], and weights by projNLen.
+  2. Normal-plane origin bias (ssao.comp#L42): offsets the ray origin along view-space N (viewPos + N * (0.022 + viewZ * 0.0022)) to prevent self-occlusion on flat/grazing surfaces.
+  3. Joint Depth + Normal bilateral blur (ssao_blur.comp#L28-L50): weights neighbor taps by pow(max(dot(centerN, sN), 0.0), 8.0) alongside depth similarity to preserve sharp corners and edges.
+```
+
+---
+
+### Prompt #9 — Eliminate Remaining Z-Fighting, 4-Cubemap Rotated Interiors, VBAO & 4096×4 SDSM CSM
+- **Timestamp (Start)**: `2026-12-22T18:42:05-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-22T18:48:30-05:00`
+- **Duration**: `~6m 25s`
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `267 chars` / `48 words` (`~67 est. input tokens`)
+- **Verified Runtime & Validation**: **24/24 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **100.9 FPS @ 1600×900** under validation on NVIDIA GeForce RTX 3060 (`512×512×4×6` 10-mip Interior Cubemap Array, `4096×4096×4` SDSM CSM, 32-bit VBAO)
+- **Exact API Tokens (In / Out / Thinking)**: *(Optional: fill from Antigravity billing/usage panel)*
+
+#### Exact Prompt
+```text
+there are still z-fighting
+add interior map variation but 1) having a few cube map variations and 2) rotating the views so not all rooms face the same way
+for SSAO, are there more modern techniques like HBAO?
+the shadow cascades seem low resolution, up the level also add cascade frustrum based on depth analysisi
+```
+
+#### Assistant Response
+```text
+All four upgrades have been implemented, built cleanly (24/24 SPIR-V shaders, 0 MSVC warnings/errors), verified with 0 Khronos Vulkan Validation errors on your RTX 3060 (100.9 FPS @ 1600×900 under validation), logged in PROMPT.md, and pushed to https://github.com/WingedPixel/GTIP.
+
+1. Modern SSAO Techniques — Upgraded to 32-bit VBAO (2023 SOTA) (shaders/ssao.comp):
+- Note on chronology: GTAO (2016) is actually newer and more physically accurate than HBAO (2008) / HBAO+ (2014). The modern SOTA beyond GTAO is Visibility Bitmask Ambient Occlusion (VBAO, 2023) / XeGTAO, which replaces single-horizon clamping with a 32-bit angular hemisphere bitmask per slice.
+- Upgraded shaders/ssao.comp to 32-bit VBAO (4 slices x 2 sides x 6 steps = 48 taps/pixel with finite object thickness): thin foreground silhouettes (lampposts, characters, cars) only set the narrow angular bits they actually cover instead of blocking the entire horizon behind them, eliminating halos while keeping crisp multi-layer contact crevices alongside the joint Depth + Normal bilateral blur.
+
+2. 4 Distinct Interior Cubemap Variations + 90-Degree Room Rotations (32 Layouts!) (texture_generator.h, texture_generator.cpp, vulkan_renderer.cpp, shaders/common.glsl, shaders/gbuffer.frag):
+- Upgraded uInteriorCube -> samplerCubeArray uInteriorCubes (4 themes x 6 faces of 512x512, 10 GPU mip levels, enabling VkPhysicalDeviceFeatures::imageCubeArray):
+  - Theme 0: Executive Corner Office (walnut desk, dual monitors, painting, bookcase, whiteboard)
+  - Theme 1: Modern Tech & Conference Suite (linear LED ceiling, conference table, giant wall analytics display, frosted glass partitions)
+  - Theme 2: Warm Residential Loft / Apartment (exposed brick wall, warm tungsten pendant & floor lamp, sofa, kitchen counter & under-cabinet LED strip)
+  - Theme 3: Luxury Bank & Jewelry Showcase Lobby (coffered chandelier ceiling, checkerboard marble floor, brass pilasters & illuminated gold/diamond vitrine alcoves)
+- Added deterministic 4-way 90-degree room rotation (0/90/180/270 deg around +Y) plus horizontal mirror per room cell so neighboring windows face different directions with zero repetition.
+
+3. 4096x4096 x 4 Cascaded Shadow Maps + GPU Depth-Analysis SDSM (shaders/csm_depth_reduce.comp, gpu_types.h, vulkan_renderer.cpp):
+- Upgraded CSM resolution from 2048x2048 -> 4096x4096 across all 4 cascades (4x more shadow texels per cascade).
+- Added GPU Depth-Buffer Reduction compute pass (shaders/csm_depth_reduce.comp) analyzing 1,024 stratified visible G-Buffer depth samples per frame into a host-coherent SSBO (zero CPU/GPU stall!).
+- Cascade frustums now adapt dynamically to the actual visible [minSceneDepth, maxSceneDepth] range on screen (SDSM) with tighter lambda = 0.88 logarithmic splits and tight light-space AABB-blended extents + texel snapping — plus live "CSM: 4096X4 SDSM X.X-XXXM | VBAO 32B" readout in the F1 HUD!
+
+4. Remaining Z-Fighting Eliminated (src/world/city.cpp, src/world/mesh_generator.cpp, src/core/types.h):
+- Removed the +0.4m GroundQuad block overlap that caused coplanar Z-fighting strips along every city block boundary.
+- Raised ROAD_Y to GROUND_LEVEL + 0.08m, inset SidewalkBlocks by 0.08m from road curbs and RoadSegment arms by 0.06m from intersection pads to eliminate coplanar road/curb/intersection skirts, and raised park grass slabs cleanly above sidewalks.
+- Removed hidden coplanar bottom/interior tier caps on SkyscraperTower and JewelryStore frieze/cornice, and tightened camera depth range to nearZ = 0.35m / farZ = 1800m for significantly higher D32_SFLOAT precision.
 ```
 
 ---

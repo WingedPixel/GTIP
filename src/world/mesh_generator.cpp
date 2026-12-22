@@ -658,12 +658,12 @@ MeshData buildSkyscraperTower() {
     const Vec3 facadeMain{1.0f, 1.0f, 1.0f};
     const Vec3 darkMetal{0.30f, 0.34f, 0.40f};
 
-    // Grand lobby podium + stone cornice ledge
-    mb.addArchitecturalBox({-0.50f, 0.00f, -0.50f}, {0.50f, 0.08f, 0.50f}, stoneTrim, 2.0f, 2.0f, 1.0f, 0.64f, 0.92f);
-    mb.addBox({-0.525f, 0.08f, -0.525f}, {0.525f, 0.10f, 0.525f}, stoneTrim * 0.96f, 2.0f, 0.2f, 0.86f, 1.0f, true);
+    // Grand lobby podium + stone cornice ledge (non-coplanar vertical offsets, zero hidden overlapping caps!)
+    mb.addArchitecturalBox({-0.50f, 0.00f, -0.50f}, {0.50f, 0.079f, 0.50f}, stoneTrim, 2.0f, 2.0f, 1.0f, 0.64f, 0.92f);
+    mb.addBox({-0.525f, 0.080f, -0.525f}, {0.525f, 0.100f, 0.525f}, stoneTrim * 0.96f, 2.0f, 0.2f, 0.86f, 1.0f, false);
 
     // Lower tower shaft with crisp integer 3x6 window-bay UVs
-    mb.addArchitecturalBox({-0.45f, 0.10f, -0.45f}, {0.45f, 0.44f, 0.45f}, facadeMain, 3.0f, 3.0f, 5.0f, 0.78f, 0.96f);
+    mb.addArchitecturalBox({-0.45f, 0.101f, -0.45f}, {0.45f, 0.439f, 0.45f}, facadeMain, 3.0f, 3.0f, 5.0f, 0.78f, 0.96f);
 
     // Sculpted vertical corner pilasters split cleanly around cornice belts (zero coplanar Z-fighting!)
     for (int sx : {-1, 1}) {
@@ -679,22 +679,22 @@ MeshData buildSkyscraperTower() {
         }
     }
 
-    // Recessed mechanical louver floor + overhanging cornice belt
-    mb.addArchitecturalBox({-0.42f, 0.44f, -0.42f}, {0.42f, 0.475f, 0.42f}, darkMetal, 2.0f, 2.0f, 0.5f, 0.62f, 0.80f);
-    mb.addBox({-0.475f, 0.475f, -0.475f}, {0.475f, 0.495f, 0.475f}, stoneTrim, 2.0f, 0.25f, 0.86f, 0.98f, true);
+    // Recessed mechanical louver floor + overhanging cornice belt (non-coplanar offsets)
+    mb.addArchitecturalBox({-0.42f, 0.441f, -0.42f}, {0.42f, 0.474f, 0.42f}, darkMetal, 2.0f, 2.0f, 0.5f, 0.62f, 0.80f);
+    mb.addBox({-0.475f, 0.475f, -0.475f}, {0.475f, 0.495f, 0.475f}, stoneTrim, 2.0f, 0.25f, 0.86f, 0.98f, false);
 
     // Middle shaft (3x3 window tiles)
-    mb.addArchitecturalBox({-0.43f, 0.495f, -0.43f}, {0.43f, 0.68f, 0.43f}, facadeMain, 3.0f, 3.0f, 3.0f, 0.84f, 0.98f);
-    mb.addBox({-0.465f, 0.68f, -0.465f}, {0.465f, 0.70f, 0.465f}, stoneTrim, 2.0f, 0.25f, 0.88f, 1.0f, true);
+    mb.addArchitecturalBox({-0.43f, 0.496f, -0.43f}, {0.43f, 0.679f, 0.43f}, facadeMain, 3.0f, 3.0f, 3.0f, 0.84f, 0.98f);
+    mb.addBox({-0.465f, 0.680f, -0.465f}, {0.465f, 0.700f, 0.465f}, stoneTrim, 2.0f, 0.25f, 0.88f, 1.0f, false);
 
     // Upper Art-Deco setback tier (2x2 window tiles)
-    mb.addArchitecturalBox({-0.34f, 0.70f, -0.34f}, {0.34f, 0.86f, 0.34f}, facadeMain, 2.0f, 2.0f, 2.0f, 0.88f, 1.0f);
-    mb.addBox({-0.375f, 0.86f, -0.375f}, {0.375f, 0.885f, 0.375f}, stoneTrim, 1.5f, 0.2f, 0.90f, 1.0f, true);
+    mb.addArchitecturalBox({-0.34f, 0.701f, -0.34f}, {0.34f, 0.859f, 0.34f}, facadeMain, 2.0f, 2.0f, 2.0f, 0.88f, 1.0f);
+    mb.addBox({-0.375f, 0.860f, -0.375f}, {0.375f, 0.885f, 0.375f}, stoneTrim, 1.5f, 0.2f, 0.90f, 1.0f, false);
 
     // Stepped crown lantern, HVAC units & tall tapered spire
-    mb.addFrustum(0.0f, 0.0f, 0.885f, 0.95f, 0.26f, 0.26f, 0.18f, 0.18f, facadeMain * 0.96f, 1.0f, 1.0f, 0.92f, 1.0f);
-    mb.addBox({-0.28f, 0.885f,  0.14f}, {-0.14f, 0.925f, 0.28f}, darkMetal * 1.15f, 0.5f, 0.5f, 0.85f, 0.98f, false);
-    mb.addBox({ 0.14f, 0.885f, -0.28f}, { 0.28f, 0.920f, -0.14f}, darkMetal * 1.15f, 0.5f, 0.5f, 0.85f, 0.98f, false);
+    mb.addFrustum(0.0f, 0.0f, 0.887f, 0.95f, 0.26f, 0.26f, 0.18f, 0.18f, facadeMain * 0.96f, 1.0f, 1.0f, 0.92f, 1.0f);
+    mb.addBox({-0.28f, 0.887f,  0.14f}, {-0.14f, 0.925f, 0.28f}, darkMetal * 1.15f, 0.5f, 0.5f, 0.85f, 0.98f, false);
+    mb.addBox({ 0.14f, 0.887f, -0.28f}, { 0.28f, 0.920f, -0.14f}, darkMetal * 1.15f, 0.5f, 0.5f, 0.85f, 0.98f, false);
     mb.addCylinder({0.0f, 0.95f, 0.0f}, {0.0f, 1.045f, 0.0f}, 0.025f, 0.005f, 12, {0.88f, 0.90f, 0.94f}, false, true, 0.95f, 1.0f);
     return std::move(mb.data);
 }
@@ -946,11 +946,11 @@ MeshData buildJewelryStore() {
     // Gold canopy front trim valance
     mb.addBox({-0.465f, 0.535f, 0.56f}, {0.465f, 0.565f, 0.585f}, goldTrim, 2.0f, 0.1f, 0.90f, 1.0f, true);
 
-    // Illuminated boutique signage frieze & ornate rooftop cornice
-    mb.addBox({-0.46f, 0.65f, 0.415f}, {0.46f, 0.75f, 0.46f}, onyxTrim, 1.5f, 0.3f, 0.88f, 0.98f, false);
-    mb.addBox({-0.42f, 0.675f, 0.452f}, {0.42f, 0.725f, 0.472f}, goldTrim * 1.05f, 1.2f, 0.15f, 0.96f, 1.0f, false);
-    mb.addBox({-0.52f, 0.90f, -0.49f}, {0.52f, 0.955f, 0.47f}, marbleBody * 0.94f, 2.0f, 0.2f, 0.88f, 1.0f, true);
-    mb.addBox({-0.49f, 0.955f, -0.46f}, {0.49f, 1.00f, 0.44f}, onyxTrim * 1.4f, 1.5f, 0.15f, 0.90f, 1.0f, false);
+    // Illuminated boutique signage frieze & ornate rooftop cornice (clean non-coplanar offsets)
+    mb.addBox({-0.46f, 0.65f, 0.423f}, {0.46f, 0.75f, 0.460f}, onyxTrim, 1.5f, 0.3f, 0.88f, 0.98f, false);
+    mb.addBox({-0.42f, 0.675f, 0.462f}, {0.42f, 0.725f, 0.478f}, goldTrim * 1.05f, 1.2f, 0.15f, 0.96f, 1.0f, false);
+    mb.addBox({-0.52f, 0.902f, -0.49f}, {0.52f, 0.955f, 0.47f}, marbleBody * 0.94f, 2.0f, 0.2f, 0.88f, 1.0f, false);
+    mb.addBox({-0.49f, 0.957f, -0.46f}, {0.49f, 1.00f, 0.44f}, onyxTrim * 1.4f, 1.5f, 0.15f, 0.90f, 1.0f, false);
     return std::move(mb.data);
 }
 

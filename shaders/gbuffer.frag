@@ -118,10 +118,12 @@ vec3 evalParallaxInterior(
     float cellW = clamp(meterX / max(uvSpanX, 1e-5), 1.5, 18.0);
     float cellH = clamp(meterY / max(uvSpanY, 1e-5), 1.5, 18.0);
 
-    // Deterministic per-room + per-building hash seeds
+    // Deterministic per-room + per-building hash seeds (4 cubemap variations x 4 rotations x mirror = 32 layouts!)
     vec2 bldgSeed = floor(modelOrigin.xz * 0.1);
     float rDepth = hash21(roomCellID + bldgSeed * 19.37 + vec2(3.1, 7.7));
     float rFlip  = hash21(roomCellID * 1.73 + bldgSeed * 31.17 + vec2(11.3, 5.9));
+    float rRot   = hash21(roomCellID * 4.13 - bldgSeed * 21.83 + vec2(61.7, 37.2));
+    float rTheme = hash21(roomCellID * 2.91 + bldgSeed * 17.41 + vec2(83.1, 12.9));
     float rLit   = hash21(roomCellID * 2.41 - bldgSeed * 13.71 + vec2(23.7, 17.1));
     float rTemp  = hash21(roomCellID * 3.17 + bldgSeed * 7.53 + vec2(41.2, 29.8));
     float rBlind = hash21(roomCellID * 0.89 + bldgSeed * 43.29 + vec2(53.4, 19.6));
@@ -154,13 +156,39 @@ vec3 evalParallaxInterior(
     float tHit = min(min(tMax.x, tMax.y), tMax.z);
     vec3 hitDir = roomPos + safeDir * tHit;
 
-    // Randomize room horizontal orientation cleanly without disturbing vertical axis
-    hitDir.x *= flipX;
+    // Preserve unrotated depth & corner metrics for physical interior shadow falloff
+    float rawHitZ = hitDir.z;
+    float rawHitX = hitDir.x;
+
+    // 1) Select 1 of 4 distinct cubemap room themes (0=Executive Office, 1=Tech/Conference, 2=Warm Loft, 3=Luxury Bank/Jewelry)
+    float cubeLayer;
+    if (matType == 4) {
+        cubeLayer = 3.0; // Dedicated marble showcase lobby for Banks & Jewelry Stores!
+    } else if (matType == 3) {
+        // Brick midrises lean residential loft (2) + executive office (0) + studio (1)
+        cubeLayer = (rTheme < 0.55) ? 2.0 : ((rTheme < 0.80) ? 0.0 : 1.0);
+    } else {
+        // Glass office towers mix Executive Office (0), Conference/Tech Suite (1), and Loft Lounge (2)
+        cubeLayer = (rTheme < 0.42) ? 0.0 : ((rTheme < 0.80) ? 1.0 : 2.0);
+    }
+
+    // 2) Rotate room orientation in 90-degree increments around +Y (0, 90, 180, 270 deg) + horizontal mirror!
+    //    Ensures neighboring office rooms face different walls instead of all facing identically!
+    vec3 sampleDir = hitDir;
+    sampleDir.x *= flipX;
+    int rot90 = int(floor(rRot * 4.0)) & 3;
+    if (rot90 == 1) {
+        sampleDir.xz = vec2(-sampleDir.z,  sampleDir.x);
+    } else if (rot90 == 2) {
+        sampleDir.xz = vec2(-sampleDir.x, -sampleDir.z);
+    } else if (rot90 == 3) {
+        sampleDir.xz = vec2( sampleDir.z, -sampleDir.x);
+    }
 
     // Continuous hardware mip level computed from smooth UV derivatives (zero cell-edge seam artifacts!)
     float footprint = max(dot(dUdx, dUdx), dot(dUdy, dUdy));
     float cubeLod = clamp(0.5 * log2(max(footprint * 512.0 * 512.0, 1.0)), 0.0, 6.0);
-    vec3 roomSample = textureLod(uInteriorCube, hitDir, cubeLod).rgb;
+    vec3 roomSample = textureLod(uInteriorCubes, vec4(sampleDir, cubeLayer), cubeLod).rgb;
 
     // Realistic physical indoor illumination shading inside the room:
     // Bright recessed ceiling troffers & monitor screens stay crisp while room walls/corners have natural falloff!
@@ -168,9 +196,9 @@ vec3 evalParallaxInterior(
     float ceilingMask = smoothstep(0.88, 0.98, hitDir.y);
     float fixtureBoost = smoothstep(0.84, 0.96, sampleLuma) * (0.45 + 0.95 * ceilingMask);
     // Natural inverse-distance interior shadow falloff deeper into the room
-    float roomShadow = clamp(1.0 - 0.24 * (1.0 - hitDir.z) * 0.5, 0.48, 1.0);
+    float roomShadow = clamp(1.0 - 0.24 * (1.0 - rawHitZ) * 0.5, 0.48, 1.0);
     // Subtle corner & floor grounding occlusion
-    float wallCorner = clamp(1.0 - 0.16 * (hitDir.x * hitDir.x), 0.78, 1.0);
+    float wallCorner = clamp(1.0 - 0.16 * (rawHitX * rawHitX), 0.78, 1.0);
     vec3 shadedRoom = roomSample * (roomShadow * wallCorner) * (1.0 + fixtureBoost);
 
     // Venetian blinds covering top 0..42% of random office windows (skip on grand bank/jewelry storefronts)
