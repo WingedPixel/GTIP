@@ -855,7 +855,7 @@ struct VulkanRenderer::Impl {
     // ========================================================================
     bool createInstanceAndSurface() {
         VkApplicationInfo appInfo{VK_STRUCTURE_TYPE_APPLICATION_INFO};
-        appInfo.pApplicationName = "GTIP - Grand Theft: Iron Port";
+        appInfo.pApplicationName = "GTIP - Grand Theft IP";
         appInfo.applicationVersion = VK_MAKE_VERSION(1, 0, 0);
         appInfo.pEngineName = "GTIP Vulkan 1.4 AAA Engine";
         appInfo.engineVersion = VK_MAKE_VERSION(1, 4, 0);

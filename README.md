@@ -1,4 +1,4 @@
-# GTIP — Grand Theft: Iron Port
+# GTIP — Grand Theft IP (Intellectual Property)
 
 A native **C++20 / Vulkan 1.4 / Visual Studio 2026 (`v145`)** open-world crime simulator built with zero third-party C++ dependencies by an AI agent swarm to benchmark AI vibe-coded AAA games.
 

@@ -276,7 +276,7 @@ void GameWorld::init(const CityWorld* city, AudioEngine* audio) {
     m_hud.weapon = m_weapon;
     m_hud.ammoInMag = m_magAmmo[static_cast<int>(m_weapon)];
     m_hud.ammoReserve = m_reserveAmmo[static_cast<int>(m_weapon)];
-    m_hud.statusBanner = "WELCOME TO IRON PORT  |  [F] DRIVE / BOAT  |  [1-3] WEAPONS";
+    m_hud.statusBanner = "WELCOME TO GRAND THEFT IP  |  [F] DRIVE / BOAT  |  [1-3] WEAPONS";
 
     // Clear & reserve containers
     m_vehicles.clear();

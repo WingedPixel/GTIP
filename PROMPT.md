@@ -1,6 +1,6 @@
 # GTIP — AI Vibe-Coded AAA Game Benchmark & Prompt History
 
-> **Project**: **GTIP (Grand Theft: Iron Port)** — Native C++20 / Vulkan 1.4 / Visual Studio 2026 (`v145`) Open-World Crime Simulator
+> **Project**: **GTIP (Grand Theft IP — Intellectual Property)** — Native C++20 / Vulkan 1.4 / Visual Studio 2026 (`v145`) Open-World Crime Simulator
 > **Purpose**: Benchmark how good AI vibe-coded AAA games are by recording every prompt verbatim, the model used, elapsed wall-clock time, and token usage.
 > **Primary Model**: Gemini Neon (High) (orchestrator + 4 parallel specialist swarm subagents)
 > **Build Toolchain**: Visual Studio 2026 (`v145`, MSVC 14.52.37025) + Vulkan SDK 1.4.370.0 (`glslc` SPIR-V compiler) + Win32 API (Zero external third-party libraries)
@@ -94,6 +94,20 @@ Save all prompts in a PROMPT.md history file with related information (model typ
 - **Exact Prompt**:
 ```text
 Create a github project for this an upload
+```
+
+---
+
+### Prompt #4 — Title Correction (Grand Theft IP)
+- **Timestamp (Start)**: `2026-12-21T21:15:24-05:00`
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `98 chars` / `17 words`
+- **Estimated Input Tokens**: `~25 tokens` *(chars/4)* | `~23 tokens` *(words×1.33)*
+- **Exact API Tokens (In / Out / Thinking)**: *(Optional: fill from Antigravity billing/usage panel)*
+- **Outcome**: Renamed all game/window/HUD/README/GitHub metadata from "Grand Theft: Iron Port" to "Grand Theft IP (Intellectual Property)", rebuilt Release `.exe`, updated GitHub repo description, and pushed commit to `main`.
+- **Exact Prompt**:
+```text
+why did you name it Grand Theft Iron Port? It's suppose to be Grand Theft IP  (IP for Intellectual property)
 ```
 
 ---

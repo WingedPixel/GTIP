@@ -248,7 +248,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR lpCm
     {
         std::ofstream ofs("gtip_runtime.log", std::ios::trunc);
         if (ofs.is_open()) {
-            ofs << "=== GTIP: Grand Theft: Iron Port [Vulkan 1.4 AAA Engine] ===\n";
+            ofs << "=== GTIP: Grand Theft IP [Vulkan 1.4 AAA Engine] ===\n";
         }
     }
 
@@ -304,7 +304,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR lpCm
     HWND hwnd = CreateWindowExW(
         0,
         kClassName,
-        L"GTIP \u2014 Grand Theft: Iron Port [Vulkan 1.4 AAA Engine]",
+        L"GTIP \u2014 Grand Theft IP [Vulkan 1.4 AAA Engine]",
         style,
         winX, winY, winW, winH,
         nullptr, nullptr, hInstance, &appState);
@@ -329,7 +329,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR lpCm
 
     // Initialize World, Audio, Gameplay, and Vulkan 1.4 Renderer
     gtip::CityWorld city;
-    logApp("Generating procedural Iron Port open-world city...");
+    logApp("Generating procedural open-world city...");
     city.generate(2026);
     logApp("City generated: " + std::to_string(city.staticInstances().size()) + " static instances, " +
            std::to_string(city.roadNodes().size()) + " road nodes, " +
