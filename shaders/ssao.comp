@@ -1,0 +1,129 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 1, binding = 1) uniform sampler2D uGBufNormal;
+layout(set = 1, binding = 4) uniform sampler2D uDepthTex;
+layout(set = 2, binding = 0, r16f) uniform writeonly image2D uOutR16F;
+
+// Analytic GTAO arc integration for one horizon angle
+float integrateArc(float h, float n) {
+    return 0.25 * (-cos(2.0 * h - n) + cos(n) + 2.0 * h * sin(n));
+}
+
+void main() {
+    ivec2 outSize = imageSize(uOutR16F);
+    ivec2 pix = ivec2(gl_GlobalInvocationID.xy);
+    if (pix.x >= outSize.x || pix.y >= outSize.y) {
+        return;
+    }
+
+    if (scene.featureFlags0.w < 0.5) {
+        imageStore(uOutR16F, pix, vec4(1.0));
+        return;
+    }
+
+    vec2 uv = (vec2(pix) + 0.5) / vec2(outSize);
+    float depth = texture(uDepthTex, uv).r;
+    if (depth >= 0.9999) {
+        imageStore(uOutR16F, pix, vec4(1.0));
+        return;
+    }
+
+    vec3 viewPos = reconstructViewPos(uv, depth);
+    float viewZ = max(-viewPos.z, 0.05);
+    vec3 V = normalize(-viewPos);
+
+    vec3 worldN = normalize(texture(uGBufNormal, uv).xyz);
+    vec3 N = normalize(mat3(scene.view) * worldN);
+
+    // Spatiotemporal blue-noise rotation and step offset
+    ivec2 bnSize = textureSize(uBlueNoise, 0);
+    vec2 bnUV = (vec2(pix) + vec2(float(scene.frameIndex % 64u) * 17.0, float(scene.frameIndex % 64u) * 31.0)) / vec2(bnSize);
+    vec4 bn = texture(uBlueNoise, bnUV);
+
+    // World-space AO radius scaled to screen UV radius
+    float worldRadius = mix(1.15, 2.6, clamp(viewZ / 45.0, 0.0, 1.0));
+    float projScale = abs(scene.proj[1][1]) * 0.5;
+    float screenRadiusY = clamp((worldRadius * projScale) / viewZ, 0.004, 0.09);
+    float aspect = float(outSize.x) / max(float(outSize.y), 1.0);
+    vec2 screenRadius = vec2(screenRadiusY / aspect, screenRadiusY);
+
+    const int SLICE_COUNT = 4; // 4 slices x 2 sides = 8 horizon directions
+    const int STEPS_PER_SIDE = 4;
+
+    float visibility = 0.0;
+    float baseAngle = bn.x * PI;
+
+    for (int s = 0; s < SLICE_COUNT; ++s) {
+        float phi = baseAngle + (float(s) / float(SLICE_COUNT)) * PI;
+        vec2 omega = vec2(cos(phi), sin(phi));
+
+        // Project normal onto slice plane (view space: screen +Y is view -Y due to Vulkan Y flip)
+        vec3 sliceDir = vec3(omega.x, -omega.y, 0.0);
+        vec3 orthoDir = sliceDir - dot(sliceDir, V) * V;
+        vec3 axis = normalize(cross(sliceDir, V));
+        vec3 projN = N - axis * dot(N, axis);
+        float projNLen = max(length(projN), 1e-4);
+        float cosN = clamp(dot(projN, V) / projNLen, -1.0, 1.0);
+        float signN = sign(dot(orthoDir, projN));
+        float nAngle = signN * acos(cosN);
+
+        float maxCos1 = -1.0;
+        float maxCos2 = -1.0;
+
+        for (int stepIdx = 1; stepIdx <= STEPS_PER_SIDE; ++stepIdx) {
+            float t = (float(stepIdx) - 0.5 + (bn.y - 0.5) * 0.75) / float(STEPS_PER_SIDE);
+            t = t * t; // Concentrate samples near contact crevices
+            vec2 sampleOffset = omega * screenRadius * max(t, 0.06);
+
+            // Positive direction
+            vec2 uv1 = uv + sampleOffset;
+            if (all(greaterThanEqual(uv1, vec2(0.0))) && all(lessThanEqual(uv1, vec2(1.0)))) {
+                float d1 = texture(uDepthTex, uv1).r;
+                if (d1 < 0.9999) {
+                    vec3 p1 = reconstructViewPos(uv1, d1);
+                    vec3 diff1 = p1 - viewPos;
+                    float dist1 = length(diff1);
+                    if (dist1 > 1e-4) {
+                        float falloff = clamp(1.0 - (dist1 / (worldRadius * 1.45)), 0.0, 1.0);
+                        float horizCos = dot(diff1 / dist1, V);
+                        maxCos1 = max(maxCos1, mix(-1.0, horizCos, falloff * falloff));
+                    }
+                }
+            }
+
+            // Negative direction
+            vec2 uv2 = uv - sampleOffset;
+            if (all(greaterThanEqual(uv2, vec2(0.0))) && all(lessThanEqual(uv2, vec2(1.0)))) {
+                float d2 = texture(uDepthTex, uv2).r;
+                if (d2 < 0.9999) {
+                    vec3 p2 = reconstructViewPos(uv2, d2);
+                    vec3 diff2 = p2 - viewPos;
+                    float dist2 = length(diff2);
+                    if (dist2 > 1e-4) {
+                        float falloff = clamp(1.0 - (dist2 / (worldRadius * 1.45)), 0.0, 1.0);
+                        float horizCos = dot(diff2 / dist2, V);
+                        maxCos2 = max(maxCos2, mix(-1.0, horizCos, falloff * falloff));
+                    }
+                }
+            }
+        }
+
+        float h1 = -acos(clamp(maxCos1, -1.0, 1.0));
+        float h2 =  acos(clamp(maxCos2, -1.0, 1.0));
+        h1 = nAngle + max(h1 - nAngle, -PI * 0.5);
+        h2 = nAngle + min(h2 - nAngle,  PI * 0.5);
+
+        visibility += projNLen * (integrateArc(h1, nAngle) + integrateArc(h2, nAngle));
+    }
+
+    float ao = clamp(visibility / float(SLICE_COUNT), 0.0, 1.0);
+    // Subtle multi-bounce approximation & artistic grounding curve
+    ao = pow(ao, 1.25);
+    ao = mix(ao, 1.0, smoothstep(140.0, 260.0, viewZ));
+
+    imageStore(uOutR16F, pix, vec4(ao, 0.0, 0.0, 1.0));
+}

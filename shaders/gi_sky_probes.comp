@@ -1,0 +1,266 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 2, binding = 0, r16f) uniform writeonly image2D uOutR16F;
+layout(set = 2, binding = 1, rgba16f) uniform writeonly image2DArray uOutEnvCube;
+
+vec3 cubeFaceDir(uint face, vec2 uv) {
+    // Vulkan/OpenGL standard cubemap direction mapping; uv in [-1, 1]
+    if (face == 0u) return normalize(vec3( 1.0, -uv.y, -uv.x));
+    if (face == 1u) return normalize(vec3(-1.0, -uv.y,  uv.x));
+    if (face == 2u) return normalize(vec3( uv.x,  1.0,  uv.y));
+    if (face == 3u) return normalize(vec3( uv.x, -1.0, -uv.y));
+    if (face == 4u) return normalize(vec3( uv.x, -uv.y,  1.0));
+    return normalize(vec3(-uv.x, -uv.y, -1.0));
+}
+
+float hash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+float noise2(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(
+        mix(hash12(i), hash12(i + vec2(1.0, 0.0)), f.x),
+        mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), f.x),
+        f.y
+    );
+}
+
+float fbmClouds(vec2 p) {
+    float v = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 4; ++i) {
+        v += a * noise2(p);
+        p = p * 2.04 + vec2(13.1, 7.7);
+        a *= 0.5;
+    }
+    return v;
+}
+
+void updateReflectionCubemap() {
+    ivec3 size = imageSize(uOutEnvCube);
+    ivec3 gid = ivec3(gl_GlobalInvocationID);
+    if (gid.x >= size.x || gid.y >= size.y || gid.z >= 6) {
+        return;
+    }
+
+    vec2 uv = ((vec2(gid.xy) + 0.5) / vec2(size.xy)) * 2.0 - 1.0;
+    vec3 dir = cubeFaceDir(uint(gid.z), uv);
+
+    vec3 sunDir = normalize(scene.sunDirIntensity.xyz);
+    float sunInt = scene.sunDirIntensity.w;
+    vec3 sunCol = scene.sunColorTimeOfDay.rgb;
+    float tod = scene.sunColorTimeOfDay.w;
+    vec3 zenithCol = scene.skyZenithColor.rgb;
+    vec3 horizonCol = scene.skyHorizonColor.rgb;
+
+    float dayFactor = smoothstep(-0.08, 0.25, sunDir.y);
+    float nightFactor = clamp(max(smoothstep(17.2, 20.0, tod), 1.0 - smoothstep(4.6, 7.0, tod)), 0.0, 1.0);
+
+    vec3 col = evalAtmosphericSky(dir, sunDir, sunCol * max(sunInt * 0.35, 0.2), zenithCol, horizonCol);
+
+    // Volumetric cloud hints in upper hemisphere so reflective cars & water mirror clouds
+    if (dir.y > 0.03 && scene.featureFlags1.z > 0.5) {
+        vec2 cloudUV = dir.xz / (dir.y + 0.16) * 0.45 + vec2(scene.cameraPosTime.w * 0.008, -scene.cameraPosTime.w * 0.004);
+        float cNoise = fbmClouds(cloudUV * 2.2);
+        float coverage = scene.featureFlags2.z;
+        float cloudDensity = smoothstep(1.0 - coverage, 1.0 - coverage + 0.35, cNoise) * smoothstep(0.03, 0.22, dir.y);
+        float sunFwd = pow(max(dot(dir, sunDir), 0.0), 6.0);
+        vec3 cloudLit = mix(horizonCol * 0.6 + zenithCol * 0.3, sunCol * (1.2 + sunFwd * 1.4), dayFactor * 0.85);
+        cloudLit += vec3(0.08, 0.09, 0.14) * nightFactor;
+        col = mix(col, cloudLit, cloudDensity * 0.72);
+    }
+
+    // Distant city skyline & horizon urban glow
+    float az = atan(dir.z, dir.x);
+    float skylineH = 0.03 + 0.09 * hash12(vec2(floor(az * 14.0), 1.0)) * step(0.32, hash12(vec2(floor(az * 7.0), 3.0)));
+    if (dir.y > -0.02 && dir.y < skylineH) {
+        vec3 bldgDay = mix(vec3(0.18, 0.20, 0.24), horizonCol * 0.75, 0.45) * max(dayFactor, 0.12);
+        float winGrid = step(0.55, hash12(vec2(floor(az * 48.0), floor(dir.y * 110.0))));
+        vec3 winGlow = mix(vec3(1.0, 0.68, 0.32), vec3(0.45, 0.82, 1.0), hash12(vec2(floor(az * 24.0), 9.0)));
+        vec3 bldgNight = vec3(0.03, 0.035, 0.055) + winGlow * winGrid * 1.15;
+        col = mix(bldgDay, bldgNight, nightFactor);
+    }
+
+    // Lower hemisphere: sunlit asphalt/concrete & harbor bounce by day, sodium/neon city glow at night
+    if (dir.y < 0.0) {
+        float downT = clamp(-dir.y * 2.5, 0.0, 1.0);
+        // Harbor lies toward +Z/-X coastal side; blend concrete and ocean bounce
+        float oceanSide = smoothstep(-0.2, 0.4, dir.z);
+        vec3 dayGround = mix(vec3(0.16, 0.16, 0.17), vec3(0.05, 0.16, 0.24), oceanSide) * (0.4 + 0.9 * dayFactor);
+        vec3 nightGround = mix(vec3(0.14, 0.09, 0.05), vec3(0.04, 0.07, 0.13), oceanSide) * (0.6 + 0.4 * sin(az * 3.0) * 0.5 + 0.5);
+        vec3 groundCol = mix(dayGround, nightGround, nightFactor);
+        col = mix(horizonCol * mix(0.65, 0.45, nightFactor), groundCol, downT);
+    }
+
+    // Warm urban horizon glow band at dusk/night
+    float horizBand = exp(-abs(dir.y) * 9.0);
+    col += vec3(0.42, 0.22, 0.10) * horizBand * nightFactor * 0.45;
+
+    // Subtle contribution from nearby dynamic lights around camera into reflection probe
+    vec3 camPos = scene.cameraPosTime.xyz;
+    uint count = min(scene.lightCount, uint(MAX_DYNAMIC_LIGHTS));
+    for (uint i = 0u; i < count; ++i) {
+        GpuDynamicLight L = lights[i];
+        vec3 toL = L.posRadius.xyz - camPos;
+        float dist = length(toL);
+        float maxR = max(L.posRadius.w * 2.5, 18.0);
+        if (dist > 0.25 && dist < maxR) {
+            vec3 lDir = toL / dist;
+            float align = pow(max(dot(dir, lDir), 0.0), 20.0);
+            float atten = 1.0 - smoothstep(0.0, maxR, dist);
+            col += L.colorIntensity.rgb * (L.colorIntensity.w * 0.08 * atten * align);
+        }
+    }
+
+    col = clamp(col, vec3(0.0), vec3(40.0));
+    imageStore(uOutEnvCube, gid, vec4(col, 1.0));
+}
+
+// Project directional radiance into L0 + L1 SH basis matching sampleDynamicGI():
+// eval(N) = dot(sh, vec4(1.0, N.x, N.y, N.z))
+void addSHRadiance(inout vec4 shR, inout vec4 shG, inout vec4 shB, vec3 dir, vec3 radiance) {
+    // Cosine-lobe convolution weights for L0 (1.0) and L1 (2/3)
+    vec4 basis = vec4(1.0, dir.x * 0.6667, dir.y * 0.6667, dir.z * 0.6667);
+    shR += basis * radiance.r;
+    shG += basis * radiance.g;
+    shB += basis * radiance.b;
+}
+
+void updateDynamicGIProbes() {
+    uvec3 gid = gl_GlobalInvocationID;
+    ivec3 c;
+
+    // Support (2,1,16), (2,2,6), or 1D dispatch layouts automatically
+    if (gl_NumWorkGroups.z == 1u) {
+        uint linearIdx = gid.y * (gl_NumWorkGroups.x * 8u) + gid.x;
+        if (linearIdx >= uint(GI_PROBE_COUNT)) return;
+        int ix = int(linearIdx % uint(GI_GRID_X));
+        int iy = int((linearIdx / uint(GI_GRID_X)) % uint(GI_GRID_Y));
+        int iz = int(linearIdx / uint(GI_GRID_X * GI_GRID_Y));
+        c = ivec3(ix, iy, iz);
+    } else if (gl_NumWorkGroups.z == uint(GI_GRID_Y) && gl_NumWorkGroups.y >= 2u) {
+        c = ivec3(int(gid.x), int(gid.z), int(gid.y));
+    } else {
+        c = ivec3(int(gid.x), int(gid.y), int(gid.z));
+    }
+
+    if (c.x >= GI_GRID_X || c.y >= GI_GRID_Y || c.z >= GI_GRID_Z) {
+        return;
+    }
+
+    vec3 uvw = vec3(
+        float(c.x) / float(GI_GRID_X - 1),
+        float(c.y) / float(GI_GRID_Y - 1),
+        float(c.z) / float(GI_GRID_Z - 1)
+    );
+    vec3 probePos = mix(scene.giGridMin.xyz, scene.giGridMax.xyz, uvw);
+
+    vec3 sunDir = normalize(scene.sunDirIntensity.xyz);
+    float sunInt = scene.sunDirIntensity.w;
+    vec3 sunCol = scene.sunColorTimeOfDay.rgb;
+    float tod = scene.sunColorTimeOfDay.w;
+    vec3 zenithCol = scene.skyZenithColor.rgb;
+    vec3 horizonCol = scene.skyHorizonColor.rgb;
+    float ambientBoost = max(scene.skyZenithColor.w, 0.25);
+
+    float dayFactor = smoothstep(-0.06, 0.25, sunDir.y);
+    float nightFactor = clamp(max(smoothstep(17.2, 20.0, tod), 1.0 - smoothstep(4.6, 7.0, tod)), 0.0, 1.0);
+
+    // Height-based urban canyon sky visibility (lower streets between downtown towers have tighter sky cone)
+    float downtownDist = length(probePos.xz);
+    float urbanDensity = 1.0 - smoothstep(45.0, 210.0, downtownDist);
+    float heightNorm = clamp((probePos.y - scene.giGridMin.y) / max(scene.giGridMax.y - scene.giGridMin.y, 1.0), 0.0, 1.0);
+    float skyVis = clamp(mix(1.0 - urbanDensity * 0.48, 1.0, smoothstep(0.0, 0.65, heightNorm)), 0.35, 1.0);
+
+    vec4 shR = vec4(0.0);
+    vec4 shG = vec4(0.0);
+    vec4 shB = vec4(0.0);
+
+    // 1. Sky hemisphere irradiance (zenith + 4 cardinal horizon directions)
+    vec3 zenithRad = zenithCol * (0.42 * skyVis * ambientBoost);
+    addSHRadiance(shR, shG, shB, vec3(0.0, 1.0, 0.0), zenithRad);
+
+    const vec3 horizDirs[4] = vec3[](
+        vec3( 1.0, 0.22,  0.0),
+        vec3(-1.0, 0.22,  0.0),
+        vec3( 0.0, 0.22,  1.0),
+        vec3( 0.0, 0.22, -1.0)
+    );
+    for (int i = 0; i < 4; ++i) {
+        vec3 d = normalize(horizDirs[i]);
+        float sunAlign = max(dot(d, sunDir), 0.0);
+        vec3 hRad = (horizonCol * 0.22 + sunCol * (sunInt * 0.06 * pow(sunAlign, 2.0) * dayFactor)) * skyVis * ambientBoost;
+        addSHRadiance(shR, shG, shB, d, hRad * 0.45);
+    }
+
+    // 2. Sun directional ground-bounce & urban facade bounce
+    float oceanMask = smoothstep(40.0, 160.0, probePos.z);
+    vec3 groundAlbedo = mix(vec3(0.32, 0.30, 0.27), vec3(0.09, 0.26, 0.34), oceanMask);
+    float sunBounceInt = max(sunDir.y, 0.0) * sunInt * 0.28 * dayFactor * (0.6 + 0.4 * skyVis);
+    vec3 sunBounce = sunCol * groundAlbedo * sunBounceInt;
+    addSHRadiance(shR, shG, shB, vec3(0.0, -1.0, 0.0), sunBounce);
+
+    // Lateral warm sun bounce off sunlit skyscrapers in urban canyon
+    vec3 facadeBounceDir = normalize(vec3(-sunDir.x, -0.15, -sunDir.z));
+    addSHRadiance(shR, shG, shB, facadeBounceDir, sunCol * vec3(0.34, 0.31, 0.28) * (sunInt * 0.14 * dayFactor * urbanDensity));
+
+    // 3. Nighttime urban sodium/neon canyon glow
+    vec3 nightUrbanBounce = mix(vec3(0.11, 0.065, 0.032), vec3(0.035, 0.065, 0.11), oceanMask) * nightFactor * (0.45 + 0.55 * urbanDensity);
+    addSHRadiance(shR, shG, shB, vec3(0.0, -0.7, 0.0), nightUrbanBounce * 0.9);
+    addSHRadiance(shR, shG, shB, vec3(0.0,  0.6, 0.0), vec3(0.04, 0.05, 0.09) * nightFactor * skyVis);
+
+    // 4. Live dynamic lights (headlights, police sirens, streetlamps, explosions) injected into GI SH!
+    float emissiveBounceAccum = 0.0;
+    uint count = min(scene.lightCount, uint(MAX_DYNAMIC_LIGHTS));
+    for (uint i = 0u; i < count; ++i) {
+        GpuDynamicLight L = lights[i];
+        vec3 toLight = L.posRadius.xyz - probePos;
+        float distSq = dot(toLight, toLight);
+        float range = max(L.posRadius.w * 2.2, 22.0);
+        if (distSq < range * range) {
+            float dist = sqrt(max(distSq, 0.25));
+            vec3 lDir = toLight / dist;
+            float normD = dist / range;
+            float smoothWin = clamp(1.0 - normD * normD, 0.0, 1.0);
+            smoothWin *= smoothWin;
+            float atten = smoothWin / (1.0 + distSq * 0.055);
+
+            // Respect spotlight cone softly for GI bounce (wide indirect scatter)
+            float spotCos = L.dirCone.w;
+            float spotAtten = 1.0;
+            if (spotCos > -0.9) {
+                float cd = dot(-lDir, normalize(L.dirCone.xyz));
+                spotAtten = smoothstep(spotCos - 0.35, spotCos + 0.15, cd) * 0.75 + 0.25;
+            }
+
+            vec3 rad = L.colorIntensity.rgb * (L.colorIntensity.w * atten * spotAtten * 0.22);
+            addSHRadiance(shR, shG, shB, lDir, rad);
+            // Add subtle opposite-side wall bounce for rich colored indirect fill
+            addSHRadiance(shR, shG, shB, -lDir, rad * 0.18);
+            emissiveBounceAccum += dot(rad, vec3(0.3, 0.6, 0.1));
+        }
+    }
+
+    int probeIdx = (c.z * GI_GRID_Y + c.y) * GI_GRID_X + c.x;
+    giProbes[probeIdx].shR = shR;
+    giProbes[probeIdx].shG = shG;
+    giProbes[probeIdx].shB = shB;
+    giProbes[probeIdx].meta = vec4(skyVis, urbanDensity * (1.0 - heightNorm), clamp(emissiveBounceAccum, 0.0, 8.0), 0.0);
+}
+
+void main() {
+    if (pc.cascadeIndex == 0u) {
+        updateReflectionCubemap();
+    } else {
+        updateDynamicGIProbes();
+    }
+}

@@ -1,0 +1,85 @@
+#pragma once
+#include "../core/math.h"
+#include <cstdint>
+
+namespace gtip {
+
+static constexpr uint32_t MAX_CSM_CASCADES = 4;
+static constexpr uint32_t MAX_DYNAMIC_LIGHTS = 64;
+static constexpr uint32_t MAX_INSTANCES = 8192;
+static constexpr uint32_t GI_GRID_X = 16;
+static constexpr uint32_t GI_GRID_Y = 6;
+static constexpr uint32_t GI_GRID_Z = 16;
+static constexpr uint32_t GI_PROBE_COUNT = GI_GRID_X * GI_GRID_Y * GI_GRID_Z;
+
+struct alignas(16) SceneUBO {
+    Mat4 view;
+    Mat4 proj;
+    Mat4 viewProj;
+    Mat4 invView;
+    Mat4 invProj;
+    Mat4 invViewProj;
+    Mat4 prevViewProj;
+    Mat4 projUnjittered;
+    Mat4 viewProjUnjittered;
+
+    Vec4 cameraPosTime;       // xyz = camPos, w = timeSec
+    Vec4 sunDirIntensity;     // xyz = sunDir (toward sun), w = sunIntensity
+    Vec4 sunColorTimeOfDay;   // rgb = sunColor, w = timeOfDay (0..24)
+    Vec4 skyZenithColor;      // rgb = zenith, w = ambientBoost
+    Vec4 skyHorizonColor;     // rgb = horizon, w = fogDensity
+    Vec4 jitterResolution;    // xy = jitterNDC, zw = width, height
+    Vec4 prevJitterNearFar;   // xy = prevJitterNDC, z = nearZ, w = farZ
+    Vec4 giGridMin;           // xyz = world min, w = cellSizeXZ
+    Vec4 giGridMax;           // xyz = world max, w = cellSizeY
+    Vec4 featureFlags0;       // x=GI, y=CSM, z=SSSS, w=SSAO
+    Vec4 featureFlags1;       // x=SSR, y=TAA, z=VolClouds, w=VolFog
+    Vec4 featureFlags2;       // x=LensFlare, y=AutoExposure, z=cloudCoverage, w=exposureBias
+    Vec4 boatWakePosDir;      // xy = player/boat XZ, zw = velocity XZ
+    uint32_t lightCount;
+    uint32_t frameIndex;
+    uint32_t pad0;
+    uint32_t pad1;
+};
+
+struct alignas(16) CascadeUBO {
+    Mat4 lightViewProj[MAX_CSM_CASCADES];
+    Vec4 splitDepths; // view-space far split depths for cascades 0..3
+};
+
+struct alignas(16) GpuInstanceData {
+    Mat4 model;
+    Mat4 prevModel;
+    Vec4 albedoTint;
+    Vec4 pbrParams; // x=roughness, y=metallic, z=emissive, w=materialType
+};
+
+struct alignas(16) GpuDynamicLight {
+    Vec4 posRadius;
+    Vec4 colorIntensity;
+    Vec4 dirCone;
+};
+
+struct alignas(16) GpuGIProbe {
+    Vec4 shR; // L0 + L1xyz radiance (red)
+    Vec4 shG; // L0 + L1xyz radiance (green)
+    Vec4 shB; // L0 + L1xyz radiance (blue)
+    Vec4 meta; // x=skyVisibility, y=indoorFactor, z=emissiveBounce, w=pad
+};
+
+struct alignas(16) PushDraw {
+    uint32_t instanceOffset;
+    uint32_t cascadeIndex;
+    float param0;
+    float param1;
+};
+
+struct alignas(16) ExposureBuffer {
+    float avgLuminance;
+    float adaptedExposure;
+    float pad0;
+    float pad1;
+    uint32_t histogram[64];
+};
+
+} // namespace gtip

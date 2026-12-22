@@ -1,0 +1,107 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 1, binding = 1) uniform sampler2D uGBufNormal;
+layout(set = 1, binding = 4) uniform sampler2D uDepthTex;
+layout(set = 2, binding = 0, r16f) uniform writeonly image2D uOutR16F;
+
+void main() {
+    ivec2 outSize = imageSize(uOutR16F);
+    ivec2 pix = ivec2(gl_GlobalInvocationID.xy);
+    if (pix.x >= outSize.x || pix.y >= outSize.y) {
+        return;
+    }
+
+    if (scene.featureFlags0.z < 0.5) {
+        imageStore(uOutR16F, pix, vec4(1.0));
+        return;
+    }
+
+    vec2 uv = (vec2(pix) + 0.5) / vec2(outSize);
+    float depth = texture(uDepthTex, uv).r;
+    if (depth >= 0.9999) {
+        imageStore(uOutR16F, pix, vec4(1.0));
+        return;
+    }
+
+    vec3 sunDir = normalize(scene.sunDirIntensity.xyz);
+    if (sunDir.y < -0.04) {
+        imageStore(uOutR16F, pix, vec4(1.0));
+        return;
+    }
+
+    vec3 N = normalize(texture(uGBufNormal, uv).xyz);
+    if (dot(N, sunDir) <= 0.01) {
+        imageStore(uOutR16F, pix, vec4(0.0));
+        return;
+    }
+
+    vec3 worldPos = reconstructWorldPos(uv, depth);
+    float viewDist = linearizeDepth(depth);
+    if (viewDist > 160.0) {
+        imageStore(uOutR16F, pix, vec4(1.0));
+        return;
+    }
+
+    // Blue-noise spatiotemporal jitter to eliminate banding across the 16 steps
+    ivec2 bnSize = textureSize(uBlueNoise, 0);
+    vec2 bnUV = (vec2(pix) + vec2(float(scene.frameIndex % 64u) * 23.0, float(scene.frameIndex % 64u) * 11.0)) / vec2(bnSize);
+    float jitter = texture(uBlueNoise, bnUV).r;
+
+    // Adaptive contact-shadow ray length & thickness scaled with view distance
+    float rayLen = mix(0.65, 3.6, clamp(viewDist / 50.0, 0.0, 1.0));
+    float normalBias = mix(0.025, 0.14, clamp(viewDist / 60.0, 0.0, 1.0));
+    float thickness = mix(0.18, 1.05, clamp(viewDist / 55.0, 0.0, 1.0));
+    float minBias = mix(0.025, 0.16, clamp(viewDist / 60.0, 0.0, 1.0));
+
+    vec3 rayStart = worldPos + N * normalBias;
+    vec3 rayEnd = rayStart + sunDir * rayLen;
+
+    vec4 clipStart = scene.viewProj * vec4(rayStart, 1.0);
+    vec4 clipEnd   = scene.viewProj * vec4(rayEnd,   1.0);
+
+    const int STEPS = 16;
+    float occluded = 0.0;
+
+    for (int i = 0; i < STEPS; ++i) {
+        float t = (float(i) + 0.35 + jitter * 0.65) / float(STEPS);
+        // Perspective-correct clip interpolation along ray
+        vec4 clipP = mix(clipStart, clipEnd, t);
+        if (clipP.w <= 1e-4) break;
+
+        vec3 ndcP = clipP.xyz / clipP.w;
+        vec2 sampleUV = ndcP.xy * 0.5 + 0.5;
+        if (any(lessThan(sampleUV, vec2(0.002))) || any(greaterThan(sampleUV, vec2(0.998)))) {
+            break;
+        }
+        if (ndcP.z <= 0.0 || ndcP.z >= 1.0) {
+            break;
+        }
+
+        float sceneDepth = texture(uDepthTex, sampleUV).r;
+        if (sceneDepth >= 0.9999) {
+            continue;
+        }
+
+        float rayLinZ   = linearizeDepth(ndcP.z);
+        float sceneLinZ = linearizeDepth(sceneDepth);
+        float deltaZ = rayLinZ - sceneLinZ;
+
+        // If ray passes just behind an occluding surface within thickness threshold
+        if (deltaZ > minBias && deltaZ < thickness) {
+            // Smooth edge fade near screen border and near end of contact ray
+            vec2 edge = smoothstep(vec2(0.0), vec2(0.06), sampleUV) * smoothstep(vec2(0.0), vec2(0.06), 1.0 - sampleUV);
+            float rayFade = 1.0 - smoothstep(0.65, 1.0, t);
+            float hitWeight = edge.x * edge.y * rayFade;
+            occluded = max(occluded, hitWeight);
+            if (occluded > 0.96) break;
+        }
+    }
+
+    float distFade = 1.0 - smoothstep(105.0, 160.0, viewDist);
+    float shadowFactor = 1.0 - occluded * distFade * 0.88;
+    imageStore(uOutR16F, pix, vec4(clamp(shadowFactor, 0.0, 1.0), 0.0, 0.0, 1.0));
+}

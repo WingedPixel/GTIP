@@ -1,0 +1,25 @@
+# Build outputs & compiled shaders
+build/
+x64/
+Debug/
+Release/
+*.exe
+*.obj
+*.pdb
+*.ipdb
+*.iobj
+*.ilk
+*.spv
+*.tlog
+
+# Visual Studio 2026 / IDE files
+.vs/
+*.user
+*.suo
+*.sln.docstates
+*.VC.db
+*.VC.opendb
+
+# Runtime logs
+gtip_runtime.log
+*.log

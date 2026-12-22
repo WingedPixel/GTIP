@@ -1,0 +1,55 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 1, binding = 4) uniform sampler2D uDepthTex;
+layout(set = 1, binding = 6) uniform sampler2D uSsaoTex;
+layout(set = 2, binding = 0, r16f) uniform writeonly image2D uOutR16F;
+
+void main() {
+    ivec2 outSize = imageSize(uOutR16F);
+    ivec2 pix = ivec2(gl_GlobalInvocationID.xy);
+    if (pix.x >= outSize.x || pix.y >= outSize.y) {
+        return;
+    }
+
+    vec2 texelSize = 1.0 / vec2(outSize);
+    vec2 uv = (vec2(pix) + 0.5) * texelSize;
+
+    float centerDepth = texture(uDepthTex, uv).r;
+    if (centerDepth >= 0.9999 || scene.featureFlags0.w < 0.5) {
+        imageStore(uOutR16F, pix, vec4(1.0));
+        return;
+    }
+
+    float centerLinZ = linearizeDepth(centerDepth);
+    float centerAO = texture(uSsaoTex, uv).r;
+
+    const float gauss[3] = float[](1.0, 0.68, 0.28);
+    float depthSigma = max(0.35, centerLinZ * 0.045);
+
+    float accum = 0.0;
+    float weightSum = 0.0;
+
+    for (int dy = -2; dy <= 2; ++dy) {
+        for (int dx = -2; dx <= 2; ++dx) {
+            vec2 sUV = clamp(uv + vec2(float(dx), float(dy)) * texelSize, vec2(0.001), vec2(0.999));
+            float sDepth = texture(uDepthTex, sUV).r;
+            float sLinZ = linearizeDepth(sDepth);
+            float sAO = texture(uSsaoTex, sUV).r;
+
+            float spatialW = gauss[abs(dx)] * gauss[abs(dy)];
+            float zDiff = abs(sLinZ - centerLinZ) / depthSigma;
+            float depthW = exp(-zDiff * zDiff * 2.5);
+            float w = spatialW * depthW;
+
+            accum += sAO * w;
+            weightSum += w;
+        }
+    }
+
+    float blurredAO = (weightSum > 1e-4) ? (accum / weightSum) : centerAO;
+    imageStore(uOutR16F, pix, vec4(clamp(blurredAO, 0.0, 1.0), 0.0, 0.0, 1.0));
+}

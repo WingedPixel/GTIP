@@ -1,0 +1,83 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 1, binding = 8) uniform sampler2D uHdrSceneTex;
+
+shared float sLogLum[256];
+shared float sWeight[256];
+
+void main() {
+    uint localIdx = gl_LocalInvocationIndex;
+    uvec2 lid = gl_LocalInvocationID.xy;
+
+    // 16x16 workgroup, each thread takes a 2x2 stratified sub-grid -> 1024 samples across screen
+    float threadLogLum = 0.0;
+    float threadWeight = 0.0;
+
+    const float MIN_LOG_LUM = -7.0;
+    const float MAX_LOG_LUM =  6.0;
+
+    for (int sy = 0; sy < 2; ++sy) {
+        for (int sx = 0; sx < 2; ++sx) {
+            vec2 uv = (vec2(lid * 2u + uvec2(sx, sy)) + 0.5) / 32.0;
+            vec3 hdr = texture(uHdrSceneTex, uv).rgb;
+            // Guard against NaN/Inf from rogue pixels
+            hdr = max(hdr, vec3(0.0));
+            float lum = dot(hdr, vec3(0.2126, 0.7152, 0.0722));
+            if (isnan(lum) || isinf(lum)) {
+                lum = 0.18;
+            }
+
+            // Center-weighted metering so bright sky corners don't crush street readability
+            vec2 centered = (uv - 0.5) * 2.0;
+            float centerBias = exp(-dot(centered, centered) * 1.15);
+            float w = 0.35 + 0.65 * centerBias;
+
+            float logLum = clamp(log2(max(lum, 1e-4)), MIN_LOG_LUM, MAX_LOG_LUM);
+            threadLogLum += logLum * w;
+            threadWeight += w;
+        }
+    }
+
+    sLogLum[localIdx] = threadLogLum;
+    sWeight[localIdx] = threadWeight;
+    barrier();
+
+    // Parallel shared-memory reduction (256 -> 1)
+    for (uint stride = 128u; stride > 0u; stride >>= 1u) {
+        if (localIdx < stride) {
+            sLogLum[localIdx] += sLogLum[localIdx + stride];
+            sWeight[localIdx] += sWeight[localIdx + stride];
+        }
+        barrier();
+    }
+
+    if (localIdx == 0u) {
+        float meanLogLum = sLogLum[0] / max(sWeight[0], 1e-4);
+        float avgLum = exp2(meanLogLum);
+
+        // Key value adapts gently between bright daylight and dark city nights
+        float keyValue = clamp(1.03 - 2.0 / (2.0 + log(avgLum + 1.0) / log(10.0)), 0.14, 0.24);
+        float targetExposure = clamp(keyValue / max(avgLum, 0.015), 0.14, 5.5);
+
+        float prevExposure = exposureData.adaptedExposure;
+        if (!(prevExposure > 0.01 && prevExposure < 50.0) || isnan(prevExposure)) {
+            prevExposure = targetExposure;
+        }
+
+        float dt = clamp(pc.param0, 0.001, 0.25);
+        // Faster adaptation when stepping into bright light, slower dark adaptation
+        float adaptSpeed = (targetExposure < prevExposure) ? 3.2 : 1.45;
+        float alpha = 1.0 - exp(-dt * adaptSpeed);
+
+        float newExposure = (scene.featureFlags2.y > 0.5)
+                          ? mix(prevExposure, targetExposure, alpha)
+                          : 1.0;
+
+        exposureData.avgLuminance = avgLum;
+        exposureData.adaptedExposure = clamp(newExposure, 0.12, 6.0);
+    }
+}
