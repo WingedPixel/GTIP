@@ -478,6 +478,7 @@ struct VulkanRenderer::Impl {
     // Samplers
     VkSampler samplerLinearRepeat = VK_NULL_HANDLE;
     VkSampler samplerLinearClamp = VK_NULL_HANDLE;
+    VkSampler samplerAnisoClamp = VK_NULL_HANDLE;
     VkSampler samplerNearestClamp = VK_NULL_HANDLE;
     VkSampler samplerShadow = VK_NULL_HANDLE;
     VkSampler samplerCubeLinear = VK_NULL_HANDLE;
@@ -913,6 +914,7 @@ struct VulkanRenderer::Impl {
     }
 
     bool uploadTexture2DRgba16f(uint32_t w, uint32_t h, const uint16_t* rgba16f, GpuImage& outImg) {
+        const uint32_t mipLevels = calcMipLevels(w, h);
         const VkDeviceSize byteSize = VkDeviceSize(w) * VkDeviceSize(h) * 8u; // 4 x uint16_t
         GpuBuffer staging;
         if (!createBuffer(byteSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
@@ -923,8 +925,8 @@ struct VulkanRenderer::Impl {
         std::memcpy(staging.mapped, rgba16f, static_cast<size_t>(byteSize));
 
         if (!createImage(w, h, 1, VK_FORMAT_R16G16B16A16_SFLOAT,
-                         VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-                         VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, outImg)) {
+                         VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                         VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, outImg, mipLevels)) {
             destroyBuffer(staging);
             return false;
         }
@@ -934,9 +936,12 @@ struct VulkanRenderer::Impl {
             destroyBuffer(staging);
             return false;
         }
-        transitionImage(cmd, outImg, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                        VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
-                        VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+
+        transitionImageRaw(cmd, outImg.image,
+                           VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                           VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
+                           VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                           VK_IMAGE_ASPECT_COLOR_BIT, 1u, 0u, mipLevels);
 
         VkBufferImageCopy copy{};
         copy.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
@@ -946,11 +951,45 @@ struct VulkanRenderer::Impl {
         copy.imageExtent = {w, h, 1};
         vkCmdCopyBufferToImage(cmd, staging.buffer, outImg.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
 
-        transitionImage(cmd, outImg, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                        VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                        VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
-                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                        VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        // Generate full GPU mipmap chain via vkCmdBlitImage for hardware trilinear + 16x Anisotropic terrain sampling!
+        int32_t mipW = static_cast<int32_t>(w);
+        int32_t mipH = static_cast<int32_t>(h);
+        const VkPipelineStageFlags2 readStages =
+            VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
+            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        for (uint32_t mip = 1; mip < mipLevels; ++mip) {
+            transitionImageRaw(cmd, outImg.image,
+                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                               VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                               VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
+                               VK_IMAGE_ASPECT_COLOR_BIT, 1u, mip - 1u, 1u);
+
+            const int32_t nextW = std::max(1, mipW / 2);
+            const int32_t nextH = std::max(1, mipH / 2);
+            VkImageBlit blit{};
+            blit.srcOffsets[0] = {0, 0, 0};
+            blit.srcOffsets[1] = {mipW, mipH, 1};
+            blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mip - 1u, 0u, 1u};
+            blit.dstOffsets[0] = {0, 0, 0};
+            blit.dstOffsets[1] = {nextW, nextH, 1};
+            blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mip, 0u, 1u};
+            vkCmdBlitImage(cmd, outImg.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                           outImg.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_LINEAR);
+
+            transitionImageRaw(cmd, outImg.image,
+                               VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                               VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
+                               readStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                               VK_IMAGE_ASPECT_COLOR_BIT, 1u, mip - 1u, 1u);
+            mipW = nextW;
+            mipH = nextH;
+        }
+        transitionImageRaw(cmd, outImg.image,
+                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                           VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                           readStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                           VK_IMAGE_ASPECT_COLOR_BIT, 1u, mipLevels - 1u, 1u);
+        outImg.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
         bool ok = endOneTimeCommands(cmd);
         destroyBuffer(staging);
@@ -1294,10 +1333,12 @@ struct VulkanRenderer::Impl {
         sci.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
         sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
         sci.anisotropyEnable = samplerAnisotropySupported ? VK_TRUE : VK_FALSE;
-        sci.maxAnisotropy = maxAnisotropy;
+        sci.maxAnisotropy = maxAnisotropy; // Up to 16x AF (>= 4x guaranteed on any AF-capable GPU)
+        sci.mipLodBias = -0.35f;           // Crisp TAA-compensated detail on grazing ground & road textures
         sci.maxLod = VK_LOD_CLAMP_NONE;
         if (!vkCheck(vkCreateSampler(device, &sci, nullptr, &samplerLinearRepeat), "vkCreateSampler(repeat)")) return false;
 
+        sci.mipLodBias = 0.0f;
         sci.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
         sci.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
         sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
@@ -1305,6 +1346,9 @@ struct VulkanRenderer::Impl {
         sci.maxAnisotropy = maxAnisotropy;
         sci.maxLod = VK_LOD_CLAMP_NONE;
         if (!vkCheck(vkCreateSampler(device, &sci, nullptr, &samplerCubeLinear), "vkCreateSampler(cubeLinear)")) return false;
+
+        // Dedicated 16x Anisotropic clamped sampler for mipmapped 4096x4096 terrain heightmap & grazing world textures
+        if (!vkCheck(vkCreateSampler(device, &sci, nullptr, &samplerAnisoClamp), "vkCreateSampler(anisoClamp)")) return false;
 
         sci.anisotropyEnable = VK_FALSE;
         sci.maxAnisotropy = 1.0f;
@@ -1459,6 +1503,8 @@ struct VulkanRenderer::Impl {
                                         hmGpu.data(), terrainHeightmapTex)) return false;
             logMsg("Uploaded CDLOD Quadtree Heightmap (" + std::to_string(CityWorld::HEIGHTMAP_RES) + "x" +
                    std::to_string(CityWorld::HEIGHTMAP_RES) + " RGBA16F, " +
+                   std::to_string(terrainHeightmapTex.mipLevels) + " mips, " +
+                   std::to_string(static_cast<int>(maxAnisotropy)) + "x AF, " +
                    std::to_string(city.carvedPadCount()) + " carved flat building pads).");
         } else {
             const uint16_t fallbackHm[4] = {0, 0, 0, 0};
@@ -1593,7 +1639,7 @@ struct VulkanRenderer::Impl {
                 {samplerLinearRepeat, ormArray.view,            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 8
                 {samplerLinearRepeat, blueNoiseTex.view,        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 9
                 {samplerCubeLinear,   interiorCube.view,        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 10
-                {samplerLinearClamp,  terrainHeightmapTex.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}  // binding 11
+                {samplerAnisoClamp,   terrainHeightmapTex.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}  // binding 11 (16x AF + 13 mips)
             };
 
             std::array<VkWriteDescriptorSet, 13> writes{};
@@ -3268,8 +3314,8 @@ struct VulkanRenderer::Impl {
             hb.addText(px + 12.0f, py + 50.0f, 1.5f, perfBuf, colGreen);
 
             char entBuf[128];
-            std::snprintf(entBuf, sizeof(entBuf), "CSM:4096 %.0f-%.0fM | PRB:512 | HM:4K QT:%u",
-                          sdsmNearSmooth, sdsmFarSmooth, terrainCamCount);
+            std::snprintf(entBuf, sizeof(entBuf), "CSM:4K %.0f-%.0fM | PRB:512 | HM:4K QT:%u | AF:%dX",
+                          sdsmNearSmooth, sdsmFarSmooth, terrainCamCount, static_cast<int>(maxAnisotropy));
             hb.addText(px + 12.0f, py + 68.0f, 1.5f, entBuf, colMuted);
 
             // Live 10 AAA graphics toggles
@@ -4163,6 +4209,7 @@ struct VulkanRenderer::Impl {
         };
         killSamp(samplerLinearRepeat);
         killSamp(samplerLinearClamp);
+        killSamp(samplerAnisoClamp);
         killSamp(samplerNearestClamp);
         killSamp(samplerShadow);
         killSamp(samplerCubeLinear);

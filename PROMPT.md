@@ -550,6 +550,53 @@ Eliminated road-terrain clipping, upgraded the heightmap 16x to 4096x4096 (0.39m
 
 ---
 
+### Prompt #15 — 16× Anisotropic Filtering Ground Texture Fix & Investigation: Runtime Virtual Texturing (RVT) + Deferred Decals
+- **Timestamp (Start)**: `2026-12-22T22:18:14-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-22T22:21:15-05:00`
+- **Duration**: `~3m 01s`
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `161 chars` / `25 words` (`~41 est. input tokens`)
+- **Verified Runtime & Validation**: **32/32 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **86.3 FPS @ 1600×900** Release (**80.3 FPS** under `VK_LAYER_KHRONOS_validation`) on NVIDIA GeForce RTX 3060 (`16× AF` across PBR arrays, interior cubemap array & 13-mip `4096×4096` heightmap)
+- **Exact API Tokens (In / Out / Thinking)**: *(Optional: fill from Antigravity billing/usage panel)*
+
+#### Exact Prompt
+```text
+the ground textures look off. use anistropic filtering on textures, at least 4x
+also investigate using a virtual texturing system with deferred decals for detail
+```
+
+#### Assistant Response
+```text
+Fixed the ground, road, and sidewalk texturing artifacts, enabled 16x Anisotropic Filtering across all world & heightmap textures (with TAA-compensated mip bias and a full 13-level GPU mipmap chain on the 4096x4096 heightmap), verified 0 Khronos Vulkan Validation errors on your RTX 3060 (86.3 FPS Release / 80.3 FPS under validation @ 1600x900), updated PROMPT.md, and pushed to https://github.com/WingedPixel/GTIP — followed by an architectural investigation of Runtime Virtual Texturing (RVT) + Deferred Decals for GTIP.
+
+1. Ground Texture Fixes & 16x Anisotropic Filtering:
+- 16x AF + Mipmapped Heightmap (src/renderer/vulkan_renderer.cpp): Added samplerAnisoClamp (16x AF, >= 4x guaranteed) and generated a full 13-mip GPU mipmap chain on the 4096x4096 RGBA16F terrainHeightmapTex so grazing hillside normal/biome sampling uses hardware trilinear + 16x anisotropic filtering instead of unmipmapped bilinear clamping. Added mipLodBias = -0.35f on samplerLinearRepeat (16x AF) to keep grazing road/sidewalk/ground detail sharp under TAA, and added AF:16X to the F1 HUD.
+- Eliminated 12x Road & Sidewalk UV Squishing (shaders/gbuffer.frag): Subdividing roads into 12 strips previously compressed local mesh vUV along each 4.65m strip. Asphalt now keeps lane-marking u across width while sampling seamless metric world distance (dot(vWorldPos, B) * 0.085) along road length (and clean stripeless asphalt on square intersections). Horizontal sidewalks, plazas & building plinths now use uniform world-space metric UVs (vWorldPos.xz * 0.14).
+- True 3-Axis Triplanar Bedrock & Natural Hillside Grass (shaders/terrain.frag): Replaced the stretched diagonal uvRock = vec2(x+z, y) and concrete-tile Layer 1 on cliffs with true 3-axis Triplanar Projection (XZ/XY/ZY blended by pow(abs(N), 4.0)) using organic stratified granite/sandstone; fixed double-darkened/plaid hillside grass with normalized dual-rotated anti-tiled sunlit valley/meadow tones; added distance-adaptive heightmap gradient steps and wave-wet shoreline sand.
+
+2. Investigation: Runtime Virtual Texturing (RVT) + Deferred Decals for GTIP:
+- Why RVT Fits GTIP's 4096x4096 CDLOD Terrain Well:
+  - Currently shaders/terrain.frag runs ~11 texture fetches + procedural FBM per screen pixel (grass dual-scale, concrete, 3-axis triplanar rock, heightmap gradients).
+  - With Runtime Virtual Texturing (Unreal / Far Cry / Frostbite style):
+    1. Virtual Texture Domain: 64K x 64K virtual texels across 1600m x 1600m (~2.5 cm/texel near camera, 9 virtual mip levels) backed by a small GPU Physical Tile Cache: two 4096x4096 atlases (Atlas 0: Albedo+AO RGBA8 = 16 MB; Atlas 1: NormalXY+Roughness+Metallic RGBA8 = 16 MB -> only 32 MB VRAM total!) holding 16x16 = 256 physical tiles of 256x256 (248x248 usable + 4px gutter border per side so hardware 16x AF works cleanly inside every tile with zero seam bleeding!).
+    2. Page Table & GPU Feedback Pass: A 256x256 RGBA16_UINT indirection Page Table maps (virtualTileX, virtualTileY, mip) -> (physTileX, physTileY, residentMip). A 1/8-res feedback pass (or atomic tile-request buffer from terrain.frag) reports visible missing tiles; the CPU/GPU LRU page manager bakes 2-6 tiles per frame into the physical cache (baking all splats + roads + sidewalks + road markings + static ground decals once into the tile!).
+    3. Runtime Terrain Cost Drops Dramatically: terrain.frag drops from ~11-15 fetches + FBM down to 1 Page Table fetch + 2 Physical Cache fetches (Albedo + Normal/Roughness) with hardware 16x AF via explicit textureGrad()!
+    4. Bonus — Zero Road/Sidewalk Geometry Z-Fighting: Roads, crosswalks, curbs, parking lines, and building contact aprons can even be baked straight into the RVT pages (or blended seamlessly with zero clip error!).
+- How Deferred G-Buffer Decals Fit GTIP's Existing Vulkan 1.4 Pipeline:
+  - GTIP ALREADY copies opaque scene depth into sceneDepthCopy right at the end of Pass 3 (G-Buffer) before Pass 4 (VBAO) and Pass 5 (Deferred PBR Lighting)!
+  - Adding a Deferred Decal Pass (Pass 3b) right after Pass 3a (G-Buffer + depth copy) is extremely clean (~250 lines C++ + 2 shaders, ~0.2-0.4 ms on RTX 3060):
+    1. Render instanced unit OBB decal cubes (cull front faces, depth test Greater-Or-Equal or Disabled so camera inside decal box still renders!) reading sceneDepthCopy to reconstruct worldPos and project into decal local [-0.5..+0.5]^3 UV space (discard outside box or on steep wall normals).
+    2. Hardware alpha-blend directly into gbufAlbedo (RGB + AO), gbufNormal (normal + roughness via blend or R/W), and gbufMaterial!
+    3. Ideal Detail Use Cases:
+       - Static City Ground Decals (baked into RVT or drawn via Deferred Decals): crosswalk zebra stripes, stop bars, turn arrows, manhole covers, storm drains, oil stains at intersections, asphalt patch repairs, sidewalk cracks, puddle wetness zones, and building-base contact grime/moss!
+       - Dynamic Gameplay Decals (must be Deferred Decals since they spawn live!): bullet impact holes/scorch marks on buildings & roads, car drift tire skidmarks, explosion craters, and blood/debris splatters!
+- Recommended Hybrid Strategy for GTIP:
+  - Option A (Fastest High-Impact Win): Implement the Deferred G-Buffer Decal System first (static city street markings/manholes/cracks/puddles/contact grime + dynamic bullet holes, skidmarks & explosion scorch marks) — works on BOTH terrain AND buildings/roads immediately!
+  - Option B (Full AAA Terrain Stack): Add Runtime Virtual Texturing (Page Table + 2x 4096^2 Physical Cache + Feedback/LRU + Amortized Tile Baker) AND Deferred Decals together so static ground splats & street decals bake into cached virtual pages at O(1) runtime cost while dynamic gameplay decals layer on top in Pass 3b.
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

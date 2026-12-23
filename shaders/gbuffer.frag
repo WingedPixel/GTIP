@@ -264,10 +264,29 @@ void main() {
     int matType = int(vPbrParams.w + 0.5);
     float layer = getMaterialLayer(matType);
 
-    // Hardware anisotropic mipmapped Texture2DArray sampling (ZERO atlas seams or manual clamping!)
-    vec4 texAlbedo = texture(uAlbedoArray, vec3(vUV, layer));
-    vec3 texNormal = texture(uNormalArray, vec3(vUV, layer)).xyz * 2.0 - 1.0;
-    vec4 texOrm    = texture(uOrmArray,    vec3(vUV, layer)); // R=AO, G=Roughness, B=Metallic, A=WindowMask
+    // World-space TBN frame & view vector (computed before sampling so roads & sidewalks use exact metric UVs!)
+    vec3 Ngeom = normalize(vWorldNormal);
+    vec3 T = normalize(vWorldTangent.xyz - Ngeom * dot(vWorldTangent.xyz, Ngeom));
+    vec3 B = normalize(cross(Ngeom, T)) * vWorldTangent.w;
+
+    vec2 sampleUV = vUV;
+    if (matType == 0) {
+        // Asphalt road: keep lane-marking u in [0..1] across road width, use seamless metric world distance along road!
+        // Intersection pads (albedoTint.r < 0.92) sample pure dark asphalt without truncated road stripes.
+        if (vAlbedoTint.r < 0.92) {
+            sampleUV = vec2(0.14 + fract(vWorldPos.x * 0.085) * 0.28, vWorldPos.z * 0.085);
+        } else {
+            sampleUV = vec2(vUV.x, dot(vWorldPos, B) * 0.085);
+        }
+    } else if (matType == 1 && abs(Ngeom.y) > 0.72) {
+        // Horizontal concrete sidewalks, plazas & building plinths: true uniform world-space metric paving slabs!
+        sampleUV = vWorldPos.xz * 0.14;
+    }
+
+    // Hardware 16x Anisotropic mipmapped Texture2DArray sampling (ZERO atlas seams or strip squishing!)
+    vec4 texAlbedo = texture(uAlbedoArray, vec3(sampleUV, layer));
+    vec3 texNormal = texture(uNormalArray, vec3(sampleUV, layer)).xyz * 2.0 - 1.0;
+    vec4 texOrm    = texture(uOrmArray,    vec3(sampleUV, layer)); // R=AO, G=Roughness, B=Metallic, A=WindowMask
 
     // Base surface properties
     vec3 albedo = texAlbedo.rgb * vVertColor.rgb * vAlbedoTint.rgb;
@@ -280,11 +299,6 @@ void main() {
     float emissive  = max(vPbrParams.z, 0.0);
     float coat      = 0.0;
     float normalStrength = 0.88;
-
-    // World-space TBN frame & view vector
-    vec3 Ngeom = normalize(vWorldNormal);
-    vec3 T = normalize(vWorldTangent.xyz - Ngeom * dot(vWorldTangent.xyz, Ngeom));
-    vec3 B = normalize(cross(Ngeom, T)) * vWorldTangent.w;
 
     vec3 toCam = scene.cameraPosTime.xyz - vWorldPos;
     float camDist = length(toCam);
