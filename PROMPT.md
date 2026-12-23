@@ -22,7 +22,7 @@
 | **Khronos Vulkan Validation** | **0 errors, 0 warnings** (30 frames) | **0 errors, 0 warnings** (30 frames) | **0 validation errors across all 13 render passes** |
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
-> **Token Measurement Note**: Antigravity does not expose exact server-side billed API prompt/thinking/cache token counts directly inside the agent runtime. All token counts below marked `~est` are deterministically computed from exact character counts using standard BPE approximation (`ceil(chars / 4)`) and cross-checked with word ratio (`ceil(words * 1.33)`). You can record exact billed API tokens from the Antigravity session usage UI in the `Exact API Tokens` fields below.
+> **Token Measurement Note**: Antigravity does not expose exact server-side billed API prompt/thinking/cache token counts directly inside the agent runtime. All token counts below marked `~est` are deterministically computed from exact character counts using standard BPE approximation (`ceil(chars / 4)`) and cross-checked with word ratio (`ceil(words * 1.33)`).
 
 ---
 
@@ -35,7 +35,6 @@
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `730 chars` / `137 words` (`~183 est. input tokens`)
 - **Response Size**: `460 chars` (`~115 est. output tokens` — interactive `ask_question` clarifying platform choice)
-- **Exact API Tokens (In / Out / Thinking)**: *(Optional: fill from Antigravity billing/usage panel)*
 
 #### Exact Prompt
 ```text
@@ -83,7 +82,6 @@ Which target platform and graphics backend should the agent swarm build this gam
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `114 chars` / `21 words` (`~29 est. input tokens`)
 - **Output Artifacts Produced**: `15,035 lines` / `662,013 chars` (`~165,506 est. code+shader tokens`) + `2,950 chars` (`~738 est. reply tokens`)
-- **Exact API Tokens (In / Out / Thinking)**: *(Optional: fill from Antigravity billing/usage panel)*
 
 #### Exact Prompt
 ```text
@@ -137,7 +135,6 @@ Launch c:\Projects\GTIP\build\bin\Release\GTIP.exe directly (or open GTIP.sln in
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `39 chars` / `7 words` (`~10 est. input tokens`)
 - **Response Size**: `612 chars` (`~153 est. reply tokens`)
-- **Exact API Tokens (In / Out / Thinking)**: *(Optional: fill from Antigravity billing/usage panel)*
 
 #### Exact Prompt
 ```text
@@ -164,7 +161,6 @@ Created the public GitHub repository and uploaded the project:
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `98 chars` / `17 words` (`~25 est. input tokens`)
 - **Response Size**: `668 chars` (`~167 est. reply tokens`)
-- **Exact API Tokens (In / Out / Thinking)**: *(Optional: fill from Antigravity billing/usage panel)*
 
 #### Exact Prompt
 ```text
@@ -192,7 +188,6 @@ Fixed everywhere and pushed to GitHub (622f573):
 - **Swarm Sprint #2 Brief Tokens**: `~4,420 est. tokens` *(4 specialist v2 briefs)*
 - **Overhaul Code Delta**: `20 files changed, +6,136 insertions / -2,085 deletions` (codebase now **18,878 lines / 858,032 chars / ~214,508 est. code+shader tokens**)
 - **Response Size**: `2,690 chars` (`~673 est. reply tokens`)
-- **Exact API Tokens (In / Out / Thinking)**: *(Optional: fill from Antigravity billing/usage panel)*
 
 #### Exact Prompt
 ```text
@@ -247,7 +242,6 @@ Verification (GTIP.exe --smoke-test + VK_LAYER_KHRONOS_validation):
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `48 chars` / `8 words` (`~12 est. input tokens`)
 - **Response Size**: `~320 chars` (`~80 est. reply tokens`)
-- **Exact API Tokens (In / Out / Thinking)**: *(Optional: fill from Antigravity billing/usage panel)*
 
 #### Exact Prompt
 ```text
@@ -269,7 +263,6 @@ Updated PROMPT.md to include verbatim Assistant Responses (alongside response ch
 - **Prompt Size**: `365 chars` / `60 words` (`~92 est. input tokens`)
 - **Code Delta**: 12 files modified (interior mapping math & lighting, GTAO horizon sign & silhouette rejection + joint depth-normal blur, glare/flare cleanup, building Z-fighting fixes, 16-mode F12 debug visualizer)
 - **Verified Runtime & Validation**: **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **124.2 FPS @ 1600×900** under validation on NVIDIA GeForce RTX 3060 (`62,419` vertices, `246,606` indices)
-- **Exact API Tokens (In / Out / Thinking)**: *(Optional: fill from Antigravity billing/usage panel)*
 
 #### Exact Prompt
 ```text
@@ -301,7 +294,6 @@ Root Causes Fixed:
 - **Timestamp (Start)**: `2026-12-22T18:38:20-05:00`
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `128 chars` / `23 words` (`~32 est. input tokens`)
-- **Exact API Tokens (In / Out / Thinking)**: *(Optional: fill from Antigravity billing/usage panel)*
 
 #### Exact Prompt
 ```text
@@ -341,7 +333,6 @@ which SSAO technique are we using? is it using the normals?
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `267 chars` / `48 words` (`~67 est. input tokens`)
 - **Verified Runtime & Validation**: **24/24 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **100.9 FPS @ 1600×900** under validation on NVIDIA GeForce RTX 3060 (`512×512×4×6` 10-mip Interior Cubemap Array, `4096×4096×4` SDSM CSM, 32-bit VBAO)
-- **Exact API Tokens (In / Out / Thinking)**: *(Optional: fill from Antigravity billing/usage panel)*
 
 #### Exact Prompt
 ```text
@@ -387,7 +378,6 @@ All four upgrades have been implemented, built cleanly (24/24 SPIR-V shaders, 0 
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `173 chars` / `28 words` (`~44 est. input tokens`)
 - **Verified Runtime & Validation**: **23/23 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **118.1 FPS @ 1600×900** under validation on NVIDIA GeForce RTX 3060 (`62,671` vertices, `246,960` indices)
-- **Exact API Tokens (In / Out / Thinking)**: *(Optional: fill from Antigravity billing/usage panel)*
 
 #### Exact Prompt
 ```text
@@ -416,7 +406,6 @@ Restored solid underside geometry on all extruded/overhanging building parts, cl
 - **Timestamp (Start)**: `2026-12-22T20:50:31-05:00`
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `98 chars` / `16 words` (`~25 est. input tokens`)
-- **Exact API Tokens (In / Out / Thinking)**: *(Optional: fill from Antigravity billing/usage panel)*
 
 #### Exact Prompt
 ```text
@@ -446,7 +435,6 @@ Upgrade path: Increase ENV_PROBE_RESOLUTION to 256x256 (or 512x512) with 6 mip l
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `114 chars` / `19 words` (`~29 est. input tokens`)
 - **Verified Runtime & Validation**: **27/27 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **91.6 FPS @ 1600×900** Release (**87.3 FPS** under `VK_LAYER_KHRONOS_validation`) on NVIDIA GeForce RTX 3060
-- **Exact API Tokens (In / Out / Thinking)**: *(Optional: fill from Antigravity billing/usage panel)*
 
 #### Exact Prompt
 ```text
@@ -482,7 +470,6 @@ Upgraded the reflection probe pipeline to a 512x512 x 6-face, 6-mip live 3D-capt
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `172 chars` / `30 words` (`~43 est. input tokens`)
 - **Verified Runtime & Validation**: **32/32 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **101.2 FPS @ 1600×900** Release (**88.8 FPS** under `VK_LAYER_KHRONOS_validation`) on NVIDIA GeForce RTX 3060 (`1024×1024` RGBA16F heightmap, `424` carved flat building pads, `7,546` static instances, `63,028` verts / `248,880` indices)
-- **Exact API Tokens (In / Out / Thinking)**: *(Optional: fill from Antigravity billing/usage panel)*
 
 #### Exact Prompt
 ```text
@@ -521,7 +508,6 @@ Replaced the flat slab city floor with a 1024x1024 heightmap-based CDLOD Quadtre
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `227 chars` / `40 words` (`~57 est. input tokens`)
 - **Verified Runtime & Validation**: **32/32 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **97.9 FPS @ 1600×900** Release (**92.4 FPS** under `VK_LAYER_KHRONOS_validation`, full startup + 30 frames in `3.28s`) on NVIDIA GeForce RTX 3060 (`4096×4096` RGBA16F heightmap, `0.39m` texel & LOD-7 quad spacing, `424` carved flat pads, `12,136` static instances)
-- **Exact API Tokens (In / Out / Thinking)**: *(Optional: fill from Antigravity billing/usage panel)*
 
 #### Exact Prompt
 ```text
@@ -557,7 +543,6 @@ Eliminated road-terrain clipping, upgraded the heightmap 16x to 4096x4096 (0.39m
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `161 chars` / `25 words` (`~41 est. input tokens`)
 - **Verified Runtime & Validation**: **32/32 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **86.3 FPS @ 1600×900** Release (**80.3 FPS** under `VK_LAYER_KHRONOS_validation`) on NVIDIA GeForce RTX 3060 (`16× AF` across PBR arrays, interior cubemap array & 13-mip `4096×4096` heightmap)
-- **Exact API Tokens (In / Out / Thinking)**: *(Optional: fill from Antigravity billing/usage panel)*
 
 #### Exact Prompt
 ```text
@@ -604,7 +589,6 @@ Fixed the ground, road, and sidewalk texturing artifacts, enabled 16x Anisotropi
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `71 chars` / `14 words` (`~18 est. input tokens`)
 - **Verified Runtime & Validation**: **35/35 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **84.6–88.4 FPS @ 1600×900** on NVIDIA GeForce RTX 3060 (Pass 3b hardware-blended Deferred Decals writing all 6 PBR G-Buffer channels with 0 extra render-target copies)
-- **Exact API Tokens (In / Out / Thinking)**: *(Optional: fill from Antigravity billing/usage panel)*
 
 #### Exact Prompt
 ```text
@@ -649,7 +633,6 @@ Ready to build Option 2 (Runtime Virtual Texturing with 4096x4096 physical tile 
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `20 chars` / `4 words` (`~5 est. input tokens`)
 - **Verified Runtime & Validation**: **36/36 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **95.6 FPS @ 1600×900** Release (**+11 FPS speedup** over non-RVT terrain splatting; **84.7 FPS** under `VK_LAYER_KHRONOS_validation`) on NVIDIA GeForce RTX 3060 (`64K` virtual domain, `256×256` Page Table, `2× 4096×4096` physical tile caches = `256` `256²` tiles w/ `4px` `16× AF` gutter)
-- **Exact API Tokens (In / Out / Thinking)**: *(Optional: fill from Antigravity billing/usage panel)*
 
 #### Exact Prompt
 ```text
@@ -685,7 +668,6 @@ Implemented Option 2 — a full GPU Runtime Virtual Texturing (RVT) system for G
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `94 chars` / `16 words` (`~23 est. input tokens`)
 - **Verified Runtime & Validation**: **36/36 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **94.6 FPS @ 1600×900** Release on NVIDIA GeForce RTX 3060 (`Peds=232 | Police=21`, zero disappearing bodies, articulated 10-bone GPU ragdoll across G-Buffer, CSM shadows, and 512² live reflection probes)
-- **Exact API Tokens (In / Out / Thinking)**: *(Optional: fill from Antigravity billing/usage panel)*
 
 #### Exact Prompt
 ```text
@@ -720,7 +702,6 @@ Implemented persistent bodies and full 3D rigid-body + 10-bone articulated GPU r
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `70 chars` / `13 words` (`~17 est. input tokens`)
 - **Verified Runtime & Validation**: **36/36 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **95.7 FPS @ 1600×900** Release on NVIDIA GeForce RTX 3060 (`StaticInst=12144`, smooth driveable ramps & 9.2m arch decks, elevated guardrails, under-bridge boating & crossroad clearance preserved)
-- **Exact API Tokens (In / Out / Thinking)**: *(Optional: fill from Antigravity billing/usage panel)*
 
 #### Exact Prompt
 ```text
@@ -759,7 +740,6 @@ Changes Implemented:
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `261 chars` / `45 words` (`~65 est. input tokens`)
 - **Verified Runtime & Validation**: **39/39 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **99.8 FPS @ 1600×900** Release (**+4.1 FPS faster** than the previous brute-force cloud march!) on NVIDIA GeForce RTX 3060 (`128³` Perlin-Worley + `64³` Worley/Curl + `512²` Synoptic Weather LUTs, `1024²` Heightmap-Derived World-Space Wetness Map, half-res temporal cloud reprojection + bilateral upsampling, `F4` Weather Cycling, `18` `F12` Debug Views)
-- **Exact API Tokens (In / Out / Thinking)**: *(Optional: fill from Antigravity billing/usage panel)*
 
 #### Exact Prompt
 ```text
@@ -789,6 +769,25 @@ Upgraded GTIP's cloud renderer to a state-of-the-art SIGGRAPH volumetric pipelin
 - Foggy Weather: Thick marine-layer height fog with animated 3D drifting coastal fog banks, low stratus cloud deck, damp coastal dew (24% wetness), and automatic daytime vehicle headlights & streetlamps casting volumetric fog light halos/cones.
 - Rainy Weather: Brooding storm cumulonimbus clouds, surface wetness accumulating smoothly to 100% (evaporating gradually when skies clear), dense camera-centered motion-stretched 3D slanted rain streaks (Particle Type 3), periodic double-pulse sheet lightning illuminating storm cloud bellies & streets, and real-time stereo procedural rain patter + rolling thunder in AudioEngine.
 - Added F12 Debug Views 16 (SIGGRAPH Volumetric Clouds Buffer) and 17 (World-Space Rain Wetness & Puddle Map).
+```
+
+---
+
+### Prompt #21 — Clean Up Unused Exact API Tokens Field in PROMPT.md
+- **Timestamp (Start)**: `2026-12-23T09:48:05-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-23T09:48:35-05:00`
+- **Duration**: `~30s`
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `94 chars` / `16 words` (`~24 est. input tokens`)
+
+#### Exact Prompt
+```text
+remove **Exact API Tokens (In / Out / Thinking)** from the prompt file since its never filled out
+```
+
+#### Assistant Response
+```text
+Removed all 20 unfilled **Exact API Tokens (In / Out / Thinking)** placeholder lines (and the reference to them in the Token Measurement Note) from PROMPT.md, logged Prompt #21 without that field, and pushed the update to https://github.com/WingedPixel/GTIP.
 ```
 
 ---
