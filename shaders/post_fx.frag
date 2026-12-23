@@ -166,20 +166,156 @@ float filmGrainHash(vec2 p) {
     return fract((p3.x + p3.y) * p3.z);
 }
 
+vec2 lensHash22(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.xx + p3.yz) * p3.zy);
+}
+
+// ============================================================================
+// Physically Modelled Camera Lens Raindrop Splats & Running Rivulets
+//   - Layer A: Sudden impact splats (pop-in splash ring + beaded water drop + gradual evaporation)
+//   - Layer B/C: Dual-scale gravity-driven sliding drops leaving beaded micro-droplet trails
+//   Returns: xy = hemispherical normal offset for optical refraction, z = drop/trail mask, w = splash rim glint
+// ============================================================================
+vec4 evalLensRunningLayer(vec2 uvAspect, float time, vec2 gridScale, float seedOff, float density) {
+    vec2 st = uvAspect * gridScale;
+    // Slow vertical slide of cells downward (+Y is down in Vulkan screen UV!)
+    float tSlide = time * 0.26;
+    st.y -= tSlide;
+
+    vec2 id = floor(st);
+    vec2 gv = fract(st) - 0.5;
+
+    vec2 rnd = lensHash22(id + vec2(seedOff, seedOff * 1.73));
+    if (rnd.x > density) return vec4(0.0);
+
+    float t = fract(time * (0.24 + 0.18 * rnd.y) + rnd.x * 6.2831);
+    // Drop sticks briefly, then accelerates downward with organic horizontal wiggle!
+    float movePhase = clamp((t - 0.18) / 0.82, 0.0, 1.0);
+    float dropY = mix(-0.38, 0.42, movePhase * movePhase * (3.0 - 2.0 * movePhase));
+    float wiggle = sin(uvAspect.y * 18.0 + rnd.x * 19.0) * 0.12 + sin(uvAspect.y * 37.0 + rnd.y * 11.0) * 0.05;
+    float dropX = (rnd.x - 0.5) * 0.52 + wiggle * (0.35 + 0.65 * movePhase);
+
+    // Main elongated sliding water droplet (teardrop silhouette)
+    vec2 p = gv - vec2(dropX, dropY);
+    vec2 pDrop = vec2(p.x * 1.05, p.y * 0.72);
+    float dDrop = length(pDrop);
+    float dropRad = mix(0.11, 0.165, rnd.y) * smoothstep(0.0, 0.08, t) * (1.0 - smoothstep(0.86, 1.0, t));
+    float dropMask = smoothstep(dropRad, dropRad * 0.48, dDrop);
+    vec2 dropNorm = (dropMask > 0.001) ? (pDrop / max(dropRad, 1e-4)) * dropMask : vec2(0.0);
+
+    // Beaded residual micro-droplet trail left ABOVE the sliding drop (gv.y < dropY)
+    float trailMask = 0.0;
+    vec2 trailNorm = vec2(0.0);
+    if (gv.y < dropY && gv.y > -0.44) {
+        float trailFade = smoothstep(-0.44, dropY, gv.y) * (1.0 - smoothstep(0.82, 1.0, t));
+        float subY = fract(gv.y * 7.5 + rnd.y * 3.0) - 0.5;
+        vec2 pBead = vec2((gv.x - dropX) * 1.45, subY * 0.24);
+        float beadR = 0.075 * trailFade;
+        float bMask = smoothstep(beadR, beadR * 0.35, length(pBead)) * trailFade;
+        trailMask = bMask * 0.65;
+        trailNorm = (bMask > 0.001) ? (pBead / max(beadR, 1e-4)) * trailMask * 0.6 : vec2(0.0);
+    }
+
+    float glint = smoothstep(dropRad * 0.85, dropRad * 0.18, length(pDrop + vec2(dropRad * 0.28, dropRad * 0.28))) * dropMask;
+    return vec4(dropNorm + trailNorm, clamp(dropMask + trailMask, 0.0, 1.0), glint);
+}
+
+vec4 evalLensSplatLayer(vec2 uvAspect, float time, float gridN, float seedOff, float density) {
+    vec2 st = uvAspect * gridN;
+    vec2 id = floor(st);
+    vec2 gv = fract(st) - 0.5;
+
+    vec2 rnd = lensHash22(id + vec2(seedOff, seedOff * 2.17));
+    if (rnd.x > density) return vec4(0.0);
+
+    // Repeating impact life cycle: sudden splat -> glistening drop -> smooth evaporation
+    float speed = 0.38 + 0.32 * rnd.y;
+    float cycle = floor(time * speed + rnd.x * 13.7);
+    float age   = fract(time * speed + rnd.x * 13.7);
+    vec2 cRnd = lensHash22(id + vec2(cycle * 7.13 + seedOff, cycle * 3.91));
+    vec2 pos = (cRnd - 0.5) * 0.56;
+    vec2 rel = gv - pos;
+    float dist = length(rel);
+
+    // Organic slightly non-circular splat shape
+    float ang = atan(rel.y, rel.x);
+    float wob = 1.0 + 0.12 * sin(ang * 3.0 + cRnd.x * 6.28) + 0.08 * cos(ang * 5.0 - cRnd.y * 6.28);
+    float baseR = mix(0.075, 0.145, cRnd.y) * wob;
+
+    // Pop-in growth + gradual shrink as water evaporates
+    float lifeEnv = smoothstep(0.0, 0.035, age) * (1.0 - smoothstep(0.68, 1.0, age));
+    float rad = baseR * lifeEnv;
+    float dropMask = smoothstep(rad, rad * 0.42, dist) * lifeEnv;
+
+    // Brief fast expanding splash ring right on impact (age 0..0.14)!
+    float impactT = clamp(age / 0.14, 0.0, 1.0);
+    float ringR = mix(baseR * 0.65, baseR * 2.15, impactT);
+    float splashRing = exp(-pow((dist - ringR) * 28.0, 2.0)) * (1.0 - impactT) * smoothstep(0.0, 0.02, age);
+    float crown = (0.55 + 0.45 * sin(ang * 6.0 + cRnd.x * 20.0)) * splashRing;
+
+    vec2 norm = (dropMask > 0.001) ? (rel / max(rad, 1e-4)) * dropMask : vec2(0.0);
+    float glint = smoothstep(rad * 0.85, rad * 0.15, length(rel + vec2(rad * 0.28, rad * 0.28))) * dropMask + crown * 0.85;
+    return vec4(norm, clamp(dropMask + crown * 0.45, 0.0, 1.0), glint);
+}
+
+vec4 evalScreenRaindrops(vec2 uv, float aspect) {
+    float rain = clamp(scene.weatherParams.x, 0.0, 1.0);
+    if (rain < 0.03) return vec4(0.0);
+
+    float time = scene.cameraPosTime.w;
+    // Camera pitch reactivity: looking up into the rain collects more lens splats!
+    vec3 camFwd = -vec3(scene.view[0][2], scene.view[1][2], scene.view[2][2]);
+    float pitchBoost = clamp(0.85 + camFwd.y * 0.75, 0.55, 1.40);
+    float effRain = clamp(rain * pitchBoost, 0.0, 1.0);
+
+    vec2 uvA = vec2(uv.x * aspect, uv.y);
+
+    // 2 gravity-driven sliding rivulet layers + 2 impact splat layers
+    vec4 runBig   = evalLensRunningLayer(uvA, time, vec2(4.2, 2.4),  11.3, effRain * 0.72);
+    vec4 runSmall = evalLensRunningLayer(uvA, time, vec2(7.8, 4.4),  37.9, effRain * 0.68);
+    vec4 splatA   = evalLensSplatLayer(uvA, time, 6.5,  71.1, effRain * 0.78);
+    vec4 splatB   = evalLensSplatLayer(uvA, time, 11.5, 119.7, effRain * 0.72);
+
+    vec2 totalNorm = runBig.xy * 1.15 + runSmall.xy * 0.85 + splatA.xy * 0.95 + splatB.xy * 0.65;
+    float totalMask = clamp(runBig.z + runSmall.z * 0.85 + splatA.z + splatB.z * 0.80, 0.0, 1.0);
+    float totalGlint = clamp(runBig.w + runSmall.w * 0.75 + splatA.w + splatB.w * 0.70, 0.0, 1.5);
+    return vec4(totalNorm * rain, totalMask * rain, totalGlint * rain);
+}
+
 vec3 computeFinalSrgb(vec2 uv, float aspect, out vec3 outBloom, out vec3 outGlareFlare) {
-    vec2 centered = uv - 0.5;
+    // Evaluate camera-lens raindrops & splats during rainy weather!
+    vec4 lensDrop = evalScreenRaindrops(uv, aspect);
+    vec2 sampleUV = clamp(uv - lensDrop.xy * vec2(0.038 / max(aspect, 0.5), 0.038), vec2(0.001), vec2(0.999));
+
+    vec2 centered = sampleUV - 0.5;
     float r2 = dot(centered, centered);
-    vec2 caOffset = centered * (r2 * 0.0028);
+    vec2 caOffset = centered * (r2 * 0.0028) + lensDrop.xy * 0.0032;
 
     vec3 hdr;
-    hdr.r = texture(uTaaHistoryTex, clamp(uv + caOffset, vec2(0.001), vec2(0.999))).r;
-    hdr.g = texture(uTaaHistoryTex, uv).g;
-    hdr.b = texture(uTaaHistoryTex, clamp(uv - caOffset, vec2(0.001), vec2(0.999))).b;
+    hdr.r = texture(uTaaHistoryTex, clamp(sampleUV + caOffset, vec2(0.001), vec2(0.999))).r;
+    hdr.g = texture(uTaaHistoryTex, sampleUV).g;
+    hdr.b = texture(uTaaHistoryTex, clamp(sampleUV - caOffset, vec2(0.001), vec2(0.999))).b;
     hdr = max(hdr, vec3(0.0));
 
-    outBloom = max(texture(uBloomTex, uv).rgb, vec3(0.0));
-    vec3 anamorphic = (scene.featureFlags2.x > 0.5) ? evalAnamorphicGlare(uv) : vec3(0.0);
-    vec3 lensFlare  = (scene.featureFlags2.x > 0.5) ? evalPhysicalLensFlare(uv, aspect) : vec3(0.0);
+    // Soft optical defocus & glistening sky/neon highlight inside camera-lens water drops & splats
+    if (lensDrop.z > 0.01) {
+        vec2 blurStep = vec2(0.0032 / max(aspect, 0.5), 0.0032) * (0.4 + 0.6 * lensDrop.z);
+        vec3 wetBlur = 0.25 * (
+            texture(uTaaHistoryTex, clamp(sampleUV + vec2( blurStep.x,  blurStep.y), 0.001, 0.999)).rgb +
+            texture(uTaaHistoryTex, clamp(sampleUV + vec2(-blurStep.x,  blurStep.y), 0.001, 0.999)).rgb +
+            texture(uTaaHistoryTex, clamp(sampleUV + vec2( blurStep.x, -blurStep.y), 0.001, 0.999)).rgb +
+            texture(uTaaHistoryTex, clamp(sampleUV + vec2(-blurStep.x, -blurStep.y), 0.001, 0.999)).rgb
+        );
+        hdr = mix(hdr, max(wetBlur, vec3(0.0)) * 1.12, clamp(lensDrop.z * 0.52, 0.0, 0.58));
+        vec3 dropHighlight = (scene.skyHorizonColor.rgb * 0.65 + vec3(0.45, 0.55, 0.72) + vec3(0.9, 1.0, 1.2) * scene.weatherParams.w) * (lensDrop.w * 0.55);
+        hdr += dropHighlight;
+    }
+
+    outBloom = max(texture(uBloomTex, sampleUV).rgb, vec3(0.0));
+    vec3 anamorphic = (scene.featureFlags2.x > 0.5) ? evalAnamorphicGlare(sampleUV) : vec3(0.0);
+    vec3 lensFlare  = (scene.featureFlags2.x > 0.5) ? evalPhysicalLensFlare(sampleUV, aspect) : vec3(0.0);
     outGlareFlare = anamorphic + lensFlare;
 
     vec3 combinedHDR = hdr + outBloom * 0.10 + outGlareFlare;

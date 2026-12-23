@@ -12,16 +12,37 @@ void main() {
     vec3 rgb = vColor.rgb;
     float alpha = vColor.a;
 
+    if (vType > 3.5) {
+        // Type 4: Ground / surface raindrop impact splat & splash crown
+        float r = length(vLocalUV);
+        if (r >= 1.0) discard;
+        float ang = atan(vLocalUV.y, vLocalUV.x);
+        // Expanding thin splash ring + 6 little radial crown droplets leaping outward!
+        float ring = exp(-pow((r - 0.68) * 9.5, 2.0)) * 0.95;
+        float crown = pow(max(0.0, sin(ang * 3.0 + vColor.b * 12.0)), 6.0) * exp(-pow((r - 0.55) * 6.0, 2.0)) * 1.15;
+        float centerPop = exp(-r * r * 14.0) * 0.45;
+        float mask = clamp(ring + crown + centerPop, 0.0, 1.0);
+        vec3 splatLit = max(scene.skyHorizonColor.rgb * 1.15 + vec3(0.45, 0.52, 0.62) + vec3(0.9, 1.0, 1.2) * scene.weatherParams.w, vec3(0.42));
+        rgb *= splatLit;
+        alpha *= mask;
+        if (alpha < 0.005) discard;
+        outColor = vec4(max(rgb, vec3(0.0)), clamp(alpha, 0.0, 0.90));
+        return;
+    }
+
     if (vType > 2.5) {
-        // Type 3: Crisp motion-stretched raindrop streak (rectangular tapered ribbon)
-        float xFade = exp(-vLocalUV.x * vLocalUV.x * 5.5);
-        float yFade = smoothstep(1.0, 0.25, abs(vLocalUV.y));
-        float streak = xFade * yFade;
-        vec3 rainLit = max(scene.skyHorizonColor.rgb * 0.85 + vec3(0.28, 0.34, 0.44) + vec3(0.7, 0.8, 1.0) * scene.weatherParams.w, vec3(0.22));
-        rgb *= rainLit;
+        // Type 3: Thicker, luminous motion-stretched raindrop streak with bright center core & specular tip
+        float coreX = exp(-vLocalUV.x * vLocalUV.x * 3.2);
+        float glintCore = exp(-vLocalUV.x * vLocalUV.x * 12.0) * 0.55;
+        float yFade = smoothstep(1.0, 0.12, abs(vLocalUV.y));
+        // Slightly brighter leading drop tip at bottom (vLocalUV.y < 0)
+        float tipBoost = 1.0 + smoothstep(0.2, -0.75, vLocalUV.y) * 0.55;
+        float streak = (coreX + glintCore) * yFade;
+        vec3 rainLit = max(scene.skyHorizonColor.rgb * 1.25 + vec3(0.55, 0.64, 0.78) + vec3(1.1, 1.25, 1.55) * scene.weatherParams.w, vec3(0.50));
+        rgb *= rainLit * tipBoost;
         alpha *= streak;
         if (alpha < 0.005) discard;
-        outColor = vec4(max(rgb, vec3(0.0)), clamp(alpha, 0.0, 0.85));
+        outColor = vec4(max(rgb, vec3(0.0)), clamp(alpha, 0.0, 0.92));
         return;
     }
 

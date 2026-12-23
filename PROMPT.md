@@ -792,6 +792,39 @@ Removed all 20 unfilled **Exact API Tokens (In / Out / Thinking)** placeholder l
 
 ---
 
+### Prompt #22 — Thicker 3D Rain Streaks, Surface Splash Crowns & Refractive Camera-Lens Raindrops/Splats
+- **Timestamp (Start)**: `2026-12-23T10:00:14-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-23T10:09:47-05:00`
+- **Duration**: `~9m 33s`
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `108 chars` / `20 words` (`~27 est. input tokens`)
+- **Verified Runtime & Validation**: **39/39 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **109.3 FPS @ 1600×900** Release on NVIDIA GeForce RTX 3060
+
+#### Exact Prompt
+```text
+rain particles are hard to see, make them a bit thicker, also have them cause splats and drops on the screen
+```
+
+#### Assistant Response
+```text
+Upgraded GTIP's rain visuals with thicker distance-compensated 3D rain streaks, ground/water surface splash crowns, and physically refracted camera-lens raindrops & splats on screen, rebuilt all 39 shaders + Release x64 GTIP.exe (0 warnings/errors), verified 0 Khronos Vulkan Validation errors on your RTX 3060 (109.3 FPS @ 1600x900), updated PROMPT.md, and pushed to https://github.com/WingedPixel/GTIP.
+
+1. Thicker, High-Visibility 3D World-Space Rain Streaks (shaders/particles.vert, shaders/particles.frag, src/game/game_world.cpp):
+- Increased rain streak width ~2.5x (0.115x base scale) with a distance-compensated angular minimum thickness (`max(inSize * 0.115, camDist * 0.0034)`) so falling rain stays crisp and visible across the entire street instead of being eaten by TAA sub-pixel filtering.
+- Lengthened streaks (`1.95x`), added a bright specular core & leading droplet tip glint, boosted sky/lightning illumination, and raised spawn rate (`540/sec`) & opacity (`0.46..0.76`).
+
+2. Surface Impact Rain Splats & Splash Crowns (shaders/particles.vert, shaders/particles.frag, src/game/game_world.cpp):
+- Added Particle Type 4 (`Rain Splat / Splash Crown`): whenever a falling rain streak impacts roads, sidewalks, bridges, hills, or harbor water (`sampleSupportSurface` / `sampleOceanWaveHeight`), it converts directly into an expanding splash ring + 6-prong radial droplet crown on the surface, supplemented by foreground surface splats across the street ahead of the camera.
+
+3. Physically Refracted Screen-Space Raindrops & Lens Splats (shaders/post_fx.frag):
+- Added `evalScreenRaindrops()` with 4 procedural lens-water layers active during Rainy weather (`F4`):
+  - 2 impact splat layers that pop onto the camera lens with a brief expanding impact splash ring, sit glistening as organic water beads, and gently evaporate.
+  - 2 gravity-driven running rivulet layers where larger teardrops stick momentarily then slide downward along wavy tracks, leaving beaded micro-droplet trails behind them.
+- Each drop computes hemispherical normals to optically refract the HDR scene behind it (with subtle wet-lens 4-tap softening, chromatic dispersion, and sky/lightning specular highlights), and scales splash intensity dynamically when tilting the camera upward into the storm.
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

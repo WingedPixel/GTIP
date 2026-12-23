@@ -1107,28 +1107,54 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
             gfx.lightningFlash = 0.0f;
         }
 
-        // Spawn dense camera-centered slanted 3D rain streaks & puddle mist puffs when raining!
+        // Spawn dense camera-centered thicker slanted 3D rain streaks & foreground surface splash crowns!
         if (gfx.rainIntensity > 0.05f) {
             static float s_rainAccum = 0.0f;
-            s_rainAccum += dt * (420.0f * gfx.rainIntensity);
-            int spawnCount = std::min(static_cast<int>(s_rainAccum), 28);
+            s_rainAccum += dt * (540.0f * gfx.rainIntensity);
+            int spawnCount = std::min(static_cast<int>(s_rainAccum), 36);
             s_rainAccum -= static_cast<float>(spawnCount);
-            const Vec3 rainVel{gfx.windSpeedX * 0.22f, -25.0f, gfx.windSpeedZ * 0.22f};
+            const Vec3 rainVel{gfx.windSpeedX * 0.22f, -24.0f, gfx.windSpeedZ * 0.22f};
             for (int r = 0; r < spawnCount; ++r) {
                 float ang = randRange(0.0f, TWO_PI);
-                float rad = std::sqrt(rand01()) * 28.0f + 1.2f;
+                float rad = std::sqrt(rand01()) * 27.0f + 1.0f;
                 Vec3 rp{
-                    m_camera.position.x + std::cos(ang) * rad + m_camera.forward.x * 6.0f,
-                    m_camera.position.y + randRange(4.0f, 19.0f),
-                    m_camera.position.z + std::sin(ang) * rad + m_camera.forward.z * 6.0f
+                    m_camera.position.x + std::cos(ang) * rad + m_camera.forward.x * 7.5f,
+                    m_camera.position.y + randRange(3.5f, 18.5f),
+                    m_camera.position.z + std::sin(ang) * rad + m_camera.forward.z * 7.5f
                 };
                 spawnParticle(
                     rp,
                     rainVel,
-                    {0.78f, 0.86f, 0.96f, randRange(0.24f, 0.46f) * gfx.rainIntensity},
-                    randRange(0.45f, 0.78f),
+                    {0.84f, 0.91f, 1.00f, randRange(0.46f, 0.76f) * gfx.rainIntensity},
+                    randRange(0.55f, 0.92f),
                     randRange(0.55f, 0.95f),
-                    3.0f // Type 3: Motion-stretched rain streak!
+                    3.0f // Type 3: Thicker motion-stretched 3D rain streak!
+                );
+            }
+
+            // Spawn crisp foreground surface rain splats across streets, sidewalks, bridges & water!
+            static float s_splatAccum = 0.0f;
+            s_splatAccum += dt * (110.0f * gfx.rainIntensity);
+            int splatCount = std::min(static_cast<int>(s_splatAccum), 10);
+            s_splatAccum -= static_cast<float>(splatCount);
+            for (int s = 0; s < splatCount; ++s) {
+                float ang = randRange(0.0f, TWO_PI);
+                float rad = std::sqrt(rand01()) * 20.0f + 1.5f;
+                float sx = m_camera.position.x + std::cos(ang) * rad + m_camera.forward.x * 7.0f;
+                float sz = m_camera.position.z + std::sin(ang) * rad + m_camera.forward.z * 7.0f;
+                float sy = CityWorld::GROUND_LEVEL;
+                if (m_city) {
+                    if (!m_city->sampleSupportSurface(sx, sz, m_camera.position.y + 1.5f, sy)) {
+                        sy = sampleOceanWaveHeight(sx, sz, m_simTime);
+                    }
+                }
+                spawnParticle(
+                    {sx, sy + 0.06f, sz},
+                    {0.0f, 0.45f, 0.0f},
+                    {0.88f, 0.94f, 1.00f, randRange(0.48f, 0.78f) * gfx.rainIntensity},
+                    randRange(0.10f, 0.16f),
+                    randRange(0.14f, 0.24f),
+                    4.0f // Type 4: Expanding ground rain splat & splash crown!
                 );
             }
         }
@@ -3601,6 +3627,25 @@ void GameWorld::updateParticles(float dt) {
             p.size += dt * 0.45f;
         } else if (p.type < 1.5f) {
             p.vel.y -= 11.5f * dt;
+        } else if (p.type > 3.5f) {
+            // Type 4: Ground raindrop splat expands swiftly into splash crown
+            p.size += dt * 1.45f;
+            p.vel.y *= std::max(0.0f, 1.0f - 6.0f * dt);
+        } else if (p.type > 2.5f && m_city) {
+            // Type 3: Falling rain streak turns directly into a surface splat crown on ground/bridge/water impact!
+            float surfY = CityWorld::GROUND_LEVEL;
+            if (!m_city->sampleSupportSurface(p.pos.x, p.pos.z, p.pos.y + 1.5f, surfY)) {
+                surfY = sampleOceanWaveHeight(p.pos.x, p.pos.z, m_simTime);
+            }
+            if (p.pos.y <= surfY + 0.15f) {
+                p.pos.y = surfY + 0.06f;
+                p.vel = {0.0f, 0.40f, 0.0f};
+                p.type = 4.0f;
+                p.size = randRange(0.09f, 0.14f);
+                p.life = randRange(0.13f, 0.21f);
+                p.maxLife = p.life;
+                p.color = {0.88f, 0.94f, 1.00f, clampf(p.color.w * 1.15f, 0.45f, 0.85f)};
+            }
         }
         ++i;
     }

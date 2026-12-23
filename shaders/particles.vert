@@ -29,13 +29,23 @@ void main() {
     vec3 camRight = vec3(scene.view[0][0], scene.view[1][0], scene.view[2][0]);
     vec3 camUp    = vec3(scene.view[0][1], scene.view[1][1], scene.view[2][1]);
 
-    // Type 3: World-space slanted falling rain streaks (thin crisp motion-stretched raindrop ribbons!)
+    // Type 3: Thicker, crisp world-space slanted falling rain streaks (distance-compensated width!)
+    // Type 4: Ground/surface raindrop splash crown & expanding splat ring!
     vec3 worldPos;
-    if (inType > 2.5) {
+    if (inType > 3.5) {
+        // Horizontal splash crown tilted slightly toward camera so it reads crisply from low driving angles
+        vec3 upMix = normalize(mix(vec3(0.0, 1.0, 0.0), camUp, 0.42));
+        worldPos = inPos + (camRight * corner.x + upMix * corner.y) * inSize;
+    } else if (inType > 2.5) {
         vec3 rainAxis = normalize(vec3(scene.weatherWind.x * 0.08, -1.0, scene.weatherWind.y * 0.08));
-        vec3 toCam = normalize(scene.cameraPosTime.xyz - inPos);
+        vec3 toCamVec = scene.cameraPosTime.xyz - inPos;
+        float camDist = max(length(toCamVec), 0.5);
+        vec3 toCam = toCamVec / camDist;
         vec3 sideAxis = normalize(cross(toCam, rainAxis) + vec3(1e-4, 0.0, 0.0));
-        worldPos = inPos + sideAxis * (corner.x * inSize * 0.045) + rainAxis * (corner.y * inSize * 1.45);
+        // Thick enough to survive TAA & read clearly across the whole street (min angular thickness at distance!)
+        float halfW = max(inSize * 0.115, camDist * 0.0034);
+        float halfH = inSize * 1.95;
+        worldPos = inPos + sideAxis * (corner.x * halfW) + rainAxis * (corner.y * halfH);
     } else {
         // Slightly stretch horizontal halo for siren/neon flares (type == 2)
         vec2 scale = (inType > 1.5) ? vec2(1.45, 1.0) : vec2(1.0);
