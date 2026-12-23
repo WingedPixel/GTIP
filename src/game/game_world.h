@@ -64,6 +64,22 @@ struct Pedestrian {
     float stateTimer = 0.0f;
     float shootCooldown = 0.0f;
     Vec2 patrolTarget;
+
+    // Persistent 3D Rigid-Body + 10-Bone Articulated Ragdoll Physics state
+    bool  ragdolled = false;
+    float ragPitch = 0.0f;
+    float ragRoll = 0.0f;
+    float prevRagPitch = 0.0f;
+    float prevRagRoll = 0.0f;
+    float ragVelYaw = 0.0f;
+    float ragVelPitch = 0.0f;
+    float ragVelRoll = 0.0f;
+    float ragBlend = 0.0f;
+    float ragFlailPhase = 0.0f;
+    float ragFlailAmp = 0.0f;
+    float ragPoseSeed = 0.0f;
+    float ragTimer = 0.0f;
+    float ragImpactCooldown = 0.0f;
 };
 
 struct Projectile {
@@ -181,7 +197,11 @@ private:
         const Vec3& pos, const Vec3& prevPos, float yaw, float prevYaw,
         float walkPhase, float strideAmp, float aimPitch, float heightScale,
         const Vec3& skinCol, const Vec3& shirtCol, const Vec3& pantsCol, const Vec3& hairCol,
-        uint8_t hairStyle, uint8_t torsoStyle, bool drawWeapon);
+        uint8_t hairStyle, uint8_t torsoStyle, bool drawWeapon,
+        bool ragdolled = false, float ragPitch = 0.0f, float ragRoll = 0.0f,
+        float prevRagPitch = 0.0f, float prevRagRoll = 0.0f,
+        float ragBlend = 0.0f, float ragFlailPhase = 0.0f, float ragFlailAmp = 0.0f, float ragPoseSeed = 0.0f);
+    void triggerPedRagdoll(Pedestrian& ped, const Vec3& impulseVel, float spinScale, bool killIfDead);
     void buildRenderOutputs(const GraphicsSettings& gfx);
 };
 

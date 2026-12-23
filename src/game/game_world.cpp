@@ -1910,23 +1910,43 @@ void GameWorld::updateVehiclePhysics(Vehicle& v, float dt, float throttle, float
         }
     }
 
-    // Check vehicle hitting pedestrians at speed
-    if (std::abs(v.speed) > 5.5f) {
-        const float hitR = prof.collisionRadius + 0.25f;
+    // Check vehicle hitting pedestrians (or re-impacting fallen ragdoll bodies!) at speed
+    if (std::abs(v.speed) > 4.2f) {
+        const float hitR = prof.collisionRadius + 0.30f;
+        const float absSpd = std::abs(v.speed);
         for (auto& ped : m_peds) {
-            if (!ped.alive) continue;
-            if (distanceXZ(ped.pos, v.pos) < hitR && std::abs(ped.pos.y - v.pos.y) < 2.0f) {
-                ped.health -= std::abs(v.speed) * 4.5f;
-                ped.vel = normalize(ped.pos - v.pos) * std::min(14.0f, std::abs(v.speed) * 0.7f);
-                ped.panicked = true;
-                if (ped.health <= 0.0f) {
-                    ped.alive = false;
-                    if (v.playerControlled) {
+            if (ped.ragImpactCooldown > 0.0f) continue;
+            if (!ped.alive && !ped.ragdolled) continue;
+            if (distanceXZ(ped.pos, v.pos) < hitR && std::abs(ped.pos.y - v.pos.y) < 2.2f) {
+                Vec3 pushDir = ped.pos - v.pos;
+                pushDir.y = 0.0f;
+                if (pushDir.lengthSq() < 1e-4f) pushDir = fwd;
+                else pushDir = normalize(pushDir);
+                // Blend outward radial knock + vehicle forward velocity so cars launch bodies realistically!
+                Vec3 vDir = (v.vel.lengthSq() > 0.5f) ? normalize(Vec3{v.vel.x, 0.0f, v.vel.z}) : fwd;
+                Vec3 launchDir = normalize(pushDir * 0.55f + vDir * 0.85f);
+                float horizSpd = clampf(absSpd * 0.78f + 3.2f, 4.5f, 22.0f);
+                float upSpd    = clampf(absSpd * 0.34f + 2.2f, 2.8f, 10.5f);
+                Vec3 impulse   = launchDir * horizSpd + Vec3{0.0f, upSpd, 0.0f};
+
+                bool wasAlive = ped.alive;
+                if (wasAlive) {
+                    ped.health -= absSpd * 4.8f;
+                    ped.panicked = true;
+                }
+                triggerPedRagdoll(ped, impulse, clampf(absSpd * 0.22f, 1.0f, 3.2f), true);
+                ped.ragImpactCooldown = 0.35f;
+
+                if (v.playerControlled && m_audio) {
+                    m_audio->playImpact(clampf(absSpd / 18.0f, 0.35f, 1.0f));
+                }
+                if (wasAlive && v.playerControlled) {
+                    if (!ped.alive) {
                         m_hud.score += ped.isCop ? 100 : 25;
                         addWantedHeat(ped.isCop ? 0.90f : 0.45f, ped.isCop ? "OFFICER DOWN" : "HIT AND RUN");
+                    } else {
+                        addWantedHeat(ped.isCop ? 0.55f : 0.25f, "RECKLESS DRIVING");
                     }
-                } else if (v.playerControlled) {
-                    addWantedHeat(ped.isCop ? 0.55f : 0.25f, "RECKLESS DRIVING");
                 }
             }
         }
@@ -2300,12 +2320,193 @@ void GameWorld::updateTrafficAI(float dt) {
 }
 
 // ============================================================================
-// GameWorld::updatePedestrians
+// GameWorld::triggerPedRagdoll (3D Rigid-Body + 10-Bone Articulated Ragdoll!)
+// ============================================================================
+void GameWorld::triggerPedRagdoll(Pedestrian& ped, const Vec3& impulseVel, float spinScale, bool killIfDead) {
+    if (!ped.ragdolled) {
+        ped.ragPoseSeed = randRange(0.0f, 100.0f);
+        ped.ragFlailPhase = randRange(0.0f, TWO_PI);
+        ped.prevRagPitch = ped.ragPitch;
+        ped.prevRagRoll = ped.ragRoll;
+    }
+    ped.ragdolled = true;
+    ped.ragTimer = 0.0f;
+    ped.panicked = true;
+    ped.vel = impulseVel;
+
+    // Determine natural forward vs backward pitch tumble from impact direction relative to facing!
+    Vec3 pedFwd{std::sin(ped.yaw), 0.0f, std::cos(ped.yaw)};
+    Vec3 pedRight{std::cos(ped.yaw), 0.0f, -std::sin(ped.yaw)};
+    float fwdDot   = dot(Vec3{impulseVel.x, 0.0f, impulseVel.z}, pedFwd);
+    float rightDot = dot(Vec3{impulseVel.x, 0.0f, impulseVel.z}, pedRight);
+    float pitchSign = (fwdDot >= 0.0f) ? 1.0f : -1.0f; // Hit from behind -> faceplant (+); hit from front -> backflip (-)
+
+    ped.ragVelPitch = pitchSign * (2.6f + randRange(0.8f, 2.4f) * spinScale);
+    ped.ragVelRoll  = clampf(rightDot * 0.25f, -3.5f, 3.5f) + randRange(-1.4f, 1.4f) * spinScale;
+    ped.ragVelYaw   = randRange(-2.8f, 2.8f) * spinScale;
+    ped.ragFlailAmp = clampf(impulseVel.length() * 0.11f + 0.40f, 0.40f, 1.40f);
+
+    if (killIfDead && ped.health <= 0.0f) {
+        ped.alive = false;
+    }
+}
+
+// ============================================================================
+// GameWorld::updatePedestrians (Living AI + Persistent 3D Ragdoll Simulation!)
 // ============================================================================
 void GameWorld::updatePedestrians(float dt) {
     const float playerSpdSq = m_playerVel.lengthSq();
 
     for (auto& p : m_peds) {
+        if (p.ragImpactCooldown > 0.0f) {
+            p.ragImpactCooldown = std::max(0.0f, p.ragImpactCooldown - dt);
+        }
+
+        // ---- Active or Settled 3D Ragdoll Physics (both killed bodies & knocked-down survivors!) ----
+        if (p.ragdolled) {
+            p.prevRagPitch = p.ragPitch;
+            p.prevRagRoll  = p.ragRoll;
+            p.ragTimer += dt;
+
+            // Living knockdown recovery after settling on ground for ~1.75s
+            const float linSpdSq = p.vel.lengthSq();
+            const bool recovering = p.alive && (p.ragTimer > 1.75f) && (linSpdSq < 0.8f);
+            if (recovering) {
+                p.ragBlend = std::max(0.0f, p.ragBlend - dt * 2.2f);
+                p.ragPitch = lerpf(p.ragPitch, 0.0f, clampf(dt * 5.0f, 0.0f, 1.0f));
+                p.ragRoll  = lerpf(p.ragRoll,  0.0f, clampf(dt * 5.0f, 0.0f, 1.0f));
+                p.ragFlailAmp = std::max(0.0f, p.ragFlailAmp - dt * 3.0f);
+                p.vel *= std::exp(-8.0f * dt);
+                if (m_city && !m_city->isWater(p.pos.x, p.pos.z)) {
+                    float gh = m_city->getGroundHeight(p.pos.x, p.pos.z);
+                    float uprightFrac = std::abs(std::cos(p.ragPitch) * std::cos(p.ragRoll));
+                    float comAbove = lerpf(0.16f, 0.92f, uprightFrac) * p.heightScale;
+                    p.pos.y = lerpf(p.pos.y, gh + (comAbove - 0.92f * p.heightScale), clampf(dt * 10.0f, 0.0f, 1.0f));
+                }
+                if (p.ragBlend <= 0.02f && std::abs(p.ragPitch) < 0.08f) {
+                    p.ragdolled = false;
+                    p.ragBlend = 0.0f;
+                    p.ragPitch = 0.0f;
+                    p.ragRoll = 0.0f;
+                    p.ragVelPitch = p.ragVelRoll = p.ragVelYaw = 0.0f;
+                    p.stateTimer = 6.0f; // Sprint away panicked!
+                }
+                continue;
+            }
+
+            p.ragBlend = clampf(p.ragBlend + dt * 5.5f, 0.0f, 1.0f);
+            p.ragFlailPhase += dt * (7.0f + p.ragFlailAmp * 6.5f);
+
+            // Check if settled & sleeping to save CPU cycles on far corpses
+            const bool inWater = m_city && m_city->isWater(p.pos.x, p.pos.z);
+            const float groundH = m_city ? m_city->getGroundHeight(p.pos.x, p.pos.z) : CityWorld::GROUND_LEVEL;
+            const float uprightFrac = std::abs(std::cos(p.ragPitch) * std::cos(p.ragRoll));
+            const float comAbove = lerpf(0.16f, 0.92f, uprightFrac) * p.heightScale;
+            const float minPosY = groundH + (comAbove - 0.92f * p.heightScale);
+
+            if (!inWater) {
+                p.vel.y -= 19.5f * dt; // Snappy realistic gravity
+            } else {
+                // Buoyant floating in harbor/ocean water!
+                float waveH = sampleOceanWaveHeight(p.pos.x, p.pos.z, m_simTime);
+                float targetWaterPosY = waveH - 0.92f * p.heightScale;
+                p.vel.y += (targetWaterPosY - p.pos.y) * 9.0f * dt;
+                p.vel *= std::exp(-3.2f * dt);
+            }
+
+            p.pos += p.vel * dt;
+            p.yaw = wrapAngle(p.yaw + p.ragVelYaw * dt);
+            p.ragPitch += p.ragVelPitch * dt;
+            p.ragRoll  += p.ragVelRoll * dt;
+
+            // Building wall collision & bounce
+            if (m_city) {
+                Vec2 pxz{p.pos.x, p.pos.z};
+                Vec2 wallN{0.0f, 0.0f};
+                if (m_city->resolveCircleCollision(pxz, 0.44f, p.pos.y + 0.5f * p.heightScale, 0.85f, &wallN)) {
+                    p.pos.x = pxz.x;
+                    p.pos.z = pxz.y;
+                    float vn = p.vel.x * wallN.x + p.vel.z * wallN.y;
+                    if (vn < 0.0f) {
+                        p.vel.x -= wallN.x * (vn * 1.38f);
+                        p.vel.z -= wallN.y * (vn * 1.38f);
+                        p.vel.x *= 0.65f;
+                        p.vel.z *= 0.65f;
+                        p.ragVelYaw += randRange(-3.0f, 3.0f);
+                    }
+                }
+            }
+
+            p.pos.x = clampf(p.pos.x, -CityWorld::CITY_HALF_EXTENT, CityWorld::CITY_HALF_EXTENT);
+            p.pos.z = clampf(p.pos.z, -CityWorld::CITY_HALF_EXTENT, CityWorld::CITY_HALF_EXTENT);
+
+            // Ground / hillside landing, bounce, slope sliding & natural flat draping!
+            if (!inWater) {
+                float newGH = m_city ? m_city->getGroundHeight(p.pos.x, p.pos.z) : CityWorld::GROUND_LEVEL;
+                float newUpright = std::abs(std::cos(p.ragPitch) * std::cos(p.ragRoll));
+                float newMinY = newGH + (lerpf(0.16f, 0.92f, newUpright) - 0.92f) * p.heightScale;
+
+                if (p.pos.y <= newMinY + 0.02f) {
+                    p.pos.y = newMinY;
+                    if (p.vel.y < -2.8f) {
+                        p.vel.y = -p.vel.y * 0.24f; // Subtle realistic body thud bounce
+                        p.vel.x *= 0.62f;
+                        p.vel.z *= 0.62f;
+                        p.ragVelPitch *= 0.55f;
+                        p.ragVelRoll  *= 0.55f;
+                        p.ragVelYaw   *= 0.55f;
+                        p.ragFlailAmp  = std::max(0.20f, p.ragFlailAmp * 0.62f);
+                    } else {
+                        p.vel.y = 0.0f;
+                        // Hillside gravity slide + ground friction
+                        Vec3 gn = m_city ? m_city->getGroundNormal(p.pos.x, p.pos.z) : Vec3{0.0f, 1.0f, 0.0f};
+                        if (gn.y < 0.94f) {
+                            p.vel.x += gn.x * 11.0f * dt;
+                            p.vel.z += gn.z * 11.0f * dt;
+                        }
+                        float fric = std::exp(-7.2f * dt);
+                        p.vel.x *= fric;
+                        p.vel.z *= fric;
+
+                        // Smoothly settle body flat (+HALF_PI face-down or -HALF_PI face-up) aligned to hill slope!
+                        float ny = std::max(gn.y, 0.30f);
+                        Vec3 bFwd{std::sin(p.yaw), 0.0f, std::cos(p.yaw)};
+                        Vec3 bRight{std::cos(p.yaw), 0.0f, -std::sin(p.yaw)};
+                        float slopePitch = clampf(-std::atan(-dot(gn, bFwd) / ny), -0.45f, 0.45f);
+                        float slopeRoll  = clampf( std::atan(-dot(gn, bRight) / ny), -0.45f, 0.45f);
+
+                        // Wrap pitch into [-PI, PI] and pick nearest flat target (+HALF_PI or -HALF_PI)
+                        float wp = wrapAngle(p.ragPitch);
+                        float targetPitch = ((wp >= 0.0f) ? HALF_PI : -HALF_PI) + slopePitch;
+                        float settleK = clampf(dt * 8.5f, 0.0f, 1.0f);
+                        p.ragPitch = lerpf(wp, targetPitch, settleK);
+                        p.ragRoll  = lerpf(wrapAngle(p.ragRoll), slopeRoll, settleK);
+
+                        float angDamp = std::exp(-9.5f * dt);
+                        p.ragVelPitch *= angDamp;
+                        p.ragVelRoll  *= angDamp;
+                        p.ragVelYaw   *= angDamp;
+                        p.ragFlailAmp *= std::exp(-5.5f * dt);
+                    }
+                } else {
+                    // In mid-air: mild aerodynamic drag
+                    p.ragVelPitch *= std::exp(-0.55f * dt);
+                    p.ragVelRoll  *= std::exp(-0.55f * dt);
+                    p.ragVelYaw   *= std::exp(-0.55f * dt);
+                }
+            } else {
+                // Floating flat in water
+                float wp = wrapAngle(p.ragPitch);
+                p.ragPitch = lerpf(wp, (wp >= 0.0f) ? HALF_PI : -HALF_PI, clampf(dt * 3.5f, 0.0f, 1.0f));
+                p.ragRoll  = lerpf(wrapAngle(p.ragRoll), 0.0f, clampf(dt * 3.5f, 0.0f, 1.0f));
+                p.ragVelPitch *= std::exp(-4.0f * dt);
+                p.ragVelRoll  *= std::exp(-4.0f * dt);
+                p.ragVelYaw   *= std::exp(-4.0f * dt);
+                p.ragFlailAmp *= std::exp(-3.0f * dt);
+            }
+            continue;
+        }
+
         if (!p.alive) continue;
 
         if (p.isCop && m_wantedLevel > 0) {
@@ -2538,7 +2739,7 @@ void GameWorld::updatePoliceSystem(float dt) {
 
     // 2. Update Armed Cops on Foot
     for (auto& cop : m_peds) {
-        if (!cop.alive || !cop.isCop) continue;
+        if (!cop.alive || cop.ragdolled || !cop.isCop) continue;
         ++activeFootCops;
         if (cop.shootCooldown > 0.0f) cop.shootCooldown -= dt;
 
@@ -3003,21 +3204,32 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
                 Pedestrian& ped = m_peds[static_cast<size_t>(hitIdx)];
                 ped.health -= proj.damage;
                 ped.panicked = true;
-                for (int s = 0; s < 4; ++s) {
+                for (int s = 0; s < 5; ++s) {
                     spawnParticle(
                         hitPos,
-                        {randRange(-2.0f, 2.0f), randRange(0.8f, 2.5f), randRange(-2.0f, 2.0f)},
-                        {1.4f, 0.12f, 0.12f, 0.9f},
-                        randRange(0.10f, 0.20f),
-                        0.28f,
+                        {randRange(-2.2f, 2.2f), randRange(0.8f, 2.8f), randRange(-2.2f, 2.2f)},
+                        {1.4f, 0.10f, 0.10f, 0.92f},
+                        randRange(0.10f, 0.22f),
+                        0.32f,
                         0.0f
                     );
                 }
+
+                // Trigger ragdoll knockdown on lethal shot OR heavy shotgun/rifle hit!
+                Vec3 shotDir = stepDir;
+                shotDir.y = 0.0f;
+                if (shotDir.lengthSq() > 1e-4f) shotDir = normalize(shotDir);
+                bool lethalShot = (ped.health <= 0.0f);
+                if (lethalShot || proj.damage >= 24.0f) {
+                    float kick = lethalShot ? randRange(4.8f, 8.2f) : randRange(3.0f, 5.2f);
+                    float upKick = lethalShot ? randRange(2.4f, 4.4f) : randRange(1.4f, 2.4f);
+                    triggerPedRagdoll(ped, shotDir * kick + Vec3{0.0f, upKick, 0.0f}, lethalShot ? 1.4f : 0.9f, true);
+                }
+
                 if (proj.fromPlayer) {
                     m_hud.hitMarkerTimer = 0.18f;
                     if (m_audio) m_audio->playImpact(0.75f);
-                    if (ped.health <= 0.0f) {
-                        ped.alive = false;
+                    if (lethalShot) {
                         m_hud.score += ped.isCop ? 120 : 30;
                         addWantedHeat(ped.isCop ? 0.90f : 0.48f, ped.isCop ? "OFFICER NEUTRALIZED" : "ASSAULT");
                     } else {
@@ -3341,12 +3553,19 @@ void GameWorld::spawnExplosion(const Vec3& pos) {
 
     constexpr float kBlastRadius = 11.5f;
     for (auto& ped : m_peds) {
-        if (!ped.alive) continue;
+        if (!ped.alive && !ped.ragdolled) continue;
         float d = distance(ped.pos, pos);
         if (d < kBlastRadius) {
-            ped.health -= (1.0f - d / kBlastRadius) * 140.0f;
-            ped.panicked = true;
-            if (ped.health <= 0.0f) ped.alive = false;
+            float falloff = clampf(1.0f - d / kBlastRadius, 0.15f, 1.0f);
+            if (ped.alive) {
+                ped.health -= falloff * 140.0f;
+            }
+            Vec3 away = ped.pos - pos;
+            away.y = 0.0f;
+            if (away.lengthSq() < 1e-4f) away = {1.0f, 0.0f, 0.0f};
+            else away = normalize(away);
+            Vec3 blastVel = away * (6.0f + 14.0f * falloff) + Vec3{0.0f, 4.5f + 8.5f * falloff, 0.0f};
+            triggerPedRagdoll(ped, blastVel, 2.6f * falloff + 0.8f, true);
         }
     }
     float playerD = distance(m_playerPos, pos);
@@ -3472,19 +3691,37 @@ void GameWorld::updateCamera(float dt, const InputState& input) {
 }
 
 // ============================================================================
-// GameWorld::appendCharacterInstances (Modular 4-part GPU-Skinned Humanoid)
+// GameWorld::appendCharacterInstances (Modular 4-part GPU-Skinned Humanoid + Ragdoll!)
 // ============================================================================
 void GameWorld::appendCharacterInstances(
     const Vec3& pos, const Vec3& prevPos, float yaw, float prevYaw,
     float walkPhase, float strideAmp, float aimPitch, float heightScale,
     const Vec3& skinCol, const Vec3& shirtCol, const Vec3& pantsCol, const Vec3& hairCol,
-    uint8_t hairStyle, uint8_t torsoStyle, bool drawWeapon)
+    uint8_t hairStyle, uint8_t torsoStyle, bool drawWeapon,
+    bool ragdolled, float ragPitch, float ragRoll,
+    float prevRagPitch, float prevRagRoll,
+    float ragBlend, float ragFlailPhase, float ragFlailAmp, float ragPoseSeed)
 {
     const Vec3 scaleVec{heightScale, heightScale, heightScale};
-    const Mat4 model = Mat4::trs(pos, yaw, 0.0f, 0.0f, scaleVec);
-    const Mat4 prevModel = Mat4::trs(prevPos, prevYaw, 0.0f, 0.0f, scaleVec);
-    // animParams.w = 1.0f enables real 10-bone GPU skeletal vertex skinning in shaders!
-    const Vec4 skinAnim{walkPhase, strideAmp, aimPitch, 1.0f};
+    Mat4 model;
+    Mat4 prevModel;
+    Vec4 skinAnim;
+    if (ragdolled) {
+        // Rotate cleanly around the character's local pelvis (0, 0.92, 0) so tumbling & ground draping never pivot around feet!
+        const Mat4 pivUp   = Mat4::translate({0.0f,  0.92f, 0.0f});
+        const Mat4 pivDown = Mat4::translate({0.0f, -0.92f, 0.0f});
+        const Mat4 currLocalRot = pivUp * Mat4::rotateX(ragPitch) * Mat4::rotateZ(ragRoll) * pivDown;
+        const Mat4 prevLocalRot = pivUp * Mat4::rotateX(prevRagPitch) * Mat4::rotateZ(prevRagRoll) * pivDown;
+        model     = Mat4::translate(pos)     * Mat4::rotateY(yaw)     * Mat4::scale(scaleVec) * currLocalRot;
+        prevModel = Mat4::translate(prevPos) * Mat4::rotateY(prevYaw) * Mat4::scale(scaleVec) * prevLocalRot;
+        // animParams.w > 1.45 triggers articulated 10-bone GPU ragdoll limb sprawl & flail in shaders/common.glsl!
+        skinAnim  = {ragFlailPhase, ragFlailAmp, ragPoseSeed, 1.5f + clampf(ragBlend, 0.0f, 1.0f)};
+    } else {
+        model     = Mat4::trs(pos, yaw, 0.0f, 0.0f, scaleVec);
+        prevModel = Mat4::trs(prevPos, prevYaw, 0.0f, 0.0f, scaleVec);
+        // animParams.w = 1.0f enables normal 10-bone GPU skeletal walk skinning
+        skinAnim  = {walkPhase, strideAmp, aimPitch, 1.0f};
+    }
     const float distToCam = distanceXZ(pos, m_camera.position);
     const bool castShad = (distToCam < 95.0f);
 
@@ -3800,31 +4037,39 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         }
     }
 
-    // ---- 4. Modular GPU-Skinned Pedestrians & Armed Foot-Patrol Cops ----
+    // ---- 4. Modular GPU-Skinned Pedestrians, Armed Cops & Persistent Ragdolled Bodies ----
     int activePeds = 0;
     int civBlipsAdded = 0;
     for (const auto& p : m_peds) {
-        if (!p.alive) continue;
-        if (p.isCop) ++activePolice;
-        else ++activePeds;
+        // Render BOTH living characters AND fallen/ragdolled bodies persistently!
+        if (!p.alive && !p.ragdolled) continue;
+        if (p.alive) {
+            if (p.isCop) ++activePolice;
+            else ++activePeds;
+        }
 
         const float distToCam = distanceXZ(p.pos, m_camera.position);
         if (distToCam < 185.0f) {
-            const float aimPitch = (p.isCop && m_wantedLevel > 0) ? 0.12f : 0.0f;
+            const float aimPitch = (p.alive && !p.ragdolled && p.isCop && m_wantedLevel > 0) ? 0.12f : 0.0f;
             appendCharacterInstances(
                 p.pos, p.prevPos, p.yaw, p.prevYaw,
                 p.walkPhase, p.strideAmp, aimPitch, p.heightScale,
                 p.skinColor, p.shirtColor, p.pantsColor, p.hairColor,
-                p.hairStyle, p.torsoStyle, p.isCop
+                p.hairStyle, p.torsoStyle, (p.isCop && p.alive && !p.ragdolled),
+                p.ragdolled, p.ragPitch, p.ragRoll,
+                p.prevRagPitch, p.prevRagRoll,
+                p.ragBlend, p.ragFlailPhase, p.ragFlailAmp, p.ragPoseSeed
             );
         }
 
-        const float distToPlayer = distanceXZ(p.pos, m_playerPos);
-        if (p.isCop && distToPlayer < 180.0f) {
-            m_hud.blips.push_back({p.pos.x, p.pos.z, 1u});
-        } else if (!p.isCop && distToPlayer < 80.0f && civBlipsAdded < 44) {
-            m_hud.blips.push_back({p.pos.x, p.pos.z, 4u});
-            ++civBlipsAdded;
+        if (p.alive) {
+            const float distToPlayer = distanceXZ(p.pos, m_playerPos);
+            if (p.isCop && distToPlayer < 180.0f) {
+                m_hud.blips.push_back({p.pos.x, p.pos.z, 1u});
+            } else if (!p.isCop && distToPlayer < 80.0f && civBlipsAdded < 44) {
+                m_hud.blips.push_back({p.pos.x, p.pos.z, 4u});
+                ++civBlipsAdded;
+            }
         }
     }
 

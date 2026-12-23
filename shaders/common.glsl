@@ -296,6 +296,120 @@ void evalSingleBone(int boneId, vec3 p, vec3 n, float phase, float stride, float
     }
 }
 
+vec3 rotZDir(vec3 v, float angle) {
+    float c = cos(angle), s = sin(angle);
+    return vec3(v.x * c - v.y * s, v.x * s + v.y * c, v.z);
+}
+
+void evalRagdollBone(int boneId, vec3 p, vec3 n, float flailPhase, float flailAmp, float seed, float blend, out vec3 outP, out vec3 outN) {
+    outP = p;
+    outN = n;
+
+    // Deterministic per-pedestrian randomized limp sprawl offsets (no two bodies land identically!)
+    float r1 = sin(seed * 1.73 + 0.4);
+    float r2 = cos(seed * 2.41 + 1.1);
+    float r3 = sin(seed * 3.17 + 2.3);
+    float r4 = cos(seed * 4.09 + 0.7);
+    float flA = sin(flailPhase) * flailAmp;
+    float flB = cos(flailPhase * 1.23 + 0.9) * flailAmp;
+
+    vec3 hipL   = vec3(-0.105, 0.90, 0.0);
+    vec3 hipR   = vec3( 0.105, 0.90, 0.0);
+    vec3 kneeL  = vec3(-0.105, 0.48, 0.0);
+    vec3 kneeR  = vec3( 0.105, 0.48, 0.0);
+    vec3 shL    = vec3(-0.22, 1.40, 0.0);
+    vec3 shR    = vec3( 0.22, 1.40, 0.0);
+    vec3 elbL   = vec3(-0.24, 1.11, 0.0);
+    vec3 elbR   = vec3( 0.24, 1.11, 0.0);
+    vec3 pelvis = vec3(0.0, 0.92, 0.0);
+    vec3 neck   = vec3(0.0, 1.50, 0.0);
+
+    float spineYaw  = (r1 * 0.24 + flB * 0.18) * blend;
+    float spineBend = (r2 * 0.18 + flA * 0.16) * blend;
+
+    if (boneId == 0) { // Pelvis
+        // Anchors center of mass
+    } else if (boneId == 1) { // Torso/Spine
+        outP = rotXAround(outP, pelvis, spineBend);
+        outP = rotYAround(outP, pelvis, spineYaw);
+        outN = rotYDir(rotXDir(outN, spineBend), spineYaw);
+    } else if (boneId == 2) { // Head (limp neck lolling to side/back)
+        float hZ = (r3 * 0.42 + flA * 0.28) * blend;
+        float hY = (r1 * 0.52 + flB * 0.25) * blend;
+        float hX = (0.18 + r2 * 0.28 + flB * 0.30) * blend;
+        outP = rotZAround(outP, neck, hZ);
+        outP = rotXAround(outP, neck, hX);
+        outP = rotYAround(outP, neck, hY);
+        outP = rotXAround(outP, pelvis, spineBend);
+        outP = rotYAround(outP, pelvis, spineYaw);
+        outN = rotYDir(rotXDir(rotYDir(rotXDir(rotZDir(outN, hZ), hX), hY), spineBend), spineYaw);
+    } else if (boneId == 3) { // Left Upper Arm (splayed outward + overhead flail)
+        float sZ = -(0.55 + 0.58 * abs(r1) + flA * 0.48) * blend;
+        float sX = (r2 * 0.65 + flB * 0.65) * blend;
+        outP = rotZAround(outP, shL, sZ);
+        outP = rotXAround(outP, shL, sX);
+        outP = rotXAround(outP, pelvis, spineBend);
+        outP = rotYAround(outP, pelvis, spineYaw);
+        outN = rotYDir(rotXDir(rotXDir(rotZDir(outN, sZ), sX), spineBend), spineYaw);
+    } else if (boneId == 4) { // Left Forearm
+        float sZ = -(0.55 + 0.58 * abs(r1) + flA * 0.48) * blend;
+        float sX = (r2 * 0.65 + flB * 0.65) * blend;
+        float eBend = -(0.35 + 0.65 * abs(r3) + abs(flB) * 0.45) * blend;
+        outP = rotXAround(outP, elbL, eBend);
+        outP = rotZAround(outP, shL, sZ);
+        outP = rotXAround(outP, shL, sX);
+        outP = rotXAround(outP, pelvis, spineBend);
+        outP = rotYAround(outP, pelvis, spineYaw);
+        outN = rotYDir(rotXDir(rotXDir(rotZDir(rotXDir(outN, eBend), sZ), sX), spineBend), spineYaw);
+    } else if (boneId == 5) { // Right Upper Arm
+        float sZ = (0.50 + 0.62 * abs(r2) - flB * 0.48) * blend;
+        float sX = (r4 * 0.72 - flA * 0.65) * blend;
+        outP = rotZAround(outP, shR, sZ);
+        outP = rotXAround(outP, shR, sX);
+        outP = rotXAround(outP, pelvis, spineBend);
+        outP = rotYAround(outP, pelvis, spineYaw);
+        outN = rotYDir(rotXDir(rotXDir(rotZDir(outN, sZ), sX), spineBend), spineYaw);
+    } else if (boneId == 6) { // Right Forearm
+        float sZ = (0.50 + 0.62 * abs(r2) - flB * 0.48) * blend;
+        float sX = (r4 * 0.72 - flA * 0.65) * blend;
+        float eBend = -(0.30 + 0.72 * abs(r4) + abs(flA) * 0.45) * blend;
+        outP = rotXAround(outP, elbR, eBend);
+        outP = rotZAround(outP, shR, sZ);
+        outP = rotXAround(outP, shR, sX);
+        outP = rotXAround(outP, pelvis, spineBend);
+        outP = rotYAround(outP, pelvis, spineYaw);
+        outN = rotYDir(rotXDir(rotXDir(rotZDir(rotXDir(outN, eBend), sZ), sX), spineBend), spineYaw);
+    } else if (boneId == 7) { // Left Thigh
+        float tZ = -(0.16 + 0.24 * abs(r3) + flA * 0.16) * blend;
+        float tX = (-0.15 + r1 * 0.42 + flB * 0.52) * blend;
+        outP = rotZAround(outP, hipL, tZ);
+        outP = rotXAround(outP, hipL, tX);
+        outN = rotXDir(rotZDir(outN, tZ), tX);
+    } else if (boneId == 8) { // Left Calf + Foot
+        float tZ = -(0.16 + 0.24 * abs(r3) + flA * 0.16) * blend;
+        float tX = (-0.15 + r1 * 0.42 + flB * 0.52) * blend;
+        float kBend = (0.28 + 0.85 * abs(r2) + abs(flA) * 0.42) * blend;
+        outP = rotXAround(outP, kneeL, kBend);
+        outP = rotZAround(outP, hipL, tZ);
+        outP = rotXAround(outP, hipL, tX);
+        outN = rotXDir(rotZDir(rotXDir(outN, kBend), tZ), tX);
+    } else if (boneId == 9) { // Right Thigh
+        float tZ = (0.14 + 0.26 * abs(r4) - flB * 0.16) * blend;
+        float tX = (-0.12 - r2 * 0.40 - flA * 0.52) * blend;
+        outP = rotZAround(outP, hipR, tZ);
+        outP = rotXAround(outP, hipR, tX);
+        outN = rotXDir(rotZDir(outN, tZ), tX);
+    } else if (boneId == 10) { // Right Calf + Foot
+        float tZ = (0.14 + 0.26 * abs(r4) - flB * 0.16) * blend;
+        float tX = (-0.12 - r2 * 0.40 - flA * 0.52) * blend;
+        float kBend = (0.22 + 0.90 * abs(r1) + abs(flB) * 0.42) * blend;
+        outP = rotXAround(outP, kneeR, kBend);
+        outP = rotZAround(outP, hipR, tZ);
+        outP = rotXAround(outP, hipR, tX);
+        outN = rotXDir(rotZDir(rotXDir(outN, kBend), tZ), tX);
+    }
+}
+
 void applyHumanSkinning(inout vec3 pos, inout vec3 nrm, vec4 boneData, vec4 animParams) {
     if (animParams.w < 0.5) return;
     float wA = boneData.y;
@@ -303,11 +417,29 @@ void applyHumanSkinning(inout vec3 pos, inout vec3 nrm, vec4 boneData, vec4 anim
     float wSum = wA + wB;
     if (wSum < 0.001) return;
 
+    vec3 pA, nA, pB, nB;
+    if (animParams.w > 1.45) {
+        // Articulated 10-Bone Ragdoll Limb Flail & Sprawl Mode!
+        float ragBlend = clamp(animParams.w - 1.5, 0.0, 1.0);
+        float flailPhase = animParams.x;
+        float flailAmp   = clamp(animParams.y, 0.0, 1.5);
+        float poseSeed   = animParams.z;
+        evalRagdollBone(int(boneData.x + 0.5), pos, nrm, flailPhase, flailAmp, poseSeed, ragBlend, pA, nA);
+        if (wB > 0.001) {
+            evalRagdollBone(int(boneData.z + 0.5), pos, nrm, flailPhase, flailAmp, poseSeed, ragBlend, pB, nB);
+            pos = (pA * wA + pB * wB) / wSum;
+            nrm = normalize((nA * wA + nB * wB) / wSum);
+        } else {
+            pos = pA;
+            nrm = normalize(nA);
+        }
+        return;
+    }
+
     float phase = animParams.x;
     float stride = clamp(animParams.y, 0.0, 1.35);
     float aimPitch = animParams.z;
 
-    vec3 pA, nA, pB, nB;
     evalSingleBone(int(boneData.x + 0.5), pos, nrm, phase, stride, aimPitch, pA, nA);
     if (wB > 0.001) {
         evalSingleBone(int(boneData.z + 0.5), pos, nrm, phase, stride, aimPitch, pB, nB);

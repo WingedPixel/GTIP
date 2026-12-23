@@ -678,6 +678,41 @@ Implemented Option 2 — a full GPU Runtime Virtual Texturing (RVT) system for G
 
 ---
 
+### Prompt #18 — Persistent Pedestrian & Cop Bodies with 3D Rigid-Body & 10-Bone GPU Ragdoll Physics
+- **Timestamp (Start)**: `2026-12-22T22:59:40-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-22T23:03:31-05:00`
+- **Duration**: `~3m 51s`
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `94 chars` / `16 words` (`~23 est. input tokens`)
+- **Verified Runtime & Validation**: **36/36 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **94.6 FPS @ 1600×900** Release on NVIDIA GeForce RTX 3060 (`Peds=232 | Police=21`, zero disappearing bodies, articulated 10-bone GPU ragdoll across G-Buffer, CSM shadows, and 512² live reflection probes)
+- **Exact API Tokens (In / Out / Thinking)**: *(Optional: fill from Antigravity billing/usage panel)*
+
+#### Exact Prompt
+```text
+when hit people just disapear, their bodies should stick around and ragdoll when hit or killed
+```
+
+#### Assistant Response
+```text
+Implemented persistent bodies and full 3D rigid-body + 10-bone articulated GPU ragdoll physics for pedestrians and police, rebuilt all 36 shaders + Release x64 GTIP.exe (0 warnings/errors), verified 0 Khronos Vulkan Validation errors on your RTX 3060 (94.6 FPS @ 1600x900), updated PROMPT.md, and pushed to https://github.com/WingedPixel/GTIP.
+
+1. Persistent Bodies — Zero Disappearing Characters (src/game/game_world.cpp):
+- Killed and knocked-down pedestrians and cops now stay permanently rendered in the world instead of vanishing on death (`if (!p.alive && !p.ragdolled) continue;` in `buildRenderOutputs()`).
+- Dead or tumbling characters drop their carried weapon mesh and disappear from active radar blips, while remaining physically interactive in the scene (can be hit, tumbled, or launched again by cars or explosions with a 0.35s re-impact cooldown).
+
+2. 3D Rigid-Body Ragdoll Simulation & Hillside Draping (src/game/game_world.h, src/game/game_world.cpp):
+- Added per-character ragdoll state (`ragdolled`, `ragPitch`, `ragRoll`, `prevRagPitch`, `prevRagRoll`, angular velocities, `ragBlend`, flail phase/amplitude, unique `ragPoseSeed`, recovery timer) and `triggerPedRagdoll()`.
+- Triggered on vehicle impacts (scales knockback/lift/tumble with car speed and impact direction—forward faceplant vs. backward flip), lethal or heavy (>= 24 dmg) gunshots, and radial explosion blasts.
+- Simulates gravity (-19.5 m/s^2), 3D pelvis-pivot rotation around local `(0, 0.92, 0)` (with matching `prevModel` for crisp TAA motion vectors), building wall bounces, ocean buoyancy floating, ground thud bounce, hillside gravity sliding, and smooth draping flat (face-up or face-down) aligned to `getGroundNormal(x, z)`.
+- Non-lethal hits/bumps knock characters into a ragdoll tumble and then smoothly recover (`ragBlend -> 0` after ~1.75s) so survivors get back up and flee; lethal hits remain permanently ragdolled on the ground.
+
+3. 10-Bone Articulated GPU Ragdoll Pose & Midair Flail (shaders/common.glsl):
+- Extended `applyHumanSkinning()` with `evalRagdollBone()` driven by `animParams.w` (`1.5..2.5` smoothly encodes `ragBlend` 0..1), automatically propagating articulated ragdoll poses into the G-Buffer, 4096^2 SDSM CSM shadows, and 512^2 live reflection cubemap.
+- Every character gets unique randomized sprawl angles across pelvis/torso twist, limp head tilt, splayed left/right upper arms & forearms, and crooked/bent thighs & calves, plus dynamic limb flailing while airborne that damps out upon landing.
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build
