@@ -1,0 +1,21 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+
+layout(location = 0) in vec3 inPos;
+layout(location = 1) in vec3 inNormal;
+layout(location = 2) in vec4 inTangent;
+layout(location = 3) in vec2 inUV;
+layout(location = 4) in vec4 inColor;    // a = 1.0 for downward skirt
+layout(location = 5) in vec4 inBoneData;
+
+void main() {
+    uint nodeIdx = uint(gl_InstanceIndex) + pc.instanceOffset;
+    GpuTerrainNode node = terrainNodes[nodeIdx];
+
+    vec2 hUV;
+    vec4 hm;
+    // Disable camera-distance morphing in shadow pass so hill shadows stay rock-solid
+    vec3 worldPos = evalTerrainVertex(inUV, inColor.a, node, false, hUV, hm);
+    gl_Position = cascades.lightViewProj[pc.cascadeIndex] * vec4(worldPos, 1.0);
+}

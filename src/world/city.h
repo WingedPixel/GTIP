@@ -1,6 +1,7 @@
 #pragma once
 #include "../core/math.h"
 #include "../core/types.h"
+#include "../renderer/gpu_types.h"
 #include <vector>
 #include <string>
 #include <cstdint>
@@ -76,13 +77,43 @@ public:
     static constexpr float WATER_LEVEL = 0.0f;
     static constexpr float GROUND_LEVEL = 2.4f;
 
+    // Dynamically tessellated CDLOD Quadtree Heightmap Terrain constants
+    static constexpr int   HEIGHTMAP_RES = 1024;
+    static constexpr float TERRAIN_MIN   = -800.0f;
+    static constexpr float TERRAIN_SPAN  = 1600.0f;
+    static constexpr int   QUADTREE_MAX_LEVEL = 6; // Level 0 = 1600m .. Level 6 = 25m (1.5625m/quad)
+
+    struct BuildingPad {
+        float cx = 0.0f;
+        float cz = 0.0f;
+        float halfW = 10.0f;
+        float halfD = 10.0f;
+        float yaw = 0.0f;
+        float targetY = GROUND_LEVEL;
+        float skirtMargin = 6.0f;
+        float biomeValue = 0.66f; // 0.66 = urban paved terrace, 0.95 = park lawn
+    };
+
     void generate(uint32_t seed = 2026);
 
     // Terrain & water queries
     bool isWater(float x, float z) const;
     float getGroundHeight(float x, float z) const;   // > 0 on land, < 0 seabed
+    Vec3  getGroundNormal(float x, float z) const;   // Smooth analytical surface normal from heightmap
     float getWaterDepth(float x, float z) const;     // > 0 in water, 0 on land
     DistrictType getDistrict(float x, float z) const;
+
+    // Dynamic CDLOD Quadtree node selection (frustum-culled for camera, omnidirectional for CSM/probe)
+    void selectTerrainNodes(
+        const Vec3& camPos,
+        const Mat4& viewProj,
+        bool frustumCull,
+        int maxLodCap,
+        std::vector<GpuTerrainNode>& outNodes) const;
+
+    // GPU heightmap RGBA16F data: R=height, G=normal.x, B=normal.z, A=biomeMask (0=seabed, 0.33=sand, 0.66=urban, 1.0=grass)
+    const std::vector<uint16_t>& terrainHeightmapRgba16f() const { return m_heightmapGpuRgba16f; }
+    uint32_t carvedPadCount() const { return static_cast<uint32_t>(m_carvedPads.size()); }
 
     // Collision & Raycasting
     bool resolveCircleCollision(Vec2& posXZ, float radius, float entityY, float entityHeight, Vec2* outNormal = nullptr) const;
@@ -121,6 +152,23 @@ private:
     static constexpr float GRID_MIN = -800.0f;
     static constexpr float GRID_CELL = 1600.0f / GRID_DIM;
     std::vector<std::vector<uint32_t>> m_spatialGrid;
+
+    // Heightmap terrain + carved building footprints + CDLOD Quadtree bounds
+    struct QuadtreeBounds {
+        float minY = -16.0f;
+        float maxY = 64.0f;
+    };
+    std::vector<float> m_heightmap;           // HEIGHTMAP_RES * HEIGHTMAP_RES
+    std::vector<float> m_biomeMap;            // HEIGHTMAP_RES * HEIGHTMAP_RES
+    std::vector<uint16_t> m_heightmapGpuRgba16f; // 4 * HEIGHTMAP_RES * HEIGHTMAP_RES (IEEE fp16)
+    std::vector<BuildingPad> m_carvedPads;
+    std::vector<QuadtreeBounds> m_quadtreeBounds; // Complete quadtree levels 0..QUADTREE_MAX_LEVEL
+
+    float sampleHeightmapBilinear(float x, float z) const;
+    void  buildBaseHeightmap(uint32_t seed);
+    void  smoothRoadCorridorsOnHeightmap();
+    void  carveBuildingPadsIntoHeightmap();
+    void  bakeHeightmapGpuAndQuadtree();
 
     void addCollider(const AABB& box, DistrictType dist, bool isPier = false);
     int gridIndex(int gx, int gz) const { return gz * GRID_DIM + gx; }

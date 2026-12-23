@@ -7,6 +7,7 @@ namespace gtip {
 static constexpr uint32_t MAX_CSM_CASCADES = 4;
 static constexpr uint32_t MAX_DYNAMIC_LIGHTS = 64;
 static constexpr uint32_t MAX_INSTANCES = 32768;
+static constexpr uint32_t MAX_TERRAIN_NODES = 1024;
 static constexpr uint32_t GI_GRID_X = 16;
 static constexpr uint32_t GI_GRID_Y = 6;
 static constexpr uint32_t GI_GRID_Z = 16;
@@ -39,6 +40,7 @@ struct alignas(16) SceneUBO {
     Vec4 probePosRadius;      // xyz = active reflection probe capture pos, w = parallax blend radius
     Vec4 probeBoxMin;         // xyz = parallax correction AABB min, w = maxMip (5.0)
     Vec4 probeBoxMax;         // xyz = parallax correction AABB max, w = pad
+    Vec4 terrainParams;       // x = worldMinX (-800), y = worldMinZ (-800), z = worldSpan (1600), w = invWorldSpan
     uint32_t lightCount;
     uint32_t frameIndex;
     uint32_t debugViewMode;
@@ -70,6 +72,11 @@ struct alignas(16) GpuGIProbe {
     Vec4 shG; // L0 + L1xyz radiance (green)
     Vec4 shB; // L0 + L1xyz radiance (blue)
     Vec4 meta; // x=skyVisibility, y=indoorFactor, z=emissiveBounce, w=pad
+};
+
+struct alignas(16) GpuTerrainNode {
+    Vec4 originSizeLevel; // x=minX, y=minZ, z=patchWorldSize, w=lodLevel (0=coarsest..6=finest)
+    Vec4 morphSkirt;      // x=morphStartDist, y=morphEndDist, z=skirtDepth, w=gridQuads (16.0)
 };
 
 struct alignas(16) PushDraw {

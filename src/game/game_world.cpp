@@ -574,15 +574,16 @@ void GameWorld::init(const CityWorld* city, AudioEngine* audio) {
 // GameWorld::spawnInitialWorldEntities
 // ============================================================================
 void GameWorld::spawnInitialWorldEntities() {
-    // 1. Place player on a clear Downtown avenue near (0, GROUND_LEVEL, 12) facing skyline (-Z)
+    // 1. Place player on a clear Downtown avenue near (0, groundH, 12) facing skyline (-Z)
     Vec2 playerXZ{0.0f, 12.0f};
+    float initGroundY = m_city ? std::max(0.15f, m_city->getGroundHeight(playerXZ.x, playerXZ.y)) : CityWorld::GROUND_LEVEL;
     if (m_city) {
-        m_city->resolveCircleCollision(playerXZ, 0.8f, CityWorld::GROUND_LEVEL, 1.8f);
+        m_city->resolveCircleCollision(playerXZ, 0.8f, initGroundY, 1.8f);
         if (m_city->isWater(playerXZ.x, playerXZ.y) && !m_city->roadNodes().empty()) {
             playerXZ = m_city->roadNodes()[0].pos;
         }
     }
-    const float playerGroundY = m_city ? std::max(CityWorld::GROUND_LEVEL, m_city->getGroundHeight(playerXZ.x, playerXZ.y))
+    const float playerGroundY = m_city ? std::max(0.15f, m_city->getGroundHeight(playerXZ.x, playerXZ.y))
                                        : CityWorld::GROUND_LEVEL;
     m_playerPos = {playerXZ.x, playerGroundY, playerXZ.y};
     m_playerPrevPos = m_playerPos;
@@ -603,7 +604,7 @@ void GameWorld::spawnInitialWorldEntities() {
         if (m_city) {
             m_city->resolveCircleCollision(heroXZ, 2.5f, playerGroundY, 1.6f);
         }
-        const float gy = m_city ? std::max(CityWorld::GROUND_LEVEL, m_city->getGroundHeight(heroXZ.x, heroXZ.y))
+        const float gy = m_city ? std::max(0.15f, m_city->getGroundHeight(heroXZ.x, heroXZ.y))
                                 : CityWorld::GROUND_LEVEL;
         Vehicle hero{};
         hero.id = g_aux.nextEntityId++;
@@ -657,7 +658,7 @@ void GameWorld::spawnInitialWorldEntities() {
             const float clearDist = (chosenMesh == MeshID::SemiBoxTruckBody) ? 14.5f : 11.0f;
             if (!isSpotClear(posXZ.x, posXZ.y, clearDist)) return false;
 
-            float gy = m_city ? std::max(CityWorld::GROUND_LEVEL, m_city->getGroundHeight(posXZ.x, posXZ.y))
+            float gy = m_city ? std::max(0.15f, m_city->getGroundHeight(posXZ.x, posXZ.y))
                               : CityWorld::GROUND_LEVEL;
             const VehicleProfile& prof = getVehicleProfile(chosenMesh);
             Vehicle v{};
@@ -742,7 +743,7 @@ void GameWorld::spawnInitialWorldEntities() {
                 const VehicleProfile& prof = getVehicleProfile(mesh);
                 Vehicle v{};
                 v.id = g_aux.nextEntityId++;
-                v.pos = {sp.x, std::max(CityWorld::GROUND_LEVEL, m_city->getGroundHeight(sp.x, sp.z)), sp.z};
+                v.pos = {sp.x, std::max(0.15f, m_city->getGroundHeight(sp.x, sp.z)), sp.z};
                 v.prevPos = v.pos;
                 v.yaw = (i % 2 == 0) ? 0.0f : HALF_PI;
                 v.prevYaw = v.yaw;
@@ -758,14 +759,15 @@ void GameWorld::spawnInitialWorldEntities() {
         for (int k = parkedSpawned; k < 8 && !nodes.empty(); ++k) {
             const auto& rn = nodes[(static_cast<size_t>(k) * 7 + 3) % nodes.size()];
             Vec2 pxz = rn.pos + Vec2{11.0f, 6.0f};
-            if (m_city) m_city->resolveCircleCollision(pxz, 2.6f, CityWorld::GROUND_LEVEL, 2.0f);
+            float pgy = m_city ? std::max(0.15f, m_city->getGroundHeight(pxz.x, pxz.y)) : CityWorld::GROUND_LEVEL;
+            if (m_city) m_city->resolveCircleCollision(pxz, 2.6f, pgy, 2.0f);
             if (m_city && m_city->isWater(pxz.x, pxz.y)) continue;
             if (!isSpotClear(pxz.x, pxz.y, 8.0f)) continue;
             MeshID mesh = parkedCycle[static_cast<size_t>(k) % parkedCycle.size()];
             const VehicleProfile& prof = getVehicleProfile(mesh);
             Vehicle v{};
             v.id = g_aux.nextEntityId++;
-            v.pos = {pxz.x, m_city ? std::max(CityWorld::GROUND_LEVEL, m_city->getGroundHeight(pxz.x, pxz.y)) : CityWorld::GROUND_LEVEL, pxz.y};
+            v.pos = {pxz.x, m_city ? std::max(0.15f, m_city->getGroundHeight(pxz.x, pxz.y)) : CityWorld::GROUND_LEVEL, pxz.y};
             v.prevPos = v.pos;
             v.yaw = 0.0f;
             v.prevYaw = 0.0f;
@@ -1567,11 +1569,11 @@ void GameWorld::updatePlayerOnFoot(float dt, const InputState& input) {
     m_playerPos.x = pxz.x;
     m_playerPos.z = pxz.y;
 
-    // Ground & pier landing check
+    // Ground & pier landing check (with smooth downhill slope snap!)
     if (!g_aux.playerSwimming) {
         float newGround = m_city ? m_city->getGroundHeight(m_playerPos.x, m_playerPos.z) : CityWorld::GROUND_LEVEL;
         if (m_city && !m_city->isWater(m_playerPos.x, m_playerPos.z)) {
-            if (m_playerPos.y <= newGround) {
+            if (m_playerPos.y <= newGround || (m_playerGrounded && m_playerVel.y <= 0.0f && m_playerPos.y - newGround < 0.45f)) {
                 m_playerPos.y = newGround;
                 m_playerVel.y = 0.0f;
                 m_playerGrounded = true;
@@ -1702,12 +1704,23 @@ void GameWorld::updateVehiclePhysics(Vehicle& v, float dt, float throttle, float
     if (v.wheelSpin > TWO_PI * 100.0f) v.wheelSpin -= TWO_PI * 100.0f;
     if (v.wheelSpin < -TWO_PI * 100.0f) v.wheelSpin += TWO_PI * 100.0f;
 
-    // Body suspension lean (pitch on accel/brake, roll on cornering — heavier roll on trucks/SUVs)
+    // Body suspension lean + terrain slope pitch & roll alignment on hills!
+    float terrainPitch = 0.0f;
+    float terrainRoll  = 0.0f;
+    if (m_city && !m_city->isWater(v.pos.x, v.pos.z)) {
+        Vec3 gn = m_city->getGroundNormal(v.pos.x, v.pos.z);
+        float ny = std::max(gn.y, 0.25f);
+        Vec3 localRight{std::cos(v.yaw), 0.0f, -std::sin(v.yaw)};
+        float slopeFwd   = -dot(gn, fwd) / ny;
+        float slopeRight = -dot(gn, localRight) / ny;
+        terrainPitch = clampf(-std::atan(slopeFwd), -0.42f, 0.42f);
+        terrainRoll  = clampf( std::atan(slopeRight), -0.35f, 0.35f);
+    }
     const float rollGain = (v.bodyMesh == MeshID::SemiBoxTruckBody || v.bodyMesh == MeshID::SUVBody) ? 0.0042f : 0.0032f;
-    const float targetPitch = clampf(-longAccel * 0.0024f, -0.065f, 0.075f);
-    const float targetRoll = clampf(yawRate * std::abs(fwdSpeed) * rollGain, -0.105f, 0.105f);
-    v.pitch = lerpf(v.pitch, targetPitch, clampf(dt * 8.0f, 0.0f, 1.0f));
-    v.roll = lerpf(v.roll, targetRoll, clampf(dt * 8.0f, 0.0f, 1.0f));
+    const float targetPitch = terrainPitch + clampf(-longAccel * 0.0024f, -0.065f, 0.075f);
+    const float targetRoll  = terrainRoll  + clampf(yawRate * std::abs(fwdSpeed) * rollGain, -0.105f, 0.105f);
+    v.pitch = lerpf(v.pitch, targetPitch, clampf(dt * 10.0f, 0.0f, 1.0f));
+    v.roll  = lerpf(v.roll,  targetRoll,  clampf(dt * 10.0f, 0.0f, 1.0f));
 
     // Integrate position
     v.pos += v.vel * dt;
@@ -1772,7 +1785,7 @@ void GameWorld::updateVehiclePhysics(Vehicle& v, float dt, float throttle, float
             }
         } else {
             float gy = m_city->getGroundHeight(v.pos.x, v.pos.z);
-            v.pos.y = lerpf(v.pos.y, std::max(CityWorld::GROUND_LEVEL, gy), clampf(dt * 16.0f, 0.0f, 1.0f));
+            v.pos.y = lerpf(v.pos.y, std::max(0.05f, gy), clampf(dt * 18.0f, 0.0f, 1.0f));
         }
     }
 
@@ -2345,7 +2358,7 @@ void GameWorld::updatePedestrians(float dt) {
             if (m_city->resolveCircleCollision(nextXZ, 0.45f, p.pos.y, 1.8f, &colN)) {
                 p.patrolTarget = {nextXZ.x + colN.x * 16.0f - colN.y * 16.0f, nextXZ.y + colN.y * 16.0f + colN.x * 16.0f};
             }
-            p.pos.y = std::max(CityWorld::GROUND_LEVEL, m_city->getGroundHeight(nextXZ.x, nextXZ.y));
+            p.pos.y = std::max(0.05f, m_city->getGroundHeight(nextXZ.x, nextXZ.y));
         }
 
         p.pos.x = clampf(nextXZ.x, -CityWorld::CITY_HALF_EXTENT, CityWorld::CITY_HALF_EXTENT);
@@ -2555,7 +2568,7 @@ void GameWorld::updatePoliceSystem(float dt) {
                 m_city->resolveCircleCollision(nextXZ, 0.45f, cop.pos.y, 1.8f);
                 cop.pos.x = nextXZ.x;
                 cop.pos.z = nextXZ.y;
-                cop.pos.y = std::max(CityWorld::GROUND_LEVEL, m_city->getGroundHeight(nextXZ.x, nextXZ.y));
+                cop.pos.y = std::max(0.05f, m_city->getGroundHeight(nextXZ.x, nextXZ.y));
             }
         } else {
             cop.pos.x = nextXZ.x;
@@ -2608,7 +2621,7 @@ void GameWorld::updatePoliceSystem(float dt) {
             }
             if (chosenNode >= 0) {
                 const Vec2& p = nodes[static_cast<size_t>(chosenNode)].pos;
-                float gy = std::max(CityWorld::GROUND_LEVEL, m_city->getGroundHeight(p.x, p.y));
+                float gy = std::max(0.10f, m_city->getGroundHeight(p.x, p.y));
                 if (activeCruisers >= 12 || m_vehicles.size() >= 118) {
                     int farIdx = -1;
                     float farD = 0.0f;
@@ -2653,10 +2666,11 @@ void GameWorld::updatePoliceSystem(float dt) {
                 float dist = randRange(42.0f, 82.0f);
                 Vec2 sxz{m_playerPos.x + std::cos(ang) * dist, m_playerPos.z + std::sin(ang) * dist};
                 if (!m_city->isWater(sxz.x, sxz.y)) {
-                    m_city->resolveCircleCollision(sxz, 0.6f, CityWorld::GROUND_LEVEL, 1.8f);
+                    float cgy = std::max(0.10f, m_city->getGroundHeight(sxz.x, sxz.y));
+                    m_city->resolveCircleCollision(sxz, 0.6f, cgy, 1.8f);
                     Pedestrian cop{};
                     cop.id = g_aux.nextEntityId++;
-                    cop.pos = {sxz.x, std::max(CityWorld::GROUND_LEVEL, m_city->getGroundHeight(sxz.x, sxz.y)), sxz.y};
+                    cop.pos = {sxz.x, std::max(0.10f, m_city->getGroundHeight(sxz.x, sxz.y)), sxz.y};
                     cop.prevPos = cop.pos;
                     cop.yaw = yawFromDirXZ(m_playerPos.x - sxz.x, m_playerPos.z - sxz.y);
                     cop.prevYaw = cop.yaw;
@@ -3102,7 +3116,7 @@ void GameWorld::tryEnterOrExitVehicle() {
                 m_city->resolveCircleCollision(exz, 0.6f, v.pos.y, 1.8f);
                 exitPos.x = exz.x;
                 exitPos.z = exz.y;
-                exitPos.y = std::max(CityWorld::GROUND_LEVEL, m_city->getGroundHeight(exz.x, exz.y));
+                exitPos.y = std::max(0.05f, m_city->getGroundHeight(exz.x, exz.y));
             }
             m_playerPos = exitPos;
         }

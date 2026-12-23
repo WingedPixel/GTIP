@@ -475,6 +475,45 @@ Upgraded the reflection probe pipeline to a 512x512 x 6-face, 6-mip live 3D-capt
 
 ---
 
+### Prompt #13 — Heightmap-Based CDLOD Quadtree Dynamically Tessellated Terrain & Carved Flat Building Footprints
+- **Timestamp (Start)**: `2026-12-22T21:28:50-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-22T21:41:47-05:00`
+- **Duration**: `~12m 57s`
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `172 chars` / `30 words` (`~43 est. input tokens`)
+- **Verified Runtime & Validation**: **32/32 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **101.2 FPS @ 1600×900** Release (**88.8 FPS** under `VK_LAYER_KHRONOS_validation`) on NVIDIA GeForce RTX 3060 (`1024×1024` RGBA16F heightmap, `424` carved flat building pads, `7,546` static instances, `63,028` verts / `248,880` indices)
+- **Exact API Tokens (In / Out / Thinking)**: *(Optional: fill from Antigravity billing/usage panel)*
+
+#### Exact Prompt
+```text
+the city is too flat, add a height map based terrain using a quad tree or other dynamicly tesselated structure. buildings should carve out a flat foot print on the heightmap
+```
+
+#### Assistant Response
+```text
+Replaced the flat slab city floor with a 1024x1024 heightmap-based CDLOD Quadtree dynamically tessellated terrain system featuring 424 carved flat building footprint pads, terrain-conforming sloped roads/sidewalks, and hillside vehicle/player physics, rebuilt GTIP.exe (32/32 SPIR-V shaders, 0 warnings/errors), verified 0 Khronos Vulkan Validation errors on your RTX 3060 (101.2 FPS Release / 88.8 FPS under validation @ 1600x900), updated PROMPT.md, and pushed to https://github.com/WingedPixel/GTIP.
+
+1. 1024x1024 Coastal Metropolis Heightmap & Building Footprint Carving (src/world/city.h, src/world/city.cpp):
+- Generated a 1024x1024 heightmap spanning [-800m..+800m]^2 (1.5625m/texel), uploaded as VK_FORMAT_R16G16B16A16_SFLOAT (R=height, G=normal.x, B=normal.z, A=biomeMask).
+- Multi-octave FBM & ridged-hill coastal topography: Harbor Marina & Piers anchored at 2.4m, Downtown rolling avenues rising 4m-17m, Midtown coastal terraces 9m-28m, Residential Hills rising 22m-54m, sandy beaches sloping down to 0.0m, and deep ocean seabed down to -16m.
+- Road Corridor Smoothing grades every street cross-section smoothly across its width before buildings are placed so avenues have drivable grades without sideways tilt.
+- Building Footprint Carving (424 carved pads): every skyscraper, bank, jewelry store, corner store, midrise, warehouse, container yard, hillside villa, pocket park, and harbor promenade registers a rotated BuildingPad that hard-flattens its footprint + 1.35m terrace apron into the heightmap while smoothly grading a retaining embankment skirt (5.5m-7.5m) back into the surrounding slope, paired with a 3.2m architectural concrete foundation plinth and elevated AABB collider.
+- Subdivided every road arm into 6 pitched RoadSegment strips (with deepened -1.15m curbs in mesh_generator.cpp) and matching pitched SidewalkBlock strips, placing all lamps, traffic gantries, hydrants, mailboxes, bus stops, benches, trees, palms, bushes, store entrances, bridge ramps, and spawns on the final carved heightmap.
+
+2. Dynamic CDLOD Quadtree Tessellation & Multi-Pass Shaders:
+- Precomputed a 7-level complete quadtree (LOD 0 = 1600m down to LOD 6 = 25m patches at 1.5625m/quad, 5,461 nodes with exact minY/maxY bounds).
+- Per-frame CPU selectTerrainNodes() performs 6-plane frustum culling and 3D distance subdivision for the camera G-Buffer plus a global omnidirectional selection for 4096x4096 SDSM shadows and 512x512 live reflection probe capture.
+- Added MeshID::TerrainPatch (16x16 unit grid + 4-edge downward LOD skirts) in mesh_generator.cpp, GpuTerrainNode SSBO (Set 0 binding 12), and uHeightmap (Set 0 binding 11) in common.glsl & vulkan_renderer.cpp.
+- Created shaders/terrain.vert, shaders/terrain.frag (CDLOD odd-vertex geomorphing + multi-biome slope-aware PBR splatting for wet/dry beach sand, carved concrete aprons, anti-tiled hillside grass, and steep striated bedrock), shaders/terrain_shadow.vert, shaders/terrain_probe.vert, and shaders/terrain_probe.frag.
+- Live quadtree leaf node count is displayed in the F1 HUD telemetry bar (QT:<N> NODES).
+
+3. Hillside Gameplay & Vehicle Slope Physics (src/game/game_world.cpp):
+- Added CityWorld::getGroundNormal(x, z) and aligned vehicle pitch & roll dynamically to hillside slopes combined with acceleration squat and cornering body roll.
+- Added smooth downhill slope snap for on-foot walking/sprinting and replaced hardcoded GROUND_LEVEL floor clamps with exact heightmap ground elevation so beaches and 50m hills both play cleanly.
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

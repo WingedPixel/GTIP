@@ -430,6 +430,7 @@ struct FrameData {
     GpuBuffer cascadeUBO;
     GpuBuffer instanceSSBO;
     GpuBuffer lightSSBO;
+    GpuBuffer terrainNodeSSBO;
     GpuBuffer particleVB;
     GpuBuffer hudVB;
 
@@ -498,6 +499,7 @@ struct VulkanRenderer::Impl {
     GpuImage ormArray;
     GpuImage blueNoiseTex;
     GpuImage interiorCube;
+    GpuImage terrainHeightmapTex;
     GpuImage dummyWhiteTex;
     GpuImage dummyBlackTex;
 
@@ -586,8 +588,11 @@ struct VulkanRenderer::Impl {
     // Graphics pipelines
     VkPipeline pipeProbeSky = VK_NULL_HANDLE;
     VkPipeline pipeProbeCapture = VK_NULL_HANDLE;
+    VkPipeline pipeTerrainProbe = VK_NULL_HANDLE;
     VkPipeline pipeShadowCsm = VK_NULL_HANDLE;
+    VkPipeline pipeTerrainShadow = VK_NULL_HANDLE;
     VkPipeline pipeGBuffer = VK_NULL_HANDLE;
+    VkPipeline pipeTerrainGBuffer = VK_NULL_HANDLE;
     VkPipeline pipeDeferredLighting = VK_NULL_HANDLE;
     VkPipeline pipeSsr = VK_NULL_HANDLE;
     VkPipeline pipeVolumetricSkyFog = VK_NULL_HANDLE;
@@ -601,6 +606,11 @@ struct VulkanRenderer::Impl {
 
     // CPU-side reusable scratch containers to avoid per-frame allocations
     std::vector<GpuInstanceData> cpuInstances;
+    std::vector<GpuTerrainNode> cpuTerrainCamNodes;
+    std::vector<GpuTerrainNode> cpuTerrainGlobalNodes;
+    uint32_t terrainCamCount = 0;
+    uint32_t terrainGlobalOffset = 0;
+    uint32_t terrainGlobalCount = 0;
     std::vector<HudVertex> cpuHudVerts;
     std::array<std::vector<const RenderInstance*>, static_cast<size_t>(MeshID::Count)> meshBuckets;
     std::array<uint32_t, static_cast<size_t>(MeshID::Count)> bucketOffset{};
@@ -895,6 +905,51 @@ struct VulkanRenderer::Impl {
         transitionImage(cmd, outImg, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                         VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                         VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                        VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+
+        bool ok = endOneTimeCommands(cmd);
+        destroyBuffer(staging);
+        return ok;
+    }
+
+    bool uploadTexture2DRgba16f(uint32_t w, uint32_t h, const uint16_t* rgba16f, GpuImage& outImg) {
+        const VkDeviceSize byteSize = VkDeviceSize(w) * VkDeviceSize(h) * 8u; // 4 x uint16_t
+        GpuBuffer staging;
+        if (!createBuffer(byteSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                          VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                          staging, true)) {
+            return false;
+        }
+        std::memcpy(staging.mapped, rgba16f, static_cast<size_t>(byteSize));
+
+        if (!createImage(w, h, 1, VK_FORMAT_R16G16B16A16_SFLOAT,
+                         VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                         VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, outImg)) {
+            destroyBuffer(staging);
+            return false;
+        }
+
+        VkCommandBuffer cmd = beginOneTimeCommands();
+        if (!cmd) {
+            destroyBuffer(staging);
+            return false;
+        }
+        transitionImage(cmd, outImg, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                        VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
+                        VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+
+        VkBufferImageCopy copy{};
+        copy.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        copy.imageSubresource.mipLevel = 0;
+        copy.imageSubresource.baseArrayLayer = 0;
+        copy.imageSubresource.layerCount = 1;
+        copy.imageExtent = {w, h, 1};
+        vkCmdCopyBufferToImage(cmd, staging.buffer, outImg.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+
+        transitionImage(cmd, outImg, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                        VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
+                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                         VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 
         bool ok = endOneTimeCommands(cmd);
@@ -1272,14 +1327,14 @@ struct VulkanRenderer::Impl {
     }
 
     bool createDescriptorLayoutsAndPool() {
-        // Set 0: 0..1 UBO, 2..5 SSBO, 6..10 Combined Image Samplers (including binding 10 uInteriorCube)
-        std::array<VkDescriptorSetLayoutBinding, 11> b0{};
-        for (uint32_t i = 0; i < 11; ++i) {
+        // Set 0: 0..1 UBO, 2..5 SSBO, 6..11 Combined Image Samplers (incl. 10 uInteriorCubes, 11 uHeightmap), 12 TerrainNode SSBO
+        std::array<VkDescriptorSetLayoutBinding, 13> b0{};
+        for (uint32_t i = 0; i < 13; ++i) {
             b0[i].binding = i;
             b0[i].descriptorCount = 1;
             b0[i].stageFlags = VK_SHADER_STAGE_ALL;
             if (i <= 1) b0[i].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-            else if (i <= 5) b0[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            else if (i <= 5 || i == 12) b0[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
             else b0[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         }
         VkDescriptorSetLayoutCreateInfo lci0{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
@@ -1353,7 +1408,7 @@ struct VulkanRenderer::Impl {
     // ========================================================================
     // Static Procedural Assets (Meshes, PBR Textures, Persistent SSBOs)
     // ========================================================================
-    bool createStaticResources() {
+    bool createStaticResources(const CityWorld& city) {
         // 1. Unified Vertex + Index Buffer from MeshGenerator
         auto meshes = MeshGenerator::generateAllMeshes();
         std::vector<Vertex> allVerts;
@@ -1396,6 +1451,19 @@ struct VulkanRenderer::Impl {
         const uint8_t blackPx[4] = {0, 0, 0, 0};
         if (!uploadTexture2D(1, 1, whitePx, VK_FORMAT_R8G8B8A8_UNORM, dummyWhiteTex)) return false;
         if (!uploadTexture2D(1, 1, blackPx, VK_FORMAT_R8G8B8A8_UNORM, dummyBlackTex)) return false;
+
+        // 2b. Upload 1024x1024 RGBA16F Carved Heightmap Terrain Texture (R=height, G=nx, B=nz, A=biome)
+        const auto& hmGpu = city.terrainHeightmapRgba16f();
+        if (hmGpu.size() == size_t(CityWorld::HEIGHTMAP_RES) * CityWorld::HEIGHTMAP_RES * 4u) {
+            if (!uploadTexture2DRgba16f(CityWorld::HEIGHTMAP_RES, CityWorld::HEIGHTMAP_RES,
+                                        hmGpu.data(), terrainHeightmapTex)) return false;
+            logMsg("Uploaded CDLOD Quadtree Heightmap (" + std::to_string(CityWorld::HEIGHTMAP_RES) + "x" +
+                   std::to_string(CityWorld::HEIGHTMAP_RES) + " RGBA16F, " +
+                   std::to_string(city.carvedPadCount()) + " carved flat building pads).");
+        } else {
+            const uint16_t fallbackHm[4] = {0, 0, 0, 0};
+            if (!uploadTexture2DRgba16f(1, 1, fallbackHm, terrainHeightmapTex)) return false;
+        }
 
         // 3. Persistent Device-Local GIProbeBuffer & ExposureSSBO
         std::vector<GpuGIProbe> initProbes(GI_PROBE_COUNT);
@@ -1490,6 +1558,7 @@ struct VulkanRenderer::Impl {
             if (!createBuffer(sizeof(CascadeUBO), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, hostProps, f.cascadeUBO, true)) return false;
             if (!createBuffer(sizeof(GpuInstanceData) * MAX_INSTANCES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, hostProps, f.instanceSSBO, true)) return false;
             if (!createBuffer(sizeof(GpuDynamicLight) * MAX_DYNAMIC_LIGHTS, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, hostProps, f.lightSSBO, true)) return false;
+            if (!createBuffer(sizeof(GpuTerrainNode) * MAX_TERRAIN_NODES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, hostProps, f.terrainNodeSSBO, true)) return false;
             if (!createBuffer(sizeof(ParticleVertex) * MAX_PARTICLES, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, hostProps, f.particleVB, true)) return false;
             if (!createBuffer(sizeof(HudVertex) * MAX_HUD_VERTICES, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, hostProps, f.hudVB, true)) return false;
 
@@ -1509,23 +1578,25 @@ struct VulkanRenderer::Impl {
             f.set0 = allocSet(set0Layout);
             if (!f.set0) return false;
 
-            VkDescriptorBufferInfo bi[6] = {
+            VkDescriptorBufferInfo bi[7] = {
                 {f.sceneUBO.buffer, 0, sizeof(SceneUBO)},
                 {f.cascadeUBO.buffer, 0, sizeof(CascadeUBO)},
                 {f.instanceSSBO.buffer, 0, sizeof(GpuInstanceData) * MAX_INSTANCES},
                 {f.lightSSBO.buffer, 0, sizeof(GpuDynamicLight) * MAX_DYNAMIC_LIGHTS},
                 {giProbeSSBO.buffer, 0, giProbeSSBO.size},
-                {exposureSSBO.buffer, 0, exposureSSBO.size}
+                {exposureSSBO.buffer, 0, exposureSSBO.size},
+                {f.terrainNodeSSBO.buffer, 0, sizeof(GpuTerrainNode) * MAX_TERRAIN_NODES} // binding 12
             };
-            VkDescriptorImageInfo ii[5] = {
-                {samplerLinearRepeat, albedoArray.view,  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 6
-                {samplerLinearRepeat, normalArray.view,  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 7
-                {samplerLinearRepeat, ormArray.view,     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 8
-                {samplerLinearRepeat, blueNoiseTex.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 9
-                {samplerCubeLinear,   interiorCube.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}  // binding 10
+            VkDescriptorImageInfo ii[6] = {
+                {samplerLinearRepeat, albedoArray.view,         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 6
+                {samplerLinearRepeat, normalArray.view,         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 7
+                {samplerLinearRepeat, ormArray.view,            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 8
+                {samplerLinearRepeat, blueNoiseTex.view,        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 9
+                {samplerCubeLinear,   interiorCube.view,        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 10
+                {samplerLinearClamp,  terrainHeightmapTex.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}  // binding 11
             };
 
-            std::array<VkWriteDescriptorSet, 11> writes{};
+            std::array<VkWriteDescriptorSet, 13> writes{};
             for (uint32_t b = 0; b < 6; ++b) {
                 writes[b].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
                 writes[b].dstSet = f.set0;
@@ -1534,7 +1605,7 @@ struct VulkanRenderer::Impl {
                 writes[b].descriptorType = (b <= 1) ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
                 writes[b].pBufferInfo = &bi[b];
             }
-            for (uint32_t t = 0; t < 5; ++t) {
+            for (uint32_t t = 0; t < 6; ++t) {
                 writes[6 + t].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
                 writes[6 + t].dstSet = f.set0;
                 writes[6 + t].dstBinding = 6 + t;
@@ -1542,6 +1613,12 @@ struct VulkanRenderer::Impl {
                 writes[6 + t].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
                 writes[6 + t].pImageInfo = &ii[t];
             }
+            writes[12].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            writes[12].dstSet = f.set0;
+            writes[12].dstBinding = 12;
+            writes[12].descriptorCount = 1;
+            writes[12].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            writes[12].pBufferInfo = &bi[6];
             vkUpdateDescriptorSets(device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
         }
 
@@ -2155,8 +2232,22 @@ struct VulkanRenderer::Impl {
             d.vertexMode = GraphicsPipeDesc::VertexMode::Mesh3D;
             if (!createGraphicsPipeline(d, pipeProbeCapture)) return false;
         }
+        {
+            GraphicsPipeDesc d;
+            d.vertName = "terrain_probe.vert";
+            d.fragName = "terrain_probe.frag";
+            d.layout = layoutSet0Push;
+            d.colorFormats = {VK_FORMAT_R16G16B16A16_SFLOAT};
+            d.depthFormat = VK_FORMAT_D32_SFLOAT;
+            d.depthTest = true;
+            d.depthWrite = true;
+            d.cullMode = VK_CULL_MODE_BACK_BIT;
+            d.frontFace = VK_FRONT_FACE_CLOCKWISE;
+            d.vertexMode = GraphicsPipeDesc::VertexMode::Mesh3D;
+            if (!createGraphicsPipeline(d, pipeTerrainProbe)) return false;
+        }
 
-        // 1. Shadow CSM
+        // 1. Shadow CSM (Geometry + CDLOD Quadtree Terrain)
         {
             GraphicsPipeDesc d;
             d.vertName = "shadow_csm.vert";
@@ -2170,7 +2261,20 @@ struct VulkanRenderer::Impl {
             d.vertexMode = GraphicsPipeDesc::VertexMode::Mesh3D;
             if (!createGraphicsPipeline(d, pipeShadowCsm)) return false;
         }
-        // 2. G-Buffer (4 MRTs + Depth)
+        {
+            GraphicsPipeDesc d;
+            d.vertName = "terrain_shadow.vert";
+            d.fragName = "shadow_csm.frag";
+            d.layout = layoutSet0Push;
+            d.depthFormat = VK_FORMAT_D32_SFLOAT;
+            d.depthTest = true;
+            d.depthWrite = true;
+            d.cullMode = VK_CULL_MODE_NONE;
+            d.depthBias = true;
+            d.vertexMode = GraphicsPipeDesc::VertexMode::Mesh3D;
+            if (!createGraphicsPipeline(d, pipeTerrainShadow)) return false;
+        }
+        // 2. G-Buffer (4 MRTs + Depth: Geometry + CDLOD Quadtree Terrain)
         {
             GraphicsPipeDesc d;
             d.vertName = "gbuffer.vert";
@@ -2188,6 +2292,24 @@ struct VulkanRenderer::Impl {
             d.cullMode = VK_CULL_MODE_BACK_BIT;
             d.vertexMode = GraphicsPipeDesc::VertexMode::Mesh3D;
             if (!createGraphicsPipeline(d, pipeGBuffer)) return false;
+        }
+        {
+            GraphicsPipeDesc d;
+            d.vertName = "terrain.vert";
+            d.fragName = "terrain.frag";
+            d.layout = layoutSet0Push;
+            d.colorFormats = {
+                VK_FORMAT_R8G8B8A8_UNORM,
+                VK_FORMAT_R16G16B16A16_SFLOAT,
+                VK_FORMAT_R8G8B8A8_UNORM,
+                VK_FORMAT_R16G16_SFLOAT
+            };
+            d.depthFormat = VK_FORMAT_D32_SFLOAT;
+            d.depthTest = true;
+            d.depthWrite = true;
+            d.cullMode = VK_CULL_MODE_BACK_BIT;
+            d.vertexMode = GraphicsPipeDesc::VertexMode::Mesh3D;
+            if (!createGraphicsPipeline(d, pipeTerrainGBuffer)) return false;
         }
         // 3. Deferred Lighting
         {
@@ -2311,8 +2433,11 @@ struct VulkanRenderer::Impl {
         killP(pipeAutoExposure.pipeline);
         killP(pipeProbeSky);
         killP(pipeProbeCapture);
+        killP(pipeTerrainProbe);
         killP(pipeShadowCsm);
+        killP(pipeTerrainShadow);
         killP(pipeGBuffer);
+        killP(pipeTerrainGBuffer);
         killP(pipeDeferredLighting);
         killP(pipeSsr);
         killP(pipeVolumetricSkyFog);
@@ -2502,7 +2627,8 @@ struct VulkanRenderer::Impl {
             settings.exposureBias);
         // Update amortized 6-frame live 3D reflection probe anchor & parallax bounding box
         const uint32_t probeFaceToCapture = frameCounter % 6u;
-        const Vec3 camProbeAnchor{cam.position.x, std::max(cam.position.y + 1.2f, 4.5f), cam.position.z};
+        const float camTerrainH = city.getGroundHeight(cam.position.x, cam.position.z);
+        const Vec3 camProbeAnchor{cam.position.x, std::max(cam.position.y + 1.2f, camTerrainH + 2.6f), cam.position.z};
         if (!probeInitialized) {
             pendingProbeOrigin = camProbeAnchor;
             activeProbeOrigin = camProbeAnchor;
@@ -2512,9 +2638,11 @@ struct VulkanRenderer::Impl {
 
         ubo.boatWakePosDir = game.boatWakeData();
         ubo.probePosRadius = Vec4(activeProbeOrigin, 85.0f);
-        ubo.probeBoxMin    = Vec4(activeProbeOrigin.x - 85.0f, 0.0f, activeProbeOrigin.z - 85.0f,
+        ubo.probeBoxMin    = Vec4(activeProbeOrigin.x - 85.0f, activeProbeOrigin.y - 25.0f, activeProbeOrigin.z - 85.0f,
                                   static_cast<float>(ENV_PROBE_MIP_LEVELS - 1u));
-        ubo.probeBoxMax    = Vec4(activeProbeOrigin.x + 85.0f, 165.0f, activeProbeOrigin.z + 85.0f, 0.0f);
+        ubo.probeBoxMax    = Vec4(activeProbeOrigin.x + 85.0f, activeProbeOrigin.y + 155.0f, activeProbeOrigin.z + 85.0f, 0.0f);
+        ubo.terrainParams  = Vec4(CityWorld::TERRAIN_MIN, CityWorld::TERRAIN_MIN,
+                                  CityWorld::TERRAIN_SPAN, 1.0f / CityWorld::TERRAIN_SPAN);
         ubo.lightCount = lightCount;
         ubo.frameIndex = frameCounter;
         ubo.debugViewMode = static_cast<uint32_t>(std::clamp(settings.debugViewMode, 0, 15));
@@ -2649,6 +2777,25 @@ struct VulkanRenderer::Impl {
             }
         }
         std::memcpy(frame.cascadeUBO.mapped, &csm, sizeof(CascadeUBO));
+
+        // Select dynamically tessellated CDLOD Quadtree Terrain leaves (frustum-culled for camera + global for CSM/probe)
+        city.selectTerrainNodes(cam.position, viewProjUnjit, true, CityWorld::QUADTREE_MAX_LEVEL, cpuTerrainCamNodes);
+        city.selectTerrainNodes(cam.position, viewProjUnjit, false, 4, cpuTerrainGlobalNodes);
+
+        terrainCamCount = std::min(static_cast<uint32_t>(cpuTerrainCamNodes.size()), MAX_TERRAIN_NODES);
+        terrainGlobalOffset = terrainCamCount;
+        terrainGlobalCount = std::min(
+            static_cast<uint32_t>(cpuTerrainGlobalNodes.size()),
+            (MAX_TERRAIN_NODES > terrainGlobalOffset) ? (MAX_TERRAIN_NODES - terrainGlobalOffset) : 0u);
+        if (terrainCamCount > 0) {
+            std::memcpy(frame.terrainNodeSSBO.mapped, cpuTerrainCamNodes.data(),
+                        terrainCamCount * sizeof(GpuTerrainNode));
+        }
+        if (terrainGlobalCount > 0) {
+            std::memcpy(static_cast<GpuTerrainNode*>(frame.terrainNodeSSBO.mapped) + terrainGlobalOffset,
+                        cpuTerrainGlobalNodes.data(),
+                        terrainGlobalCount * sizeof(GpuTerrainNode));
+        }
 
         // Batch Static & Dynamic RenderInstances by MeshID (with shadow casters first per bucket)
         for (auto& b : meshBuckets) b.clear();
@@ -3120,8 +3267,8 @@ struct VulkanRenderer::Impl {
             hb.addText(px + 12.0f, py + 50.0f, 1.5f, perfBuf, colGreen);
 
             char entBuf[128];
-            std::snprintf(entBuf, sizeof(entBuf), "CSM:4096 SDSM %.0f-%.0fM | PRB:512 GGX+PRLX | VBAO",
-                          sdsmNearSmooth, sdsmFarSmooth);
+            std::snprintf(entBuf, sizeof(entBuf), "CSM:4096 %.0f-%.0fM | PRB:512 GGX | QT:%u NODES",
+                          sdsmNearSmooth, sdsmFarSmooth, terrainCamCount);
             hb.addText(px + 12.0f, py + 68.0f, 1.5f, entBuf, colMuted);
 
             // Live 10 AAA graphics toggles
@@ -3314,6 +3461,21 @@ struct VulkanRenderer::Impl {
             vkCmdPushConstants(cmd, layoutSet0Push, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &skyPc);
             vkCmdDraw(cmd, 3, 1, 0, 0);
 
+            // Dynamic Quadtree Terrain in 512x512 reflection probe capture
+            const uint32_t terrainMeshIdx = static_cast<uint32_t>(MeshID::TerrainPatch);
+            if (terrainGlobalCount > 0 && meshSlices[terrainMeshIdx].indexCount > 0) {
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeTerrainProbe);
+                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layoutSet0Push, 0, 1, &frame.set0, 0, nullptr);
+                vkCmdBindVertexBuffers(cmd, 0, 1, &vertexBuffer.buffer, &probeVbOff);
+                vkCmdBindIndexBuffer(cmd, indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
+                PushDraw tPc{};
+                tPc.instanceOffset = terrainGlobalOffset;
+                tPc.cascadeIndex = f;
+                vkCmdPushConstants(cmd, layoutSet0Push, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &tPc);
+                vkCmdDrawIndexed(cmd, meshSlices[terrainMeshIdx].indexCount, terrainGlobalCount,
+                                 meshSlices[terrainMeshIdx].firstIndex, meshSlices[terrainMeshIdx].vertexOffset, 0);
+            }
+
             // Actual 3D city geometry (skyscrapers, streets, stores, trees, cars, boats)
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeProbeCapture);
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layoutSet0Push, 0, 1, &frame.set0, 0, nullptr);
@@ -3456,6 +3618,7 @@ struct VulkanRenderer::Impl {
             vkCmdBeginRendering(cmd, &ri);
 
             if (settings.enableCSM) {
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeShadowCsm);
                 for (uint32_t m = 0; m < static_cast<uint32_t>(MeshID::Count); ++m) {
                     if (bucketShadowCount[m] == 0 || meshSlices[m].indexCount == 0) continue;
                     PushDraw p{};
@@ -3464,6 +3627,16 @@ struct VulkanRenderer::Impl {
                     vkCmdPushConstants(cmd, layoutSet0Push, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &p);
                     vkCmdDrawIndexed(cmd, meshSlices[m].indexCount, bucketShadowCount[m],
                                      meshSlices[m].firstIndex, meshSlices[m].vertexOffset, 0);
+                }
+                const uint32_t terrainMeshIdx = static_cast<uint32_t>(MeshID::TerrainPatch);
+                if (terrainGlobalCount > 0 && meshSlices[terrainMeshIdx].indexCount > 0) {
+                    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeTerrainShadow);
+                    PushDraw tp{};
+                    tp.instanceOffset = terrainGlobalOffset;
+                    tp.cascadeIndex = c;
+                    vkCmdPushConstants(cmd, layoutSet0Push, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &tp);
+                    vkCmdDrawIndexed(cmd, meshSlices[terrainMeshIdx].indexCount, terrainGlobalCount,
+                                     meshSlices[terrainMeshIdx].firstIndex, meshSlices[terrainMeshIdx].vertexOffset, 0);
                 }
             }
             vkCmdEndRendering(cmd);
@@ -3510,10 +3683,23 @@ struct VulkanRenderer::Impl {
             vkCmdBeginRendering(cmd, &ri);
 
             setViewportScissor(cmd, W, H);
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeGBuffer);
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layoutSet0Push, 0, 1, &frame.set0, 0, nullptr);
             vkCmdBindVertexBuffers(cmd, 0, 1, &vertexBuffer.buffer, &vbOffset);
             vkCmdBindIndexBuffer(cmd, indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
+
+            // 3a. CDLOD Quadtree Heightmap Terrain -> G-Buffer
+            const uint32_t terrainMeshIdx = static_cast<uint32_t>(MeshID::TerrainPatch);
+            if (terrainCamCount > 0 && meshSlices[terrainMeshIdx].indexCount > 0) {
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeTerrainGBuffer);
+                PushDraw tp{};
+                tp.instanceOffset = 0;
+                vkCmdPushConstants(cmd, layoutSet0Push, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &tp);
+                vkCmdDrawIndexed(cmd, meshSlices[terrainMeshIdx].indexCount, terrainCamCount,
+                                 meshSlices[terrainMeshIdx].firstIndex, meshSlices[terrainMeshIdx].vertexOffset, 0);
+            }
+
+            // 3b. Instanced City, Buildings, Roads, Vehicles, Characters & Props -> G-Buffer
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeGBuffer);
 
             for (uint32_t m = 0; m < static_cast<uint32_t>(MeshID::Count); ++m) {
                 if (bucketTotalCount[m] == 0 || meshSlices[m].indexCount == 0) continue;
@@ -3938,6 +4124,7 @@ struct VulkanRenderer::Impl {
             destroyBuffer(f.cascadeUBO);
             destroyBuffer(f.instanceSSBO);
             destroyBuffer(f.lightSSBO);
+            destroyBuffer(f.terrainNodeSSBO);
             destroyBuffer(f.particleVB);
             destroyBuffer(f.hudVB);
         }
@@ -3961,6 +4148,7 @@ struct VulkanRenderer::Impl {
         destroyImage(ormArray);
         destroyImage(blueNoiseTex);
         destroyImage(interiorCube);
+        destroyImage(terrainHeightmapTex);
         destroyImage(dummyWhiteTex);
         destroyImage(dummyBlackTex);
 
@@ -4007,7 +4195,7 @@ VulkanRenderer::~VulkanRenderer() {
     m_impl = nullptr;
 }
 
-bool VulkanRenderer::init(HWND hwnd, uint32_t width, uint32_t height, const CityWorld& /*city*/) {
+bool VulkanRenderer::init(HWND hwnd, uint32_t width, uint32_t height, const CityWorld& city) {
     m_impl->hwnd = hwnd;
     m_impl->width = std::max(1u, width);
     m_impl->height = std::max(1u, height);
@@ -4019,7 +4207,7 @@ bool VulkanRenderer::init(HWND hwnd, uint32_t width, uint32_t height, const City
     if (!m_impl->pickPhysicalDeviceAndCreateDevice()) return false;
     if (!m_impl->createSamplers()) return false;
     if (!m_impl->createDescriptorLayoutsAndPool()) return false;
-    if (!m_impl->createStaticResources()) return false;
+    if (!m_impl->createStaticResources(city)) return false;
     if (!m_impl->createSwapchain()) return false;
     if (!m_impl->createScreenRenderTargets()) return false;
     if (!m_impl->createAllPipelines()) return false;

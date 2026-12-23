@@ -631,19 +631,19 @@ MeshData buildRoadSegment() {
                {0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 2.0f}, {0.0f, 2.0f},
                {1.0f, 1.0f, 1.0f}, 0.96f, 0.96f, 0.96f, 0.96f, {0,1,0});
 
-    Vec3 curbCol{0.78f, 0.78f, 0.76f};
-    mb.addQuad({-0.5f, -0.14f, -0.5f}, {-0.5f, -0.14f, 0.5f},
+    Vec3 curbCol{0.68f, 0.68f, 0.66f};
+    mb.addQuad({-0.5f, -1.15f, -0.5f}, {-0.5f, -1.15f, 0.5f},
                {-0.5f,  0.0f,   0.5f}, {-0.5f,  0.0f, -0.5f},
-               {0,0}, {2,0}, {2,0.1f}, {0,0.1f}, curbCol, 0.72f, 0.72f, 0.92f, 0.92f, {-1,0,0});
-    mb.addQuad({ 0.5f, -0.14f,  0.5f}, { 0.5f, -0.14f, -0.5f},
+               {0,0}, {2,0}, {2,0.5f}, {0,0.5f}, curbCol, 0.58f, 0.58f, 0.92f, 0.92f, {-1,0,0});
+    mb.addQuad({ 0.5f, -1.15f,  0.5f}, { 0.5f, -1.15f, -0.5f},
                { 0.5f,  0.0f,  -0.5f}, { 0.5f,  0.0f,   0.5f},
-               {0,0}, {2,0}, {2,0.1f}, {0,0.1f}, curbCol, 0.72f, 0.72f, 0.92f, 0.92f, {1,0,0});
-    mb.addQuad({-0.5f, -0.14f,  0.5f}, { 0.5f, -0.14f,  0.5f},
+               {0,0}, {2,0}, {2,0.5f}, {0,0.5f}, curbCol, 0.58f, 0.58f, 0.92f, 0.92f, {1,0,0});
+    mb.addQuad({-0.5f, -1.15f,  0.5f}, { 0.5f, -1.15f,  0.5f},
                { 0.5f,  0.0f,   0.5f}, {-0.5f,  0.0f,   0.5f},
-               {0,0}, {1,0}, {1,0.1f}, {0,0.1f}, curbCol, 0.72f, 0.72f, 0.92f, 0.92f, {0,0,1});
-    mb.addQuad({ 0.5f, -0.14f, -0.5f}, {-0.5f, -0.14f, -0.5f},
+               {0,0}, {1,0}, {1,0.5f}, {0,0.5f}, curbCol, 0.58f, 0.58f, 0.92f, 0.92f, {0,0,1});
+    mb.addQuad({ 0.5f, -1.15f, -0.5f}, {-0.5f, -1.15f, -0.5f},
                {-0.5f,  0.0f,  -0.5f}, { 0.5f,  0.0f,  -0.5f},
-               {0,0}, {1,0}, {1,0.1f}, {0,0.1f}, curbCol, 0.72f, 0.72f, 0.92f, 0.92f, {0,0,-1});
+               {0,0}, {1,0}, {1,0.5f}, {0,0.5f}, curbCol, 0.58f, 0.58f, 0.92f, 0.92f, {0,0,-1});
     return std::move(mb.data);
 }
 
@@ -3067,6 +3067,93 @@ MeshData buildWaterGrid() {
     return mesh;
 }
 
+// ============================================================================
+// 11. CDLOD Quadtree Terrain Patch (16x16 unit grid + 4-edge downward skirts)
+//     inColor.a == 0.0 -> surface vertex, inColor.a == 1.0 -> downward skirt vertex
+// ============================================================================
+MeshData buildTerrainPatch() {
+    MeshData mesh;
+    constexpr uint32_t CELLS = 16;
+    constexpr uint32_t V = CELLS + 1; // 17
+    mesh.vertices.reserve(V * V + 4 * V);
+    mesh.indices.reserve(CELLS * CELLS * 6 + 4 * CELLS * 6);
+
+    auto pushVert = [&](float u, float v, float skirtFlag) -> uint32_t {
+        uint32_t idx = static_cast<uint32_t>(mesh.vertices.size());
+        Vertex vert;
+        vert.pos      = Vec3(u, 0.0f, v);
+        vert.normal   = Vec3(0.0f, 1.0f, 0.0f);
+        vert.tangent  = Vec4(1.0f, 0.0f, 0.0f, 1.0f);
+        vert.uv       = Vec2(u, v);
+        vert.color    = Vec4(1.0f, 1.0f, 1.0f, skirtFlag);
+        vert.boneData = rigidBone();
+        mesh.vertices.push_back(vert);
+        return idx;
+    };
+
+    // Main 17x17 surface grid (0..288)
+    for (uint32_t gz = 0; gz < V; ++gz) {
+        float v = float(gz) / float(CELLS);
+        for (uint32_t gx = 0; gx < V; ++gx) {
+            float u = float(gx) / float(CELLS);
+            pushVert(u, v, 0.0f);
+        }
+    }
+
+    // Surface triangles (CCW +Y up)
+    for (uint32_t gz = 0; gz < CELLS; ++gz) {
+        for (uint32_t gx = 0; gx < CELLS; ++gx) {
+            uint32_t i0 = gz * V + gx;
+            uint32_t i1 = i0 + 1;
+            uint32_t i2 = i0 + V;
+            uint32_t i3 = i2 + 1;
+            mesh.indices.push_back(i0);
+            mesh.indices.push_back(i2);
+            mesh.indices.push_back(i1);
+            mesh.indices.push_back(i1);
+            mesh.indices.push_back(i2);
+            mesh.indices.push_back(i3);
+        }
+    }
+
+    // Helper: add outward-facing downward skirt along an edge sequence of top vertex indices
+    auto addEdgeSkirt = [&](const std::vector<uint32_t>& topEdge) {
+        std::vector<uint32_t> botEdge;
+        botEdge.reserve(topEdge.size());
+        for (uint32_t ti : topEdge) {
+            const Vertex& tv = mesh.vertices[ti];
+            botEdge.push_back(pushVert(tv.uv.x, tv.uv.y, 1.0f));
+        }
+        for (size_t k = 0; k + 1 < topEdge.size(); ++k) {
+            uint32_t t0 = topEdge[k];
+            uint32_t t1 = topEdge[k + 1];
+            uint32_t b0 = botEdge[k];
+            uint32_t b1 = botEdge[k + 1];
+            mesh.indices.push_back(t0);
+            mesh.indices.push_back(t1);
+            mesh.indices.push_back(b0);
+            mesh.indices.push_back(t1);
+            mesh.indices.push_back(b1);
+            mesh.indices.push_back(b0);
+        }
+    };
+
+    // North (z=0, x: 0->16), East (x=16, z: 0->16), South (z=16, x: 16->0), West (x=0, z: 16->0)
+    std::vector<uint32_t> eN(V), eE(V), eS(V), eW(V);
+    for (uint32_t k = 0; k < V; ++k) {
+        eN[k] = k;
+        eE[k] = k * V + CELLS;
+        eS[k] = CELLS * V + (CELLS - k);
+        eW[k] = (CELLS - k) * V;
+    }
+    addEdgeSkirt(eN);
+    addEdgeSkirt(eE);
+    addEdgeSkirt(eS);
+    addEdgeSkirt(eW);
+
+    return mesh;
+}
+
 } // namespace
 
 std::vector<MeshData> MeshGenerator::generateAllMeshes() {
@@ -3119,6 +3206,7 @@ std::vector<MeshData> MeshGenerator::generateAllMeshes() {
     meshes[size_t(MeshID::CharLegsPants)]     = buildCharLegsPants();
     meshes[size_t(MeshID::WeaponRifle)]       = buildWeaponRifle();
     meshes[size_t(MeshID::WaterGrid)]         = buildWaterGrid();
+    meshes[size_t(MeshID::TerrainPatch)]      = buildTerrainPatch();
 
     return meshes;
 }

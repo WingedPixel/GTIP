@@ -64,6 +64,7 @@ enum class MeshID : uint32_t {
     CharLegsPants,
     WeaponRifle,
     WaterGrid,
+    TerrainPatch,
     Count
 };
 
@@ -175,6 +176,8 @@ struct HUDState {
     int activeTrafficCount = 0;
     int activePedCount = 0;
     int activePoliceCount = 0;
+    int terrainNodeCount = 0;
+    int terrainMaxLod = 6;
     int score = 0;
     int cash = 500;
     bool robbingActive = false;

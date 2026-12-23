@@ -30,6 +30,11 @@ struct GpuGIProbe {
     vec4 meta; // x=skyVis, y=indoor, z=emissiveBounce, w=pad
 };
 
+struct GpuTerrainNode {
+    vec4 originSizeLevel; // x=minX, y=minZ, z=patchWorldSize, w=lodLevel (0..6)
+    vec4 morphSkirt;      // x=morphStartDist, y=morphEndDist, z=skirtDepth, w=gridQuads (16.0)
+};
+
 // ============================================================================
 // SET 0: Global Scene UBOs, SSBOs, Mipmapped PBR 2D Texture Arrays & Interior Cubemap
 // ============================================================================
@@ -60,6 +65,7 @@ layout(set = 0, binding = 0, std140) uniform SceneUBO {
     vec4 probePosRadius;      // xyz = active reflection probe capture pos, w = parallax radius
     vec4 probeBoxMin;         // xyz = parallax box min, w = maxMip (5.0)
     vec4 probeBoxMax;         // xyz = parallax box max, w = pad
+    vec4 terrainParams;       // x=minX (-800), y=minZ (-800), z=worldSpan (1600), w=invWorldSpan
     uint lightCount;
     uint frameIndex;
     uint debugViewMode;
@@ -99,6 +105,36 @@ layout(set = 0, binding = 8) uniform sampler2DArray uOrmArray;
 layout(set = 0, binding = 9) uniform sampler2D uBlueNoise;
 // 4-variation 512x512x6 mipmapped procedural room cubemap array for Interior Mapping!
 layout(set = 0, binding = 10) uniform samplerCubeArray uInteriorCubes;
+// 1024x1024 RGBA16F CDLOD Heightmap (R=height, G=normal.x, B=normal.z, A=biomeMask)
+layout(set = 0, binding = 11) uniform sampler2D uHeightmap;
+// Dynamically tessellated Quadtree Terrain leaf nodes selected per frame
+layout(set = 0, binding = 12, std430) readonly buffer TerrainNodeBuffer {
+    GpuTerrainNode terrainNodes[];
+};
+
+// Shared CDLOD Quadtree Terrain Vertex Geomorphing + Heightmap Displacement
+vec3 evalTerrainVertex(vec2 patchUV, float isSkirt, GpuTerrainNode node, bool enableMorph, out vec2 outHeightUV, out vec4 outHmSample) {
+    float gridQuads = max(node.morphSkirt.w, 16.0);
+    vec2 rawXZ = node.originSizeLevel.xy + patchUV * node.originSizeLevel.z;
+    vec2 rawUV = (rawXZ - scene.terrainParams.xy) * scene.terrainParams.w;
+    vec4 hmRaw = textureLod(uHeightmap, clamp(rawUV, vec2(0.0), vec2(1.0)), 0.0);
+
+    vec2 finalUV = patchUV;
+    if (enableMorph && node.originSizeLevel.w > 0.5) {
+        float dist = length(vec3(rawXZ.x, hmRaw.r, rawXZ.y) - scene.cameraPosTime.xyz);
+        float morphK = clamp((dist - node.morphSkirt.x) / max(node.morphSkirt.y - node.morphSkirt.x, 1.0), 0.0, 1.0);
+        vec2 gridCoord = patchUV * gridQuads;
+        vec2 fracOdd = fract(gridCoord * 0.5) * 2.0; // 1.0 on odd verts, 0.0 on even coarse-parent verts
+        finalUV = (gridCoord - fracOdd * morphK) / gridQuads;
+    }
+
+    vec2 worldXZ = node.originSizeLevel.xy + finalUV * node.originSizeLevel.z;
+    outHeightUV = clamp((worldXZ - scene.terrainParams.xy) * scene.terrainParams.w, vec2(0.0), vec2(1.0));
+    outHmSample = textureLod(uHeightmap, outHeightUV, 0.0);
+
+    float y = outHmSample.r - isSkirt * node.morphSkirt.z;
+    return vec3(worldXZ.x, y, worldXZ.y);
+}
 
 layout(push_constant) uniform PushDraw {
     uint instanceOffset;
