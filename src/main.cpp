@@ -23,7 +23,9 @@
 #endif
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <cwchar>
 #include <fstream>
@@ -270,9 +272,196 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
+// ============================================================================
+// Zero-Dependency Spec-Compliant RGBA PNG Writer (Stored DEFLATE + CRC32 + Adler32)
+// ============================================================================
+bool writePngRGBA(const std::string& path, const uint8_t* rgba, uint32_t w, uint32_t h) {
+    if (!rgba || w == 0 || h == 0) return false;
+
+    static uint32_t crcTable[256];
+    static bool crcInit = false;
+    if (!crcInit) {
+        for (uint32_t n = 0; n < 256; ++n) {
+            uint32_t c = n;
+            for (int k = 0; k < 8; ++k) {
+                c = (c & 1u) ? (0xEDB88320u ^ (c >> 1u)) : (c >> 1u);
+            }
+            crcTable[n] = c;
+        }
+        crcInit = true;
+    }
+    auto crc32 = [](const uint8_t* data, size_t len, uint32_t seed = 0xFFFFFFFFu) -> uint32_t {
+        uint32_t c = seed;
+        for (size_t i = 0; i < len; ++i) {
+            c = crcTable[(c ^ data[i]) & 0xFFu] ^ (c >> 8u);
+        }
+        return c ^ 0xFFFFFFFFu;
+    };
+    auto pushBE32 = [](std::vector<uint8_t>& out, uint32_t v) {
+        out.push_back(static_cast<uint8_t>((v >> 24u) & 0xFFu));
+        out.push_back(static_cast<uint8_t>((v >> 16u) & 0xFFu));
+        out.push_back(static_cast<uint8_t>((v >>  8u) & 0xFFu));
+        out.push_back(static_cast<uint8_t>( v         & 0xFFu));
+    };
+    auto pushChunk = [&](std::vector<uint8_t>& out, const char type[4], const uint8_t* payload, size_t len) {
+        pushBE32(out, static_cast<uint32_t>(len));
+        const size_t typePos = out.size();
+        out.insert(out.end(), type, type + 4);
+        if (len > 0) out.insert(out.end(), payload, payload + len);
+        const uint32_t crc = crc32(out.data() + typePos, 4 + len);
+        pushBE32(out, crc);
+    };
+
+    // Build filtered scanlines (filter type 0 = None per row)
+    const size_t rowBytes = size_t(w) * 4u;
+    std::vector<uint8_t> raw;
+    raw.reserve(size_t(h) * (rowBytes + 1u));
+    uint32_t s1 = 1u, s2 = 0u;
+    for (uint32_t y = 0; y < h; ++y) {
+        raw.push_back(0u);
+        s1 = (s1 + 0u) % 65521u;
+        s2 = (s2 + s1) % 65521u;
+        const uint8_t* row = rgba + size_t(y) * rowBytes;
+        for (size_t x = 0; x < rowBytes; x += 4u) {
+            const uint8_t r = row[x + 0u];
+            const uint8_t g = row[x + 1u];
+            const uint8_t b = row[x + 2u];
+            const uint8_t a = 255u; // Force opaque alpha for clean visual inspection
+            raw.push_back(r); s1 = (s1 + r) % 65521u; s2 = (s2 + s1) % 65521u;
+            raw.push_back(g); s1 = (s1 + g) % 65521u; s2 = (s2 + s1) % 65521u;
+            raw.push_back(b); s1 = (s1 + b) % 65521u; s2 = (s2 + s1) % 65521u;
+            raw.push_back(a); s1 = (s1 + a) % 65521u; s2 = (s2 + s1) % 65521u;
+        }
+    }
+    const uint32_t adler32 = (s2 << 16u) | s1;
+
+    // Wrap raw scanlines in valid zlib stored DEFLATE stream (max 65535 bytes/block)
+    std::vector<uint8_t> zlib;
+    zlib.reserve(raw.size() + (raw.size() / 65535u + 1u) * 5u + 6u);
+    zlib.push_back(0x78u);
+    zlib.push_back(0x01u);
+    size_t offset = 0;
+    while (offset < raw.size()) {
+        const size_t chunk = std::min<size_t>(65535u, raw.size() - offset);
+        const bool isLast = (offset + chunk >= raw.size());
+        zlib.push_back(isLast ? 0x01u : 0x00u);
+        const uint16_t len16 = static_cast<uint16_t>(chunk);
+        const uint16_t nlen16 = static_cast<uint16_t>(~len16);
+        zlib.push_back(static_cast<uint8_t>(len16 & 0xFFu));
+        zlib.push_back(static_cast<uint8_t>((len16 >> 8u) & 0xFFu));
+        zlib.push_back(static_cast<uint8_t>(nlen16 & 0xFFu));
+        zlib.push_back(static_cast<uint8_t>((nlen16 >> 8u) & 0xFFu));
+        zlib.insert(zlib.end(), raw.begin() + static_cast<ptrdiff_t>(offset),
+                    raw.begin() + static_cast<ptrdiff_t>(offset + chunk));
+        offset += chunk;
+    }
+    pushBE32(zlib, adler32);
+
+    std::vector<uint8_t> png;
+    png.reserve(zlib.size() + 64u);
+    static constexpr uint8_t kSig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
+    png.insert(png.end(), kSig, kSig + 8);
+
+    std::vector<uint8_t> ihdr;
+    ihdr.reserve(13);
+    pushBE32(ihdr, w);
+    pushBE32(ihdr, h);
+    ihdr.push_back(8u); // 8-bit depth
+    ihdr.push_back(6u); // RGBA
+    ihdr.push_back(0u); // deflate
+    ihdr.push_back(0u); // standard filter
+    ihdr.push_back(0u); // non-interlaced
+    pushChunk(png, "IHDR", ihdr.data(), ihdr.size());
+    pushChunk(png, "IDAT", zlib.data(), zlib.size());
+    pushChunk(png, "IEND", nullptr, 0);
+
+    std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
+    if (!ofs.is_open()) return false;
+    ofs.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
+    return static_cast<bool>(ofs);
+}
+
+struct CliOptions {
+    bool headless = false;
+    bool smokeTest = false;
+    bool validate = false;
+    bool hideHud = false;
+    uint32_t frames = 30;
+    uint32_t width = 1600;
+    uint32_t height = 900;
+    std::string capturePath;
+    std::string cameraPreset = "default";
+    std::string weatherPreset;
+    std::string wireframePreset;
+    int debugViewMode = -1;
+    float timeOfDay = -1.0f;
+};
+
+std::vector<std::string> tokenizeCommandLine(const wchar_t* cmdLine) {
+    std::vector<std::string> args;
+    if (!cmdLine) return args;
+    const wchar_t* p = cmdLine;
+    while (*p) {
+        while (*p == L' ' || *p == L'\t') ++p;
+        if (!*p) break;
+        std::string cur;
+        bool inQuotes = false;
+        while (*p && (inQuotes || (*p != L' ' && *p != L'\t'))) {
+            if (*p == L'"') {
+                inQuotes = !inQuotes;
+            } else {
+                cur.push_back((*p < 128) ? static_cast<char>(*p) : '?');
+            }
+            ++p;
+        }
+        if (!cur.empty()) args.push_back(std::move(cur));
+    }
+    return args;
+}
+
+CliOptions parseCli(const wchar_t* fullCmdLine) {
+    CliOptions opt{};
+    const auto args = tokenizeCommandLine(fullCmdLine);
+    for (size_t i = 1; i < args.size(); ++i) {
+        const std::string& a = args[i];
+        auto nextVal = [&]() -> std::string {
+            return (i + 1 < args.size()) ? args[++i] : std::string{};
+        };
+        if (a == "--headless") {
+            opt.headless = true;
+            opt.smokeTest = true;
+        } else if (a == "--smoke-test") {
+            opt.smokeTest = true;
+        } else if (a == "--validate") {
+            opt.validate = true;
+        } else if (a == "--no-hud") {
+            opt.hideHud = true;
+        } else if (a == "--frames") {
+            opt.frames = static_cast<uint32_t>(std::max(1, std::atoi(nextVal().c_str())));
+        } else if (a == "--width") {
+            opt.width = static_cast<uint32_t>(std::clamp(std::atoi(nextVal().c_str()), 64, 7680));
+        } else if (a == "--height") {
+            opt.height = static_cast<uint32_t>(std::clamp(std::atoi(nextVal().c_str()), 64, 4320));
+        } else if (a == "--capture") {
+            opt.capturePath = nextVal();
+        } else if (a == "--camera") {
+            opt.cameraPreset = nextVal();
+        } else if (a == "--weather") {
+            opt.weatherPreset = nextVal();
+        } else if (a == "--wireframe") {
+            opt.wireframePreset = nextVal();
+        } else if (a == "--debug-view") {
+            opt.debugViewMode = std::clamp(std::atoi(nextVal().c_str()), 0, 17);
+        } else if (a == "--time") {
+            opt.timeOfDay = static_cast<float>(std::atof(nextVal().c_str()));
+        }
+    }
+    return opt;
+}
+
 } // namespace
 
-int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR lpCmdLine, int nCmdShow) {
+int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR /*lpCmdLine*/, int nCmdShow) {
     SetProcessDPIAware();
     SetUnhandledExceptionFilter(gtipCrashFilter);
 
@@ -284,82 +473,104 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR lpCm
         }
     }
 
-    bool smokeTest = false;
-    if (lpCmdLine && std::wcsstr(lpCmdLine, L"--smoke-test") != nullptr) {
-        smokeTest = true;
-    }
-    const wchar_t* fullCmd = GetCommandLineW();
-    if (fullCmd && std::wcsstr(fullCmd, L"--smoke-test") != nullptr) {
-        smokeTest = true;
-    }
+    const CliOptions cli = parseCli(GetCommandLineW());
+    const bool headless = cli.headless;
+    const bool smokeTest = cli.smokeTest;
 
-    if (smokeTest) {
-        logApp("Smoke-test mode enabled (--smoke-test): running init + 30 rendered frames.");
+    if (headless) {
+        logApp("Headless offscreen validation mode enabled (--headless): " +
+               std::to_string(cli.width) + "x" + std::to_string(cli.height) +
+               ", frames=" + std::to_string(cli.frames) +
+               ", validate=" + (cli.validate ? "ON" : "OFF") +
+               ", camera=" + cli.cameraPreset +
+               (cli.capturePath.empty() ? "" : (", capture=" + cli.capturePath)) + ".");
+    } else if (smokeTest) {
+        logApp("Smoke-test mode enabled (--smoke-test): running init + " + std::to_string(cli.frames) + " rendered frames.");
     }
-
-    constexpr uint32_t kInitialWidth = 1600;
-    constexpr uint32_t kInitialHeight = 900;
 
     gtip::InputState input;
     gtip::GraphicsSettings settings;
+    if (cli.hideHud) settings.showDebugOverlay = false;
+    if (cli.timeOfDay >= 0.0f) settings.timeOfDay = cli.timeOfDay;
+    if (cli.debugViewMode >= 0) settings.debugViewMode = cli.debugViewMode;
+    if (cli.weatherPreset == "clear") {
+        settings.weather = gtip::WeatherType::Clear;
+        settings.rainIntensity = 0.0f; settings.wetness = 0.0f; settings.fogWeatherBoost = 0.0f; settings.cloudCoverage = 0.38f;
+    } else if (cli.weatherPreset == "cloudy") {
+        settings.weather = gtip::WeatherType::PartlyCloudy;
+        settings.rainIntensity = 0.0f; settings.wetness = 0.15f; settings.fogWeatherBoost = 0.15f; settings.cloudCoverage = 0.68f;
+    } else if (cli.weatherPreset == "foggy") {
+        settings.weather = gtip::WeatherType::Foggy;
+        settings.rainIntensity = 0.0f; settings.wetness = 0.30f; settings.fogWeatherBoost = 0.90f; settings.cloudCoverage = 0.62f;
+    } else if (cli.weatherPreset == "rainy") {
+        settings.weather = gtip::WeatherType::Rainy;
+        settings.rainIntensity = 0.92f; settings.wetness = 0.92f; settings.fogWeatherBoost = 0.55f; settings.cloudCoverage = 0.84f;
+    }
+    if (cli.wireframePreset == "wire") settings.wireframeMode = gtip::WireframeMode::Wireframe;
+    else if (cli.wireframePreset == "overlay") settings.wireframeMode = gtip::WireframeMode::MagentaOverlay;
+    else if (cli.wireframePreset == "off") settings.wireframeMode = gtip::WireframeMode::Off;
+
     AppWindowState appState{};
     appState.input = &input;
     appState.smokeTest = smokeTest;
-    appState.clientWidth = kInitialWidth;
-    appState.clientHeight = kInitialHeight;
+    appState.clientWidth = cli.width;
+    appState.clientHeight = cli.height;
 
     const wchar_t* kClassName = L"GTIPVulkan14WindowClass";
-    WNDCLASSEXW wc{};
-    wc.cbSize = sizeof(WNDCLASSEXW);
-    wc.style = CS_HREDRAW | CS_VREDRAW | CS_OWNDC;
-    wc.lpfnWndProc = MainWndProc;
-    wc.hInstance = hInstance;
-    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
-    wc.lpszClassName = kClassName;
+    HWND hwnd = nullptr;
+    if (!headless) {
+        WNDCLASSEXW wc{};
+        wc.cbSize = sizeof(WNDCLASSEXW);
+        wc.style = CS_HREDRAW | CS_VREDRAW | CS_OWNDC;
+        wc.lpfnWndProc = MainWndProc;
+        wc.hInstance = hInstance;
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        wc.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
+        wc.lpszClassName = kClassName;
 
-    if (!RegisterClassExW(&wc)) {
-        logApp("ERROR: RegisterClassExW failed.");
-        return 1;
+        if (!RegisterClassExW(&wc)) {
+            logApp("ERROR: RegisterClassExW failed.");
+            return 1;
+        }
+
+        RECT wr{0, 0, static_cast<LONG>(cli.width), static_cast<LONG>(cli.height)};
+        const DWORD style = WS_OVERLAPPEDWINDOW;
+        AdjustWindowRect(&wr, style, FALSE);
+        const int winW = wr.right - wr.left;
+        const int winH = wr.bottom - wr.top;
+        const int screenW = GetSystemMetrics(SM_CXSCREEN);
+        const int screenH = GetSystemMetrics(SM_CYSCREEN);
+        const int winX = std::max(0, (screenW - winW) / 2);
+        const int winY = std::max(0, (screenH - winH) / 2);
+
+        hwnd = CreateWindowExW(
+            0,
+            kClassName,
+            L"GTIP \u2014 Grand Theft IP [Vulkan 1.4 AAA Engine]",
+            style,
+            winX, winY, winW, winH,
+            nullptr, nullptr, hInstance, &appState);
+
+        if (!hwnd) {
+            logApp("ERROR: CreateWindowExW failed.");
+            return 1;
+        }
+
+        // Register Raw Input mouse for smooth FPS / vehicle camera control
+        RAWINPUTDEVICE rid{};
+        rid.usUsagePage = 0x01; // Generic desktop controls
+        rid.usUsage = 0x02;     // Mouse
+        rid.dwFlags = 0;
+        rid.hwndTarget = hwnd;
+        if (!RegisterRawInputDevices(&rid, 1, sizeof(rid))) {
+            logApp("WARNING: RegisterRawInputDevices(mouse) failed; mouse look may be limited.");
+        }
+
+        ShowWindow(hwnd, smokeTest ? SW_SHOWNOACTIVATE : nCmdShow);
+        UpdateWindow(hwnd);
     }
 
-    RECT wr{0, 0, static_cast<LONG>(kInitialWidth), static_cast<LONG>(kInitialHeight)};
-    const DWORD style = WS_OVERLAPPEDWINDOW;
-    AdjustWindowRect(&wr, style, FALSE);
-    const int winW = wr.right - wr.left;
-    const int winH = wr.bottom - wr.top;
-    const int screenW = GetSystemMetrics(SM_CXSCREEN);
-    const int screenH = GetSystemMetrics(SM_CYSCREEN);
-    const int winX = std::max(0, (screenW - winW) / 2);
-    const int winY = std::max(0, (screenH - winH) / 2);
-
-    HWND hwnd = CreateWindowExW(
-        0,
-        kClassName,
-        L"GTIP \u2014 Grand Theft IP [Vulkan 1.4 AAA Engine]",
-        style,
-        winX, winY, winW, winH,
-        nullptr, nullptr, hInstance, &appState);
-
-    if (!hwnd) {
-        logApp("ERROR: CreateWindowExW failed.");
-        return 1;
-    }
-
-    // Register Raw Input mouse for smooth FPS / vehicle camera control
-    RAWINPUTDEVICE rid{};
-    rid.usUsagePage = 0x01; // Generic desktop controls
-    rid.usUsage = 0x02;     // Mouse
-    rid.dwFlags = 0;
-    rid.hwndTarget = hwnd;
-    if (!RegisterRawInputDevices(&rid, 1, sizeof(rid))) {
-        logApp("WARNING: RegisterRawInputDevices(mouse) failed; mouse look may be limited.");
-    }
-
-    ShowWindow(hwnd, smokeTest ? SW_SHOWNOACTIVATE : nCmdShow);
-    UpdateWindow(hwnd);
-
-    // Initialize World, Audio, Gameplay, and Vulkan 1.4 Renderer
+    // Initialize World, Audio (skipped in headless mode), Gameplay, and Vulkan 1.4 Renderer
     gtip::CityWorld city;
     logApp("Generating procedural open-world city...");
     city.generate(2026);
@@ -368,28 +579,49 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR lpCm
            std::to_string(city.dockSpawns().size()) + " harbor docks.");
 
     gtip::AudioEngine audio;
-    const bool audioOk = audio.init();
-    logApp(audioOk ? "Procedural real-time AudioEngine initialized." : "AudioEngine unavailable (continuing muted).");
+    const bool audioOk = (!headless) && audio.init();
+    logApp(headless ? "AudioEngine bypassed in headless validation mode."
+                    : (audioOk ? "Procedural real-time AudioEngine initialized." : "AudioEngine unavailable (continuing muted)."));
 
     gtip::GameWorld game;
     game.init(&city, audioOk ? &audio : nullptr);
+    if (cli.cameraPreset == "city") {
+        game.setValidationCamera({-95.0f, 42.0f, -130.0f}, 0.62f, -0.22f);
+    } else if (cli.cameraPreset == "ocean") {
+        game.setValidationCamera({360.0f, 14.0f, 240.0f}, 0.78f, -0.14f);
+    } else if (cli.cameraPreset == "boat") {
+        game.setValidationCamera({340.0f, 6.5f, 310.0f}, 1.15f, -0.16f);
+    } else if (cli.cameraPreset == "bridge") {
+        game.setValidationCamera({230.0f, 18.0f, 95.0f}, 0.15f, -0.14f);
+    } else if (cli.cameraPreset == "sky") {
+        game.setValidationCamera({40.0f, 16.0f, 40.0f}, 0.55f, 0.42f);
+    }
     logApp("GameWorld simulation initialized.");
 
     gtip::VulkanRenderer renderer;
     appState.renderer = &renderer;
-    if (!renderer.init(hwnd, appState.clientWidth, appState.clientHeight, city)) {
+    gtip::RendererConfig rcfg{};
+    rcfg.hwnd = hwnd;
+    rcfg.width = appState.clientWidth;
+    rcfg.height = appState.clientHeight;
+    rcfg.headless = headless;
+    rcfg.enableValidation = cli.validate;
+    if (!renderer.init(rcfg, city)) {
         logApp("FATAL: VulkanRenderer::init failed!");
-        if (!smokeTest) {
+        if (!smokeTest && !headless) {
             MessageBoxA(hwnd,
                         "Failed to initialize Vulkan 1.4 Renderer.\nSee gtip_runtime.log for details.",
                         "GTIP Startup Error", MB_ICONERROR | MB_OK);
         }
-        audio.shutdown();
-        DestroyWindow(hwnd);
+        if (audioOk) audio.shutdown();
+        if (hwnd) {
+            DestroyWindow(hwnd);
+            UnregisterClassW(kClassName, hInstance);
+        }
         return 2;
     }
 
-    if (!smokeTest) {
+    if (!smokeTest && !headless) {
         appState.applyCursorLock(true);
     }
 
@@ -399,7 +631,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR lpCm
     QueryPerformanceCounter(&prevCounter);
     const double invFreq = 1.0 / static_cast<double>(qpcFreq.QuadPart);
 
-    constexpr uint32_t kSmokeFrames = 30;
+    const uint32_t targetFrames = cli.frames;
     uint32_t renderedFrames = 0;
     double totalFrameTimeSec = 0.0;
     int exitCode = 0;
@@ -407,16 +639,18 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR lpCm
     while (appState.running) {
         input.beginFrame();
 
-        MSG msg{};
-        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
-            if (msg.message == WM_QUIT) {
-                appState.running = false;
-                break;
+        if (!headless) {
+            MSG msg{};
+            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+                if (msg.message == WM_QUIT) {
+                    appState.running = false;
+                    break;
+                }
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
             }
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+            if (!appState.running) break;
         }
-        if (!appState.running) break;
 
         LARGE_INTEGER nowCounter{};
         QueryPerformanceCounter(&nowCounter);
@@ -430,7 +664,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR lpCm
         dt = gtip::clampf(dt, 0.0001f, 0.05f);
 
         // Keep cursor centered inside active locked window
-        if (input.cursorLocked && appState.active && !smokeTest) {
+        if (!headless && input.cursorLocked && appState.active && !smokeTest) {
             RECT rc{};
             if (GetClientRect(hwnd, &rc)) {
                 POINT c{(rc.left + rc.right) / 2, (rc.top + rc.bottom) / 2};
@@ -439,10 +673,15 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR lpCm
             }
         }
 
-        // Update simulation when active (or in smoke-test mode)
-        const bool simStep = smokeTest || appState.active;
+        // Update simulation when active (or in smoke-test / headless mode)
+        const bool simStep = headless || smokeTest || appState.active;
         if (simStep) {
             game.update(dt, input, settings);
+        }
+
+        // Request GPU->CPU offscreen frame readback on the final headless frame for pixel sanity + optional PNG export
+        if (headless && (renderedFrames + 1u == targetFrames)) {
+            renderer.requestCaptureNextFrame();
         }
 
         gtip::HUDState hud = game.hud();
@@ -455,14 +694,20 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR lpCm
         renderedFrames++;
         totalFrameTimeSec += std::max(rawDt, 1e-6);
 
-        if (smokeTest && renderedFrames >= kSmokeFrames) {
+        if ((headless || smokeTest) && renderedFrames >= targetFrames) {
             const double avgFps = static_cast<double>(renderedFrames) / std::max(totalFrameTimeSec, 1e-6);
+            const uint32_t valErrs = renderer.validationErrorCount();
+            const uint32_t valWarns = renderer.validationWarningCount();
+
             char summary[512];
             std::snprintf(summary, sizeof(summary),
-                          "SMOKE TEST PASSED! GPU=%s | Frames=%u | AvgFPS=%.1f | StaticInst=%zu | DynInst=%zu | Lights=%zu | Traffic=%d | Peds=%d | Police=%d | Audio=%s",
+                          "%s PASSED! GPU=%s | Frames=%u | AvgFPS=%.1f | ValErrors=%u | ValWarnings=%u | StaticInst=%zu | DynInst=%zu | Lights=%zu | Traffic=%d | Peds=%d | Police=%d | Audio=%s",
+                          headless ? "HEADLESS VALIDATION" : "SMOKE TEST",
                           renderer.gpuName().c_str(),
                           renderedFrames,
                           avgFps,
+                          valErrs,
+                          valWarns,
                           city.staticInstances().size(),
                           game.dynamicInstances().size(),
                           game.dynamicLights().size(),
@@ -472,15 +717,72 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR lpCm
                           audioOk ? "ON" : "OFF");
             logApp(summary);
             logApp("Active AAA Subsystems: DynamicGI=ON, CSM=4096x4-SDSM, VBAO=32-bit, SSR=ON, TAA=ON, VolClouds=ON, VolFog=ON, FFTOcean=ON, LensFlare=ON, AutoExposure=ON");
+
+            if (headless) {
+                std::vector<uint8_t> rgba;
+                uint32_t capW = 0, capH = 0;
+                if (renderer.captureLastFrameRGBA(rgba, capW, capH)) {
+                    const size_t pxCount = size_t(capW) * size_t(capH);
+                    double sumLuma = 0.0, sumLumaSq = 0.0;
+                    double minLuma = 1.0, maxLuma = 0.0;
+                    size_t nonBlack = 0;
+                    for (size_t p = 0; p < pxCount; ++p) {
+                        const double r = rgba[p * 4u + 0u] / 255.0;
+                        const double g = rgba[p * 4u + 1u] / 255.0;
+                        const double b = rgba[p * 4u + 2u] / 255.0;
+                        const double luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                        sumLuma += luma;
+                        sumLumaSq += luma * luma;
+                        if (luma < minLuma) minLuma = luma;
+                        if (luma > maxLuma) maxLuma = luma;
+                        if (luma > 0.01) ++nonBlack;
+                    }
+                    const double meanLuma = sumLuma / std::max<double>(1.0, static_cast<double>(pxCount));
+                    const double varLuma = std::max(0.0, (sumLumaSq / std::max<double>(1.0, static_cast<double>(pxCount))) - meanLuma * meanLuma);
+                    const double stdLuma = std::sqrt(varLuma);
+                    const double nonBlackPct = (100.0 * static_cast<double>(nonBlack)) / std::max<double>(1.0, static_cast<double>(pxCount));
+
+                    char pxBuf[256];
+                    std::snprintf(pxBuf, sizeof(pxBuf),
+                                  "Frame Sanity (%ux%u): meanLuma=%.3f | stdDev=%.3f | min=%.3f | max=%.3f | nonBlack=%.1f%%",
+                                  capW, capH, meanLuma, stdLuma, minLuma, maxLuma, nonBlackPct);
+                    logApp(pxBuf);
+
+                    if (nonBlackPct < 0.5 || stdLuma < 0.002) {
+                        logApp("ERROR: Captured headless frame failed pixel sanity check (blank or uniform image)!");
+                        exitCode = 5;
+                    }
+                    if (!cli.capturePath.empty()) {
+                        if (writePngRGBA(cli.capturePath, rgba.data(), capW, capH)) {
+                            logApp("Captured headless PNG frame to: " + cli.capturePath);
+                        } else {
+                            logApp("ERROR: Failed to write headless PNG frame to: " + cli.capturePath);
+                            exitCode = 6;
+                        }
+                    }
+                } else {
+                    logApp("ERROR: Failed to read back offscreen headless frame!");
+                    exitCode = 5;
+                }
+            }
+
+            if (valErrs > 0u) {
+                logApp("FAILED: " + std::to_string(valErrs) + " Vulkan validation error(s) detected!");
+                exitCode = 4;
+            }
             break;
         }
     }
 
-    appState.applyCursorLock(false);
+    if (!headless) {
+        appState.applyCursorLock(false);
+    }
     renderer.shutdown();
-    audio.shutdown();
-    DestroyWindow(hwnd);
-    UnregisterClassW(kClassName, hInstance);
+    if (audioOk) audio.shutdown();
+    if (hwnd) {
+        DestroyWindow(hwnd);
+        UnregisterClassW(kClassName, hInstance);
+    }
     logApp("Clean shutdown complete.");
     return exitCode;
 }

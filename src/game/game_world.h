@@ -106,6 +106,8 @@ class GameWorld {
 public:
     void init(const CityWorld* city, AudioEngine* audio);
     void update(float dt, const InputState& input, GraphicsSettings& gfx);
+    void setValidationCamera(const Vec3& pos, float yaw, float pitch);
+    void clearValidationCamera();
 
     // Frame outputs for Vulkan renderer
     const CameraState& camera() const { return m_camera; }
@@ -125,6 +127,10 @@ private:
     float m_simTime = 0.0f;
     CameraState m_camera;
     HUDState m_hud;
+    bool m_validationCamActive = false;
+    Vec3 m_validationCamPos{};
+    float m_validationCamYaw = 0.0f;
+    float m_validationCamPitch = 0.0f;
 
     // Player state
     Vec3 m_playerPos{0.0f, 2.4f, 0.0f};

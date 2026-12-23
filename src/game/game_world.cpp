@@ -3846,10 +3846,46 @@ void GameWorld::spawnExplosion(const Vec3& pos) {
     }
 }
 
+void GameWorld::setValidationCamera(const Vec3& pos, float yaw, float pitch) {
+    m_validationCamActive = true;
+    m_validationCamPos = pos;
+    m_validationCamYaw = yaw;
+    m_validationCamPitch = clampf(pitch, -1.35f, 1.35f);
+    m_camera.position = pos;
+    m_camera.yaw = yaw;
+    m_camera.pitch = m_validationCamPitch;
+    const Vec3 fwd = normalize(Vec3{
+        std::sin(yaw) * std::cos(m_validationCamPitch),
+        std::sin(m_validationCamPitch),
+        std::cos(yaw) * std::cos(m_validationCamPitch)
+    });
+    m_camera.forward = fwd;
+    m_camera.right = normalize(cross(fwd, Vec3{0.0f, 1.0f, 0.0f}));
+    m_camera.up = normalize(cross(m_camera.right, fwd));
+}
+
+void GameWorld::clearValidationCamera() {
+    m_validationCamActive = false;
+}
+
 // ============================================================================
 // GameWorld::updateCamera
 // ============================================================================
 void GameWorld::updateCamera(float dt, const InputState& input) {
+    if (m_validationCamActive) {
+        m_camera.position = m_validationCamPos;
+        m_camera.yaw = m_validationCamYaw;
+        m_camera.pitch = m_validationCamPitch;
+        const Vec3 fwd = normalize(Vec3{
+            std::sin(m_validationCamYaw) * std::cos(m_validationCamPitch),
+            std::sin(m_validationCamPitch),
+            std::cos(m_validationCamYaw) * std::cos(m_validationCamPitch)
+        });
+        m_camera.forward = fwd;
+        m_camera.right = normalize(cross(fwd, Vec3{0.0f, 1.0f, 0.0f}));
+        m_camera.up = normalize(cross(m_camera.right, fwd));
+        return;
+    }
     const float sens = m_hud.aiming ? 0.0017f : 0.0024f;
     const bool allowLook = input.cursorLocked || input.mouseDown(1);
     if (allowLook) {

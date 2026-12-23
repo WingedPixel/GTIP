@@ -6,10 +6,19 @@
 #include "../core/types.h"
 #include "../world/city.h"
 #include "../game/game_world.h"
+#include <cstdint>
 #include <vector>
 #include <string>
 
 namespace gtip {
+
+struct RendererConfig {
+    HWND hwnd = nullptr;
+    uint32_t width = 1600;
+    uint32_t height = 900;
+    bool headless = false;          // Pure offscreen Vulkan mode: no Win32 window, no surface, no swapchain!
+    bool enableValidation = false;  // Enables VK_LAYER_KHRONOS_validation + VK_EXT_debug_utils error counting
+};
 
 class VulkanRenderer {
 public:
@@ -17,6 +26,7 @@ public:
     ~VulkanRenderer();
 
     bool init(HWND hwnd, uint32_t width, uint32_t height, const CityWorld& city);
+    bool init(const RendererConfig& cfg, const CityWorld& city);
     void shutdown();
     void onResize(uint32_t width, uint32_t height);
 
@@ -26,6 +36,13 @@ public:
         const GraphicsSettings& settings,
         float dt,
         HUDState& hudOut);
+
+    // Headless / validation inspection API
+    void requestCaptureNextFrame();
+    bool captureLastFrameRGBA(std::vector<uint8_t>& outRgba, uint32_t& outW, uint32_t& outH) const;
+    bool isHeadless() const;
+    uint32_t validationErrorCount() const;
+    uint32_t validationWarningCount() const;
 
     std::string gpuName() const;
 

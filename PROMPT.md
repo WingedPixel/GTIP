@@ -1004,6 +1004,45 @@ Retuned the 1024x1024x3 FFT ocean wave spectrum and the 256x256 dynamic object h
 
 ---
 
+### Prompt #29 — Headless Offscreen Vulkan Validation Mode, In-Process Validation Messenger & Zero-Dependency PNG Frame Capture
+- **Timestamp (Start)**: `2026-12-23T18:22:08-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-23T18:27:56-05:00`
+- **Duration**: `~5m 48s`
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `75 chars` / `13 words` (`~19 est. input tokens`)
+- **Verified Runtime & Validation**: **47/47 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors & 0 warnings** across all 4 headless 1280×720 offscreen scenarios (`city_clear` 102.1 FPS, `ocean_waves` 114.1 FPS, `rainy_city` 95.7 FPS, `wire_overlay` 102.2 FPS — all 4 exited `0` with verified non-black PNG captures)
+
+#### Exact Prompt
+```text
+can we create a headless offscreen version that can be used for validation?
+```
+
+#### Assistant Response
+```text
+Added a pure headless offscreen Vulkan 1.4 validation mode (`--headless`), in-process `VK_LAYER_KHRONOS_validation` + `VK_EXT_debug_utils` error/warning counting (`--validate`), automatic GPU->CPU pixel sanity checks, zero-dependency RGBA PNG screenshot capture (`--capture`), camera/weather/wireframe CLI presets, and a one-command validation runner (`validate_headless.ps1`), rebuilt all 47 shaders + Release x64 GTIP.exe (0 warnings/errors), verified all 4 headless validation scenarios pass with 0 Vulkan validation errors & 0 warnings on your RTX 3060, updated PROMPT.md, and pushed to https://github.com/WingedPixel/GTIP.
+
+1. Pure Headless Offscreen Vulkan 1.4 Renderer (src/renderer/vulkan_renderer.h, src/renderer/vulkan_renderer.cpp):
+- Added `RendererConfig` (`headless`, `enableValidation`) and `VulkanRenderer::init(const RendererConfig&, const CityWorld&)`.
+- In headless mode, skips `VK_KHR_surface`, `VK_KHR_win32_surface`, `VK_KHR_swapchain`, `vkCreateWin32SurfaceKHR`, `vkAcquireNextImageKHR`, and `vkQueuePresentKHR` completely — requiring only a Vulkan 1.3+ graphics/compute queue.
+- Allocates double-buffered `RGBA8_UNORM` offscreen targets (`COLOR_ATTACHMENT | TRANSFER_SRC`) and a host-visible coherent readback buffer (`offscreenReadbackBuf`), executing the exact same 15-pass AAA pipeline end-to-end.
+- Added in-process `VK_EXT_debug_utils` validation messenger (`--validate`) that logs every `VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT` error/warning and exposes `validationErrorCount()` / `validationWarningCount()` so CI fails deterministically (exit code 4) on any Vulkan validation error.
+
+2. Headless CLI, Pixel Sanity Validator & Zero-Dependency PNG Capture (src/main.cpp, src/game/game_world.h, src/game/game_world.cpp):
+- In `--headless` mode, skips Win32 window creation, Raw Input, message pump, and `AudioEngine`.
+- Added CLI flags: `--headless`, `--validate`, `--frames <N>`, `--width <W>`, `--height <H>`, `--capture <path.png>`, `--camera <default|city|ocean|boat|bridge|sky>`, `--weather <clear|cloudy|foggy|rainy>`, `--wireframe <off|wire|overlay>`, `--debug-view <0..17>`, `--time <hour>`, and `--no-hud`.
+- Automatically reads back the final offscreen frame, verifies luminance sanity (`meanLuma`, `stdDev`, `min`, `max`, `nonBlack%`, failing with exit code 5 on blank/uniform frames), and writes spec-compliant RGBA `.png` captures with a zero-dependency stored-DEFLATE PNG writer.
+
+3. Multi-Scenario Headless Validation Runner (validate_headless.ps1):
+- Runs automated headless validation scenarios with `VK_LAYER_KHRONOS_validation` and saves PNGs to `build/validation/`.
+- Verified all 4 scenarios @ 1280x720 (30 frames each, RTX 3060, `ValErrors=0`, `ValWarnings=0`, `ExitCode=0`):
+  - `city_clear`: 102.1 FPS (`meanLuma=0.249`, `nonBlack=99.9%`)
+  - `ocean_waves`: 114.1 FPS (`meanLuma=0.347`, `nonBlack=100.0%`)
+  - `rainy_city`: 95.7 FPS (`meanLuma=0.229`, `nonBlack=99.2%`)
+  - `wire_overlay`: 102.2 FPS (`meanLuma=0.286`, `nonBlack=100.0%`)
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build
