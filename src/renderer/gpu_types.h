@@ -9,6 +9,8 @@ static constexpr uint32_t MAX_DYNAMIC_LIGHTS = 64;
 static constexpr uint32_t MAX_INSTANCES = 32768;
 static constexpr uint32_t MAX_TERRAIN_NODES = 2048;
 static constexpr uint32_t MAX_DECALS = 4096;
+static constexpr uint32_t RVT_FEEDBACK_SLOTS = 2048;
+static constexpr uint32_t RVT_MAX_BAKES_PER_FRAME = 64;
 static constexpr uint32_t GI_GRID_X = 16;
 static constexpr uint32_t GI_GRID_Y = 6;
 static constexpr uint32_t GI_GRID_Z = 16;
@@ -85,6 +87,17 @@ struct alignas(16) GpuDecalInstance {
     Mat4 invModel;        // World -> Decal Local [-0.5..+0.5]^3
     Vec4 colorAlpha;      // rgb = tint, a = opacity
     Vec4 params;          // x = decalType (0..9), y = roughnessOverride, z = normalStrength, w = seed
+};
+
+struct alignas(16) GpuRvtBakeJob {
+    uint32_t physSlotX;   // Physical cache tile X [0..15]
+    uint32_t physSlotY;   // Physical cache tile Y [0..15]
+    uint32_t virtX;       // Virtual page X [0..(256>>mip)-1]
+    uint32_t virtZ;       // Virtual page Z [0..(256>>mip)-1]
+    uint32_t mipLevel;    // Virtual mip level [0..8]
+    uint32_t pad0;
+    uint32_t pad1;
+    uint32_t pad2;
 };
 
 struct alignas(16) PushDraw {

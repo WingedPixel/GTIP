@@ -14,192 +14,81 @@ layout(location = 1) out vec4 outNormalRough; // RGBA16F: RGB=worldNormal, A=rou
 layout(location = 2) out vec4 outMaterial;    // RGBA8: R=metallic, G=emissive/12.0, B=materialType/16.0, A=coat
 layout(location = 3) out vec2 outVelocity;    // RG16F: unjittered screen UV motion vector
 
-float hash21(vec2 p) {
-    p = fract(p * vec2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
-}
-
-float noise2D(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    float a = hash21(i);
-    float b = hash21(i + vec2(1.0, 0.0));
-    float c = hash21(i + vec2(0.0, 1.0));
-    float d = hash21(i + vec2(1.0, 1.0));
-    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-}
-
-float fbm2(vec2 p) {
-    float v = 0.0;
-    float a = 0.5;
-    mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
-    for (int i = 0; i < 4; ++i) {
-        v += a * noise2D(p);
-        p = rot * p * 2.03 + vec2(13.7, 7.9);
-        a *= 0.5;
-    }
-    return v;
-}
-
-// Procedural micro-bump derivative for natural grass, sand & rock without periodic grid artifacts
-vec2 evalTerrainMicroBump(vec2 p, float eps, float strength) {
-    float h0 = noise2D(p);
-    float hx = noise2D(p + vec2(eps, 0.0));
-    float hy = noise2D(p + vec2(0.0, eps));
-    return vec2(h0 - hx, h0 - hy) * (strength / eps);
-}
-
-// True 3-axis Triplanar sample from uAlbedoArray / uNormalArray (zero steep-slope UV stretching!)
-void sampleTriplanarRock(vec3 worldPos, vec3 N, float macroVar, out vec3 outAlb, out vec3 outWorldBump, out float outRough) {
-    vec3 w = pow(abs(N), vec3(4.0));
-    w /= max(w.x + w.y + w.z, 1e-4);
-
-    // Use Layer 5 (weathered grain, NO sidewalk tile grooves!) + organic geological strata
-    vec2 uvX = worldPos.zy * vec2(0.11, 0.16);
-    vec2 uvY = worldPos.xz * 0.11;
-    vec2 uvZ = worldPos.xy * vec2(0.11, 0.16);
-
-    float tx = texture(uAlbedoArray, vec3(uvX, 5.0)).r;
-    float ty = texture(uAlbedoArray, vec3(uvY, 5.0)).r;
-    float tz = texture(uAlbedoArray, vec3(uvZ, 5.0)).r;
-    float rockGrain = tx * w.x + ty * w.y + tz * w.z;
-
-    vec3 nx = texture(uNormalArray, vec3(uvX, 5.0)).xyz * 2.0 - 1.0;
-    vec3 ny = texture(uNormalArray, vec3(uvY, 5.0)).xyz * 2.0 - 1.0;
-    vec3 nz = texture(uNormalArray, vec3(uvZ, 5.0)).xyz * 2.0 - 1.0;
-
-    // Swizzle tangent normals into world space per projection plane (RNM-style blend)
-    vec3 wnX = vec3(0.0, nx.y, nx.x);
-    vec3 wnY = vec3(ny.x, 0.0, ny.y);
-    vec3 wnZ = vec3(nz.x, nz.y, 0.0);
-    outWorldBump = wnX * w.x + wnY * w.y + wnZ * w.z;
-
-    // Realistic coastal sandstone / granite strata + lichen/crevice variation
-    float strata = 0.80 + 0.20 * sin(worldPos.y * 1.65 + macroVar * 5.2 + fbm2(worldPos.xz * 0.06) * 2.4);
-    float crevice = smoothstep(0.25, 0.78, fbm2(worldPos.xz * 0.18 + vec2(worldPos.y * 0.35)));
-    vec3 warmRock = vec3(0.46, 0.42, 0.36);
-    vec3 coolRock = vec3(0.34, 0.35, 0.34);
-    outAlb = mix(coolRock, warmRock, crevice) * mix(0.76, 1.18, rockGrain) * strata;
-    outRough = clamp(0.84 + (1.0 - rockGrain) * 0.14, 0.72, 0.96);
-}
+const float RVT_ROOT_PAGES  = 256.0;
+const float RVT_TILE_INNER  = 248.0;
+const float RVT_TILE_SIZE   = 256.0;
+const float RVT_TILE_BORDER = 4.0;
+const float RVT_CACHE_SLOTS = 16.0;  // 16x16 tiles = 4096x4096 physical cache!
+const float RVT_VIRT_TEXELS = RVT_ROOT_PAGES * RVT_TILE_INNER; // 63,488 virtual texels
 
 void main() {
-    float camDist = length(vWorldPos - scene.cameraPosTime.xyz);
+    vec2 vUV = clamp(vHeightUV, vec2(0.0), vec2(0.99998));
 
-    // Hardware 16x Anisotropic + mipmapped heightmap sampling & distance-adaptive normal gradient
-    vec2 texel = 1.0 / vec2(textureSize(uHeightmap, 0));
-    vec4 hm = texture(uHeightmap, vHeightUV);
-    float gradScale = 1.0 + clamp(camDist * 0.008, 0.0, 4.0);
-    vec2 gStep = texel * gradScale;
-    float hL = texture(uHeightmap, vHeightUV - vec2(gStep.x, 0.0)).r;
-    float hR = texture(uHeightmap, vHeightUV + vec2(gStep.x, 0.0)).r;
-    float hD = texture(uHeightmap, vHeightUV - vec2(0.0, gStep.y)).r;
-    float hU = texture(uHeightmap, vHeightUV + vec2(0.0, gStep.y)).r;
+    // 1. Compute exact desired virtual mip from screen-space virtual-texel footprint
+    vec2 dxVT = dFdx(vUV * RVT_VIRT_TEXELS);
+    vec2 dyVT = dFdy(vUV * RVT_VIRT_TEXELS);
+    // Anisotropic-aware mip selection uses the minor axis so 16x AF gets crisp sharp tiles at grazing angles!
+    float lenX = length(dxVT);
+    float lenY = length(dyVT);
+    float minorRho = min(lenX, lenY);
+    float majorRho = max(lenX, lenY);
+    float anisoRho = max(minorRho, majorRho / 8.0);
+    uint desiredMip = uint(clamp(floor(log2(max(anisoRho, 1.0))), 0.0, 8.0));
 
-    float twoCell = 2.0 * scene.terrainParams.z * gStep.x;
-    vec3 Ngeom = normalize(vec3(-(hR - hL) / twoCell, 1.0, -(hU - hD) / twoCell));
-    vec3 Nbaked = normalize(vec3(hm.g, sqrt(max(1.0 - hm.g * hm.g - hm.b * hm.b, 0.04)), hm.b));
-    vec3 N = normalize(mix(Ngeom, Nbaked, 0.40));
+    // 2. Zero-overhead 1/32-grid GPU Feedback write (1 pixel per 32x32 screen tile, zero atomics!)
+    ivec2 px = ivec2(gl_FragCoord.xy);
+    if (((px.x & 31) == 15) && ((px.y & 31) == 15)) {
+        uint gx = uint(px.x >> 5);
+        uint gy = uint(px.y >> 5);
+        uint fbSlot = (gy * 64u + gx) & 2047u;
+        float reqPages = RVT_ROOT_PAGES / exp2(float(desiredMip));
+        uint rvx = min(uint(vUV.x * reqPages), uint(reqPages) - 1u);
+        uint rvz = min(uint(vUV.y * reqPages), uint(reqPages) - 1u);
+        rvtFeedback[fbSlot] = 0x80000000u | (desiredMip << 16u) | (rvz << 8u) | rvx;
+    }
 
-    float height = vWorldPos.y;
-    float biome  = clamp(hm.a, 0.0, 1.0); // 0.0=seabed, 0.33=beach sand, 0.66=urban concrete, 1.0=hillside grass
-    float slope  = 1.0 - clamp(N.y, 0.0, 1.0);
-    float nearDetail = 1.0 - smoothstep(25.0, 240.0, camDist);
+    // 3. O(1) Indirection Page Table lookup -> highest-res resident tile covering this pixel!
+    ivec2 ptCoord = clamp(ivec2(vUV * RVT_ROOT_PAGES), ivec2(0), ivec2(255));
+    uvec4 ptEntry = texelFetch(uRvtPageTable, ptCoord, 0);
+    float physSlotX   = float(ptEntry.r);
+    float physSlotY   = float(ptEntry.g);
+    float residentMip = float(ptEntry.b);
 
-    // Multi-scale anti-tiling macro & mid variation (eliminates visible repetition across 1600m hills!)
-    float macroVar  = fbm2(vWorldPos.xz * 0.014);
-    float midVar    = fbm2(vWorldPos.xz * 0.068 + vec2(17.3, -9.1));
-    float fineVar   = noise2D(vWorldPos.xz * 0.45);
+    float resPages = RVT_ROOT_PAGES / exp2(residentMip);
+    vec2 continuousTile = vUV * resPages;
+    vec2 inTileUV = fract(continuousTile);
 
-    // 1. Coastal Hillside Grass & Meadow (dual rotated scales, NO double-darkening or plaid striping!)
-    vec2 uvGrassA = vWorldPos.xz * 0.13;
-    vec2 uvGrassB = mat2(0.7986, 0.6018, -0.6018, 0.7986) * (vWorldPos.xz * 0.043) + vec2(4.7, 2.3);
-    vec3 gTexA = texture(uAlbedoArray, vec3(uvGrassA, 6.0)).rgb;
-    vec3 gTexB = texture(uAlbedoArray, vec3(uvGrassB, 6.0)).rgb;
-    // Normalize texture luminance variation around 1.0 so grass palette stays vibrant & sunlit!
-    float gDetail = dot(mix(gTexA, gTexB, 0.50), vec3(0.30, 0.59, 0.11));
-    float gMod = clamp(0.74 + gDetail * 0.56, 0.65, 1.25);
+    const float innerRatio = RVT_TILE_INNER / RVT_TILE_SIZE;   // 248/256
+    const float borderFrac = RVT_TILE_BORDER / RVT_TILE_SIZE;  // 4/256
+    vec2 cacheUV = (vec2(physSlotX, physSlotY) + borderFrac + inTileUV * innerRatio) / RVT_CACHE_SLOTS;
 
-    vec3 lushValleyGrass  = vec3(0.24, 0.39, 0.14);
-    vec3 sunlitHillGrass  = vec3(0.42, 0.47, 0.20);
-    vec3 dryMeadowPatch   = vec3(0.50, 0.46, 0.25);
-    float dryMask = smoothstep(0.42, 0.78, macroVar) * smoothstep(8.0, 38.0, height);
-    vec3 grassCol = mix(lushValleyGrass, sunlitHillGrass, smoothstep(0.22, 0.78, midVar));
-    grassCol = mix(grassCol, dryMeadowPatch, dryMask * 0.65);
-    vec3 grassAlb = grassCol * gMod * mix(0.86, 1.12, fineVar);
+    // 4. Analytical continuous derivatives clamped inside 4px tile gutter for seam-free 16x Anisotropic Filtering!
+    float gradScale = innerRatio / RVT_CACHE_SLOTS;
+    vec2 dUVdx = dFdx(continuousTile) * gradScale;
+    vec2 dUVdy = dFdy(continuousTile) * gradScale;
+    const float maxGutterGrad = 3.5 / (RVT_CACHE_SLOTS * RVT_TILE_SIZE); // 3.5 / 4096
+    float gxLen = length(dUVdx);
+    if (gxLen > maxGutterGrad) dUVdx *= (maxGutterGrad / gxLen);
+    float gyLen = length(dUVdy);
+    if (gyLen > maxGutterGrad) dUVdy *= (maxGutterGrad / gyLen);
 
-    vec3 gNrmA = texture(uNormalArray, vec3(uvGrassA, 6.0)).xyz * 2.0 - 1.0;
-    vec3 gNrmB = texture(uNormalArray, vec3(uvGrassB, 6.0)).xyz * 2.0 - 1.0;
-    vec3 grassNrm = normalize(mix(gNrmA, gNrmB, 0.5) + vec3(evalTerrainMicroBump(vWorldPos.xz * 2.6, 0.15, 0.12 * nearDetail), 0.0));
-    float grassRough = clamp(0.84 + (midVar - 0.5) * 0.12 + dryMask * 0.06, 0.74, 0.96);
+    // 5. O(1) Two Physical Cache Fetches replace ~15 texture fetches + triplanar + 4-octave FBM!
+    vec4 rvtAlbAO    = textureGrad(uRvtPhysAlbedo,      cacheUV, dUVdx, dUVdy);
+    vec4 rvtNrmRough = textureGrad(uRvtPhysNormalRough, cacheUV, dUVdx, dUVdy);
 
-    // 2. Urban Carved Building Pad & Courtyard Concrete (matches SidewalkBlock 0.14 metric scale 1:1!)
-    vec2 uvConc = vWorldPos.xz * 0.14;
-    vec3 concTex = texture(uAlbedoArray, vec3(uvConc, 1.0)).rgb;
-    vec3 concNrm = texture(uNormalArray, vec3(uvConc, 1.0)).xyz * 2.0 - 1.0;
-    vec3 concOrm = texture(uOrmArray,    vec3(uvConc, 1.0)).rgb;
-    vec3 urbanAlb = concTex * mix(vec3(0.80, 0.79, 0.77), vec3(0.96, 0.95, 0.92), macroVar);
-    float urbanRough = clamp(concOrm.g * 0.92, 0.62, 0.94);
-
-    // 3. Coastal Beach Sand & Glossy Wave-Washed Wet Shoreline
-    float sandRipple = sin(vWorldPos.x * 1.4 + vWorldPos.z * 0.8 + midVar * 4.5) * 0.04;
-    float sandGrain = noise2D(vWorldPos.xz * 3.8) * 0.08 + midVar * 0.10;
-    vec3 drySandAlb = vec3(0.76, 0.68, 0.52) * (0.90 + sandGrain + sandRipple);
-    vec3 wetSandAlb = vec3(0.28, 0.27, 0.22) * (0.88 + sandGrain);
-    float wetFactor = 1.0 - smoothstep(-0.15, 1.35, height);
-    vec3 sandAlb = mix(drySandAlb, wetSandAlb, wetFactor);
-    float sandRough = mix(0.86, 0.20, wetFactor * smoothstep(-1.4, 0.25, height));
-    vec2 sandBump = evalTerrainMicroBump(vWorldPos.xz * 1.8, 0.12, 0.08 * nearDetail);
-    vec3 sandNrm = normalize(vec3(sandBump.x, sandBump.y, 1.0));
-
-    // 4. Steep Slope / Carved Hillside Embankment Bedrock (true 3-axis Triplanar, zero stretching!)
-    vec3 rockAlb, rockWorldBump;
-    float rockRough;
-    sampleTriplanarRock(vWorldPos, N, macroVar, rockAlb, rockWorldBump, rockRough);
-
-    // Smooth biome weights from heightmap A channel
-    float wSand  = 1.0 - smoothstep(0.24, 0.50, biome);
-    float wGrass = smoothstep(0.74, 0.94, biome);
-    float wUrban = clamp(1.0 - wSand - wGrass, 0.0, 1.0);
-
-    // Smooth coastal shoreline override near water level
-    float shoreOverride = 1.0 - smoothstep(0.25, 1.65, height);
-    wSand  = clamp(max(wSand, shoreOverride), 0.0, 1.0);
-    float rem = max(1.0 - wSand, 0.0);
-    float ugSum = max(wUrban + wGrass, 1e-4);
-    wUrban = (wUrban / ugSum) * rem;
-    wGrass = (wGrass / ugSum) * rem;
-
-    vec3 baseAlb = sandAlb * wSand + urbanAlb * wUrban + grassAlb * wGrass;
-    float baseRough = sandRough * wSand + urbanRough * wUrban + grassRough * wGrass;
-    vec3 flatDetailNrm = normalize(sandNrm * wSand + concNrm * wUrban + grassNrm * wGrass);
-
-    // Tangent frame for horizontal surface detail normals
-    vec3 T = normalize(vec3(1.0, 0.0, 0.0) - N * N.x);
-    vec3 B = normalize(cross(N, T));
-    vec3 flatWorldN = normalize(N + (T * flatDetailNrm.x + B * flatDetailNrm.y) * (0.42 * nearDetail));
-
-    // Blend triplanar bedrock onto steep hillside slopes & carved building retaining cuts
-    float rockWeight = smoothstep(0.11, 0.28, slope) * smoothstep(0.5, 2.2, height);
-    baseAlb   = mix(baseAlb, rockAlb, rockWeight);
-    baseRough = mix(baseRough, rockRough, rockWeight);
-    vec3 rockWorldN = normalize(N + rockWorldBump * (0.58 * nearDetail));
-    vec3 finalN = normalize(mix(flatWorldN, rockWorldN, rockWeight));
-
-    // Ambient occlusion from concrete mortar seams + slope crevices
-    float urbanAO = mix(1.0, concOrm.r, wUrban * (1.0 - rockWeight));
-    float ao = clamp((0.86 + 0.14 * N.y - 0.14 * rockWeight * (1.0 - midVar)) * urbanAO, 0.45, 1.0);
+    float nx = rvtNrmRough.r * 2.0 - 1.0;
+    float nz = rvtNrmRough.g * 2.0 - 1.0;
+    float ny = sqrt(max(1.0 - nx * nx - nz * nz, 0.04));
+    vec3 finalN = normalize(vec3(nx, ny, nz));
 
     // Unjittered TAA screen-space motion vectors
     vec2 currNDC = vCurrClipUnjittered.xy / max(vCurrClipUnjittered.w, 1e-5);
     vec2 prevNDC = vPrevClipUnjittered.xy / max(vPrevClipUnjittered.w, 1e-5);
     vec2 velocity = (currNDC - prevNDC) * 0.5;
 
-    float matTypeCode = (wGrass > 0.5 && rockWeight < 0.5) ? 11.0 : 1.0;
-    outAlbedo      = vec4(clamp(baseAlb, vec3(0.0), vec3(1.0)), ao);
-    outNormalRough = vec4(finalN, clamp(baseRough, 0.14, 0.98));
+    float matTypeCode = (rvtNrmRough.a > 0.5) ? 11.0 : 1.0;
+    outAlbedo      = vec4(rvtAlbAO.rgb, rvtAlbAO.a);
+    outNormalRough = vec4(finalN, clamp(rvtNrmRough.b, 0.14, 0.98));
     outMaterial    = vec4(0.0, 0.0, matTypeCode / 16.0, 0.0);
     outVelocity    = velocity;
 }

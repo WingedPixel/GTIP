@@ -432,6 +432,9 @@ struct FrameData {
     GpuBuffer lightSSBO;
     GpuBuffer terrainNodeSSBO;
     GpuBuffer decalSSBO;
+    GpuBuffer rvtFeedbackSSBO;
+    GpuBuffer rvtBakeJobsSSBO;
+    GpuBuffer rvtPageTableStaging;
     GpuBuffer particleVB;
     GpuBuffer hudVB;
 
@@ -502,6 +505,9 @@ struct VulkanRenderer::Impl {
     GpuImage blueNoiseTex;
     GpuImage interiorCube;
     GpuImage terrainHeightmapTex;
+    GpuImage rvtPageTable;        // 256x256 RGBA8_UINT indirection table (R=slotX, G=slotY, B=residentMip)
+    GpuImage rvtPhysAlbedo;       // 4096x4096 RGBA8_UNORM physical tile cache (16x16 x 256^2 tiles, Albedo+AO)
+    GpuImage rvtPhysNormalRough;  // 4096x4096 RGBA8_UNORM physical tile cache (16x16 x 256^2 tiles, NormXZ+Rough+Grass)
     GpuImage dummyWhiteTex;
     GpuImage dummyBlackTex;
 
@@ -553,6 +559,27 @@ struct VulkanRenderer::Impl {
     VkDescriptorSet set2EnvProbe = VK_NULL_HANDLE;
     VkDescriptorSet set2SsaoRaw = VK_NULL_HANDLE;
     VkDescriptorSet set2SsaoBlur = VK_NULL_HANDLE;
+    VkDescriptorSet set2RvtBake = VK_NULL_HANDLE;
+
+    // Runtime Virtual Texturing (RVT) CPU LRU Page Cache Manager (64K virtual domain, 256 physical 256^2 slots)
+    static constexpr uint32_t RVT_CACHE_SLOTS_X  = 16;
+    static constexpr uint32_t RVT_CACHE_SLOTS_Y  = 16;
+    static constexpr uint32_t RVT_TOTAL_SLOTS    = RVT_CACHE_SLOTS_X * RVT_CACHE_SLOTS_Y; // 256
+    static constexpr uint32_t RVT_TILE_SIZE      = 256;
+    static constexpr uint32_t RVT_ATLAS_SIZE     = RVT_CACHE_SLOTS_X * RVT_TILE_SIZE;     // 4096
+    static constexpr uint32_t RVT_PAGE_TABLE_DIM = 256;
+    struct RvtSlotState {
+        uint32_t pageKey = UINT32_MAX; // (mip << 16) | (vz << 8) | vx
+        uint32_t lastUsedFrame = 0;
+        bool pinned = false;
+    };
+    std::array<RvtSlotState, RVT_TOTAL_SLOTS> rvtSlots{};
+    std::vector<uint32_t> rvtPageTableCpu;
+    std::vector<GpuRvtBakeJob> rvtPendingBakes;
+    uint32_t rvtBakeCount = 0;
+    uint32_t rvtResidentCount = 0;
+    bool rvtInitialized = false;
+    bool rvtPhysReady = false;
 
     // Pre-baked Bloom Set 1 descriptor sets
     VkDescriptorSet set1BloomFromTaa[2] = {};
@@ -574,10 +601,12 @@ struct VulkanRenderer::Impl {
     VkPipelineLayout layoutSet0Push = VK_NULL_HANDLE;
     VkPipelineLayout layoutSet0Set1Push = VK_NULL_HANDLE;
     VkPipelineLayout layoutSet0Set1Set2Push = VK_NULL_HANDLE;
+    VkPipelineLayout layoutSet0ComputePush = VK_NULL_HANDLE;
     VkPipelineLayout layoutSet0BloomPush = VK_NULL_HANDLE;
     VkPipelineLayout layoutEmpty = VK_NULL_HANDLE;
 
     // Compute pipelines
+    ComputePipelineObj pipeRvtBakeTile;
     ComputePipelineObj pipeGiSkyProbes;
     ComputePipelineObj pipeEnvPrefilter;
     ComputePipelineObj pipeSsao;
@@ -1377,14 +1406,14 @@ struct VulkanRenderer::Impl {
     }
 
     bool createDescriptorLayoutsAndPool() {
-        // Set 0: 0..1 UBO, 2..5 SSBO, 6..11 Combined Image Samplers, 12 TerrainNode SSBO, 13 Decal SSBO
-        std::array<VkDescriptorSetLayoutBinding, 14> b0{};
-        for (uint32_t i = 0; i < 14; ++i) {
+        // Set 0: 0..1 UBO, 2..5 SSBO, 6..11 Samplers, 12..13 SSBO, 14..16 RVT Samplers, 17..18 RVT SSBOs
+        std::array<VkDescriptorSetLayoutBinding, 19> b0{};
+        for (uint32_t i = 0; i < 19; ++i) {
             b0[i].binding = i;
             b0[i].descriptorCount = 1;
             b0[i].stageFlags = VK_SHADER_STAGE_ALL;
             if (i <= 1) b0[i].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-            else if (i <= 5 || i >= 12) b0[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            else if (i <= 5 || i == 12 || i == 13 || i >= 17) b0[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
             else b0[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         }
         VkDescriptorSetLayoutCreateInfo lci0{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
@@ -1517,6 +1546,22 @@ struct VulkanRenderer::Impl {
             if (!uploadTexture2DRgba16f(1, 1, fallbackHm, terrainHeightmapTex)) return false;
         }
 
+        // 2c. Runtime Virtual Texturing (RVT): 256x256 Indirection Page Table + 2x 4096x4096 Physical Tile Caches!
+        if (!createImage(RVT_PAGE_TABLE_DIM, RVT_PAGE_TABLE_DIM, 1, VK_FORMAT_R8G8B8A8_UINT,
+                         VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                         VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, rvtPageTable, 1)) return false;
+        if (!createImage(RVT_ATLAS_SIZE, RVT_ATLAS_SIZE, 1, VK_FORMAT_R8G8B8A8_UNORM,
+                         VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                         VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, rvtPhysAlbedo, 1)) return false;
+        if (!createImage(RVT_ATLAS_SIZE, RVT_ATLAS_SIZE, 1, VK_FORMAT_R8G8B8A8_UNORM,
+                         VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                         VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, rvtPhysNormalRough, 1)) return false;
+        rvtPageTableCpu.assign(size_t(RVT_PAGE_TABLE_DIM) * RVT_PAGE_TABLE_DIM, (8u << 16u) | (255u << 24u));
+        rvtSlots.fill(RvtSlotState{});
+        rvtInitialized = false;
+        rvtPhysReady = false;
+        logMsg("Allocated Runtime Virtual Texturing (RVT) cache: 64K virtual domain, 256x256 Page Table, 2x 4096x4096 physical caches (256x 256^2 tiles w/ 4px 16x-AF gutter).");
+
         // 3. Persistent Device-Local GIProbeBuffer & ExposureSSBO
         std::vector<GpuGIProbe> initProbes(GI_PROBE_COUNT);
         for (auto& p : initProbes) {
@@ -1612,6 +1657,10 @@ struct VulkanRenderer::Impl {
             if (!createBuffer(sizeof(GpuDynamicLight) * MAX_DYNAMIC_LIGHTS, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, hostProps, f.lightSSBO, true)) return false;
             if (!createBuffer(sizeof(GpuTerrainNode) * MAX_TERRAIN_NODES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, hostProps, f.terrainNodeSSBO, true)) return false;
             if (!createBuffer(sizeof(GpuDecalInstance) * MAX_DECALS, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, hostProps, f.decalSSBO, true)) return false;
+            if (!createBuffer(sizeof(uint32_t) * RVT_FEEDBACK_SLOTS, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, hostProps, f.rvtFeedbackSSBO, true)) return false;
+            std::memset(f.rvtFeedbackSSBO.mapped, 0, sizeof(uint32_t) * RVT_FEEDBACK_SLOTS);
+            if (!createBuffer(sizeof(GpuRvtBakeJob) * RVT_MAX_BAKES_PER_FRAME, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, hostProps, f.rvtBakeJobsSSBO, true)) return false;
+            if (!createBuffer(sizeof(uint32_t) * RVT_PAGE_TABLE_DIM * RVT_PAGE_TABLE_DIM, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, hostProps, f.rvtPageTableStaging, true)) return false;
             if (!createBuffer(sizeof(ParticleVertex) * MAX_PARTICLES, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, hostProps, f.particleVB, true)) return false;
             if (!createBuffer(sizeof(HudVertex) * MAX_HUD_VERTICES, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, hostProps, f.hudVB, true)) return false;
 
@@ -1631,26 +1680,31 @@ struct VulkanRenderer::Impl {
             f.set0 = allocSet(set0Layout);
             if (!f.set0) return false;
 
-            VkDescriptorBufferInfo bi[8] = {
+            VkDescriptorBufferInfo bi[10] = {
                 {f.sceneUBO.buffer, 0, sizeof(SceneUBO)},
                 {f.cascadeUBO.buffer, 0, sizeof(CascadeUBO)},
                 {f.instanceSSBO.buffer, 0, sizeof(GpuInstanceData) * MAX_INSTANCES},
                 {f.lightSSBO.buffer, 0, sizeof(GpuDynamicLight) * MAX_DYNAMIC_LIGHTS},
                 {giProbeSSBO.buffer, 0, giProbeSSBO.size},
                 {exposureSSBO.buffer, 0, exposureSSBO.size},
-                {f.terrainNodeSSBO.buffer, 0, sizeof(GpuTerrainNode) * MAX_TERRAIN_NODES}, // binding 12
-                {f.decalSSBO.buffer, 0, sizeof(GpuDecalInstance) * MAX_DECALS}            // binding 13
+                {f.terrainNodeSSBO.buffer, 0, sizeof(GpuTerrainNode) * MAX_TERRAIN_NODES},        // binding 12
+                {f.decalSSBO.buffer, 0, sizeof(GpuDecalInstance) * MAX_DECALS},                  // binding 13
+                {f.rvtFeedbackSSBO.buffer, 0, sizeof(uint32_t) * RVT_FEEDBACK_SLOTS},            // binding 17
+                {f.rvtBakeJobsSSBO.buffer, 0, sizeof(GpuRvtBakeJob) * RVT_MAX_BAKES_PER_FRAME}   // binding 18
             };
-            VkDescriptorImageInfo ii[6] = {
+            VkDescriptorImageInfo ii[9] = {
                 {samplerLinearRepeat, albedoArray.view,         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 6
                 {samplerLinearRepeat, normalArray.view,         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 7
                 {samplerLinearRepeat, ormArray.view,            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 8
                 {samplerLinearRepeat, blueNoiseTex.view,        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 9
                 {samplerCubeLinear,   interiorCube.view,        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 10
-                {samplerAnisoClamp,   terrainHeightmapTex.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}  // binding 11 (16x AF + 13 mips)
+                {samplerAnisoClamp,   terrainHeightmapTex.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 11
+                {samplerNearestClamp, rvtPageTable.view,        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 14
+                {samplerAnisoClamp,   rvtPhysAlbedo.view,       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 15 (16x AF!)
+                {samplerAnisoClamp,   rvtPhysNormalRough.view,  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}  // binding 16 (16x AF!)
             };
 
-            std::array<VkWriteDescriptorSet, 14> writes{};
+            std::array<VkWriteDescriptorSet, 19> writes{};
             for (uint32_t b = 0; b < 6; ++b) {
                 writes[b].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
                 writes[b].dstSet = f.set0;
@@ -1675,6 +1729,22 @@ struct VulkanRenderer::Impl {
                 writes[12 + sb].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
                 writes[12 + sb].pBufferInfo = &bi[6 + sb];
             }
+            for (uint32_t rt = 0; rt < 3; ++rt) {
+                writes[14 + rt].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+                writes[14 + rt].dstSet = f.set0;
+                writes[14 + rt].dstBinding = 14 + rt;
+                writes[14 + rt].descriptorCount = 1;
+                writes[14 + rt].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+                writes[14 + rt].pImageInfo = &ii[6 + rt];
+            }
+            for (uint32_t rsb = 0; rsb < 2; ++rsb) {
+                writes[17 + rsb].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+                writes[17 + rsb].dstSet = f.set0;
+                writes[17 + rsb].dstBinding = 17 + rsb;
+                writes[17 + rsb].descriptorCount = 1;
+                writes[17 + rsb].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                writes[17 + rsb].pBufferInfo = &bi[8 + rsb];
+            }
             vkUpdateDescriptorSets(device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
         }
 
@@ -1695,6 +1765,7 @@ struct VulkanRenderer::Impl {
         set2EnvProbe = allocSet(set2ComputeLayout);
         set2SsaoRaw = allocSet(set2ComputeLayout);
         set2SsaoBlur = allocSet(set2ComputeLayout);
+        set2RvtBake = allocSet(set2ComputeLayout);
         for (uint32_t m = 0; m < ENV_PROBE_MIP_LEVELS; ++m) {
             set2EnvPrefilterMip[m] = allocSet(set2ComputeLayout);
         }
@@ -2038,6 +2109,7 @@ struct VulkanRenderer::Impl {
         writeComputeSet2(set2EnvProbe, ssaoRaw.view, envProbeMipStorageViews[0]);
         writeComputeSet2(set2SsaoRaw,  ssaoRaw.view, envProbeMipStorageViews[0]);
         writeComputeSet2(set2SsaoBlur, ssaoBlur.view, envProbeMipStorageViews[0]);
+        writeComputeSet2(set2RvtBake,  rvtPhysAlbedo.view, rvtPhysNormalRough.view);
         for (uint32_t m = 0; m < ENV_PROBE_MIP_LEVELS; ++m) {
             writeComputeSet2(set2EnvPrefilterMip[m], ssaoRaw.view, envProbeMipStorageViews[m]);
         }
@@ -2090,6 +2162,7 @@ struct VulkanRenderer::Impl {
         if (!makeLayout({set0Layout}, true, layoutSet0Push)) return false;
         if (!makeLayout({set0Layout, set1SceneLayout}, true, layoutSet0Set1Push)) return false;
         if (!makeLayout({set0Layout, set1SceneLayout, set2ComputeLayout}, true, layoutSet0Set1Set2Push)) return false;
+        if (!makeLayout({set0Layout, set2ComputeLayout}, true, layoutSet0ComputePush)) return false;
         if (!makeLayout({set0Layout, set1BloomLayout}, true, layoutSet0BloomPush)) return false;
         if (!makeLayout({}, false, layoutEmpty)) return false;
         return true;
@@ -2289,6 +2362,7 @@ struct VulkanRenderer::Impl {
         if (!createPipelineLayouts()) return false;
 
         // Compute pipelines
+        if (!createComputePipeline("rvt_bake_tile.comp",    layoutSet0ComputePush,  pipeRvtBakeTile)) return false;
         if (!createComputePipeline("gi_sky_probes.comp",    layoutSet0Set1Set2Push, pipeGiSkyProbes)) return false;
         if (!createComputePipeline("env_prefilter.comp",    layoutSet0Set1Set2Push, pipeEnvPrefilter)) return false;
         if (!createComputePipeline("ssao.comp",             layoutSet0Set1Set2Push, pipeSsao)) return false;
@@ -2573,6 +2647,7 @@ struct VulkanRenderer::Impl {
         auto killP = [&](VkPipeline& p) {
             if (p) { vkDestroyPipeline(device, p, nullptr); p = VK_NULL_HANDLE; }
         };
+        killP(pipeRvtBakeTile.pipeline);
         killP(pipeGiSkyProbes.pipeline);
         killP(pipeEnvPrefilter.pipeline);
         killP(pipeSsao.pipeline);
@@ -2605,6 +2680,7 @@ struct VulkanRenderer::Impl {
         killL(layoutSet0Push);
         killL(layoutSet0Set1Push);
         killL(layoutSet0Set1Set2Push);
+        killL(layoutSet0ComputePush);
         killL(layoutSet0BloomPush);
         killL(layoutEmpty);
     }
@@ -2969,6 +3045,160 @@ struct VulkanRenderer::Impl {
         activeDecalCount = static_cast<uint32_t>(cpuDecals.size());
         if (activeDecalCount > 0) {
             std::memcpy(frame.decalSSBO.mapped, cpuDecals.data(), activeDecalCount * sizeof(GpuDecalInstance));
+        }
+
+        // Update Runtime Virtual Texturing (RVT) LRU Physical Cache & Queue GPU Tile Bakes!
+        {
+            rvtPendingBakes.clear();
+            auto makeKey = [](uint32_t mip, uint32_t vx, uint32_t vz) -> uint32_t {
+                return (mip << 16u) | (vz << 8u) | vx;
+            };
+            auto findSlot = [&](uint32_t key) -> int {
+                for (uint32_t s = 0; s < RVT_TOTAL_SLOTS; ++s) {
+                    if (rvtSlots[s].pageKey == key) return static_cast<int>(s);
+                }
+                return -1;
+            };
+            auto allocateAndQueue = [&](uint32_t key, bool pinSlot) {
+                if (rvtPendingBakes.size() >= RVT_MAX_BAKES_PER_FRAME) return;
+                int existing = findSlot(key);
+                if (existing >= 0) {
+                    rvtSlots[static_cast<size_t>(existing)].lastUsedFrame = frameCounter;
+                    if (pinSlot) rvtSlots[static_cast<size_t>(existing)].pinned = true;
+                    return;
+                }
+                // Pick first empty slot or oldest unpinned LRU slot
+                int chosen = -1;
+                uint32_t oldestFrame = UINT32_MAX;
+                for (uint32_t s = 0; s < RVT_TOTAL_SLOTS; ++s) {
+                    if (rvtSlots[s].pageKey == UINT32_MAX) {
+                        chosen = static_cast<int>(s);
+                        break;
+                    }
+                    if (!rvtSlots[s].pinned && rvtSlots[s].lastUsedFrame < oldestFrame) {
+                        oldestFrame = rvtSlots[s].lastUsedFrame;
+                        chosen = static_cast<int>(s);
+                    }
+                }
+                if (chosen < 0) return;
+
+                rvtSlots[static_cast<size_t>(chosen)].pageKey = key;
+                rvtSlots[static_cast<size_t>(chosen)].lastUsedFrame = frameCounter;
+                rvtSlots[static_cast<size_t>(chosen)].pinned = pinSlot;
+
+                GpuRvtBakeJob job{};
+                job.physSlotX = static_cast<uint32_t>(chosen) % RVT_CACHE_SLOTS_X;
+                job.physSlotY = static_cast<uint32_t>(chosen) / RVT_CACHE_SLOTS_X;
+                job.mipLevel  = (key >> 16u) & 0xFFu;
+                job.virtZ     = (key >> 8u)  & 0xFFu;
+                job.virtX     = key & 0xFFu;
+                rvtPendingBakes.push_back(job);
+            };
+
+            if (!rvtInitialized) {
+                // Frame 0 warm-up: pin overview hierarchy (Mip 8 + Mip 7 + Mip 6 = 21 tiles) + nearby camera tiles!
+                allocateAndQueue(makeKey(8, 0, 0), true);
+                for (uint32_t z = 0; z < 2; ++z)
+                    for (uint32_t x = 0; x < 2; ++x)
+                        allocateAndQueue(makeKey(7, x, z), true);
+                for (uint32_t z = 0; z < 4; ++z)
+                    for (uint32_t x = 0; x < 4; ++x)
+                        allocateAndQueue(makeKey(6, x, z), true);
+
+                float cu = clampf((cam.position.x - CityWorld::TERRAIN_MIN) / CityWorld::TERRAIN_SPAN, 0.0f, 0.9999f);
+                float cv = clampf((cam.position.z - CityWorld::TERRAIN_MIN) / CityWorld::TERRAIN_SPAN, 0.0f, 0.9999f);
+                for (uint32_t mip : {5u, 4u, 3u, 2u, 1u, 0u}) {
+                    uint32_t dim = RVT_PAGE_TABLE_DIM >> mip;
+                    int cx = std::clamp(int(cu * float(dim)), 0, int(dim) - 1);
+                    int cz = std::clamp(int(cv * float(dim)), 0, int(dim) - 1);
+                    int rad = (mip >= 3u) ? 1 : 1;
+                    for (int dz = -rad; dz <= rad; ++dz) {
+                        for (int dx = -rad; dx <= rad; ++dx) {
+                            int tx = cx + dx, tz = cz + dz;
+                            if (tx >= 0 && tx < int(dim) && tz >= 0 && tz < int(dim)) {
+                                allocateAndQueue(makeKey(mip, uint32_t(tx), uint32_t(tz)), false);
+                            }
+                        }
+                    }
+                }
+                rvtInitialized = true;
+            } else {
+                // Read GPU feedback requests written 2 frames ago into this frame's coherent feedback buffer
+                auto* fb = static_cast<uint32_t*>(frame.rvtFeedbackSSBO.mapped);
+                std::vector<uint32_t> missingKeys;
+                missingKeys.reserve(128);
+                for (uint32_t i = 0; i < RVT_FEEDBACK_SLOTS; ++i) {
+                    uint32_t val = fb[i];
+                    fb[i] = 0u; // Clear immediately for upcoming frame's feedback writes!
+                    if ((val & 0x80000000u) == 0u) continue;
+                    uint32_t mip = (val >> 16u) & 0xFFu;
+                    uint32_t vz  = (val >> 8u)  & 0xFFu;
+                    uint32_t vx  = val & 0xFFu;
+                    if (mip > 8u) continue;
+                    uint32_t dim = RVT_PAGE_TABLE_DIM >> mip;
+                    if (vx >= dim || vz >= dim) continue;
+
+                    uint32_t key = makeKey(mip, vx, vz);
+                    int slot = findSlot(key);
+                    if (slot >= 0) {
+                        rvtSlots[static_cast<size_t>(slot)].lastUsedFrame = frameCounter;
+                    } else if (missingKeys.size() < 128u) {
+                        missingKeys.push_back(key);
+                    }
+                    // Also keep immediate parent warm in LRU cache for smooth fallback
+                    if (mip < 8u) {
+                        uint32_t pKey = makeKey(mip + 1u, vx >> 1u, vz >> 1u);
+                        int pSlot = findSlot(pKey);
+                        if (pSlot >= 0) rvtSlots[static_cast<size_t>(pSlot)].lastUsedFrame = frameCounter;
+                    }
+                }
+                if (!missingKeys.empty()) {
+                    // Deduplicate & sort coarsest mip first so progressive streaming never pops!
+                    std::sort(missingKeys.begin(), missingKeys.end(), [](uint32_t a, uint32_t b) {
+                        uint32_t ma = (a >> 16u) & 0xFFu;
+                        uint32_t mb = (b >> 16u) & 0xFFu;
+                        return (ma != mb) ? (ma > mb) : (a < b);
+                    });
+                    missingKeys.erase(std::unique(missingKeys.begin(), missingKeys.end()), missingKeys.end());
+                    constexpr uint32_t RVT_STREAM_BUDGET = 8u;
+                    for (uint32_t key : missingKeys) {
+                        if (rvtPendingBakes.size() >= RVT_STREAM_BUDGET) break;
+                        allocateAndQueue(key, false);
+                    }
+                }
+            }
+
+            rvtBakeCount = static_cast<uint32_t>(rvtPendingBakes.size());
+            if (rvtBakeCount > 0) {
+                std::memcpy(frame.rvtBakeJobsSSBO.mapped, rvtPendingBakes.data(),
+                            rvtBakeCount * sizeof(GpuRvtBakeJob));
+
+                // Rebuild 256x256 best-resident Page Table top-down (mip 8 -> mip 0, ~0.04ms!)
+                uint32_t resCnt = 0;
+                for (int mip = 8; mip >= 0; --mip) {
+                    uint32_t cellSpan = 1u << static_cast<uint32_t>(mip);
+                    for (uint32_t s = 0; s < RVT_TOTAL_SLOTS; ++s) {
+                        uint32_t key = rvtSlots[s].pageKey;
+                        if (key == UINT32_MAX) continue;
+                        if (((key >> 16u) & 0xFFu) != static_cast<uint32_t>(mip)) continue;
+                        ++resCnt;
+                        uint32_t vx = key & 0xFFu;
+                        uint32_t vz = (key >> 8u) & 0xFFu;
+                        uint32_t slotX = s % RVT_CACHE_SLOTS_X;
+                        uint32_t slotY = s / RVT_CACHE_SLOTS_X;
+                        uint32_t packed = slotX | (slotY << 8u) | (static_cast<uint32_t>(mip) << 16u) | (255u << 24u);
+                        uint32_t x0 = vx * cellSpan;
+                        uint32_t z0 = vz * cellSpan;
+                        for (uint32_t dz = 0; dz < cellSpan; ++dz) {
+                            uint32_t* rowPtr = rvtPageTableCpu.data() + size_t(z0 + dz) * RVT_PAGE_TABLE_DIM + x0;
+                            std::fill(rowPtr, rowPtr + cellSpan, packed);
+                        }
+                    }
+                }
+                rvtResidentCount = resCnt;
+                std::memcpy(frame.rvtPageTableStaging.mapped, rvtPageTableCpu.data(),
+                            rvtPageTableCpu.size() * sizeof(uint32_t));
+            }
         }
 
         // Batch Static & Dynamic RenderInstances by MeshID (with shadow casters first per bucket)
@@ -3441,8 +3671,8 @@ struct VulkanRenderer::Impl {
             hb.addText(px + 12.0f, py + 50.0f, 1.5f, perfBuf, colGreen);
 
             char entBuf[128];
-            std::snprintf(entBuf, sizeof(entBuf), "CSM:4K %.0f-%.0fM | QT:%u | DEC:%u | AF:%dX",
-                          sdsmNearSmooth, sdsmFarSmooth, terrainCamCount, activeDecalCount, static_cast<int>(maxAnisotropy));
+            std::snprintf(entBuf, sizeof(entBuf), "QT:%u | RVT:%u/256 | DEC:%u | AF:%dX",
+                          terrainCamCount, rvtResidentCount, activeDecalCount, static_cast<int>(maxAnisotropy));
             hb.addText(px + 12.0f, py + 68.0f, 1.5f, entBuf, colMuted);
 
             // Live 10 AAA graphics toggles
@@ -3563,6 +3793,50 @@ struct VulkanRenderer::Impl {
         const uint32_t W = swapchainExtent.width;
         const uint32_t H = swapchainExtent.height;
         const uint32_t taaCurr = frameCounter & 1u;
+
+        // --------------------------------------------------------------------
+        // PASS 0: Runtime Virtual Texturing (RVT) — Page Table Upload & Amortized GPU Tile Baker!
+        // --------------------------------------------------------------------
+        if (rvtBakeCount > 0) {
+            // Upload updated 256x256 Indirection Page Table
+            transitionImage(cmd, rvtPageTable, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
+                            VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+            {
+                VkBufferImageCopy cp{};
+                cp.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
+                cp.imageExtent = {RVT_PAGE_TABLE_DIM, RVT_PAGE_TABLE_DIM, 1u};
+                vkCmdCopyBufferToImage(cmd, frame.rvtPageTableStaging.buffer, rvtPageTable.image,
+                                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &cp);
+            }
+            transitionImage(cmd, rvtPageTable, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                            VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+
+            // Transition 4096x4096 physical tile caches -> GENERAL, bake requested 256^2 tiles, -> SHADER_READ_ONLY_OPTIMAL
+            transitionImage(cmd, rvtPhysAlbedo, VK_IMAGE_LAYOUT_GENERAL,
+                            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
+                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+            transitionImage(cmd, rvtPhysNormalRough, VK_IMAGE_LAYOUT_GENERAL,
+                            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
+                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeRvtBakeTile.pipeline);
+            VkDescriptorSet rvtSets[2] = {frame.set0, set2RvtBake};
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeRvtBakeTile.layout, 0, 2, rvtSets, 0, nullptr);
+            PushDraw rvtPc{};
+            rvtPc.cascadeIndex = rvtBakeCount;
+            vkCmdPushConstants(cmd, pipeRvtBakeTile.layout, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &rvtPc);
+            vkCmdDispatch(cmd, RVT_TILE_SIZE / 8u, RVT_TILE_SIZE / 8u, rvtBakeCount);
+
+            transitionImage(cmd, rvtPhysAlbedo, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+            transitionImage(cmd, rvtPhysNormalRough, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+            rvtPhysReady = true;
+        }
 
         // --------------------------------------------------------------------
         // PASS 1: Dynamic 3D GI Probes + Amortized Live 512x512 3D Cubemap Capture + 6-Mip GGX Prefilter!
@@ -4382,6 +4656,9 @@ struct VulkanRenderer::Impl {
             destroyBuffer(f.lightSSBO);
             destroyBuffer(f.terrainNodeSSBO);
             destroyBuffer(f.decalSSBO);
+            destroyBuffer(f.rvtFeedbackSSBO);
+            destroyBuffer(f.rvtBakeJobsSSBO);
+            destroyBuffer(f.rvtPageTableStaging);
             destroyBuffer(f.particleVB);
             destroyBuffer(f.hudVB);
         }
@@ -4406,6 +4683,9 @@ struct VulkanRenderer::Impl {
         destroyImage(blueNoiseTex);
         destroyImage(interiorCube);
         destroyImage(terrainHeightmapTex);
+        destroyImage(rvtPageTable);
+        destroyImage(rvtPhysAlbedo);
+        destroyImage(rvtPhysNormalRough);
         destroyImage(dummyWhiteTex);
         destroyImage(dummyBlackTex);
 

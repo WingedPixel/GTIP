@@ -42,6 +42,17 @@ struct GpuDecalInstance {
     vec4 params;          // x = decalType (0..9), y = roughnessOverride, z = normalStrength, w = seed
 };
 
+struct GpuRvtBakeJob {
+    uint physSlotX;
+    uint physSlotY;
+    uint virtX;
+    uint virtZ;
+    uint mipLevel;
+    uint pad0;
+    uint pad1;
+    uint pad2;
+};
+
 // ============================================================================
 // SET 0: Global Scene UBOs, SSBOs, Mipmapped PBR 2D Texture Arrays & Interior Cubemap
 // ============================================================================
@@ -121,6 +132,16 @@ layout(set = 0, binding = 12, std430) readonly buffer TerrainNodeBuffer {
 // Deferred G-Buffer Decal OBB instances (static street/building detail + dynamic skidmarks/bullets/scorch)
 layout(set = 0, binding = 13, std430) readonly buffer DecalBuffer {
     GpuDecalInstance decals[];
+};
+// Runtime Virtual Texturing (RVT): 256x256 Indirection Page Table + 2x 4096x4096 Physical Tile Caches (16x AF!)
+layout(set = 0, binding = 14) uniform usampler2D uRvtPageTable;
+layout(set = 0, binding = 15) uniform sampler2D  uRvtPhysAlbedo;
+layout(set = 0, binding = 16) uniform sampler2D  uRvtPhysNormalRough;
+layout(set = 0, binding = 17, std430) buffer RvtFeedbackBuffer {
+    uint rvtFeedback[];
+};
+layout(set = 0, binding = 18, std430) readonly buffer RvtBakeJobBuffer {
+    GpuRvtBakeJob rvtBakeJobs[];
 };
 
 // Shared CDLOD Quadtree Terrain Vertex Geomorphing + Heightmap Displacement
