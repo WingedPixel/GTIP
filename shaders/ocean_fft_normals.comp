@@ -38,13 +38,13 @@ void main() {
     vec3 Nvec = normalize(cross(dPz, dPx));
     vec2 slope = vec2(-Nvec.x / max(Nvec.y, 0.15), -Nvec.z / max(Nvec.y, 0.15));
 
-    // Horizontal Jacobian determinant J: J < 0.72 indicates sharp folding crests -> natural whitecap foam!
+    // Horizontal Jacobian determinant J: only sharp breaking crests (J < 0.38) produce natural whitecap foam!
     float dDx_dx = (cR.x - cL.x) / twoCell;
     float dDz_dz = (cU.z - cD.z) / twoCell;
     float dDx_dz = (cU.x - cD.x) / twoCell;
     float dDz_dx = (cR.z - cL.z) / twoCell;
     float jacobian = (1.0 + dDx_dx) * (1.0 + dDz_dz) - dDx_dz * dDz_dx;
-    float foldFoam = clamp(smoothstep(0.76, 0.12, jacobian), 0.0, 1.0);
+    float foldFoam = clamp(smoothstep(0.38, -0.15, jacobian), 0.0, 1.0);
 
     imageStore(uOceanNormFoamOut, gid, vec4(slope.x, slope.y, foldFoam, cC.y));
 }

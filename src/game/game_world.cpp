@@ -1449,24 +1449,24 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
     for (const auto& v : m_vehicles) {
         if (v.isBoat && !v.wrecked) {
             float spd = std::sqrt(v.vel.x * v.vel.x + v.vel.z * v.vel.z);
-            float str = (spd > 0.45f) ? clampf(0.65f + spd * 0.045f, 0.65f, 1.45f) : 0.45f;
-            float rad = v.isPolice ? 3.2f : 2.85f;
+            float str = (spd > 0.45f) ? clampf(0.24f + spd * 0.026f, 0.24f, 0.72f) : 0.18f;
+            float rad = v.isPolice ? 2.15f : 1.85f;
             pushInteractor(v.pos, rad, v.vel, str);
         } else if (!v.isBoat && v.pos.y < 0.75f && m_city && m_city->isWater(v.pos.x, v.pos.z)) {
-            pushInteractor(v.pos, 2.6f, v.vel, -0.65f);
+            pushInteractor(v.pos, 1.9f, v.vel, -0.45f);
         }
     }
 
     // 3. Swimming Player
     if (g_aux.playerSwimming) {
         float spd = std::sqrt(m_playerVel.x * m_playerVel.x + m_playerVel.z * m_playerVel.z);
-        pushInteractor(m_playerPos, 1.35f, m_playerVel, (spd > 0.45f) ? 0.85f : 0.48f);
+        pushInteractor(m_playerPos, 0.95f, m_playerVel, (spd > 0.45f) ? 0.38f : 0.18f);
     }
 
     // 4. Floating / Splashing Ragdolled Pedestrians & Cops in Harbor Water
     for (const auto& ped : m_peds) {
         if (ped.ragdolled && m_city && m_city->isWater(ped.pos.x, ped.pos.z) && ped.pos.y < 1.2f) {
-            pushInteractor(ped.pos, 1.15f, ped.vel, 0.42f);
+            pushInteractor(ped.pos, 0.85f, ped.vel, 0.16f);
         }
     }
 

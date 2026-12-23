@@ -3361,8 +3361,8 @@ struct VulkanRenderer::Impl {
                 RIPPLE_SPAN,
                 1.0f / RIPPLE_SPAN);
 
-            const float stormScale = 1.0f + rainAmt * 0.58f + fogAmt * 0.14f;
-            ubo.oceanCascadeParams = Vec4(320.0f, 67.0f, 13.7f, stormScale);
+            const float stormScale = 1.0f + rainAmt * 0.52f + fogAmt * 0.12f;
+            ubo.oceanCascadeParams = Vec4(420.0f, 135.0f, 34.0f, stormScale);
 
             const auto& oceanObjs = game.oceanInteractors();
             auto* dstOcean = static_cast<GpuOceanInteractorBuffer*>(frame.oceanInteractorSSBO.mapped);

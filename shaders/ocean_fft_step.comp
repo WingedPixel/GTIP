@@ -130,16 +130,16 @@ void main() {
 
         runSharedIFFT1024(tid);
 
-        // Cascade-specific choppiness lambda (crisp pointed crests without self-folding)
-        float chopLambda = (cascade == 0u) ? 1.15 : ((cascade == 1u) ? 1.05 : 0.85);
+        // Cascade-specific choppiness lambda (sleek rolling swell crests, subtle glossy ripples)
+        float chopLambda = (cascade == 0u) ? 1.25 : ((cascade == 1u) ? 0.85 : 0.50);
         for (uint e = 0u; e < 4u; ++e) {
             uint idx = tid + e * 256u;
             // Centered spectrum checkerboard sign (-1)^(x + y); already in physical meters (Parseval-exact!)
             float signFlip = (((line + idx) & 1u) != 0u) ? -1.0 : 1.0;
 
-            float dy = clamp(sDy[idx].x * signFlip * stormScale, -2.8, 2.8);
-            float dx = clamp(sDx[idx].x * signFlip * chopLambda * stormScale, -3.2, 3.2);
-            float dz = clamp(sDz[idx].x * signFlip * chopLambda * stormScale, -3.2, 3.2);
+            float dy = clamp(sDy[idx].x * signFlip * stormScale, -1.8, 1.8);
+            float dx = clamp(sDx[idx].x * signFlip * chopLambda * stormScale, -2.2, 2.2);
+            float dz = clamp(sDz[idx].x * signFlip * chopLambda * stormScale, -2.2, 2.2);
 
             ivec3 dstCoord = ivec3(int(line), int(idx), int(cascade));
             imageStore(uOceanDispOut, dstCoord, vec4(dx, dy, dz, dy));

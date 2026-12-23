@@ -975,6 +975,35 @@ Upgraded all 3 cascades of the GPU 2D FFT ocean wave simulation from 128x128 to 
 
 ---
 
+### Prompt #28 — Lower Ocean Wave Frequency, Eliminate Cloud-Like Froth & Tone Down Boat/Object Bow Displacement
+- **Timestamp (Start)**: `2026-12-23T18:19:24-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-23T18:21:49-05:00`
+- **Duration**: `~2m 25s`
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `180 chars` / `35 words` (`~45 est. input tokens`)
+- **Verified Runtime & Validation**: **47/47 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors (stdout & stderr clean)**, **82.9 FPS @ 1600×900** Release on NVIDIA GeForce RTX 3060 (`420m / 135m / 34m` directional coastal ocean cascades, tightened Jacobian whitecap threshold, and soft-saturated `[-0.36m, +0.36m]` boat/object height-field wakes)
+
+#### Exact Prompt
+```text
+the scale of the waves is off, they look like clouds not water. reduce the wave frequency and reduce the displacement from boats and such as they create too large a wave in front of themselves
+```
+
+#### Assistant Response
+```text
+Retuned the 1024x1024x3 FFT ocean wave spectrum and the 256x256 dynamic object height field so the ocean reads as sleek, directional liquid water with realistic wakes instead of high-frequency cloud-like puffs or giant bow walls, rebuilt all 47 shaders + Release x64 GTIP.exe (0 warnings/errors), verified 0 Khronos Vulkan Validation errors on your RTX 3060 (82.9 FPS @ 1600x900), updated PROMPT.md, and pushed to https://github.com/WingedPixel/GTIP.
+
+1. Lower Wave Frequency & Directional Liquid Ocean Scale (shaders/ocean_fft_init.comp, shaders/ocean_fft_step.comp, shaders/ocean_fft_normals.comp, shaders/water.frag, src/renderer/vulkan_renderer.cpp):
+- Root cause of the cloud-like appearance: Cascades 1 & 2 had 15x-50x higher spectral amplitude than Cascade 0 plus an extra 3.7m capillary octave in `water.frag`, which caused steep isotropic micro-bumps and triggered Jacobian whitecap foam (`jacobian < 0.76`) almost everywhere across the water.
+- Widened the 3 FFT cascade patch scales to lower, realistic coastal ocean frequencies (`L0 = 420m` long swells, `L1 = 135m` medium rolling waves, `L2 = 34m` gentle wind ripples), cut Cascade 1 & 2 amplitudes by ~10x-25x, raised high-k damping (`smallCut = 3.2m / 1.1m / 0.45m`), and tightened directional wind alignment (`pow(kDotW, 6.0)` with minimal cross-swell) for clean parallel ocean wave trains.
+- Removed the redundant extra high-frequency capillary octave in `water.frag`, lowered glossy water base roughness (`0.018`), and tightened the Jacobian folding whitecap threshold (`smoothstep(0.38, -0.15, jacobian)` on Cascades 0-1 only) so calm water stays deep glossy turquoise/navy with crisp reflections and whitecaps only on genuinely steep crests.
+
+2. Realistic Boat & Object Displacement Without Giant Bow Walls (shaders/ocean_ripple_sim.comp, shaders/common.glsl, shaders/water.frag, src/game/game_world.cpp):
+- Root cause of the giant bow wave: adding `+0.42` per frame at 80-90 FPS with `0.986` damping accumulated straight to the `2.4m` clamp in front of moving boats.
+- Replaced the huge forward bow bump with a subtle, tightly clipped bow-parting curl (`0.024`) and sleek stern hull trough (`-0.048`) gated by soft headroom saturation (`1.0 - abs(hNext) / 0.34`) so high framerates never pile up waves, clamped dynamic ripple height to `[-0.36m, +0.36m]` with `0.964` damping, trimmed boat/swimmer/ragdoll interactor radii & strengths in `game_world.cpp`, and scaled down dynamic ripple slope/foam weights.
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

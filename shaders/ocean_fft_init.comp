@@ -5,9 +5,9 @@
 // ============================================================================
 // Startup GPU Compute Shader: Tessendorf / JONSWAP Multi-Cascade Initial Spectrum h0(k)
 // Generates 3 mutually incommensurate 1024x1024 ocean wave cascades:
-//   Layer 0: L = 320.0m  (Large deep-water ocean swell, 31.2 cm/texel)
-//   Layer 1: L =  67.0m  (Mid-scale rolling wind waves,  6.5 cm/texel)
-//   Layer 2: L =  13.7m  (Fine choppy capillary waves,   1.3 cm/texel)
+//   Layer 0: L = 420.0m  (Long sweeping ocean swells,    41.0 cm/texel)
+//   Layer 1: L = 135.0m  (Medium directional wind waves, 13.2 cm/texel)
+//   Layer 2: L =  34.0m  (Subtle glossy wind ripples,     3.3 cm/texel)
 // Output RGBA16F: RG = h0(k), BA = conj(h0(-k))
 // Uses Parseval-exact continuous-to-discrete normalization (N-invariant physical meters!).
 // ============================================================================
@@ -39,19 +39,19 @@ float evalWaveSpectrum(vec2 k, int cascade) {
     float kLen = length(k);
     if (kLen < 1e-5) return 0.0;
 
-    // Cascade-tuned patch scale, wind speed, amplitude & short-wave cutoff for 1024^2 detail!
-    float patchL   = (cascade == 0) ? 320.0   : ((cascade == 1) ? 67.0    : 13.7);
-    float windSpd  = (cascade == 0) ? 18.5    : ((cascade == 1) ? 14.0    : 10.5);
-    float ampScale = (cascade == 0) ? 0.00022 : ((cascade == 1) ? 0.0034  : 0.0115);
-    float smallCut = (cascade == 0) ? 1.60    : ((cascade == 1) ? 0.24    : 0.035);
-    // Slightly rotated wind direction per cascade breaks directional uniformity!
+    // Realistic coastal ocean cascade scales: long glossy swells + gentle directional ripples (zero puffy cloud noise!)
+    float patchL   = (cascade == 0) ? 420.0   : ((cascade == 1) ? 135.0   : 34.0);
+    float windSpd  = (cascade == 0) ? 17.5    : ((cascade == 1) ? 13.0    : 9.2);
+    float ampScale = (cascade == 0) ? 0.00014 : ((cascade == 1) ? 0.00032 : 0.00042);
+    float smallCut = (cascade == 0) ? 3.20    : ((cascade == 1) ? 1.10    : 0.45);
+    // Gently offset wind axes keep coherent directional wave trains without sterile uniformity
     vec2 windDir = (cascade == 0) ? normalize(vec2(0.84, 0.54))
-                 : ((cascade == 1) ? normalize(vec2(0.71, 0.70))
-                                   : normalize(vec2(0.91, 0.41)));
+                 : ((cascade == 1) ? normalize(vec2(0.79, 0.61))
+                                   : normalize(vec2(0.88, 0.47)));
 
-    // Strict frequency band-pass between cascades (zero overlap / double-counting!)
-    float kMinBand = (cascade == 0) ? 0.0              : ((cascade == 1) ? (2.0 * PI / 28.0) : (2.0 * PI / 5.8));
-    float kMaxBand = (cascade == 0) ? (2.0 * PI / 24.0) : ((cascade == 1) ? (2.0 * PI / 5.0)  : (2.0 * PI / 0.08));
+    // Strict lower-frequency band-pass between cascades (smooth rolling swells, zero noisy froth!)
+    float kMinBand = (cascade == 0) ? 0.0              : ((cascade == 1) ? (2.0 * PI / 42.0) : (2.0 * PI / 12.0));
+    float kMaxBand = (cascade == 0) ? (2.0 * PI / 36.0) : ((cascade == 1) ? (2.0 * PI / 10.5) : (2.0 * PI / 1.8));
     float bandPass = smoothstep(kMinBand * 0.75, kMinBand * 1.15, kLen)
                    * (1.0 - smoothstep(kMaxBand * 0.80, kMaxBand * 1.25, kLen));
 
@@ -60,8 +60,8 @@ float evalWaveSpectrum(vec2 k, int cascade) {
     float k4 = k2 * k2;
     float kDotW = dot(k / kLen, windDir);
 
-    // Directional spread: primary wind swell + realistic cross-swell for 3D glints from all angles
-    float dirFactor = (kDotW > 0.0) ? (0.28 + 0.72 * pow(kDotW, 4.0)) : (0.14 * pow(-kDotW, 2.0));
+    // Tight directional wind alignment produces recognizable parallel rolling ocean ridges instead of isotropic blobs
+    float dirFactor = (kDotW > 0.0) ? (0.08 + 0.92 * pow(kDotW, 6.0)) : (0.04 * pow(-kDotW, 4.0));
 
     float phillips = ampScale * (exp(-1.0 / (k2 * L * L)) / k4) * dirFactor * exp(-k2 * smallCut * smallCut);
 
@@ -82,7 +82,7 @@ void main() {
     if (gid.x >= N || gid.y >= N || gid.z >= 3) return;
 
     int cascade = gid.z;
-    float patchL = (cascade == 0) ? 320.0 : ((cascade == 1) ? 67.0 : 13.7);
+    float patchL = (cascade == 0) ? 420.0 : ((cascade == 1) ? 135.0 : 34.0);
     float dk = (2.0 * PI) / patchL;
 
     // Centered frequency indices n, m in [-N/2 .. N/2-1]

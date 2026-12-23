@@ -816,7 +816,7 @@ void evalOceanFftAndDynamicDisplacement(
     vec3 fftDisp = (d0 + d1 + d2) * mix(0.28, 1.0, shoreCalm);
     outDisp = fftDisp + vec3(0.0, dynH, 0.0);
 
-    vec2 totalSlope = (nf0.xy * w0 + nf1.xy * w1 + nf2.xy * w2) * mix(0.35, 1.0, shoreCalm) + dynSlope * 1.35;
+    vec2 totalSlope = (nf0.xy * w0 + nf1.xy * w1 + nf2.xy * w2) * mix(0.35, 1.0, shoreCalm) + dynSlope * 0.72;
     outWaveNormal = normalize(vec3(-totalSlope.x, 1.0, -totalSlope.y));
-    outCrestFoam = clamp((nf0.b * 0.55 + nf1.b * 0.70 + nf2.b * 0.45) * shoreCalm, 0.0, 1.0);
+    outCrestFoam = clamp((nf0.b * 0.45 + nf1.b * 0.35) * shoreCalm, 0.0, 1.0);
 }
