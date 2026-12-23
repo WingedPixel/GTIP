@@ -57,6 +57,9 @@ layout(set = 0, binding = 0, std140) uniform SceneUBO {
     vec4 featureFlags1;       // x=SSR, y=TAA, z=VolClouds, w=VolFog
     vec4 featureFlags2;       // x=LensFlare, y=AutoExposure, z=cloudCoverage, w=exposureBias
     vec4 boatWakePosDir;      // xy = boat XZ, zw = velocity XZ
+    vec4 probePosRadius;      // xyz = active reflection probe capture pos, w = parallax radius
+    vec4 probeBoxMin;         // xyz = parallax box min, w = maxMip (5.0)
+    vec4 probeBoxMax;         // xyz = parallax box max, w = pad
     uint lightCount;
     uint frameIndex;
     uint debugViewMode;
@@ -66,6 +69,7 @@ layout(set = 0, binding = 0, std140) uniform SceneUBO {
 layout(set = 0, binding = 1, std140) uniform CascadeUBO {
     mat4 lightViewProj[MAX_CSM_CASCADES];
     vec4 splitDepths;
+    mat4 probeFaceViewProj[6];
 } cascades;
 
 layout(set = 0, binding = 2, std430) readonly buffer InstanceBuffer {
@@ -266,6 +270,38 @@ float linearizeDepth(float d) {
     float zNear = scene.prevJitterNearFar.z;
     float zFar  = scene.prevJitterNearFar.w;
     return (zNear * zFar) / max(zFar - d * (zFar - zNear), 1e-5);
+}
+
+// ============================================================================
+// Box-Projected Parallax-Corrected Cubemap Sampling (Lagarde 2012)
+// Corrects reflection vector R from worldPos against the local city/street
+// bounding box around the live-captured reflection probe origin!
+// ============================================================================
+vec3 parallaxCorrectCubeDir(vec3 worldPos, vec3 R) {
+    vec3 boxMin = scene.probeBoxMin.xyz;
+    vec3 boxMax = scene.probeBoxMax.xyz;
+    vec3 probePos = scene.probePosRadius.xyz;
+
+    // Outside box -> smoothly fall back to standard infinite direction
+    vec3 clampedP = clamp(worldPos, boxMin + vec3(0.25), boxMax - vec3(0.25));
+    vec3 safeR = vec3(
+        abs(R.x) < 1e-5 ? (R.x >= 0.0 ? 1e-5 : -1e-5) : R.x,
+        abs(R.y) < 1e-5 ? (R.y >= 0.0 ? 1e-5 : -1e-5) : R.y,
+        abs(R.z) < 1e-5 ? (R.z >= 0.0 ? 1e-5 : -1e-5) : R.z
+    );
+    vec3 t0 = (boxMax - clampedP) / safeR;
+    vec3 t1 = (boxMin - clampedP) / safeR;
+    vec3 tMax = max(t0, t1);
+    float tHit = min(min(tMax.x, tMax.y), tMax.z);
+    if (tHit > 0.0) {
+        vec3 hitPos = clampedP + R * tHit;
+        vec3 corrDir = normalize(hitPos - probePos);
+        // Smooth blend near box perimeter so distant geometry never warps
+        float distFromProbe = length(worldPos - probePos);
+        float blend = 1.0 - smoothstep(scene.probePosRadius.w * 0.72, scene.probePosRadius.w * 1.15, distFromProbe);
+        return normalize(mix(R, corrDir, blend));
+    }
+    return R;
 }
 
 // Evaluate SH L1 Dynamic GI probe grid with trilinear interpolation

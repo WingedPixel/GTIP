@@ -232,8 +232,9 @@ void main() {
     // Dynamic Reflection Probe cubemap (with distance-filtered mip LOD) + dedicated Water SSR
     vec3 R = reflect(-V, N);
     R.y = max(R.y, 0.012);
-    float envLod = clamp(distRoughGrow * 1.8 + specAA * 2.2, 0.0, 2.5);
-    vec3 probeRefl = textureLod(uEnvProbeCube, R, envLod).rgb;
+    vec3 R_parallax = parallaxCorrectCubeDir(vWorldPos, R);
+    float envLod = clamp(distRoughGrow * 2.2 + specAA * 2.5, 0.0, max(scene.probeBoxMin.w, 5.0));
+    vec3 probeRefl = textureLod(uEnvProbeCube, R_parallax, envLod).rgb;
 
     vec3 reflectionCol = probeRefl;
     if (scene.featureFlags1.x > 0.5 && camDist < 320.0) {

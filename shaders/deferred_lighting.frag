@@ -294,11 +294,11 @@ void main() {
     vec3 kD_ibl = (vec3(1.0) - F_ibl) * (1.0 - metallic) * diffuseScale;
     vec3 indirectDiffuse = kD_ibl * albedo * giIrradiance * multiBounceAO;
 
-    // Specular IBL from 64x64x6 dynamic reflection probe cubemap
+    // True Split-Sum GGX Prefiltered Specular IBL with Box-Projected Parallax Cubemap Correction!
     vec3 R = reflect(-V, N);
-    vec3 envSample = textureLod(uEnvProbeCube, R, roughness * 4.5).rgb;
-    // Softly blend rough reflections toward diffuse GI so rough surfaces remain physically soft
-    vec3 prefilteredEnv = mix(envSample, giIrradiance * 0.85, roughness * roughness * 0.78);
+    vec3 R_parallax = parallaxCorrectCubeDir(worldPos, R);
+    float maxEnvMip = max(scene.probeBoxMin.w, 5.0);
+    vec3 prefilteredEnv = textureLod(uEnvProbeCube, R_parallax, roughness * maxEnvMip).rgb;
     vec2 envBRDF = approxEnvBRDF(roughness, NdotV);
     float specAO = clamp(pow(NdotV + ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ao, 0.0, 1.0);
     vec3 indirectSpec = prefilteredEnv * (F_ibl * envBRDF.x + envBRDF.y) * specAO;
@@ -306,7 +306,7 @@ void main() {
     // Clearcoat IBL reflection (automotive CarPaint == 8, glossy architectural glass & marble)
     if (coat > 0.01) {
         float Fc_ibl = F_SchlickRoughness(NdotV, vec3(0.04), coatRough).r * coat;
-        vec3 coatEnv = textureLod(uEnvProbeCube, R, coatRough * 2.0).rgb;
+        vec3 coatEnv = textureLod(uEnvProbeCube, R_parallax, coatRough * maxEnvMip).rgb;
         indirectSpec = indirectSpec * (1.0 - Fc_ibl * 0.75) + coatEnv * Fc_ibl * specAO;
     }
 

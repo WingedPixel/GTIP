@@ -412,6 +412,69 @@ Restored solid underside geometry on all extruded/overhanging building parts, cl
 
 ---
 
+### Prompt #11 — Technical Question: Reflection Probe Resolution & PBR Prefiltering
+- **Timestamp (Start)**: `2026-12-22T20:50:31-05:00`
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `98 chars` / `16 words` (`~25 est. input tokens`)
+- **Exact API Tokens (In / Out / Thinking)**: *(Optional: fill from Antigravity billing/usage panel)*
+
+#### Exact Prompt
+```text
+what resolution are the reflection probes? they look low. are they properly perfiltered for PBR roughness?
+```
+
+#### Assistant Response
+```text
+1. Resolution:
+- ENV_PROBE_RESOLUTION = 64 (64x64 per face x 6 faces, R16G16B16A16_SFLOAT) in src/renderer/vulkan_renderer.cpp#L44 & #L1428 — very low resolution for glossy car paint, glass skyscrapers, and chrome.
+- It is synthesized procedurally per frame in shaders/gi_sky_probes.comp#L48-L126 (atmospheric sky, cloud hints, procedural distant skyline silhouette, ground/ocean bounce, nearby dynamic lights) rather than rasterizing local 3D buildings into the cubemap.
+
+2. Are they properly prefiltered for PBR roughness?
+- No — envProbeCube is currently allocated with only 1 mip level (mipLevels = 1).
+- Even though shaders/deferred_lighting.frag#L302 samples textureLod(uEnvProbeCube, R, roughness * 4.5), hardware clamps that to mip 0, so every roughness level reads the exact same sharp 64x64 base mip.
+- Instead of true GGX convolution across a mip chain, deferred_lighting.frag#L304 approximates rough reflections by blending mip 0 toward diffuse GI (mix(envSample, giIrradiance * 0.85, roughness * roughness * 0.78)).
+
+Upgrade path: Increase ENV_PROBE_RESOLUTION to 256x256 (or 512x512) with 6 mip levels and add a GPU compute GGX importance-sampling prefilter pass (Hammersley / Epic split-sum convolution across mips 1..5, plus optional local scene cubemap capture) so specular IBL responds accurately to PBR roughness.
+```
+
+---
+
+### Prompt #12 — 512×512 Reflection Probe, GGX Compute Prefilter, Live Amortized 3D Scene Capture & Parallax Cubemap Sampling
+- **Timestamp (Start)**: `2026-12-22T20:52:18-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-22T20:58:23-05:00`
+- **Duration**: `~6m 05s`
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `114 chars` / `19 words` (`~29 est. input tokens`)
+- **Verified Runtime & Validation**: **27/27 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **91.6 FPS @ 1600×900** Release (**87.3 FPS** under `VK_LAYER_KHRONOS_validation`) on NVIDIA GeForce RTX 3060
+- **Exact API Tokens (In / Out / Thinking)**: *(Optional: fill from Antigravity billing/usage panel)*
+
+#### Exact Prompt
+```text
+512x512 and GGX prefilter, add live 3d scene capture over mulitple frames. make sure to use parallax cube sampling.
+```
+
+#### Assistant Response
+```text
+Upgraded the reflection probe pipeline to a 512x512 x 6-face, 6-mip live 3D-captured cubemap with GPU compute GGX importance-sampled prefiltering and box-projected parallax-corrected cubemap sampling, rebuilt GTIP.exe, verified 0 Khronos Vulkan Validation errors on your RTX 3060 (91.6 FPS Release / 87.3 FPS under validation @ 1600x900), updated PROMPT.md, and pushed to https://github.com/WingedPixel/GTIP.
+
+1. 512x512 6-Mip Cubemap + Live Amortized 3D Scene Capture:
+- Upgraded ENV_PROBE_RESOLUTION from 64 to 512 with ENV_PROBE_MIP_LEVELS = 6 (512, 256, 128, 64, 32, 16) in src/renderer/vulkan_renderer.cpp.
+- Added envProbeRaw (512x512x6 HDR cubemap + 6 mip levels), 6 face attachment views, and envProbeDepth (512x512 D32_SFLOAT) alongside envProbeCube (final GGX-prefiltered cubemap).
+- Created shaders/probe_sky.frag, shaders/probe_capture.vert, and shaders/probe_capture.frag to rasterize the atmospheric sky, clouds, and live 3D city geometry (with mipmapped PBR textures, Dynamic GI, sun lighting, emissive windows, and aerial fog) into Vulkan cubemap faces using an X-flipped 90-degree cubemap projection.
+- Amortized capture over 6 frames: frame 0 captures all 6 faces at startup so reflections are immediately valid, and subsequent frames capture 1 face per frame (frameCounter % 6), copy mip 0 directly into envProbeCube, generate mips 1..5 of envProbeRaw via vkCmdBlitImage for Filtered Importance Sampling, and dispatch GGX prefiltering.
+
+2. True GPU Compute GGX Split-Sum Prefilter (shaders/env_prefilter.comp):
+- Implemented 48-sample Hammersley low-discrepancy GGX importance sampling with Epic split-sum cosine weighting and Filtered Importance Sampling (FIS) mip-bias lookup from envProbeRaw into mips 1..5 (roughness 0.2..1.0) of envProbeCube.
+- Removed the fake diffuse-GI roughness blend hack in shaders/deferred_lighting.frag; specular IBL now samples hardware-prefiltered mips directly via textureLod(uEnvProbeCube, R_parallax, roughness * maxEnvMip).
+
+3. Box-Projected Parallax-Corrected Cubemap Sampling:
+- Added probePosRadius, probeBoxMin (with maxEnvMip in .w), and probeBoxMax to SceneUBO in src/renderer/gpu_types.h and shaders/common.glsl, plus probeFaceViewProj[6] to CascadeUBO.
+- Added shared parallaxCorrectCubeDir(vec3 worldPos, vec3 R) in shaders/common.glsl intersecting reflection rays against the local city probe box (centered on the camera/player, +/-140m XZ, -25m..+130m Y) and wired it into shaders/deferred_lighting.frag, shaders/water.frag, and shaders/volumetric_sky_fog.frag (SSR-to-probe energy-balanced fallback).
+- Press F12 (Mode 11) to inspect the live 512x512 3D captured reflection cubemap directly on sky pixels, and F1 to see the updated probe telemetry readout.
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

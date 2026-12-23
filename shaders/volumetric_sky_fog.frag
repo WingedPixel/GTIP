@@ -247,9 +247,11 @@ void main() {
             vec3 F = F0 + (max(vec3(1.0 - roughness), F0) - F0) * pow(1.0 - NdotV, 5.0);
             float coatF = (0.04 + 0.96 * pow(1.0 - NdotV, 5.0)) * coat;
 
-            // Replace probe reflection smoothly with SSR reflection (energy-balanced delta)
+            // Replace parallax-corrected GGX probe reflection smoothly with SSR reflection (energy-balanced delta)
             vec3 R = reflect(-V, N);
-            vec3 probeRefl = textureLod(uEnvProbeCube, R, roughness * 4.5).rgb;
+            vec3 R_parallax = parallaxCorrectCubeDir(rayTarget, R);
+            float maxEnvMip = max(scene.probeBoxMin.w, 5.0);
+            vec3 probeRefl = textureLod(uEnvProbeCube, R_parallax, roughness * maxEnvMip).rgb;
             vec3 reflWeight = clamp(F * (1.0 - roughness) + vec3(coatF), vec3(0.0), vec3(0.95));
             color = max(color + (ssr.rgb - probeRefl) * reflWeight * ssr.a, vec3(0.0));
         }

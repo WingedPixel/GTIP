@@ -36,6 +36,9 @@ struct alignas(16) SceneUBO {
     Vec4 featureFlags1;       // x=SSR, y=TAA, z=VolClouds, w=VolFog
     Vec4 featureFlags2;       // x=LensFlare, y=AutoExposure, z=cloudCoverage, w=exposureBias
     Vec4 boatWakePosDir;      // xy = player/boat XZ, zw = velocity XZ
+    Vec4 probePosRadius;      // xyz = active reflection probe capture pos, w = parallax blend radius
+    Vec4 probeBoxMin;         // xyz = parallax correction AABB min, w = maxMip (5.0)
+    Vec4 probeBoxMax;         // xyz = parallax correction AABB max, w = pad
     uint32_t lightCount;
     uint32_t frameIndex;
     uint32_t debugViewMode;
@@ -45,6 +48,7 @@ struct alignas(16) SceneUBO {
 struct alignas(16) CascadeUBO {
     Mat4 lightViewProj[MAX_CSM_CASCADES];
     Vec4 splitDepths; // view-space far split depths for cascades 0..3
+    Mat4 probeFaceViewProj[6]; // 6 face VP matrices for live 512x512 3D cubemap capture
 };
 
 struct alignas(16) GpuInstanceData {

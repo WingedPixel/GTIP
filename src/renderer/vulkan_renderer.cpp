@@ -41,7 +41,8 @@ namespace {
 
 constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
 constexpr uint32_t CSM_RESOLUTION = 4096;
-constexpr uint32_t ENV_PROBE_RESOLUTION = 64;
+constexpr uint32_t ENV_PROBE_RESOLUTION = 512;
+constexpr uint32_t ENV_PROBE_MIP_LEVELS = 6; // 512, 256, 128, 64, 32, 16
 constexpr uint32_t MAX_PARTICLES = 4096;
 constexpr uint32_t MAX_HUD_VERTICES = 65536;
 constexpr uint32_t BLOOM_MIP_COUNT = 4;
@@ -507,8 +508,16 @@ struct VulkanRenderer::Impl {
     // Fixed-size render targets
     GpuImage csmShadowMap;
     std::array<VkImageView, MAX_CSM_CASCADES> csmLayerViews{};
+    GpuImage envProbeRaw;
+    std::array<VkImageView, 6> envProbeRawFaceViews{};
+    GpuImage envProbeDepth;
     GpuImage envProbeCube;
-    VkImageView envProbeStorageView = VK_NULL_HANDLE; // 2D_ARRAY view for compute write
+    std::array<VkImageView, ENV_PROBE_MIP_LEVELS> envProbeMipStorageViews{};
+    VkDescriptorSet set1EnvRawRead = VK_NULL_HANDLE;
+    std::array<VkDescriptorSet, ENV_PROBE_MIP_LEVELS> set2EnvPrefilterMip{};
+    Vec3 activeProbeOrigin{0.0f, 6.0f, 0.0f};
+    Vec3 pendingProbeOrigin{0.0f, 6.0f, 0.0f};
+    bool probeInitialized = false;
 
     // Resize-dependent render targets
     GpuImage gbufAlbedo;
@@ -565,6 +574,7 @@ struct VulkanRenderer::Impl {
 
     // Compute pipelines
     ComputePipelineObj pipeGiSkyProbes;
+    ComputePipelineObj pipeEnvPrefilter;
     ComputePipelineObj pipeSsao;
     ComputePipelineObj pipeSsaoBlur;
     ComputePipelineObj pipeCsmDepthReduce;
@@ -574,6 +584,8 @@ struct VulkanRenderer::Impl {
     float adaptedExposureEV = 0.0f;
 
     // Graphics pipelines
+    VkPipeline pipeProbeSky = VK_NULL_HANDLE;
+    VkPipeline pipeProbeCapture = VK_NULL_HANDLE;
     VkPipeline pipeShadowCsm = VK_NULL_HANDLE;
     VkPipeline pipeGBuffer = VK_NULL_HANDLE;
     VkPipeline pipeDeferredLighting = VK_NULL_HANDLE;
@@ -758,7 +770,8 @@ struct VulkanRenderer::Impl {
                             VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess,
                             VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess,
                             VkImageAspectFlags aspect, uint32_t layerCount = 1,
-                            uint32_t baseMipLevel = 0, uint32_t levelCount = 1) {
+                            uint32_t baseMipLevel = 0, uint32_t levelCount = 1,
+                            uint32_t baseArrayLayer = 0) {
         VkImageMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
         barrier.srcStageMask = srcStage;
         barrier.srcAccessMask = srcAccess;
@@ -772,7 +785,7 @@ struct VulkanRenderer::Impl {
         barrier.subresourceRange.aspectMask = aspect;
         barrier.subresourceRange.baseMipLevel = baseMipLevel;
         barrier.subresourceRange.levelCount = levelCount;
-        barrier.subresourceRange.baseArrayLayer = 0;
+        barrier.subresourceRange.baseArrayLayer = baseArrayLayer;
         barrier.subresourceRange.layerCount = layerCount;
 
         VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
@@ -1315,11 +1328,11 @@ struct VulkanRenderer::Impl {
         std::array<VkDescriptorPoolSize, 4> poolSizes = {{
             {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 16},
             {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 32},
-            {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 320},
-            {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 32}
+            {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 384},
+            {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 64}
         }};
         VkDescriptorPoolCreateInfo dpci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-        dpci.maxSets = 64;
+        dpci.maxSets = 80;
         dpci.poolSizeCount = static_cast<uint32_t>(poolSizes.size());
         dpci.pPoolSizes = poolSizes.data();
         if (!vkCheck(vkCreateDescriptorPool(device, &dpci, nullptr, &descriptorPool), "vkCreateDescriptorPool")) return false;
@@ -1424,23 +1437,48 @@ struct VulkanRenderer::Impl {
             if (!vkCheck(vkCreateImageView(device, &ivci, nullptr, &csmLayerViews[c]), "csmLayerView")) return false;
         }
 
-        // 5. Fixed-Size Dynamic Sky/City Reflection Cubemap (64x64x6, RGBA16_SFLOAT)
+        // 5. Live 512x512x6 3D-Captured Reflection Probe Cubemap + 6-Mip GGX Prefiltered Cubemap!
         if (!createImage(ENV_PROBE_RESOLUTION, ENV_PROBE_RESOLUTION, 6, VK_FORMAT_R16G16B16A16_SFLOAT,
-                         VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                             VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                          VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_CUBE,
-                         VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT, envProbeCube)) return false;
+                         VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT, envProbeRaw, ENV_PROBE_MIP_LEVELS)) return false;
 
-        VkImageViewCreateInfo cubeStorageViewInfo{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-        cubeStorageViewInfo.image = envProbeCube.image;
-        cubeStorageViewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
-        cubeStorageViewInfo.format = VK_FORMAT_R16G16B16A16_SFLOAT;
-        cubeStorageViewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-        cubeStorageViewInfo.subresourceRange.baseMipLevel = 0;
-        cubeStorageViewInfo.subresourceRange.levelCount = 1;
-        cubeStorageViewInfo.subresourceRange.baseArrayLayer = 0;
-        cubeStorageViewInfo.subresourceRange.layerCount = 6;
-        if (!vkCheck(vkCreateImageView(device, &cubeStorageViewInfo, nullptr, &envProbeStorageView),
-                     "envProbeStorageView")) return false;
+        for (uint32_t f = 0; f < 6u; ++f) {
+            VkImageViewCreateInfo fvci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+            fvci.image = envProbeRaw.image;
+            fvci.viewType = VK_IMAGE_VIEW_TYPE_2D;
+            fvci.format = VK_FORMAT_R16G16B16A16_SFLOAT;
+            fvci.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            fvci.subresourceRange.baseMipLevel = 0;
+            fvci.subresourceRange.levelCount = 1;
+            fvci.subresourceRange.baseArrayLayer = f;
+            fvci.subresourceRange.layerCount = 1;
+            if (!vkCheck(vkCreateImageView(device, &fvci, nullptr, &envProbeRawFaceViews[f]), "envProbeRawFaceView")) return false;
+        }
+
+        if (!createImage(ENV_PROBE_RESOLUTION, ENV_PROBE_RESOLUTION, 1, VK_FORMAT_D32_SFLOAT,
+                         VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+                         VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, envProbeDepth)) return false;
+
+        if (!createImage(ENV_PROBE_RESOLUTION, ENV_PROBE_RESOLUTION, 6, VK_FORMAT_R16G16B16A16_SFLOAT,
+                         VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                         VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_CUBE,
+                         VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT, envProbeCube, ENV_PROBE_MIP_LEVELS)) return false;
+
+        for (uint32_t m = 0; m < ENV_PROBE_MIP_LEVELS; ++m) {
+            VkImageViewCreateInfo mvci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+            mvci.image = envProbeCube.image;
+            mvci.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+            mvci.format = VK_FORMAT_R16G16B16A16_SFLOAT;
+            mvci.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            mvci.subresourceRange.baseMipLevel = m;
+            mvci.subresourceRange.levelCount = 1;
+            mvci.subresourceRange.baseArrayLayer = 0;
+            mvci.subresourceRange.layerCount = 6;
+            if (!vkCheck(vkCreateImageView(device, &mvci, nullptr, &envProbeMipStorageViews[m]),
+                         "envProbeMipStorageView")) return false;
+        }
 
         // 6. Per-Frame Buffers, Command Buffers, Sync Objects, and Set 0 Descriptors
         for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
@@ -1518,10 +1556,14 @@ struct VulkanRenderer::Impl {
         set1Taa[1] = allocSet(set1SceneLayout);
         set1PostFx[0] = allocSet(set1SceneLayout);
         set1PostFx[1] = allocSet(set1SceneLayout);
+        set1EnvRawRead = allocSet(set1SceneLayout);
 
         set2EnvProbe = allocSet(set2ComputeLayout);
         set2SsaoRaw = allocSet(set2ComputeLayout);
         set2SsaoBlur = allocSet(set2ComputeLayout);
+        for (uint32_t m = 0; m < ENV_PROBE_MIP_LEVELS; ++m) {
+            set2EnvPrefilterMip[m] = allocSet(set2ComputeLayout);
+        }
 
         set1BloomFromTaa[0] = allocSet(set1BloomLayout);
         set1BloomFromTaa[1] = allocSet(set1BloomLayout);
@@ -1755,7 +1797,7 @@ struct VulkanRenderer::Impl {
             {samplerLinearClamp,  ssrView,           VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 9
             {samplerLinearClamp,  taaHistView,       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 10
             {samplerLinearClamp,  bloomView,         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 11
-            {samplerLinearClamp,  envProbeCube.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}  // 12
+            {samplerCubeLinear,   envProbeCube.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}  // 12
         };
         std::array<VkWriteDescriptorSet, 13> writes{};
         for (uint32_t i = 0; i < 13; ++i) {
@@ -1816,10 +1858,26 @@ struct VulkanRenderer::Impl {
         writeSceneSet1(set1PostFx[0],  depthTex.view, ssaoBlur.view, wht, taaHistory[0].view, ssrTex.view, taaHistory[0].view, bloomMip[0].view);
         writeSceneSet1(set1PostFx[1],  depthTex.view, ssaoBlur.view, wht, taaHistory[1].view, ssrTex.view, taaHistory[1].view, bloomMip[0].view);
 
+        // Prefilter source Set 1: override binding 12 (uEnvProbeCube) to read envProbeRaw (512^2x6 mipmapped 3D capture!)
+        writeSceneSet1(set1EnvRawRead, depthTex.view, wht, wht, blk, blk, blk, blk);
+        {
+            VkDescriptorImageInfo rawCubeInfo{samplerCubeLinear, envProbeRaw.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+            w.dstSet = set1EnvRawRead;
+            w.dstBinding = 12;
+            w.descriptorCount = 1;
+            w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            w.pImageInfo = &rawCubeInfo;
+            vkUpdateDescriptorSets(device, 1, &w, 0, nullptr);
+        }
+
         // Compute Set 2 storage images
-        writeComputeSet2(set2EnvProbe, ssaoRaw.view, envProbeStorageView);
-        writeComputeSet2(set2SsaoRaw,  ssaoRaw.view, envProbeStorageView);
-        writeComputeSet2(set2SsaoBlur, ssaoBlur.view, envProbeStorageView);
+        writeComputeSet2(set2EnvProbe, ssaoRaw.view, envProbeMipStorageViews[0]);
+        writeComputeSet2(set2SsaoRaw,  ssaoRaw.view, envProbeMipStorageViews[0]);
+        writeComputeSet2(set2SsaoBlur, ssaoBlur.view, envProbeMipStorageViews[0]);
+        for (uint32_t m = 0; m < ENV_PROBE_MIP_LEVELS; ++m) {
+            writeComputeSet2(set2EnvPrefilterMip[m], ssaoRaw.view, envProbeMipStorageViews[m]);
+        }
 
         // Bloom Set 1 sources
         writeBloomSet1(set1BloomFromTaa[0], taaHistory[0].view);
@@ -2063,11 +2121,40 @@ struct VulkanRenderer::Impl {
         if (!createPipelineLayouts()) return false;
 
         // Compute pipelines
-        if (!createComputePipeline("gi_sky_probes.comp", layoutSet0Set1Set2Push, pipeGiSkyProbes)) return false;
-        if (!createComputePipeline("ssao.comp",          layoutSet0Set1Set2Push, pipeSsao)) return false;
+        if (!createComputePipeline("gi_sky_probes.comp",    layoutSet0Set1Set2Push, pipeGiSkyProbes)) return false;
+        if (!createComputePipeline("env_prefilter.comp",    layoutSet0Set1Set2Push, pipeEnvPrefilter)) return false;
+        if (!createComputePipeline("ssao.comp",             layoutSet0Set1Set2Push, pipeSsao)) return false;
         if (!createComputePipeline("ssao_blur.comp",        layoutSet0Set1Set2Push, pipeSsaoBlur)) return false;
         if (!createComputePipeline("csm_depth_reduce.comp", layoutSet0Set1Push,     pipeCsmDepthReduce)) return false;
         if (!createComputePipeline("auto_exposure.comp",    layoutSet0Set1Push,     pipeAutoExposure)) return false;
+
+        // 0. Live 512x512 3D Reflection Probe Cubemap Capture (Sky + 3D City Forward HDR)
+        {
+            GraphicsPipeDesc d;
+            d.vertName = "fullscreen.vert";
+            d.fragName = "probe_sky.frag";
+            d.layout = layoutSet0Push;
+            d.colorFormats = {VK_FORMAT_R16G16B16A16_SFLOAT};
+            d.depthFormat = VK_FORMAT_D32_SFLOAT;
+            d.depthTest = false;
+            d.depthWrite = false;
+            d.cullMode = VK_CULL_MODE_NONE;
+            if (!createGraphicsPipeline(d, pipeProbeSky)) return false;
+        }
+        {
+            GraphicsPipeDesc d;
+            d.vertName = "probe_capture.vert";
+            d.fragName = "probe_capture.frag";
+            d.layout = layoutSet0Push;
+            d.colorFormats = {VK_FORMAT_R16G16B16A16_SFLOAT};
+            d.depthFormat = VK_FORMAT_D32_SFLOAT;
+            d.depthTest = true;
+            d.depthWrite = true;
+            d.cullMode = VK_CULL_MODE_BACK_BIT;
+            d.frontFace = VK_FRONT_FACE_CLOCKWISE; // X-flipped cubemap projection matches Vulkan face handedness
+            d.vertexMode = GraphicsPipeDesc::VertexMode::Mesh3D;
+            if (!createGraphicsPipeline(d, pipeProbeCapture)) return false;
+        }
 
         // 1. Shadow CSM
         {
@@ -2217,10 +2304,13 @@ struct VulkanRenderer::Impl {
             if (p) { vkDestroyPipeline(device, p, nullptr); p = VK_NULL_HANDLE; }
         };
         killP(pipeGiSkyProbes.pipeline);
+        killP(pipeEnvPrefilter.pipeline);
         killP(pipeSsao.pipeline);
         killP(pipeSsaoBlur.pipeline);
         killP(pipeCsmDepthReduce.pipeline);
         killP(pipeAutoExposure.pipeline);
+        killP(pipeProbeSky);
+        killP(pipeProbeCapture);
         killP(pipeShadowCsm);
         killP(pipeGBuffer);
         killP(pipeDeferredLighting);
@@ -2410,7 +2500,21 @@ struct VulkanRenderer::Impl {
             settings.enableAutoExposure ? 1.0f : 0.0f,
             settings.cloudCoverage,
             settings.exposureBias);
+        // Update amortized 6-frame live 3D reflection probe anchor & parallax bounding box
+        const uint32_t probeFaceToCapture = frameCounter % 6u;
+        const Vec3 camProbeAnchor{cam.position.x, std::max(cam.position.y + 1.2f, 4.5f), cam.position.z};
+        if (!probeInitialized) {
+            pendingProbeOrigin = camProbeAnchor;
+            activeProbeOrigin = camProbeAnchor;
+        } else if (probeFaceToCapture == 0u) {
+            pendingProbeOrigin = camProbeAnchor;
+        }
+
         ubo.boatWakePosDir = game.boatWakeData();
+        ubo.probePosRadius = Vec4(activeProbeOrigin, 85.0f);
+        ubo.probeBoxMin    = Vec4(activeProbeOrigin.x - 85.0f, 0.0f, activeProbeOrigin.z - 85.0f,
+                                  static_cast<float>(ENV_PROBE_MIP_LEVELS - 1u));
+        ubo.probeBoxMax    = Vec4(activeProbeOrigin.x + 85.0f, 165.0f, activeProbeOrigin.z + 85.0f, 0.0f);
         ubo.lightCount = lightCount;
         ubo.frameIndex = frameCounter;
         ubo.debugViewMode = static_cast<uint32_t>(std::clamp(settings.debugViewMode, 0, 15));
@@ -2517,6 +2621,32 @@ struct VulkanRenderer::Impl {
             Mat4 lightView = Mat4::lookAt(snappedCenter + lightDir * zBack, snappedCenter, lightUp);
             Mat4 lightProj = Mat4::orthoVulkan(-radius, radius, -radius, radius, 1.0f, zBack + radius + 220.0f);
             csm.lightViewProj[c] = lightProj * lightView;
+        }
+
+        // Compute 6 exact Vulkan cubemap face ViewProj matrices at pendingProbeOrigin (90 deg FOV, X-flipped for Vulkan cube spec)
+        {
+            Mat4 cubeProj = Mat4::perspectiveVulkan(HALF_PI, 1.0f, 1.2f, 650.0f);
+            cubeProj.m[0] = -cubeProj.m[0]; // Match Vulkan samplerCube left-handed interior face convention
+            const Vec3 targets[6] = {
+                { 1.0f,  0.0f,  0.0f}, // +X
+                {-1.0f,  0.0f,  0.0f}, // -X
+                { 0.0f,  1.0f,  0.0f}, // +Y
+                { 0.0f, -1.0f,  0.0f}, // -Y
+                { 0.0f,  0.0f,  1.0f}, // +Z
+                { 0.0f,  0.0f, -1.0f}  // -Z
+            };
+            const Vec3 ups[6] = {
+                { 0.0f,  1.0f,  0.0f},
+                { 0.0f,  1.0f,  0.0f},
+                { 0.0f,  0.0f, -1.0f},
+                { 0.0f,  0.0f,  1.0f},
+                { 0.0f,  1.0f,  0.0f},
+                { 0.0f,  1.0f,  0.0f}
+            };
+            for (uint32_t f = 0; f < 6u; ++f) {
+                Mat4 fv = Mat4::lookAt(pendingProbeOrigin, pendingProbeOrigin + targets[f], ups[f]);
+                csm.probeFaceViewProj[f] = cubeProj * fv;
+            }
         }
         std::memcpy(frame.cascadeUBO.mapped, &csm, sizeof(CascadeUBO));
 
@@ -2990,8 +3120,8 @@ struct VulkanRenderer::Impl {
             hb.addText(px + 12.0f, py + 50.0f, 1.5f, perfBuf, colGreen);
 
             char entBuf[128];
-            std::snprintf(entBuf, sizeof(entBuf), "CSM: 4096X4 SDSM %.1f-%.0fM | VBAO 32B | PEDS %d",
-                          sdsmNearSmooth, sdsmFarSmooth, hud.activePedCount);
+            std::snprintf(entBuf, sizeof(entBuf), "CSM:4096 SDSM %.0f-%.0fM | PRB:512 GGX+PRLX | VBAO",
+                          sdsmNearSmooth, sdsmFarSmooth);
             hb.addText(px + 12.0f, py + 68.0f, 1.5f, entBuf, colMuted);
 
             // Live 10 AAA graphics toggles
@@ -3114,39 +3244,186 @@ struct VulkanRenderer::Impl {
         const uint32_t taaCurr = frameCounter & 1u;
 
         // --------------------------------------------------------------------
-        // PASS 1: Compute — Dynamic Sky/City Reflection Cubemap & 3D GI Probes
+        // PASS 1: Dynamic 3D GI Probes + Amortized Live 512x512 3D Cubemap Capture + 6-Mip GGX Prefilter!
         // --------------------------------------------------------------------
-        transitionImage(cmd, envProbeCube, VK_IMAGE_LAYOUT_GENERAL,
-                        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
-                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-
+        // 1a. Update 16x6x16 3D Dynamic GI Irradiance Probe Grid
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeGiSkyProbes.pipeline);
-        VkDescriptorSet giSets[3] = {frame.set0, set1SsaoGen, set2EnvProbe};
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeGiSkyProbes.layout, 0, 3, giSets, 0, nullptr);
-
-        // Dispatch 0: 64x64x6 cubemap update
-        PushDraw pc{};
-        pc.cascadeIndex = 0;
-        vkCmdPushConstants(cmd, pipeGiSkyProbes.layout, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &pc);
-        vkCmdDispatch(cmd,
-                      divUp(ENV_PROBE_RESOLUTION, pipeGiSkyProbes.localSizeX),
-                      divUp(ENV_PROBE_RESOLUTION, pipeGiSkyProbes.localSizeY),
-                      divUp(6u, pipeGiSkyProbes.localSizeZ));
-
-        // Dispatch 1: 16x6x16 3D GI probe grid update
-        pc.cascadeIndex = 1;
-        vkCmdPushConstants(cmd, pipeGiSkyProbes.layout, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &pc);
-        vkCmdDispatch(cmd,
-                      divUp(GI_GRID_X, pipeGiSkyProbes.localSizeX),
-                      divUp(GI_GRID_Y, pipeGiSkyProbes.localSizeY),
-                      divUp(GI_GRID_Z, pipeGiSkyProbes.localSizeZ));
-
-        transitionImage(cmd, envProbeCube, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        {
+            VkDescriptorSet giSets[3] = {frame.set0, set1SsaoGen, set2EnvProbe};
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeGiSkyProbes.layout, 0, 3, giSets, 0, nullptr);
+            PushDraw pc{};
+            pc.cascadeIndex = 1; // 3D GI grid update
+            vkCmdPushConstants(cmd, pipeGiSkyProbes.layout, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &pc);
+            vkCmdDispatch(cmd,
+                          divUp(GI_GRID_X, pipeGiSkyProbes.localSizeX),
+                          divUp(GI_GRID_Y, pipeGiSkyProbes.localSizeY),
+                          divUp(GI_GRID_Z, pipeGiSkyProbes.localSizeZ));
+        }
         bufferBarrier(cmd, giProbeSSBO.buffer, giProbeSSBO.size,
                       VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
                       VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+
+        // 1b. Live 3D Scene Reflection Probe Capture (all 6 faces on first frame, then 1 amortized face/frame!)
+        const uint32_t firstFace = probeInitialized ? (frameCounter % 6u) : 0u;
+        const uint32_t faceCount = probeInitialized ? 1u : 6u;
+        const VkImageLayout rawOldLayout = probeInitialized ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
+        const VkImageLayout cubeOldLayout = probeInitialized ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
+
+        transitionImage(cmd, envProbeDepth, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                        VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
+                        VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                        VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT,
+                        VK_IMAGE_ASPECT_DEPTH_BIT);
+
+        transitionImageRaw(cmd, envProbeRaw.image, rawOldLayout, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                           VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
+                           VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                           VK_IMAGE_ASPECT_COLOR_BIT, faceCount, 0u, 1u, firstFace);
+
+        setViewportScissor(cmd, ENV_PROBE_RESOLUTION, ENV_PROBE_RESOLUTION);
+        const VkDeviceSize probeVbOff = 0;
+
+        for (uint32_t fi = 0; fi < faceCount; ++fi) {
+            const uint32_t f = firstFace + fi;
+            VkRenderingAttachmentInfo colAtt{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+            colAtt.imageView = envProbeRawFaceViews[f];
+            colAtt.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            colAtt.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+            colAtt.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+
+            VkRenderingAttachmentInfo depAtt{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+            depAtt.imageView = envProbeDepth.view;
+            depAtt.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+            depAtt.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+            depAtt.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+            depAtt.clearValue.depthStencil = {1.0f, 0};
+
+            VkRenderingInfo pri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+            pri.renderArea = {{0, 0}, {ENV_PROBE_RESOLUTION, ENV_PROBE_RESOLUTION}};
+            pri.layerCount = 1;
+            pri.colorAttachmentCount = 1;
+            pri.pColorAttachments = &colAtt;
+            pri.pDepthAttachment = &depAtt;
+            vkCmdBeginRendering(cmd, &pri);
+
+            // Sky + clouds background into cubemap face
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeProbeSky);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layoutSet0Push, 0, 1, &frame.set0, 0, nullptr);
+            PushDraw skyPc{};
+            skyPc.cascadeIndex = f;
+            vkCmdPushConstants(cmd, layoutSet0Push, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &skyPc);
+            vkCmdDraw(cmd, 3, 1, 0, 0);
+
+            // Actual 3D city geometry (skyscrapers, streets, stores, trees, cars, boats)
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeProbeCapture);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layoutSet0Push, 0, 1, &frame.set0, 0, nullptr);
+            vkCmdBindVertexBuffers(cmd, 0, 1, &vertexBuffer.buffer, &probeVbOff);
+            vkCmdBindIndexBuffer(cmd, indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
+            for (uint32_t m = 0; m < static_cast<uint32_t>(MeshID::Count); ++m) {
+                if (m == static_cast<uint32_t>(MeshID::WaterGrid)) continue;
+                const uint32_t cnt = bucketTotalCount[m];
+                if (cnt == 0 || meshSlices[m].indexCount == 0) continue;
+                PushDraw drawPc{};
+                drawPc.instanceOffset = bucketOffset[m];
+                drawPc.cascadeIndex = f;
+                vkCmdPushConstants(cmd, layoutSet0Push, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &drawPc);
+                vkCmdDrawIndexed(cmd, meshSlices[m].indexCount, cnt, meshSlices[m].firstIndex, meshSlices[m].vertexOffset, 0);
+            }
+            vkCmdEndRendering(cmd);
+        }
+
+        // 1c. Copy captured mip 0 -> envProbeCube mip 0 (mirror roughness=0), then generate mips 1..5 on envProbeRaw!
+        transitionImageRaw(cmd, envProbeRaw.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                           VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                           VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
+                           VK_IMAGE_ASPECT_COLOR_BIT, faceCount, 0u, 1u, firstFace);
+        transitionImageRaw(cmd, envProbeCube.image, cubeOldLayout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                           VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
+                           VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                           VK_IMAGE_ASPECT_COLOR_BIT, faceCount, 0u, 1u, firstFace);
+        {
+            VkImageCopy cp{};
+            cp.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, firstFace, faceCount};
+            cp.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, firstFace, faceCount};
+            cp.extent = {ENV_PROBE_RESOLUTION, ENV_PROBE_RESOLUTION, 1u};
+            vkCmdCopyImage(cmd, envProbeRaw.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                           envProbeCube.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &cp);
+        }
+        transitionImageRaw(cmd, envProbeCube.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                           VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                           VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                           VK_IMAGE_ASPECT_COLOR_BIT, faceCount, 0u, 1u, firstFace);
+
+        // Generate mips 1..5 on envProbeRaw via vkCmdBlitImage for Filtered Importance Sampling in GGX prefilter
+        transitionImageRaw(cmd, envProbeRaw.image, rawOldLayout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                           VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
+                           VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                           VK_IMAGE_ASPECT_COLOR_BIT, faceCount, 1u, ENV_PROBE_MIP_LEVELS - 1u, firstFace);
+
+        int32_t mipW = static_cast<int32_t>(ENV_PROBE_RESOLUTION);
+        for (uint32_t m = 1u; m < ENV_PROBE_MIP_LEVELS; ++m) {
+            const int32_t nextW = std::max(1, mipW / 2);
+            VkImageBlit blit{};
+            blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, m - 1u, firstFace, faceCount};
+            blit.srcOffsets[1]  = {mipW, mipW, 1};
+            blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, m, firstFace, faceCount};
+            blit.dstOffsets[1]  = {nextW, nextW, 1};
+            vkCmdBlitImage(cmd,
+                           envProbeRaw.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                           envProbeRaw.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                           1, &blit, VK_FILTER_LINEAR);
+
+            transitionImageRaw(cmd, envProbeRaw.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                               VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
+                               VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                               VK_IMAGE_ASPECT_COLOR_BIT, faceCount, m - 1u, 1u, firstFace);
+            if (m + 1u < ENV_PROBE_MIP_LEVELS) {
+                transitionImageRaw(cmd, envProbeRaw.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                   VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                   VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
+                                   VK_IMAGE_ASPECT_COLOR_BIT, faceCount, m, 1u, firstFace);
+            } else {
+                transitionImageRaw(cmd, envProbeRaw.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                   VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                   VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                                   VK_IMAGE_ASPECT_COLOR_BIT, faceCount, m, 1u, firstFace);
+            }
+            mipW = nextW;
+        }
+        envProbeRaw.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+        // 1d. True GPU Split-Sum GGX Importance-Sampled Prefilter for mips 1..5 of envProbeCube!
+        transitionImageRaw(cmd, envProbeCube.image, cubeOldLayout, VK_IMAGE_LAYOUT_GENERAL,
+                           VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
+                           VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                           VK_IMAGE_ASPECT_COLOR_BIT, faceCount, 1u, ENV_PROBE_MIP_LEVELS - 1u, firstFace);
+
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeEnvPrefilter.pipeline);
+        for (uint32_t m = 1u; m < ENV_PROBE_MIP_LEVELS; ++m) {
+            const uint32_t mSize = std::max(1u, ENV_PROBE_RESOLUTION >> m);
+            VkDescriptorSet pfSets[3] = {frame.set0, set1EnvRawRead, set2EnvPrefilterMip[m]};
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeEnvPrefilter.layout, 0, 3, pfSets, 0, nullptr);
+            PushDraw pfPc{};
+            pfPc.cascadeIndex = (faceCount == 6u) ? 6u : firstFace;
+            pfPc.param0 = static_cast<float>(m) / static_cast<float>(ENV_PROBE_MIP_LEVELS - 1u); // roughness 0.2..1.0
+            pfPc.param1 = static_cast<float>(ENV_PROBE_RESOLUTION);
+            vkCmdPushConstants(cmd, pipeEnvPrefilter.layout, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &pfPc);
+            vkCmdDispatch(cmd,
+                          divUp(mSize, pipeEnvPrefilter.localSizeX),
+                          divUp(mSize, pipeEnvPrefilter.localSizeY),
+                          (faceCount == 6u) ? 6u : 1u);
+        }
+
+        transitionImageRaw(cmd, envProbeCube.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                           VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                           VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                           VK_IMAGE_ASPECT_COLOR_BIT, faceCount, 1u, ENV_PROBE_MIP_LEVELS - 1u, firstFace);
+        envProbeCube.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+        if (!probeInitialized || (firstFace == 5u)) {
+            activeProbeOrigin = pendingProbeOrigin;
+            probeInitialized = true;
+        }
 
         // --------------------------------------------------------------------
         // PASS 2: Graphics — Cascaded Shadow Maps (4 cascades @ 2048x2048)
@@ -3668,12 +3945,16 @@ struct VulkanRenderer::Impl {
         for (auto& v : csmLayerViews) {
             if (v) { vkDestroyImageView(device, v, nullptr); v = VK_NULL_HANDLE; }
         }
-        if (envProbeStorageView) {
-            vkDestroyImageView(device, envProbeStorageView, nullptr);
-            envProbeStorageView = VK_NULL_HANDLE;
+        for (auto& v : envProbeRawFaceViews) {
+            if (v) { vkDestroyImageView(device, v, nullptr); v = VK_NULL_HANDLE; }
+        }
+        for (auto& v : envProbeMipStorageViews) {
+            if (v) { vkDestroyImageView(device, v, nullptr); v = VK_NULL_HANDLE; }
         }
 
         destroyImage(csmShadowMap);
+        destroyImage(envProbeRaw);
+        destroyImage(envProbeDepth);
         destroyImage(envProbeCube);
         destroyImage(albedoArray);
         destroyImage(normalArray);
