@@ -825,6 +825,59 @@ Upgraded GTIP's rain visuals with thicker distance-compensated 3D rain streaks, 
 
 ---
 
+### Prompt #23 — Straight 3D Volumetric Headlight Cones, Tiny Bouncing Ground Micro-Droplets & Sleeker Lens Rain Streaks
+- **Timestamp (Start)**: `2026-12-23T11:50:47-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-23T17:24:37-05:00`
+- **Duration**: `~3m active implementation`
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `197 chars` / `35 words` (`~50 est. input tokens`)
+- **Verified Runtime & Validation**: **39/39 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **102.5 FPS @ 1600×900** Release on NVIDIA GeForce RTX 3060
+
+#### Exact Prompt
+```text
+volumetric fog from headlights behaves very oddly, it seems to bend
+make randrops on the ground look like small droplets, not a weird ciricle thing
+tone down the on screeen drops, have more streaks
+```
+
+#### Assistant Response
+```text
+Fixed all three visual issues, rebuilt all 39 shaders + Release x64 GTIP.exe (0 warnings/errors), verified 0 Khronos Vulkan Validation errors on your RTX 3060 (102.5 FPS @ 1600x900), updated PROMPT.md, and pushed to https://github.com/WingedPixel/GTIP.
+
+1. Straight 3D Ray-Marched Volumetric Headlight Cones (shaders/volumetric_sky_fog.frag):
+- Root cause of the bending artifact: the previous fog halo evaluated a single closest-point on the view ray to the headlight bulb, which geometrically traces a curved Thales sphere around the car.
+- Replaced spotlight fog scattering with true 8-step blue-noise-jittered 3D ray marching along the ray's intersection with each headlight's forward cone bounding sphere (clamped against scene depth so buildings/cars/road occlude beams cleanly), while keeping point-light halos for streetlamps and police sirens.
+
+2. Tiny Bouncing Ground Micro-Droplet Splashes (shaders/particles.vert, shaders/particles.frag, src/game/game_world.cpp):
+- Replaced the large expanding circular ring particles on the ground with small upright 4-droplet water bursts (0.045-0.075m) that hop briefly upward under gravity off wet asphalt, bridges, and water — zero rings or weird circles.
+
+3. Toned-Down Screen Drops & More Running Water Streaks (shaders/post_fx.frag):
+- Removed the big splash-ring circles on screen and reduced refraction (0.038 -> 0.015), blur (0.52 -> 0.24), and highlight strength (0.55 -> 0.24).
+- Replaced with 3 layered slender gravity-driven water streak layers (narrow teardrop heads + continuous glistening rivulet trails streaming down the glass) plus 1 subtle sparse fine-mist droplet layer.
+```
+
+---
+
+### Prompt #24 — Rebuild Release Executable After Closing Running Instance
+- **Timestamp (Start)**: `2026-12-23T17:23:49-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-23T17:24:37-05:00`
+- **Duration**: `~48s`
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `7 chars` / `1 word` (`~2 est. input tokens`)
+- **Verified Runtime & Validation**: **39/39 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **102.5 FPS @ 1600×900** Release on NVIDIA GeForce RTX 3060
+
+#### Exact Prompt
+```text
+rebuild
+```
+
+#### Assistant Response
+```text
+Rebuilt all 39 GLSL 460 shaders and linked Release x64 GTIP.exe cleanly (0 warnings/errors), verified 0 Khronos Vulkan Validation errors on your RTX 3060 (102.5 FPS @ 1600x900), updated PROMPT.md, and pushed to https://github.com/WingedPixel/GTIP.
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

@@ -30,12 +30,11 @@ void main() {
     vec3 camUp    = vec3(scene.view[0][1], scene.view[1][1], scene.view[2][1]);
 
     // Type 3: Thicker, crisp world-space slanted falling rain streaks (distance-compensated width!)
-    // Type 4: Ground/surface raindrop splash crown & expanding splat ring!
+    // Type 4: Small bouncing micro-droplet splash burst right above wet asphalt/water!
     vec3 worldPos;
     if (inType > 3.5) {
-        // Horizontal splash crown tilted slightly toward camera so it reads crisply from low driving angles
-        vec3 upMix = normalize(mix(vec3(0.0, 1.0, 0.0), camUp, 0.42));
-        worldPos = inPos + (camRight * corner.x + upMix * corner.y) * inSize;
+        // Upright camera-facing micro-droplet splash cluster (small & realistic, never a giant flat circle!)
+        worldPos = inPos + (camRight * corner.x + camUp * (corner.y * 0.85)) * inSize;
     } else if (inType > 2.5) {
         vec3 rainAxis = normalize(vec3(scene.weatherWind.x * 0.08, -1.0, scene.weatherWind.y * 0.08));
         vec3 toCamVec = scene.cameraPosTime.xyz - inPos;

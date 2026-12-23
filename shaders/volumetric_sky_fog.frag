@@ -234,32 +234,78 @@ void main() {
 
         color = mix(color, fogColor, fogFactor);
 
-        // Volumetric Dynamic Light Halos / Scattering in Fog & Rain (streetlamps, headlights & sirens glow in mist!)
+        // Volumetric Dynamic Light Scattering in Fog & Rain:
+        //  - Point lights (streetlamps/sirens): smooth spherical atmospheric mist halo
+        //  - Spotlights (car headlights): TRUE straight 3D ray-marched volumetric light cones (zero bending!)
         float mistScatter = clamp(fogWeather * 0.85 + rainInt * 0.65, 0.0, 1.0);
         if (mistScatter > 0.05) {
             vec3 lightFogAccum = vec3(0.0);
             uint lCount = min(scene.lightCount, uint(MAX_DYNAMIC_LIGHTS));
             for (uint i = 0u; i < lCount; ++i) {
                 GpuDynamicLight L = lights[i];
-                vec3 toL = L.posRadius.xyz - camPos;
-                float projT = dot(toL, rayDir);
-                if (projT <= 0.5 || projT >= dist + 4.0) continue;
-                vec3 closest = camPos + rayDir * projT;
-                vec3 dVec = closest - L.posRadius.xyz;
-                float d2 = dot(dVec, dVec);
-                float rad = max(L.posRadius.w * 0.75, 4.0);
-                if (d2 >= rad * rad) continue;
+                float rad = max(L.posRadius.w, 4.0);
 
-                // Optional spotlight cone mask so car headlights cast forward fog beams!
-                float coneAtten = 1.0;
                 if (L.dirCone.w > -0.9) {
+                    // True 3D Ray-Marched Straight Volumetric Spotlight Cone (Car Headlights)
                     vec3 spotDir = normalize(L.dirCone.xyz);
-                    vec3 fromL = normalize(closest - L.posRadius.xyz + vec3(1e-4));
-                    coneAtten = smoothstep(L.dirCone.w - 0.15, mix(L.dirCone.w, 1.0, 0.45), dot(fromL, spotDir));
+                    float beamLen = min(rad * 0.72, 34.0);
+                    vec3 boundCenter = L.posRadius.xyz + spotDir * (beamLen * 0.50);
+                    float boundR = beamLen * 0.56;
+
+                    vec3 oc = camPos - boundCenter;
+                    float b = dot(oc, rayDir);
+                    float c = dot(oc, oc) - boundR * boundR;
+                    float disc = b * b - c;
+                    if (disc <= 0.0) continue;
+
+                    float sDisc = sqrt(disc);
+                    float tMin = max(-b - sDisc, 0.4);
+                    float tMax = min(-b + sDisc, dist);
+                    if (tMax <= tMin + 0.05) continue;
+
+                    const int SPOT_STEPS = 8;
+                    float dt = (tMax - tMin) / float(SPOT_STEPS);
+                    float outerCos = L.dirCone.w;
+                    float innerCos = mix(outerCos, 1.0, 0.42);
+                    float beamAccum = 0.0;
+
+                    for (int s = 0; s < SPOT_STEPS; ++s) {
+                        float t = tMin + (float(s) + jitter) * dt;
+                        vec3 p = camPos + rayDir * t;
+                        vec3 fromL = p - L.posRadius.xyz;
+                        float d = length(fromL);
+                        if (d < 0.25 || d > beamLen) continue;
+
+                        vec3 dirFromL = fromL / d;
+                        float cosAng = dot(dirFromL, spotDir);
+                        if (cosAng <= outerCos) continue;
+
+                        float cone = smoothstep(outerCos, innerCos, cosAng);
+                        cone *= cone;
+                        float distNorm = d / beamLen;
+                        float radialFade = (1.0 - distNorm) * (1.0 - distNorm);
+                        float invSq = 1.0 / (1.0 + d * d * 0.055);
+                        // Gentle forward/side Mie scattering in mist (smooth, never blows out head-on)
+                        float phase = 0.45 + 0.55 * clamp(henyeyGreenstein(dot(rayDir, dirFromL), 0.32) * 3.0, 0.0, 1.6);
+                        beamAccum += cone * radialFade * invSq * phase * dt;
+                    }
+
+                    float camDistFade = exp(-tMin * 0.012);
+                    lightFogAccum += L.colorIntensity.rgb * (L.colorIntensity.w * beamAccum * camDistFade * 0.012);
+                } else {
+                    // Point Lights (Streetlamps & Flashing Police Sirens): clean spherical mist halo
+                    vec3 toL = L.posRadius.xyz - camPos;
+                    float projT = dot(toL, rayDir);
+                    if (projT <= 0.5 || projT >= dist + 2.0) continue;
+                    vec3 closest = camPos + rayDir * projT;
+                    vec3 dVec = closest - L.posRadius.xyz;
+                    float d2 = dot(dVec, dVec);
+                    float pRad = rad * 0.65;
+                    if (d2 >= pRad * pRad) continue;
+                    float falloff = exp(-sqrt(d2) / (pRad * 0.30)) * (1.0 - d2 / (pRad * pRad));
+                    float distFade = exp(-projT * 0.010);
+                    lightFogAccum += L.colorIntensity.rgb * (L.colorIntensity.w * falloff * distFade * 0.011);
                 }
-                float falloff = exp(-sqrt(d2) / (rad * 0.34)) * (1.0 - d2 / (rad * rad));
-                float distFade = exp(-projT * 0.0085);
-                lightFogAccum += L.colorIntensity.rgb * (L.colorIntensity.w * falloff * coneAtten * distFade * 0.014);
             }
             color += lightFogAccum * mistScatter;
         }

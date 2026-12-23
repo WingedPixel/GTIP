@@ -1149,12 +1149,12 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
                     }
                 }
                 spawnParticle(
-                    {sx, sy + 0.06f, sz},
-                    {0.0f, 0.45f, 0.0f},
-                    {0.88f, 0.94f, 1.00f, randRange(0.48f, 0.78f) * gfx.rainIntensity},
-                    randRange(0.10f, 0.16f),
-                    randRange(0.14f, 0.24f),
-                    4.0f // Type 4: Expanding ground rain splat & splash crown!
+                    {sx, sy + 0.04f, sz},
+                    {0.0f, randRange(0.75f, 1.35f), 0.0f},
+                    {0.88f, 0.94f, 1.00f, randRange(0.50f, 0.80f) * gfx.rainIntensity},
+                    randRange(0.045f, 0.075f),
+                    randRange(0.11f, 0.19f),
+                    4.0f // Type 4: Small bouncing ground micro-droplet splash!
                 );
             }
         }
@@ -3628,21 +3628,21 @@ void GameWorld::updateParticles(float dt) {
         } else if (p.type < 1.5f) {
             p.vel.y -= 11.5f * dt;
         } else if (p.type > 3.5f) {
-            // Type 4: Ground raindrop splat expands swiftly into splash crown
-            p.size += dt * 1.45f;
-            p.vel.y *= std::max(0.0f, 1.0f - 6.0f * dt);
+            // Type 4: Tiny micro-droplet splash hops up briefly under gravity without blowing up into a big circle
+            p.size += dt * 0.22f;
+            p.vel.y -= 9.5f * dt;
         } else if (p.type > 2.5f && m_city) {
-            // Type 3: Falling rain streak turns directly into a surface splat crown on ground/bridge/water impact!
+            // Type 3: Falling rain streak turns directly into a small bouncing micro-droplet cluster on impact!
             float surfY = CityWorld::GROUND_LEVEL;
             if (!m_city->sampleSupportSurface(p.pos.x, p.pos.z, p.pos.y + 1.5f, surfY)) {
                 surfY = sampleOceanWaveHeight(p.pos.x, p.pos.z, m_simTime);
             }
             if (p.pos.y <= surfY + 0.15f) {
-                p.pos.y = surfY + 0.06f;
-                p.vel = {0.0f, 0.40f, 0.0f};
+                p.pos.y = surfY + 0.04f;
+                p.vel = {0.0f, randRange(0.70f, 1.25f), 0.0f};
                 p.type = 4.0f;
-                p.size = randRange(0.09f, 0.14f);
-                p.life = randRange(0.13f, 0.21f);
+                p.size = randRange(0.045f, 0.072f);
+                p.life = randRange(0.10f, 0.17f);
                 p.maxLife = p.life;
                 p.color = {0.88f, 0.94f, 1.00f, clampf(p.color.w * 1.15f, 0.45f, 0.85f)};
             }

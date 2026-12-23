@@ -13,20 +13,28 @@ void main() {
     float alpha = vColor.a;
 
     if (vType > 3.5) {
-        // Type 4: Ground / surface raindrop impact splat & splash crown
-        float r = length(vLocalUV);
-        if (r >= 1.0) discard;
-        float ang = atan(vLocalUV.y, vLocalUV.x);
-        // Expanding thin splash ring + 6 little radial crown droplets leaping outward!
-        float ring = exp(-pow((r - 0.68) * 9.5, 2.0)) * 0.95;
-        float crown = pow(max(0.0, sin(ang * 3.0 + vColor.b * 12.0)), 6.0) * exp(-pow((r - 0.55) * 6.0, 2.0)) * 1.15;
-        float centerPop = exp(-r * r * 14.0) * 0.45;
-        float mask = clamp(ring + crown + centerPop, 0.0, 1.0);
-        vec3 splatLit = max(scene.skyHorizonColor.rgb * 1.15 + vec3(0.45, 0.52, 0.62) + vec3(0.9, 1.0, 1.2) * scene.weatherParams.w, vec3(0.42));
+        // Type 4: Small crisp bouncing raindrop micro-droplet cluster (4 tiny glistening water beads, zero circles/rings!)
+        if (dot(vLocalUV, vLocalUV) >= 1.0) discard;
+        const vec2 beadPos[4] = vec2[4](
+            vec2(-0.42,  0.18),
+            vec2( 0.04,  0.44),
+            vec2( 0.44,  0.14),
+            vec2(-0.14, -0.18)
+        );
+        const float beadSize[4] = float[4](0.17, 0.19, 0.16, 0.15);
+        float drops = 0.0;
+        for (int b = 0; b < 4; ++b) {
+            vec2 rel = (vLocalUV - beadPos[b]) / beadSize[b];
+            // Slightly vertically elongated tiny splashing water bead
+            rel.y *= 0.72;
+            float d2 = dot(rel, rel);
+            drops = max(drops, exp(-d2 * 2.4) * smoothstep(1.35, 0.45, sqrt(d2)));
+        }
+        vec3 splatLit = max(scene.skyHorizonColor.rgb * 1.10 + vec3(0.42, 0.48, 0.58) + vec3(0.85, 0.95, 1.15) * scene.weatherParams.w, vec3(0.38));
         rgb *= splatLit;
-        alpha *= mask;
-        if (alpha < 0.005) discard;
-        outColor = vec4(max(rgb, vec3(0.0)), clamp(alpha, 0.0, 0.90));
+        alpha *= drops * 0.85;
+        if (alpha < 0.008) discard;
+        outColor = vec4(max(rgb, vec3(0.0)), clamp(alpha, 0.0, 0.88));
         return;
     }
 
