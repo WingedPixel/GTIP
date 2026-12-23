@@ -4,14 +4,14 @@
 
 // ============================================================================
 // Per-Frame GPU Compute Shader: Analytical Slopes & Folding Jacobian Whitecap Foam
-// Reads 128x128x3 FFT displacement field -> writes RG=(dH/dx, dH/dz), B=Jacobian Foam, A=Height
+// Reads 1024x1024x3 FFT displacement field -> writes RG=(dH/dx, dH/dz), B=Jacobian Foam, A=Height
 // ============================================================================
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 layout(set = 1, binding = 1, rgba16f) writeonly uniform image2DArray uOceanNormFoamOut;
 layout(set = 1, binding = 3, rgba16f) readonly  uniform image2DArray uOceanDispIn;
 
-const int N = 128;
+const int N = 1024;
 
 void main() {
     ivec3 gid = ivec3(gl_GlobalInvocationID.xyz);
@@ -38,7 +38,7 @@ void main() {
     vec3 Nvec = normalize(cross(dPz, dPx));
     vec2 slope = vec2(-Nvec.x / max(Nvec.y, 0.15), -Nvec.z / max(Nvec.y, 0.15));
 
-    // Horizontal Jacobian determinant J: J < 0.65 indicates sharp folding crests -> natural whitecap foam!
+    // Horizontal Jacobian determinant J: J < 0.72 indicates sharp folding crests -> natural whitecap foam!
     float dDx_dx = (cR.x - cL.x) / twoCell;
     float dDz_dz = (cU.z - cD.z) / twoCell;
     float dDx_dz = (cU.x - cD.x) / twoCell;

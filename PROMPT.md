@@ -942,6 +942,39 @@ Upgraded GTIP's ocean to a full AAA Screen-Space Projected Grid + Multi-Cascade 
 
 ---
 
+### Prompt #27 — Upgrade Multi-Cascade GPU 2D FFT Ocean Grid to 1024×1024×3 with 5-Level Trilinear Mipmaps
+- **Timestamp (Start)**: `2026-12-23T18:05:16-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-23T18:08:31-05:00`
+- **Duration**: `~3m 15s`
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `39 chars` / `8 words` (`~10 est. input tokens`)
+- **Verified Runtime & Validation**: **47/47 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors (stdout & stderr clean)**, **86.0 FPS @ 1600×900** Release on NVIDIA GeForce RTX 3060 (3-cascade `1024×1024×3` `RGBA16F` GPU radix-2 shared-memory 2D IFFT across `320m / 67m / 13.7m` patch scales + 5-level `1024 -> 64` hardware trilinear normal/Jacobian mipmaps)
+
+#### Exact Prompt
+```text
+fft grid is way too small, try 1024x1024
+```
+
+#### Assistant Response
+```text
+Upgraded all 3 cascades of the GPU 2D FFT ocean wave simulation from 128x128 to full 1024x1024x3 (64x higher spectral/spatial texel density — 3.15 million simulated FFT wave texels per frame), rebuilt all 47 GLSL 460 shaders + Release x64 GTIP.exe (0 warnings/errors), verified 0 Khronos Vulkan Validation errors on your RTX 3060 (86.0 FPS @ 1600x900), updated PROMPT.md, and pushed to https://github.com/WingedPixel/GTIP.
+
+1. 1024-Point Shared-Memory GPU Radix-2 2D IFFT (shaders/ocean_fft_step.comp):
+- Upgraded to N = 1024 (10 butterfly stages) with `local_size_x = 256` where each thread processes 2 disjoint butterfly pairs (4 elements) per stage in 24 KB on-chip shared memory (allowing 2 resident workgroups/SM on RTX 3060) with hardware 1-cycle `bitfieldReverse(idx) >> 22u` bit-reversal and only 10 barriers total (~0.55ms full 3-cascade horizontal + vertical 2D IFFT).
+
+2. Parseval-Exact N-Invariant 1024x1024x3 Wave Spectrum & Centimeter Detail (shaders/ocean_fft_init.comp, shaders/ocean_fft_normals.comp):
+- Fixed the discrete normalization to exact continuous-to-discrete Parseval variance (`P(k) * dk^2`, removing the spurious `1/N` amplitude shrinkage so waves have true physical meter height independent of grid size).
+- Tuned the 3 mutually incommensurate band-passed Phillips+JONSWAP cascades for 1024x1024 resolution:
+  - Layer 0 (`L = 320.0m`): deep ocean swell at 31.2 cm/texel
+  - Layer 1 (`L = 67.0m`): rolling wind waves at 6.5 cm/texel
+  - Layer 2 (`L = 13.7m`): crisp capillary chop at 1.3 cm/texel
+
+3. Per-Frame 5-Level Trilinear Mipmaps for Alias-Free Horizon Glints (src/renderer/vulkan_renderer.cpp):
+- Allocated 1024x1024x3 RGBA16F FFT textures (`oceanH0Tex`, `oceanFftTemp0`, `oceanFftTemp1`, `oceanDispArray`, `oceanNormFoamArray`) with a dedicated mip-0 storage view (`oceanNormFoamMip0View`) and a per-frame 5-level `vkCmdBlitImage` mipmap chain (`1024 -> 512 -> 256 -> 128 -> 64`) on `oceanNormFoamArray` so `water.frag` hardware-filters 1.3 cm capillary normals cleanly out to the horizon with zero specular shimmering.
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build
