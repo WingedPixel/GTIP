@@ -1,0 +1,103 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+
+// ============================================================================
+// Startup GPU Compute Shader: Tessendorf / JONSWAP Multi-Cascade Initial Spectrum h0(k)
+// Generates 3 mutually incommensurate 128x128 ocean wave cascades:
+//   Layer 0: L = 260.0m  (Large deep-water ocean swell)
+//   Layer 1: L =  47.0m  (Mid-scale wind waves)
+//   Layer 2: L =  11.3m  (Fine choppy capillary waves)
+// Output RGBA16F: RG = h0(k), BA = conj(h0(-k))
+// ============================================================================
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 1, binding = 0, rgba16f) writeonly uniform image2DArray uOceanH0;
+
+const int N = 128;
+const float G_ACCEL = 9.81;
+
+vec4 hash43(vec3 p) {
+    vec4 p4 = fract(vec4(p.xyzx) * vec4(0.1031, 0.1030, 0.0973, 0.1099));
+    p4 += dot(p4, p4.wzxy + 33.33);
+    return fract((p4.xxyz + p4.yzzw) * p4.zywx);
+}
+
+// Box-Muller complex Gaussian random variable N(0, 1)
+vec2 gaussComplex(ivec2 coord, int cascade) {
+    vec4 r = hash43(vec3(vec2(coord + N), float(cascade) * 17.3 + 1.7));
+    float u1 = max(r.x, 1e-5);
+    float u2 = r.y;
+    float mag = sqrt(-2.0 * log(u1));
+    float ang = 2.0 * PI * u2;
+    return vec2(mag * cos(ang), mag * sin(ang));
+}
+
+// Phillips + JONSWAP directional wind spectrum with capillary high-k cutoff
+float evalWaveSpectrum(vec2 k, int cascade) {
+    float kLen = length(k);
+    if (kLen < 1e-5) return 0.0;
+
+    // Cascade-tuned wind speed, amplitude & short-wave damping for crisp multi-scale ocean!
+    float patchL   = (cascade == 0) ? 260.0 : ((cascade == 1) ? 47.0 : 11.3);
+    float windSpd  = (cascade == 0) ? 22.0  : ((cascade == 1) ? 16.5 : 11.5);
+    float ampScale = (cascade == 0) ? 0.00048 : ((cascade == 1) ? 0.00072 : 0.00052);
+    float smallCut = (cascade == 0) ? 1.8   : ((cascade == 1) ? 0.35 : 0.08);
+    // Slightly rotated wind direction per cascade breaks directional uniformity!
+    vec2 windDir = (cascade == 0) ? normalize(vec2(0.84, 0.54))
+                 : ((cascade == 1) ? normalize(vec2(0.72, 0.69))
+                                   : normalize(vec2(0.91, 0.41)));
+
+    // Band-pass between cascades so each cascade owns its exact frequency band (zero double-counting!)
+    float kMinBand = (cascade == 0) ? 0.0 : ((cascade == 1) ? (2.0 * PI / 44.0) : (2.0 * PI / 10.5));
+    float kMaxBand = (cascade == 0) ? (2.0 * PI / 24.0) : ((cascade == 1) ? (2.0 * PI / 6.5) : 100.0);
+    float bandPass = smoothstep(kMinBand * 0.7, kMinBand * 1.15, kLen)
+                   * (1.0 - smoothstep(kMaxBand * 0.8, kMaxBand * 1.25, kLen));
+
+    float L = (windSpd * windSpd) / G_ACCEL;
+    float k2 = kLen * kLen;
+    float k4 = k2 * k2;
+    float kDotW = dot(k / kLen, windDir);
+
+    // Directional spread: allow gentle cross-swell so waves look 3D from every viewing angle
+    float dirFactor = (kDotW > 0.0) ? (0.28 + 0.72 * pow(kDotW, 4.0)) : (0.14 * pow(-kDotW, 2.0));
+
+    float phillips = ampScale * (exp(-1.0 / (k2 * L * L)) / k4) * dirFactor * exp(-k2 * smallCut * smallCut);
+
+    // JONSWAP peak enhancement around dominant wind frequency
+    float omega = sqrt(G_ACCEL * kLen);
+    float omegaP = 0.855 * G_ACCEL / windSpd;
+    float sigma = (omega <= omegaP) ? 0.07 : 0.09;
+    float rJ = exp(-0.5 * pow((omega - omegaP) / max(sigma * omegaP, 1e-4), 2.0));
+    float jonswap = pow(3.3, rJ);
+
+    // Normalize by 2*pi/patchL grid cell area (dk^2)
+    float dk = (2.0 * PI) / patchL;
+    return phillips * jonswap * bandPass * (dk * dk) * float(N * N);
+}
+
+void main() {
+    ivec3 gid = ivec3(gl_GlobalInvocationID.xyz);
+    if (gid.x >= N || gid.y >= N || gid.z >= 3) return;
+
+    int cascade = gid.z;
+    float patchL = (cascade == 0) ? 260.0 : ((cascade == 1) ? 47.0 : 11.3);
+    float dk = (2.0 * PI) / patchL;
+
+    // Centered frequency indices n, m in [-N/2 .. N/2-1]
+    ivec2 nm = ivec2(gid.x - N / 2, gid.y - N / 2);
+    vec2 k = vec2(nm) * dk;
+
+    float specPos = evalWaveSpectrum( k, cascade);
+    float specNeg = evalWaveSpectrum(-k, cascade);
+
+    vec2 gPos = gaussComplex(nm, cascade);
+    vec2 gNeg = gaussComplex(-nm, cascade);
+
+    vec2 h0Pos = gPos * (sqrt(max(specPos, 0.0)) * 0.70710678);
+    vec2 h0Neg = gNeg * (sqrt(max(specNeg, 0.0)) * 0.70710678);
+    // Store h0(k) in RG and conj(h0(-k)) in BA
+    vec2 h0NegConj = vec2(h0Neg.x, -h0Neg.y);
+
+    imageStore(uOceanH0, gid, vec4(h0Pos, h0NegConj));
+}

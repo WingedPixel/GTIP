@@ -435,6 +435,7 @@ struct FrameData {
     GpuBuffer rvtFeedbackSSBO;
     GpuBuffer rvtBakeJobsSSBO;
     GpuBuffer rvtPageTableStaging;
+    GpuBuffer oceanInteractorSSBO;
     GpuBuffer particleVB;
     GpuBuffer hudVB;
 
@@ -494,6 +495,7 @@ struct VulkanRenderer::Impl {
     VkDescriptorSetLayout set0Layout = VK_NULL_HANDLE;
     VkDescriptorSetLayout set1SceneLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout set2ComputeLayout = VK_NULL_HANDLE;
+    VkDescriptorSetLayout set2OceanLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout set1BloomLayout = VK_NULL_HANDLE;
 
     // Static geometry & textures
@@ -514,6 +516,14 @@ struct VulkanRenderer::Impl {
     GpuImage cloudDetailTex3D;    // 64^3 RGBA8_UNORM High-Freq Worley Erosion + 3D Curl Warp
     GpuImage cloudWeatherTex2D;   // 512^2 RGBA8_UNORM Synoptic Coverage / CloudType / Precip / Cirrus
     GpuImage wetnessMapTex;       // 1024^2 RGBA8_UNORM Heightmap-Derived Puddle Basin / Porosity / Runoff / Drying
+    // Real-Time 3-Cascade 128x128x3 GPU 2D FFT Ocean + 256x256 Interactive Dynamic Object Ripple Height Field!
+    GpuImage oceanH0Tex;          // 128x128x3 RGBA16F static initial Phillips/JONSWAP spectrum h0(k), conj(h0(-k))
+    GpuImage oceanFftTemp0;       // 128x128x3 RGBA16F ping-pong horizontal IFFT intermediate (dy_c, dx_c)
+    GpuImage oceanFftTemp1;       // 128x128x3 RGBA16F ping-pong horizontal IFFT intermediate (dz_c)
+    GpuImage oceanDispArray;      // 128x128x3 RGBA16F choppy 3D displacement (dx, dy, dz, dy)
+    GpuImage oceanNormFoamArray;  // 128x128x3 RGBA16F analytical slopes + Jacobian folding foam (dH/dx, dH/dz, foam, dy)
+    GpuImage oceanRipplePrev;     // 256x256   RGBA16F previous-step dynamic height field PDE state
+    GpuImage oceanRippleCurr;     // 256x256   RGBA16F current-step dynamic height field + wake foam
     GpuImage dummyWhiteTex;
     GpuImage dummyBlackTex;
 
@@ -571,7 +581,16 @@ struct VulkanRenderer::Impl {
     VkDescriptorSet set2CloudShape3D = VK_NULL_HANDLE;
     VkDescriptorSet set2CloudDetail3D = VK_NULL_HANDLE;
     VkDescriptorSet set2WeatherWetness = VK_NULL_HANDLE;
+    VkDescriptorSet set2OceanFft = VK_NULL_HANDLE;
+    VkDescriptorSet set2OceanNormals = VK_NULL_HANDLE;
+    VkDescriptorSet set2OceanRipple = VK_NULL_HANDLE;
     bool cloudHistoryValid = false;
+    bool waterProjectedVisible = true;
+    int32_t prevRippleOriginTX = 0;
+    int32_t prevRippleOriginTZ = 0;
+    float rippleShiftX = 0.0f;
+    float rippleShiftZ = 0.0f;
+    bool rippleInitialized = false;
 
     // Runtime Virtual Texturing (RVT) CPU LRU Page Cache Manager (64K virtual domain, 256 physical 256^2 slots)
     static constexpr uint32_t RVT_CACHE_SLOTS_X  = 16;
@@ -614,12 +633,17 @@ struct VulkanRenderer::Impl {
     VkPipelineLayout layoutSet0Set1Push = VK_NULL_HANDLE;
     VkPipelineLayout layoutSet0Set1Set2Push = VK_NULL_HANDLE;
     VkPipelineLayout layoutSet0ComputePush = VK_NULL_HANDLE;
+    VkPipelineLayout layoutSet0OceanPush = VK_NULL_HANDLE;
     VkPipelineLayout layoutSet0BloomPush = VK_NULL_HANDLE;
     VkPipelineLayout layoutEmpty = VK_NULL_HANDLE;
 
     // Compute pipelines
     ComputePipelineObj pipeCloudLutGen;
     ComputePipelineObj pipeWeatherWetnessGen;
+    ComputePipelineObj pipeOceanFftInit;
+    ComputePipelineObj pipeOceanFftStep;
+    ComputePipelineObj pipeOceanFftNormals;
+    ComputePipelineObj pipeOceanRippleSim;
     ComputePipelineObj pipeRvtBakeTile;
     ComputePipelineObj pipeGiSkyProbes;
     ComputePipelineObj pipeEnvPrefilter;
@@ -1400,6 +1424,7 @@ struct VulkanRenderer::Impl {
         enable2.pNext = &enable13;
         enable2.features.samplerAnisotropy = samplerAnisotropySupported ? VK_TRUE : VK_FALSE;
         enable2.features.fillModeNonSolid = fillModeNonSolidSupported ? VK_TRUE : VK_FALSE;
+        enable2.features.independentBlend = supportedFeatures.independentBlend;
         enable2.features.fragmentStoresAndAtomics = supportedFeatures.fragmentStoresAndAtomics;
         enable2.features.imageCubeArray = supportedFeatures.imageCubeArray;
 
@@ -1480,14 +1505,15 @@ struct VulkanRenderer::Impl {
     }
 
     bool createDescriptorLayoutsAndPool() {
-        // Set 0: 0..1 UBO, 2..5 SSBO, 6..11 Samplers, 12..13 SSBO, 14..16 RVT Samplers, 17..18 RVT SSBOs, 19..22 Cloud/Wetness Samplers
-        std::array<VkDescriptorSetLayoutBinding, 23> b0{};
-        for (uint32_t i = 0; i < 23; ++i) {
+        // Set 0: 0..1 UBO, 2..5 SSBO, 6..11 Samplers, 12..13 SSBO, 14..16 RVT Samplers, 17..18 RVT SSBOs,
+        //        19..22 Cloud/Wetness Samplers, 23..25 Ocean FFT/Ripple Samplers, 26 OceanInteractor SSBO
+        std::array<VkDescriptorSetLayoutBinding, 27> b0{};
+        for (uint32_t i = 0; i < 27; ++i) {
             b0[i].binding = i;
             b0[i].descriptorCount = 1;
             b0[i].stageFlags = VK_SHADER_STAGE_ALL;
             if (i <= 1) b0[i].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-            else if (i <= 5 || i == 12 || i == 13 || i == 17 || i == 18) b0[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            else if (i <= 5 || i == 12 || i == 13 || i == 17 || i == 18 || i == 26) b0[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
             else b0[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         }
         VkDescriptorSetLayoutCreateInfo lci0{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
@@ -1508,7 +1534,7 @@ struct VulkanRenderer::Impl {
         lci1.pBindings = b1.data();
         if (!vkCheck(vkCreateDescriptorSetLayout(device, &lci1, nullptr, &set1SceneLayout), "createSet1SceneLayout")) return false;
 
-        // Set 2 Compute: binding 0 image2D (r16f), binding 1 image2DArray (rgba16f)
+        // Set 2 Compute: binding 0..1 storage images
         std::array<VkDescriptorSetLayoutBinding, 2> b2{};
         for (uint32_t i = 0; i < 2; ++i) {
             b2[i].binding = i;
@@ -1520,6 +1546,19 @@ struct VulkanRenderer::Impl {
         lci2.bindingCount = static_cast<uint32_t>(b2.size());
         lci2.pBindings = b2.data();
         if (!vkCheck(vkCreateDescriptorSetLayout(device, &lci2, nullptr, &set2ComputeLayout), "createSet2ComputeLayout")) return false;
+
+        // Set 2 Ocean FFT: 4 storage image2DArrays (bindings 0..3)
+        std::array<VkDescriptorSetLayoutBinding, 4> b2o{};
+        for (uint32_t i = 0; i < 4; ++i) {
+            b2o[i].binding = i;
+            b2o[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+            b2o[i].descriptorCount = 1;
+            b2o[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+        }
+        VkDescriptorSetLayoutCreateInfo lci2o{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        lci2o.bindingCount = static_cast<uint32_t>(b2o.size());
+        lci2o.pBindings = b2o.data();
+        if (!vkCheck(vkCreateDescriptorSetLayout(device, &lci2o, nullptr, &set2OceanLayout), "createSet2OceanLayout")) return false;
 
         // Set 1 Bloom: binding 0 sampler2D uBloomSrc
         VkDescriptorSetLayoutBinding bb{};
@@ -1535,12 +1574,12 @@ struct VulkanRenderer::Impl {
         // Descriptor pool generous enough for all pre-baked sets
         std::array<VkDescriptorPoolSize, 4> poolSizes = {{
             {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 16},
-            {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 32},
-            {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 512},
-            {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 64}
+            {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 48},
+            {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 576},
+            {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 96}
         }};
         VkDescriptorPoolCreateInfo dpci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-        dpci.maxSets = 96;
+        dpci.maxSets = 112;
         dpci.poolSizeCount = static_cast<uint32_t>(poolSizes.size());
         dpci.pPoolSizes = poolSizes.data();
         if (!vkCheck(vkCreateDescriptorPool(device, &dpci, nullptr, &descriptorPool), "vkCreateDescriptorPool")) return false;
@@ -1648,6 +1687,31 @@ struct VulkanRenderer::Impl {
                          VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                          VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, wetnessMapTex, 1)) return false;
 
+        // 2e. Real-Time 3-Cascade 128x128x3 GPU 2D FFT Ocean + 256x256 Interactive Dynamic Height Field!
+        if (!createImage(128, 128, 3, VK_FORMAT_R16G16B16A16_SFLOAT,
+                         VK_IMAGE_USAGE_STORAGE_BIT,
+                         VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D_ARRAY, 0, oceanH0Tex, 1)) return false;
+        if (!createImage(128, 128, 3, VK_FORMAT_R16G16B16A16_SFLOAT,
+                         VK_IMAGE_USAGE_STORAGE_BIT,
+                         VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D_ARRAY, 0, oceanFftTemp0, 1)) return false;
+        if (!createImage(128, 128, 3, VK_FORMAT_R16G16B16A16_SFLOAT,
+                         VK_IMAGE_USAGE_STORAGE_BIT,
+                         VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D_ARRAY, 0, oceanFftTemp1, 1)) return false;
+        if (!createImage(128, 128, 3, VK_FORMAT_R16G16B16A16_SFLOAT,
+                         VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                         VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D_ARRAY, 0, oceanDispArray, 1)) return false;
+        if (!createImage(128, 128, 3, VK_FORMAT_R16G16B16A16_SFLOAT,
+                         VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                         VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D_ARRAY, 0, oceanNormFoamArray, 1)) return false;
+        if (!createImage(256, 256, 1, VK_FORMAT_R16G16B16A16_SFLOAT,
+                         VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                             VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                         VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, oceanRipplePrev, 1)) return false;
+        if (!createImage(256, 256, 1, VK_FORMAT_R16G16B16A16_SFLOAT,
+                         VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                             VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                         VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, oceanRippleCurr, 1)) return false;
+
         // 3. Persistent Device-Local GIProbeBuffer & ExposureSSBO
         std::vector<GpuGIProbe> initProbes(GI_PROBE_COUNT);
         for (auto& p : initProbes) {
@@ -1747,6 +1811,8 @@ struct VulkanRenderer::Impl {
             std::memset(f.rvtFeedbackSSBO.mapped, 0, sizeof(uint32_t) * RVT_FEEDBACK_SLOTS);
             if (!createBuffer(sizeof(GpuRvtBakeJob) * RVT_MAX_BAKES_PER_FRAME, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, hostProps, f.rvtBakeJobsSSBO, true)) return false;
             if (!createBuffer(sizeof(uint32_t) * RVT_PAGE_TABLE_DIM * RVT_PAGE_TABLE_DIM, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, hostProps, f.rvtPageTableStaging, true)) return false;
+            if (!createBuffer(sizeof(GpuOceanInteractorBuffer), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, hostProps, f.oceanInteractorSSBO, true)) return false;
+            std::memset(f.oceanInteractorSSBO.mapped, 0, sizeof(GpuOceanInteractorBuffer));
             if (!createBuffer(sizeof(ParticleVertex) * MAX_PARTICLES, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, hostProps, f.particleVB, true)) return false;
             if (!createBuffer(sizeof(HudVertex) * MAX_HUD_VERTICES, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, hostProps, f.hudVB, true)) return false;
 
@@ -1766,7 +1832,7 @@ struct VulkanRenderer::Impl {
             f.set0 = allocSet(set0Layout);
             if (!f.set0) return false;
 
-            VkDescriptorBufferInfo bi[10] = {
+            VkDescriptorBufferInfo bi[11] = {
                 {f.sceneUBO.buffer, 0, sizeof(SceneUBO)},
                 {f.cascadeUBO.buffer, 0, sizeof(CascadeUBO)},
                 {f.instanceSSBO.buffer, 0, sizeof(GpuInstanceData) * MAX_INSTANCES},
@@ -1776,9 +1842,10 @@ struct VulkanRenderer::Impl {
                 {f.terrainNodeSSBO.buffer, 0, sizeof(GpuTerrainNode) * MAX_TERRAIN_NODES},        // binding 12
                 {f.decalSSBO.buffer, 0, sizeof(GpuDecalInstance) * MAX_DECALS},                  // binding 13
                 {f.rvtFeedbackSSBO.buffer, 0, sizeof(uint32_t) * RVT_FEEDBACK_SLOTS},            // binding 17
-                {f.rvtBakeJobsSSBO.buffer, 0, sizeof(GpuRvtBakeJob) * RVT_MAX_BAKES_PER_FRAME}   // binding 18
+                {f.rvtBakeJobsSSBO.buffer, 0, sizeof(GpuRvtBakeJob) * RVT_MAX_BAKES_PER_FRAME},  // binding 18
+                {f.oceanInteractorSSBO.buffer, 0, sizeof(GpuOceanInteractorBuffer)}              // binding 26
             };
-            VkDescriptorImageInfo ii[13] = {
+            VkDescriptorImageInfo ii[16] = {
                 {samplerLinearRepeat,   albedoArray.view,         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 6
                 {samplerLinearRepeat,   normalArray.view,         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 7
                 {samplerLinearRepeat,   ormArray.view,            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 8
@@ -1791,10 +1858,13 @@ struct VulkanRenderer::Impl {
                 {samplerLinearRepeat3D, cloudShapeTex3D.view,     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 19
                 {samplerLinearRepeat3D, cloudDetailTex3D.view,    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 20
                 {samplerLinearRepeat3D, cloudWeatherTex2D.view,   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 21
-                {samplerAnisoClamp,     wetnessMapTex.view,       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}  // binding 22
+                {samplerAnisoClamp,     wetnessMapTex.view,       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 22
+                {samplerLinearRepeat3D, oceanDispArray.view,      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 23
+                {samplerLinearRepeat3D, oceanNormFoamArray.view,  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 24
+                {samplerLinearClamp,    oceanRippleCurr.view,     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}  // binding 25
             };
 
-            std::array<VkWriteDescriptorSet, 23> writes{};
+            std::array<VkWriteDescriptorSet, 27> writes{};
             for (uint32_t b = 0; b < 6; ++b) {
                 writes[b].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
                 writes[b].dstSet = f.set0;
@@ -1835,7 +1905,7 @@ struct VulkanRenderer::Impl {
                 writes[17 + rsb].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
                 writes[17 + rsb].pBufferInfo = &bi[8 + rsb];
             }
-            for (uint32_t ct = 0; ct < 4; ++ct) {
+            for (uint32_t ct = 0; ct < 7; ++ct) {
                 writes[19 + ct].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
                 writes[19 + ct].dstSet = f.set0;
                 writes[19 + ct].dstBinding = 19 + ct;
@@ -1843,6 +1913,12 @@ struct VulkanRenderer::Impl {
                 writes[19 + ct].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
                 writes[19 + ct].pImageInfo = &ii[9 + ct];
             }
+            writes[26].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            writes[26].dstSet = f.set0;
+            writes[26].dstBinding = 26;
+            writes[26].descriptorCount = 1;
+            writes[26].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            writes[26].pBufferInfo = &bi[10];
             vkUpdateDescriptorSets(device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
         }
 
@@ -1870,6 +1946,9 @@ struct VulkanRenderer::Impl {
         set2CloudShape3D = allocSet(set2ComputeLayout);
         set2CloudDetail3D = allocSet(set2ComputeLayout);
         set2WeatherWetness = allocSet(set2ComputeLayout);
+        set2OceanFft = allocSet(set2OceanLayout);
+        set2OceanNormals = allocSet(set2OceanLayout);
+        set2OceanRipple = allocSet(set2ComputeLayout);
         for (uint32_t m = 0; m < ENV_PROBE_MIP_LEVELS; ++m) {
             set2EnvPrefilterMip[m] = allocSet(set2ComputeLayout);
         }
@@ -2239,6 +2318,29 @@ struct VulkanRenderer::Impl {
         writeComputeSet2(set2CloudShape3D,   cloudShapeTex3D.view,  cloudDetailTex3D.view);
         writeComputeSet2(set2CloudDetail3D,  cloudDetailTex3D.view, cloudShapeTex3D.view);
         writeComputeSet2(set2WeatherWetness, cloudWeatherTex2D.view, wetnessMapTex.view);
+        writeComputeSet2(set2OceanRipple,    oceanRipplePrev.view, oceanRippleCurr.view);
+        {
+            auto writeOceanSet2 = [&](VkDescriptorSet dst, VkImageView v0, VkImageView v1, VkImageView v2, VkImageView v3) {
+                VkDescriptorImageInfo infos[4] = {
+                    {VK_NULL_HANDLE, v0, VK_IMAGE_LAYOUT_GENERAL},
+                    {VK_NULL_HANDLE, v1, VK_IMAGE_LAYOUT_GENERAL},
+                    {VK_NULL_HANDLE, v2, VK_IMAGE_LAYOUT_GENERAL},
+                    {VK_NULL_HANDLE, v3, VK_IMAGE_LAYOUT_GENERAL}
+                };
+                VkWriteDescriptorSet writes[4]{};
+                for (uint32_t i = 0; i < 4; ++i) {
+                    writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+                    writes[i].dstSet = dst;
+                    writes[i].dstBinding = i;
+                    writes[i].descriptorCount = 1;
+                    writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+                    writes[i].pImageInfo = &infos[i];
+                }
+                vkUpdateDescriptorSets(device, 4, writes, 0, nullptr);
+            };
+            writeOceanSet2(set2OceanFft,     oceanH0Tex.view, oceanFftTemp0.view, oceanFftTemp1.view, oceanDispArray.view);
+            writeOceanSet2(set2OceanNormals, oceanH0Tex.view, oceanNormFoamArray.view, oceanFftTemp1.view, oceanDispArray.view);
+        }
         for (uint32_t m = 0; m < ENV_PROBE_MIP_LEVELS; ++m) {
             writeComputeSet2(set2EnvPrefilterMip[m], ssaoRaw.view, envProbeMipStorageViews[m]);
         }
@@ -2292,6 +2394,7 @@ struct VulkanRenderer::Impl {
         if (!makeLayout({set0Layout, set1SceneLayout}, true, layoutSet0Set1Push)) return false;
         if (!makeLayout({set0Layout, set1SceneLayout, set2ComputeLayout}, true, layoutSet0Set1Set2Push)) return false;
         if (!makeLayout({set0Layout, set2ComputeLayout}, true, layoutSet0ComputePush)) return false;
+        if (!makeLayout({set0Layout, set2OceanLayout}, true, layoutSet0OceanPush)) return false;
         if (!makeLayout({set0Layout, set1BloomLayout}, true, layoutSet0BloomPush)) return false;
         if (!makeLayout({}, false, layoutEmpty)) return false;
         return true;
@@ -2496,8 +2599,12 @@ struct VulkanRenderer::Impl {
         // Compute pipelines
         if (!createComputePipeline("cloud_lut_gen.comp",       layoutSet0ComputePush,  pipeCloudLutGen)) return false;
         if (!createComputePipeline("weather_wetness_gen.comp", layoutSet0ComputePush,  pipeWeatherWetnessGen)) return false;
+        if (!createComputePipeline("ocean_fft_init.comp",      layoutSet0OceanPush,    pipeOceanFftInit)) return false;
+        if (!createComputePipeline("ocean_fft_step.comp",      layoutSet0OceanPush,    pipeOceanFftStep)) return false;
+        if (!createComputePipeline("ocean_fft_normals.comp",   layoutSet0OceanPush,    pipeOceanFftNormals)) return false;
+        if (!createComputePipeline("ocean_ripple_sim.comp",    layoutSet0ComputePush,  pipeOceanRippleSim)) return false;
         if (!createComputePipeline("rvt_bake_tile.comp",       layoutSet0ComputePush,  pipeRvtBakeTile)) return false;
-        if (!createComputePipeline("gi_sky_probes.comp",    layoutSet0Set1Set2Push, pipeGiSkyProbes)) return false;
+        if (!createComputePipeline("gi_sky_probes.comp",    layoutSet0Push,         pipeGiSkyProbes)) return false;
         if (!createComputePipeline("env_prefilter.comp",    layoutSet0Set1Set2Push, pipeEnvPrefilter)) return false;
         if (!createComputePipeline("ssao.comp",             layoutSet0Set1Set2Push, pipeSsao)) return false;
         if (!createComputePipeline("ssao_blur.comp",        layoutSet0Set1Set2Push, pipeSsaoBlur)) return false;
@@ -2818,6 +2925,10 @@ struct VulkanRenderer::Impl {
         };
         killP(pipeCloudLutGen.pipeline);
         killP(pipeWeatherWetnessGen.pipeline);
+        killP(pipeOceanFftInit.pipeline);
+        killP(pipeOceanFftStep.pipeline);
+        killP(pipeOceanFftNormals.pipeline);
+        killP(pipeOceanRippleSim.pipeline);
         killP(pipeRvtBakeTile.pipeline);
         killP(pipeGiSkyProbes.pipeline);
         killP(pipeEnvPrefilter.pipeline);
@@ -2856,6 +2967,7 @@ struct VulkanRenderer::Impl {
         killL(layoutSet0Set1Push);
         killL(layoutSet0Set1Set2Push);
         killL(layoutSet0ComputePush);
+        killL(layoutSet0OceanPush);
         killL(layoutSet0BloomPush);
         killL(layoutEmpty);
     }
@@ -3097,6 +3209,155 @@ struct VulkanRenderer::Impl {
         ubo.weatherWind    = Vec4(settings.windSpeedX, settings.windSpeedZ,
                                   clampf(settings.cloudTypeBias, 0.0f, 1.0f),
                                   cloudHistoryValid ? 1.0f : 0.0f);
+
+        // Screen-Space Projected Grid Ocean Projector (Claes Johanson Projected Grid Concept)
+        {
+            const float yMinPlane = -3.8f;
+            const float yMaxPlane =  3.8f;
+            const Mat4 invMainVP = viewProjUnjit.inverse();
+            Vec3 frustumCorners[8];
+            int ci = 0;
+            for (int iz = 0; iz < 2; ++iz) {
+                const float nz = (iz == 0) ? 0.0f : 1.0f;
+                for (int iy = 0; iy < 2; ++iy) {
+                    const float ny = (iy == 0) ? -1.0f : 1.0f;
+                    for (int ix = 0; ix < 2; ++ix) {
+                        const float nx = (ix == 0) ? -1.0f : 1.0f;
+                        Vec4 hp = invMainVP * Vec4(nx, ny, nz, 1.0f);
+                        frustumCorners[ci++] = (std::abs(hp.w) > 1e-6f) ? (hp.xyz() * (1.0f / hp.w)) : cam.position;
+                    }
+                }
+            }
+            static constexpr int kEdges[12][2] = {
+                {0,1},{2,3},{4,5},{6,7},
+                {0,2},{1,3},{4,6},{5,7},
+                {0,4},{1,5},{2,6},{3,7}
+            };
+            Vec3 projPts[36];
+            int projCount = 0;
+            for (int i = 0; i < 8; ++i) {
+                if (frustumCorners[i].y >= yMinPlane && frustumCorners[i].y <= yMaxPlane) {
+                    projPts[projCount++] = Vec3{frustumCorners[i].x, 0.0f, frustumCorners[i].z};
+                }
+            }
+            for (int e = 0; e < 12; ++e) {
+                const Vec3& a = frustumCorners[kEdges[e][0]];
+                const Vec3& b = frustumCorners[kEdges[e][1]];
+                const float dy = b.y - a.y;
+                if (std::abs(dy) > 1e-5f) {
+                    const float tMax = (yMaxPlane - a.y) / dy;
+                    if (tMax >= 0.0f && tMax <= 1.0f && projCount < 36) {
+                        Vec3 p = a + (b - a) * tMax;
+                        projPts[projCount++] = Vec3{p.x, 0.0f, p.z};
+                    }
+                    const float tMin = (yMinPlane - a.y) / dy;
+                    if (tMin >= 0.0f && tMin <= 1.0f && projCount < 36) {
+                        Vec3 p = a + (b - a) * tMin;
+                        projPts[projCount++] = Vec3{p.x, 0.0f, p.z};
+                    }
+                }
+            }
+
+            if (projCount == 0) {
+                waterProjectedVisible = false;
+                ubo.waterRangeMat = Mat4::identity();
+            } else {
+                waterProjectedVisible = true;
+                const float minProjY = yMaxPlane + 2.2f;
+                const float liftY = std::max(0.0f, minProjY - cam.position.y);
+                Vec3 horizFwd{cam.forward.x, 0.0f, cam.forward.z};
+                const float hfLen = horizFwd.length();
+                horizFwd = (hfLen > 1e-4f) ? (horizFwd * (1.0f / hfLen)) : Vec3{0.0f, 0.0f, -1.0f};
+
+                // Lift & step projector slightly back so water directly under camera/boat stays inside projector frustum!
+                Vec3 pPos = cam.position - horizFwd * (liftY * 1.8f + 3.0f);
+                pPos.y = std::max(cam.position.y, minProjY);
+
+                Vec3 pFwd = cam.forward;
+                if (pFwd.y > -0.18f) {
+                    pFwd = normalize(Vec3{horizFwd.x, -0.18f, horizFwd.z});
+                }
+                Vec3 pUp = (std::abs(pFwd.y) > 0.96f) ? cam.up : Vec3{0.0f, 1.0f, 0.0f};
+                if (std::abs(dot(normalize(pUp), pFwd)) > 0.98f) {
+                    pUp = Vec3{0.0f, 0.0f, 1.0f};
+                }
+                const Mat4 pView = Mat4::lookAt(pPos, pPos + pFwd, pUp);
+                const Mat4 pProj = Mat4::perspectiveVulkan(std::min(cam.fovY * 1.18f, 2.30f), aspect, 0.5f, 2200.0f);
+                const Mat4 pVP = pProj * pView;
+
+                float ndcMinX =  1.0f, ndcMaxX = -1.0f;
+                float ndcMinY =  1.0f, ndcMaxY = -1.0f;
+                bool anyInFront = false;
+                for (int i = 0; i < projCount; ++i) {
+                    Vec4 cp = pVP * Vec4(projPts[i], 1.0f);
+                    if (cp.w > 0.05f) {
+                        const float nx = cp.x / cp.w;
+                        const float ny = cp.y / cp.w;
+                        ndcMinX = std::min(ndcMinX, nx);
+                        ndcMaxX = std::max(ndcMaxX, nx);
+                        ndcMinY = std::min(ndcMinY, ny);
+                        ndcMaxY = std::max(ndcMaxY, ny);
+                        anyInFront = true;
+                    }
+                }
+                if (!anyInFront) {
+                    ndcMinX = -1.0f; ndcMaxX = 1.0f;
+                    ndcMinY = -1.0f; ndcMaxY = 1.0f;
+                } else {
+                    ndcMinX = clampf(ndcMinX - 0.08f, -1.25f, 1.15f);
+                    ndcMaxX = clampf(ndcMaxX + 0.08f, -1.15f, 1.25f);
+                    ndcMinY = clampf(ndcMinY - 0.03f, -1.18f, 1.15f);
+                    ndcMaxY = clampf(ndcMaxY + 0.08f, -1.15f, 1.32f);
+                    if (ndcMaxX - ndcMinX < 0.04f) { ndcMinX = -1.0f; ndcMaxX = 1.0f; }
+                    if (ndcMaxY - ndcMinY < 0.04f) { ndcMinY = -1.0f; ndcMaxY = 1.0f; }
+                }
+
+                Mat4 rangeRemap = Mat4::identity();
+                rangeRemap.m[0]  = ndcMaxX - ndcMinX;
+                rangeRemap.m[5]  = ndcMaxY - ndcMinY;
+                rangeRemap.m[12] = ndcMinX;
+                rangeRemap.m[13] = ndcMinY;
+                ubo.waterRangeMat = pVP.inverse() * rangeRemap;
+            }
+        }
+
+        // Camera-anchored, texel-snapped 256x256 Interactive Dynamic Ocean Height Field (160m x 160m, 0.625m/texel)
+        {
+            constexpr float RIPPLE_SPAN = 160.0f;
+            constexpr float RIPPLE_TEXEL = RIPPLE_SPAN / 256.0f; // 0.625m
+            const int32_t originTX = static_cast<int32_t>(std::floor((cam.position.x - RIPPLE_SPAN * 0.5f) / RIPPLE_TEXEL));
+            const int32_t originTZ = static_cast<int32_t>(std::floor((cam.position.z - RIPPLE_SPAN * 0.5f) / RIPPLE_TEXEL));
+            if (!rippleInitialized) {
+                prevRippleOriginTX = originTX;
+                prevRippleOriginTZ = originTZ;
+                rippleShiftX = 0.0f;
+                rippleShiftZ = 0.0f;
+                rippleInitialized = true;
+            } else {
+                rippleShiftX = static_cast<float>(originTX - prevRippleOriginTX);
+                rippleShiftZ = static_cast<float>(originTZ - prevRippleOriginTZ);
+                prevRippleOriginTX = originTX;
+                prevRippleOriginTZ = originTZ;
+            }
+            ubo.oceanRippleParams = Vec4(
+                static_cast<float>(originTX) * RIPPLE_TEXEL,
+                static_cast<float>(originTZ) * RIPPLE_TEXEL,
+                RIPPLE_SPAN,
+                1.0f / RIPPLE_SPAN);
+
+            const float stormScale = 1.0f + rainAmt * 0.58f + fogAmt * 0.14f;
+            ubo.oceanCascadeParams = Vec4(260.0f, 47.0f, 11.3f, stormScale);
+
+            const auto& oceanObjs = game.oceanInteractors();
+            auto* dstOcean = static_cast<GpuOceanInteractorBuffer*>(frame.oceanInteractorSSBO.mapped);
+            const uint32_t objCount = static_cast<uint32_t>(std::min<size_t>(oceanObjs.size(), MAX_OCEAN_INTERACTORS));
+            dstOcean->count = objCount;
+            dstOcean->pad0 = dstOcean->pad1 = dstOcean->pad2 = 0u;
+            if (objCount > 0) {
+                std::memcpy(dstOcean->items, oceanObjs.data(), objCount * sizeof(GpuOceanInteractor));
+            }
+        }
+
         ubo.lightCount = lightCount;
         ubo.frameIndex = frameCounter;
         ubo.debugViewMode = static_cast<uint32_t>(std::clamp(settings.debugViewMode, 0, 17));
@@ -4087,13 +4348,107 @@ struct VulkanRenderer::Impl {
         }
 
         // --------------------------------------------------------------------
+        // PASS 0b: GPU Compute — 3-Cascade 128x128x3 2D FFT Ocean Wave Simulation
+        //          & Analytical Slopes / Jacobian Whitecap Foam!
+        // --------------------------------------------------------------------
+        if (settings.enableWater) {
+            transitionImage(cmd, oceanDispArray, VK_IMAGE_LAYOUT_GENERAL,
+                            VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
+                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+            transitionImage(cmd, oceanNormFoamArray, VK_IMAGE_LAYOUT_GENERAL,
+                            VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
+                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+
+            auto syncOceanCompute = [&]() {
+                VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+                mb.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+                mb.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+                mb.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+                mb.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+                VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+                dep.memoryBarrierCount = 1;
+                dep.pMemoryBarriers = &mb;
+                vkCmdPipelineBarrier2(cmd, &dep);
+            };
+
+            // 0b-1: Horizontal 1D IFFT + Dispersion Evolution (1, 128, 3)
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeOceanFftStep.pipeline);
+            VkDescriptorSet fftSets[2] = {frame.set0, set2OceanFft};
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeOceanFftStep.layout, 0, 2, fftSets, 0, nullptr);
+            PushDraw fftPc{};
+            fftPc.cascadeIndex = 0u;
+            vkCmdPushConstants(cmd, pipeOceanFftStep.layout, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &fftPc);
+            vkCmdDispatch(cmd, 1u, 128u, 3u);
+            syncOceanCompute();
+
+            // 0b-2: Vertical 1D IFFT + Choppy 3D Displacement Output (1, 128, 3)
+            fftPc.cascadeIndex = 1u;
+            vkCmdPushConstants(cmd, pipeOceanFftStep.layout, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &fftPc);
+            vkCmdDispatch(cmd, 1u, 128u, 3u);
+            syncOceanCompute();
+
+            // 0b-3: Analytical Slopes & Horizontal Folding Jacobian Whitecap Foam (16, 16, 3)
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeOceanFftNormals.pipeline);
+            VkDescriptorSet normSets[2] = {frame.set0, set2OceanNormals};
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeOceanFftNormals.layout, 0, 2, normSets, 0, nullptr);
+            vkCmdDispatch(cmd, 128u / 8u, 128u / 8u, 3u);
+
+            const VkPipelineStageFlags2 waterSampleStages =
+                VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+            transitionImage(cmd, oceanDispArray, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                            waterSampleStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+            transitionImage(cmd, oceanNormFoamArray, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                            waterSampleStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+
+            // --------------------------------------------------------------------
+            // PASS 0c: GPU Compute — 256x256 Interactive Dynamic Ocean Height-Field PDE Solver
+            //          (Boats, Swimming Player, Vehicles, Floating Ragdolls, Bullets & Explosions!)
+            // --------------------------------------------------------------------
+            transitionImage(cmd, oceanRippleCurr, VK_IMAGE_LAYOUT_GENERAL,
+                            waterSampleStages | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
+                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeOceanRippleSim.pipeline);
+            VkDescriptorSet ripSets[2] = {frame.set0, set2OceanRipple};
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeOceanRippleSim.layout, 0, 2, ripSets, 0, nullptr);
+            PushDraw ripPc{};
+            ripPc.param0 = rippleShiftX;
+            ripPc.param1 = rippleShiftZ;
+            vkCmdPushConstants(cmd, pipeOceanRippleSim.layout, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &ripPc);
+            vkCmdDispatch(cmd, 256u / 8u, 256u / 8u, 1u);
+
+            // Copy updated ripple height field -> oceanRipplePrev for next frame's PDE step (zero Set 0 rebind!)
+            transitionImage(cmd, oceanRippleCurr, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                            VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+            transitionImage(cmd, oceanRipplePrev, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT,
+                            VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+            {
+                VkImageCopy rc{};
+                rc.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
+                rc.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
+                rc.extent = {256u, 256u, 1u};
+                vkCmdCopyImage(cmd, oceanRippleCurr.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                               oceanRipplePrev.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &rc);
+            }
+            transitionImage(cmd, oceanRippleCurr, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                            VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
+                            waterSampleStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+            transitionImage(cmd, oceanRipplePrev, VK_IMAGE_LAYOUT_GENERAL,
+                            VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        }
+
+        // --------------------------------------------------------------------
         // PASS 1: Dynamic 3D GI Probes + Amortized Live 512x512 3D Cubemap Capture + 6-Mip GGX Prefilter!
         // --------------------------------------------------------------------
         // 1a. Update 16x6x16 3D Dynamic GI Irradiance Probe Grid
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeGiSkyProbes.pipeline);
         {
-            VkDescriptorSet giSets[3] = {frame.set0, set1SsaoGen, set2EnvProbe};
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeGiSkyProbes.layout, 0, 3, giSets, 0, nullptr);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeGiSkyProbes.layout, 0, 1, &frame.set0, 0, nullptr);
             PushDraw pc{};
             pc.cascadeIndex = 1; // 3D GI grid update
             vkCmdPushConstants(cmd, pipeGiSkyProbes.layout, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &pc);
@@ -4251,10 +4606,11 @@ struct VulkanRenderer::Impl {
         envProbeRaw.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
         // 1d. True GPU Split-Sum GGX Importance-Sampled Prefilter for mips 1..5 of envProbeCube!
+        // Transition all 6 cube layers of mips 1..5 to match the 6-layer image2DArray storage view cleanly.
         transitionImageRaw(cmd, envProbeCube.image, cubeOldLayout, VK_IMAGE_LAYOUT_GENERAL,
                            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                           VK_IMAGE_ASPECT_COLOR_BIT, faceCount, 1u, ENV_PROBE_MIP_LEVELS - 1u, firstFace);
+                           VK_IMAGE_ASPECT_COLOR_BIT, 6u, 1u, ENV_PROBE_MIP_LEVELS - 1u, 0u);
 
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeEnvPrefilter.pipeline);
         for (uint32_t m = 1u; m < ENV_PROBE_MIP_LEVELS; ++m) {
@@ -4275,7 +4631,7 @@ struct VulkanRenderer::Impl {
         transitionImageRaw(cmd, envProbeCube.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
                            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                           VK_IMAGE_ASPECT_COLOR_BIT, faceCount, 1u, ENV_PROBE_MIP_LEVELS - 1u, firstFace);
+                           VK_IMAGE_ASPECT_COLOR_BIT, 6u, 1u, ENV_PROBE_MIP_LEVELS - 1u, 0u);
         envProbeCube.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
         if (!probeInitialized || (firstFace == 5u)) {
@@ -4639,7 +4995,7 @@ struct VulkanRenderer::Impl {
                         VK_IMAGE_ASPECT_DEPTH_BIT);
 
         const uint32_t waterMeshIdx = static_cast<uint32_t>(MeshID::WaterGrid);
-        if (settings.enableWater && waterInstCount > 0 && meshSlices[waterMeshIdx].indexCount > 0) {
+        if (settings.enableWater && waterProjectedVisible && waterInstCount > 0 && meshSlices[waterMeshIdx].indexCount > 0) {
             VkRenderingAttachmentInfo colAtt{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
             colAtt.imageView = hdrComposite.view;
             colAtt.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -4887,9 +5243,9 @@ struct VulkanRenderer::Impl {
                                  meshSlices[m].firstIndex, meshSlices[m].vertexOffset, 0);
             }
 
-            // 3. Simulated Gerstner Ocean Water Wireframe
+            // 3. Simulated Screen-Space Projected FFT Ocean Water Wireframe
             const uint32_t waterMeshIdx = static_cast<uint32_t>(MeshID::WaterGrid);
-            if (settings.enableWater && waterInstCount > 0 && meshSlices[waterMeshIdx].indexCount > 0) {
+            if (settings.enableWater && waterProjectedVisible && waterInstCount > 0 && meshSlices[waterMeshIdx].indexCount > 0) {
                 vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeWireWater);
                 PushDraw wp{};
                 wp.instanceOffset = waterInstOffset;
@@ -5049,8 +5405,61 @@ struct VulkanRenderer::Impl {
                         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
                         sampleStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 
+        // 4. Startup 3-Cascade 128x128x3 Tessendorf/JONSWAP Ocean FFT Initial Spectrum h0(k) + Zero Ripple Buffers!
+        transitionImage(cmd, oceanH0Tex, VK_IMAGE_LAYOUT_GENERAL,
+                        VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
+                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        transitionImage(cmd, oceanFftTemp0, VK_IMAGE_LAYOUT_GENERAL,
+                        VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
+                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        transitionImage(cmd, oceanFftTemp1, VK_IMAGE_LAYOUT_GENERAL,
+                        VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
+                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeOceanFftInit.pipeline);
+        {
+            VkDescriptorSet sets[2] = {frames[0].set0, set2OceanFft};
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeOceanFftInit.layout, 0, 2, sets, 0, nullptr);
+            vkCmdDispatch(cmd, 128u / 8u, 128u / 8u, 3u);
+        }
+
+        VkClearColorValue zeroClear{};
+        VkImageSubresourceRange arrRange{VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 3u};
+        VkImageSubresourceRange singleRange{VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u};
+        transitionImage(cmd, oceanDispArray, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                        VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
+                        VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        transitionImage(cmd, oceanNormFoamArray, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                        VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
+                        VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        transitionImage(cmd, oceanRipplePrev, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                        VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
+                        VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        transitionImage(cmd, oceanRippleCurr, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                        VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
+                        VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        vkCmdClearColorImage(cmd, oceanDispArray.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zeroClear, 1, &arrRange);
+        vkCmdClearColorImage(cmd, oceanNormFoamArray.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zeroClear, 1, &arrRange);
+        vkCmdClearColorImage(cmd, oceanRipplePrev.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zeroClear, 1, &singleRange);
+        vkCmdClearColorImage(cmd, oceanRippleCurr.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zeroClear, 1, &singleRange);
+
+        const VkPipelineStageFlags2 oceanSampleStages =
+            VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+        transitionImage(cmd, oceanDispArray, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                        oceanSampleStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        transitionImage(cmd, oceanNormFoamArray, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                        oceanSampleStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        transitionImage(cmd, oceanRipplePrev, VK_IMAGE_LAYOUT_GENERAL,
+                        VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        transitionImage(cmd, oceanRippleCurr, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                        oceanSampleStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+
         if (!endOneTimeCommands(cmd)) return false;
-        logMsg("Baked SIGGRAPH Nubis Volumetric Cloud LUTs (128^3 Perlin-Worley + 64^3 Worley/Curl + 512^2 Weather) & 1024^2 World-Space Wetness Map.");
+        logMsg("Baked SIGGRAPH Nubis Volumetric Cloud LUTs (128^3 Perlin-Worley + 64^3 Worley/Curl + 512^2 Weather), 1024^2 Wetness Map & 3-Cascade 128^2x3 FFT Ocean Spectrum.");
         return true;
     }
 
@@ -5080,6 +5489,7 @@ struct VulkanRenderer::Impl {
             destroyBuffer(f.rvtFeedbackSSBO);
             destroyBuffer(f.rvtBakeJobsSSBO);
             destroyBuffer(f.rvtPageTableStaging);
+            destroyBuffer(f.oceanInteractorSSBO);
             destroyBuffer(f.particleVB);
             destroyBuffer(f.hudVB);
         }
@@ -5111,6 +5521,13 @@ struct VulkanRenderer::Impl {
         destroyImage(cloudDetailTex3D);
         destroyImage(cloudWeatherTex2D);
         destroyImage(wetnessMapTex);
+        destroyImage(oceanH0Tex);
+        destroyImage(oceanFftTemp0);
+        destroyImage(oceanFftTemp1);
+        destroyImage(oceanDispArray);
+        destroyImage(oceanNormFoamArray);
+        destroyImage(oceanRipplePrev);
+        destroyImage(oceanRippleCurr);
         destroyImage(dummyWhiteTex);
         destroyImage(dummyBlackTex);
 
@@ -5137,6 +5554,7 @@ struct VulkanRenderer::Impl {
         killDsl(set0Layout);
         killDsl(set1SceneLayout);
         killDsl(set2ComputeLayout);
+        killDsl(set2OceanLayout);
         killDsl(set1BloomLayout);
 
         if (commandPool) { vkDestroyCommandPool(device, commandPool, nullptr); commandPool = VK_NULL_HANDLE; }

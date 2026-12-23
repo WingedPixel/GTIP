@@ -1,0 +1,108 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+
+// ============================================================================
+// Per-Frame GPU Compute Shader: Dynamic Interactive Ocean Height-Field PDE Solver
+//   256x256 camera-anchored scrolling grid (160m x 160m, 0.625m/texel)
+//   - Solves 2D damped wave equation h_{t+1} = (2*h_t - h_{t-1} + c^2 * laplacian) * damp
+//   - Injects real physical wave displacement & persistent turbulent wake foam from ALL
+//     active boats, swimming player, sinking cars, floating ragdolls, explosions & bullet splashes!
+//   - Output RGBA16F: R = h_curr, G = h_prev, B = persistent wake foam, A = 0
+// ============================================================================
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 1, binding = 0, rgba16f) readonly  uniform image2D uRipplePrev;
+layout(set = 1, binding = 1, rgba16f) writeonly uniform image2D uRippleCurr;
+
+const int DIM = 256;
+
+vec4 samplePrevSafe(ivec2 c) {
+    if (c.x < 0 || c.x >= DIM || c.y < 0 || c.y >= DIM) {
+        return vec4(0.0);
+    }
+    return imageLoad(uRipplePrev, c);
+}
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    if (gid.x >= DIM || gid.y >= DIM) return;
+
+    // Texel-snapped scrolling shift when camera moves across the 1600m world
+    ivec2 shift = ivec2(int(round(pc.param0)), int(round(pc.param1)));
+    ivec2 src = gid + shift;
+
+    vec4 cC = samplePrevSafe(src);
+    vec4 cL = samplePrevSafe(src + ivec2(-1,  0));
+    vec4 cR = samplePrevSafe(src + ivec2( 1,  0));
+    vec4 cD = samplePrevSafe(src + ivec2( 0, -1));
+    vec4 cU = samplePrevSafe(src + ivec2( 0,  1));
+
+    // Courant-stable 2D wave equation (c^2 = 0.21 < 0.25 => unconditionally stable & crisp Kelvin wakes!)
+    float lap = (cL.r + cR.r + cD.r + cU.r) - 4.0 * cC.r;
+    float hNext = (2.0 * cC.r - cC.g + 0.21 * lap) * 0.986;
+
+    // Smooth boundary absorber near grid perimeter prevents edge reflections
+    vec2 uv = (vec2(gid) + 0.5) / float(DIM);
+    float edgeDist = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+    float borderDamp = smoothstep(0.0, 0.08, edgeDist);
+    hNext *= borderDamp;
+
+    // Persistent wake foam advects/diffuses gently and decays smoothly over ~4 seconds
+    float foamAvg = 0.5 * cC.b + 0.125 * (cL.b + cR.b + cD.b + cU.b);
+    float foamNext = foamAvg * 0.978 * borderDamp;
+
+    // World XZ position of this height-field texel
+    vec2 worldXZ = scene.oceanRippleParams.xy + uv * scene.oceanRippleParams.z;
+
+    // Inject displacement & foam from all active dynamic world objects (boats, swimmer, cars, ragdolls, explosions!)
+    uint count = min(oceanInteractors.count, 64u);
+    for (uint i = 0u; i < count; ++i) {
+        GpuOceanInteractor obj = oceanInteractors.items[i];
+        vec2 dVec = worldXZ - obj.posRadius.xz;
+        float rad = max(obj.posRadius.w, 0.45);
+        float dSq = dot(dVec, dVec);
+        float maxR = rad * 2.1;
+        if (dSq >= maxR * maxR) continue;
+
+        float dist = sqrt(max(dSq, 1e-5));
+        float str = obj.velStrength.w; // >0 = hull/body wake or splash, <0 = upward shockwave ring
+        vec2 velXZ = obj.velStrength.xz;
+        float spd = length(velXZ);
+
+        if (spd > 0.45 && str > 0.0) {
+            // Moving boat / swimmer: positive bow push crest in front + negative hull trough behind!
+            vec2 fwd = velXZ / spd;
+            float along = dot(dVec, fwd) / rad;
+            float crossDist = length(dVec - fwd * dot(dVec, fwd)) / rad;
+
+            float bowBump = exp(-(along - 0.72) * (along - 0.72) * 2.4 - crossDist * crossDist * 2.1);
+            float hullDip = exp(-(along + 0.20) * (along + 0.20) * 1.6 - crossDist * crossDist * 2.2);
+            float spdFactor = clamp(spd / 14.0, 0.15, 1.35);
+
+            hNext += (bowBump * 0.42 - hullDip * 0.52) * str * spdFactor;
+            foamNext = max(foamNext, clamp((bowBump * 0.55 + hullDip * 0.92) * str * spdFactor, 0.0, 1.0));
+        } else {
+            // Bobbing stationary boat, floating ragdoll, bullet splash, or explosion impulse!
+            float g = exp(-dSq / (rad * rad * 0.45));
+            float ring = exp(-pow((dist - rad * 1.15) / max(rad * 0.42, 0.35), 2.0));
+            if (str < 0.0) {
+                // Big explosion / plunge crater + raised rim
+                float s = -str;
+                hNext += (-g * 0.85 + ring * 0.55) * s;
+                foamNext = max(foamNext, clamp((g + ring * 0.75) * s * 0.9, 0.0, 1.0));
+            } else {
+                // Gentle bobbing / treading water concentric displacement
+                float osc = sin(scene.cameraPosTime.w * 4.2 + float(i) * 2.1);
+                hNext += g * str * (0.14 * osc - 0.08);
+                foamNext = max(foamNext, g * str * 0.22);
+            }
+        }
+    }
+
+    hNext = clamp(hNext, -2.4, 2.4);
+    foamNext = clamp(foamNext, 0.0, 1.0);
+
+    // Store (h_new, h_old, wakeFoam, 0)
+    imageStore(uRippleCurr, gid, vec4(hNext, cC.r, foamNext, 0.0));
+}

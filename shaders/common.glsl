@@ -53,6 +53,11 @@ struct GpuRvtBakeJob {
     uint pad2;
 };
 
+struct GpuOceanInteractor {
+    vec4 posRadius;    // xyz = worldPos, w = interaction radius (m)
+    vec4 velStrength;  // xyz = velocity, w = strength (>0 moving/bobbing wake, <0 explosion/plunge crater)
+};
+
 // ============================================================================
 // SET 0: Global Scene UBOs, SSBOs, Mipmapped PBR 2D Texture Arrays & Interior Cubemap
 // ============================================================================
@@ -86,6 +91,9 @@ layout(set = 0, binding = 0, std140) uniform SceneUBO {
     vec4 terrainParams;       // x=minX (-800), y=minZ (-800), z=worldSpan (1600), w=invWorldSpan
     vec4 weatherParams;       // x=rainIntensity (0..1), y=wetness (0..1), z=fogWeatherBoost (0..1), w=lightningFlash (0..1)
     vec4 weatherWind;         // xy=windXZ (m/s), z=cloudTypeBias (0..1), w=cloudTemporalValid (0/1)
+    mat4 waterRangeMat;       // Screen-space projected ocean grid range matrix (uv in [0..1]^2 -> world frustum ray)
+    vec4 oceanRippleParams;   // xy=rippleOriginXZ (snapped), z=rippleSpan (160m), w=invRippleSpan
+    vec4 oceanCascadeParams;  // x=L0 (260m), y=L1 (47m), z=L2 (11.3m), w=stormWaveScale
     uint lightCount;
     uint frameIndex;
     uint debugViewMode;
@@ -150,6 +158,17 @@ layout(set = 0, binding = 19) uniform sampler3D uCloudShapeTex;   // 128^3 Perli
 layout(set = 0, binding = 20) uniform sampler3D uCloudDetailTex;  // 64^3 High-Freq Worley Erosion + Curl
 layout(set = 0, binding = 21) uniform sampler2D uCloudWeatherTex; // 512^2 Coverage / CloudType / Precip / Cirrus
 layout(set = 0, binding = 22) uniform sampler2D uWetnessMapTex;   // 1024^2 PuddleBasin / Porosity / Runoff / DryMask
+// Real-Time 3-Cascade 2D FFT Ocean Displacement/Normals & Interactive Dynamic Ripple Height Field!
+layout(set = 0, binding = 23) uniform sampler2DArray uOceanDispArray;     // 128^2x3 RGBA16F (dx, dy, dz, dy)
+layout(set = 0, binding = 24) uniform sampler2DArray uOceanNormFoamArray; // 128^2x3 RGBA16F (dH/dx, dH/dz, foam, dy)
+layout(set = 0, binding = 25) uniform sampler2D      uOceanRippleTex;     // 256^2 RGBA16F (h_curr, h_prev, wakeFoam, 0)
+layout(set = 0, binding = 26, std430) readonly buffer OceanInteractorBuffer {
+    uint count;
+    uint pad0;
+    uint pad1;
+    uint pad2;
+    GpuOceanInteractor items[64];
+} oceanInteractors;
 
 // Shared CDLOD Quadtree Terrain Vertex Geomorphing + Heightmap Displacement
 vec3 evalTerrainVertex(vec2 patchUV, float isSkirt, GpuTerrainNode node, bool enableMorph, out vec2 outHeightUV, out vec4 outHmSample) {
@@ -705,4 +724,99 @@ float sampleCloudShadow(vec3 worldPos, vec3 sunDir) {
     float localCov = clamp(mix(w.r, 1.0, cov * 0.62) - (1.0 - cov) * 0.55, 0.0, 1.0);
     float shadowMask = smoothstep(0.24, 0.78, localCov * (0.65 + 0.55 * w.b));
     return mix(1.0, mix(0.42, 0.24, scene.weatherParams.x), shadowMask * smoothstep(0.04, 0.22, sunDir.y));
+}
+
+// ============================================================================
+// Screen-Space Projected Grid Ocean Vertex Projection + Multi-Cascade FFT
+// + Interactive Dynamic Height-Field Displacement (Shared by Water & Wireframe!)
+// ============================================================================
+vec3 evalProjectedOceanBasePos(vec2 gridUV) {
+    vec4 pNear = scene.waterRangeMat * vec4(gridUV, 0.0, 1.0);
+    vec4 pFar  = scene.waterRangeMat * vec4(gridUV, 1.0, 1.0);
+    float wn = (abs(pNear.w) > 1e-5) ? pNear.w : 1e-5;
+    float wf = (abs(pFar.w)  > 1e-5) ? pFar.w  : 1e-5;
+    vec3 w0 = pNear.xyz / wn;
+    vec3 w1 = pFar.xyz  / wf;
+
+    vec3 dir = w1 - w0;
+    vec3 p;
+    if (dir.y < -1e-4 && w0.y > 0.0) {
+        float t = -w0.y / dir.y;
+        if (t <= 1.0) {
+            p = w0 + dir * t;
+        } else {
+            vec2 horizDir = normalize(dir.xz + vec2(1e-6, 0.0));
+            p = vec3(w0.x + horizDir.x * 1750.0, 0.0, w0.z + horizDir.y * 1750.0);
+        }
+    } else {
+        vec2 horizDir = normalize(dir.xz + vec2(1e-6, 0.0));
+        p = vec3(w0.x + horizDir.x * 1750.0, 0.0, w0.z + horizDir.y * 1750.0);
+    }
+
+    // Keep far horizon smoothly bounded within 1750m of camera
+    vec2 relXZ = p.xz - scene.cameraPosTime.xz;
+    float d = length(relXZ);
+    if (d > 1750.0) {
+        p.xz = scene.cameraPosTime.xz + relXZ * (1750.0 / d);
+    }
+    p.y = 0.0;
+    return p;
+}
+
+void evalOceanFftAndDynamicDisplacement(
+    vec2 baseXZ,
+    float camDist,
+    out vec3 outDisp,
+    out vec3 outWaveNormal,
+    out float outCrestFoam,
+    out float outDynFoam
+) {
+    float L0 = max(scene.oceanCascadeParams.x, 10.0);
+    float L1 = max(scene.oceanCascadeParams.y, 4.0);
+    float L2 = max(scene.oceanCascadeParams.z, 2.0);
+
+    // Smooth Nyquist distance attenuation per cascade prevents distant horizon aliasing
+    float w0 = 1.0 - smoothstep(600.0, 1650.0, camDist);
+    float w1 = 1.0 - smoothstep(180.0, 680.0,  camDist);
+    float w2 = 1.0 - smoothstep(45.0,  210.0,  camDist);
+
+    vec3 d0 = textureLod(uOceanDispArray, vec3(baseXZ / L0, 0.0), 0.0).xyz * w0;
+    vec3 d1 = textureLod(uOceanDispArray, vec3(baseXZ / L1, 1.0), 0.0).xyz * w1;
+    vec3 d2 = textureLod(uOceanDispArray, vec3(baseXZ / L2, 2.0), 0.0).xyz * w2;
+
+    vec4 nf0 = textureLod(uOceanNormFoamArray, vec3(baseXZ / L0, 0.0), 0.0);
+    vec4 nf1 = textureLod(uOceanNormFoamArray, vec3(baseXZ / L1, 1.0), 0.0);
+    vec4 nf2 = textureLod(uOceanNormFoamArray, vec3(baseXZ / L2, 2.0), 0.0);
+
+    // Gentle shallow-water damping near beaches/seawalls (keeps shoreline crisp & prevents terrain clipping)
+    vec2 hmUV = clamp((baseXZ - scene.terrainParams.xy) * scene.terrainParams.w, vec2(0.001), vec2(0.999));
+    float seabedH = textureLod(uHeightmap, hmUV, 1.0).r;
+    float shoreCalm = smoothstep(0.45, -1.85, seabedH);
+
+    // Sample live 256x256 Interactive Dynamic Object Height Field (boats, swimmers, cars, ragdolls, explosions!)
+    vec2 ripUV = (baseXZ - scene.oceanRippleParams.xy) * scene.oceanRippleParams.w;
+    float dynH = 0.0;
+    vec2 dynSlope = vec2(0.0);
+    outDynFoam = 0.0;
+    if (all(greaterThan(ripUV, vec2(0.01))) && all(lessThan(ripUV, vec2(0.99)))) {
+        float edge = min(min(ripUV.x, 1.0 - ripUV.x), min(ripUV.y, 1.0 - ripUV.y));
+        float mask = smoothstep(0.01, 0.09, edge);
+        vec4 rC = textureLod(uOceanRippleTex, ripUV, 0.0);
+        float tex = 1.0 / 256.0;
+        float hL = textureLod(uOceanRippleTex, ripUV + vec2(-tex, 0.0), 0.0).r;
+        float hR = textureLod(uOceanRippleTex, ripUV + vec2( tex, 0.0), 0.0).r;
+        float hD = textureLod(uOceanRippleTex, ripUV + vec2(0.0, -tex), 0.0).r;
+        float hU = textureLod(uOceanRippleTex, ripUV + vec2(0.0,  tex), 0.0).r;
+        float twoStep = 2.0 * (scene.oceanRippleParams.z / 256.0);
+        dynH = rC.r * mask;
+        dynSlope = vec2((hR - hL) / twoStep, (hU - hD) / twoStep) * mask;
+        outDynFoam = rC.b * mask;
+    }
+
+    vec3 fftDisp = (d0 + d1 + d2) * mix(0.28, 1.0, shoreCalm);
+    outDisp = fftDisp + vec3(0.0, dynH, 0.0);
+
+    vec2 totalSlope = (nf0.xy * w0 + nf1.xy * w1 + nf2.xy * w2) * mix(0.35, 1.0, shoreCalm) + dynSlope * 1.35;
+    outWaveNormal = normalize(vec3(-totalSlope.x, 1.0, -totalSlope.y));
+    outCrestFoam = clamp((nf0.b * 0.55 + nf1.b * 0.70 + nf2.b * 0.45) * shoreCalm, 0.0, 1.0);
 }

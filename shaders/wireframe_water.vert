@@ -2,6 +2,11 @@
 #extension GL_GOOGLE_include_directive : require
 #include "common.glsl"
 
+// ============================================================================
+// Wireframe Vertex Shader for Screen-Space Projected Grid + FFT + Dynamic Height Field!
+// Matches water.vert vertex-for-vertex so Z Wireframe & Dark Magenta Overlay show
+// exact live screen-space projected triangles, FFT swells & dynamic boat/blast ripples!
+// ============================================================================
 layout(location = 0) in vec3 inPos;
 layout(location = 1) in vec3 inNormal;
 layout(location = 2) in vec4 inTangent;
@@ -13,14 +18,18 @@ layout(location = 0) out float vCamDist;
 layout(location = 1) out float vMeshKind;
 
 void main() {
-    uint instIdx = uint(gl_InstanceIndex) + pc.instanceOffset;
-    vec4 worldPos = instances[instIdx].model * vec4(inPos, 1.0);
+    vec3 basePos = evalProjectedOceanBasePos(inUV);
+    float camDist = length(basePos - scene.cameraPosTime.xyz);
 
+    vec3 disp;
     vec3 waveN;
-    worldPos.y += evalOceanWave(worldPos.xz, scene.cameraPosTime.w, waveN);
+    float crestFoam;
+    float dynFoam;
+    evalOceanFftAndDynamicDisplacement(basePos.xz, camDist, disp, waveN, crestFoam, dynFoam);
 
-    vCamDist = length(worldPos.xyz - scene.cameraPosTime.xyz);
-    vMeshKind = 2.0; // Simulated Gerstner Ocean Water
+    vec3 worldPos = basePos + disp;
+    vCamDist = length(worldPos - scene.cameraPosTime.xyz);
+    vMeshKind = 2.0; // Screen-Space Projected FFT Ocean Grid
 
-    gl_Position = scene.viewProjUnjittered * worldPos;
+    gl_Position = scene.viewProjUnjittered * vec4(worldPos, 1.0);
 }

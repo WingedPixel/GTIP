@@ -2,6 +2,7 @@
 #include "../core/math.h"
 #include "../core/types.h"
 #include "../core/input.h"
+#include "../renderer/gpu_types.h"
 #include "../world/city.h"
 #include "../audio/audio_engine.h"
 #include <vector>
@@ -113,6 +114,7 @@ public:
     const std::vector<DynamicLight>& dynamicLights() const { return m_dynamicLights; }
     const std::vector<ParticleVertex>& particleVertices() const { return m_particleVertices; }
     const std::vector<DecalInstance>& dynamicDecals() const { return m_dynamicDecals; }
+    const std::vector<GpuOceanInteractor>& oceanInteractors() const { return m_oceanInteractors; }
     Vec4 boatWakeData() const { return m_boatWakeData; }
     float simTime() const { return m_simTime; }
 
@@ -170,6 +172,8 @@ private:
     std::vector<DynamicLight> m_dynamicLights;
     std::vector<ParticleVertex> m_particleVertices;
     std::vector<DecalInstance> m_dynamicDecals;
+    std::vector<GpuOceanInteractor> m_oceanInteractors;
+    std::vector<GpuOceanInteractor> m_pendingOceanImpulses; // One-frame bullet splashes & water explosions
     uint32_t m_decalRingCursor = 0;
     Vec4 m_boatWakeData{0.0f, 0.0f, 0.0f, 0.0f};
 

@@ -46,6 +46,9 @@ struct alignas(16) SceneUBO {
     Vec4 terrainParams;       // x = worldMinX (-800), y = worldMinZ (-800), z = worldSpan (1600), w = invWorldSpan
     Vec4 weatherParams;       // x = rainIntensity (0..1), y = wetness (0..1), z = fogWeatherBoost (0..1), w = lightningFlash (0..1)
     Vec4 weatherWind;         // xy = windXZ (m/s), z = cloudTypeBias (0..1), w = cloudTemporalValid (0/1)
+    Mat4 waterRangeMat;       // Screen-space projected ocean grid range matrix (uv in [0..1]^2 -> world frustum ray)
+    Vec4 oceanRippleParams;   // xy = rippleWorldOriginXZ (snapped), z = rippleSpan (160m), w = invRippleSpan
+    Vec4 oceanCascadeParams;  // x = L0 (260m), y = L1 (47m), z = L2 (11.3m), w = stormWaveScale
     uint32_t lightCount;
     uint32_t frameIndex;
     uint32_t debugViewMode;
@@ -100,6 +103,21 @@ struct alignas(16) GpuRvtBakeJob {
     uint32_t pad0;
     uint32_t pad1;
     uint32_t pad2;
+};
+
+static constexpr uint32_t MAX_OCEAN_INTERACTORS = 64;
+
+struct alignas(16) GpuOceanInteractor {
+    Vec4 posRadius;    // xyz = world pos, w = interaction radius (m)
+    Vec4 velStrength;  // xyz = velocity, w = strength (>0 moving/bobbing wake, <0 explosion/plunge crater)
+};
+
+struct alignas(16) GpuOceanInteractorBuffer {
+    uint32_t count = 0;
+    uint32_t pad0 = 0;
+    uint32_t pad1 = 0;
+    uint32_t pad2 = 0;
+    GpuOceanInteractor items[MAX_OCEAN_INTERACTORS]{};
 };
 
 struct alignas(16) PushDraw {

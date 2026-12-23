@@ -1,0 +1,50 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+
+// ============================================================================
+// Per-Frame GPU Compute Shader: Analytical Slopes & Folding Jacobian Whitecap Foam
+// Reads 128x128x3 FFT displacement field -> writes RG=(dH/dx, dH/dz), B=Jacobian Foam, A=Height
+// ============================================================================
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 1, binding = 1, rgba16f) writeonly uniform image2DArray uOceanNormFoamOut;
+layout(set = 1, binding = 3, rgba16f) readonly  uniform image2DArray uOceanDispIn;
+
+const int N = 128;
+
+void main() {
+    ivec3 gid = ivec3(gl_GlobalInvocationID.xyz);
+    if (gid.x >= N || gid.y >= N || gid.z >= 3) return;
+
+    int xL = (gid.x + N - 1) & (N - 1);
+    int xR = (gid.x + 1) & (N - 1);
+    int zD = (gid.y + N - 1) & (N - 1);
+    int zU = (gid.y + 1) & (N - 1);
+
+    vec4 cC = imageLoad(uOceanDispIn, gid);
+    vec4 cL = imageLoad(uOceanDispIn, ivec3(xL, gid.y, gid.z));
+    vec4 cR = imageLoad(uOceanDispIn, ivec3(xR, gid.y, gid.z));
+    vec4 cD = imageLoad(uOceanDispIn, ivec3(gid.x, zD, gid.z));
+    vec4 cU = imageLoad(uOceanDispIn, ivec3(gid.x, zU, gid.z));
+
+    float patchL = (gid.z == 0) ? scene.oceanCascadeParams.x
+                 : ((gid.z == 1) ? scene.oceanCascadeParams.y : scene.oceanCascadeParams.z);
+    float twoCell = 2.0 * (patchL / float(N));
+
+    // Exact surface slopes dH/dx and dH/dz accounting for horizontal choppy displacement!
+    vec3 dPx = vec3(twoCell + (cR.x - cL.x), cR.y - cL.y, cR.z - cL.z);
+    vec3 dPz = vec3(cU.x - cD.x,             cU.y - cD.y, twoCell + (cU.z - cD.z));
+    vec3 Nvec = normalize(cross(dPz, dPx));
+    vec2 slope = vec2(-Nvec.x / max(Nvec.y, 0.15), -Nvec.z / max(Nvec.y, 0.15));
+
+    // Horizontal Jacobian determinant J: J < 0.65 indicates sharp folding crests -> natural whitecap foam!
+    float dDx_dx = (cR.x - cL.x) / twoCell;
+    float dDz_dz = (cU.z - cD.z) / twoCell;
+    float dDx_dz = (cU.x - cD.x) / twoCell;
+    float dDz_dx = (cR.z - cL.z) / twoCell;
+    float jacobian = (1.0 + dDx_dx) * (1.0 + dDz_dz) - dDx_dz * dDz_dx;
+    float foldFoam = clamp(smoothstep(0.76, 0.12, jacobian), 0.0, 1.0);
+
+    imageStore(uOceanNormFoamOut, gid, vec4(slope.x, slope.y, foldFoam, cC.y));
+}

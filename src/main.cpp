@@ -41,6 +41,37 @@ void logApp(const std::string& msg) {
     }
 }
 
+LONG WINAPI gtipCrashFilter(EXCEPTION_POINTERS* ep) {
+    if (ep && ep->ExceptionRecord) {
+        HMODULE hMod = nullptr;
+        char modPath[MAX_PATH] = "unknown";
+        void* addr = ep->ExceptionRecord->ExceptionAddress;
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               static_cast<LPCSTR>(addr), &hMod)) {
+            GetModuleFileNameA(hMod, modPath, MAX_PATH);
+        }
+        uintptr_t rva = hMod ? (reinterpret_cast<uintptr_t>(addr) - reinterpret_cast<uintptr_t>(hMod)) : 0;
+        char buf[512];
+        std::snprintf(buf, sizeof(buf), "CRASH: code=0x%08lX addr=%p mod=%s rva=0x%llX",
+                      ep->ExceptionRecord->ExceptionCode, addr, modPath, static_cast<unsigned long long>(rva));
+        logApp(buf);
+        void* frames[12]{};
+        USHORT cnt = CaptureStackBackTrace(0, 12, frames, nullptr);
+        for (USHORT i = 0; i < cnt; ++i) {
+            HMODULE hm = nullptr;
+            char mp[MAX_PATH] = "?";
+            if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                   static_cast<LPCSTR>(frames[i]), &hm)) {
+                GetModuleFileNameA(hm, mp, MAX_PATH);
+            }
+            uintptr_t frva = hm ? (reinterpret_cast<uintptr_t>(frames[i]) - reinterpret_cast<uintptr_t>(hm)) : 0;
+            std::snprintf(buf, sizeof(buf), "  #%u: %s + 0x%llX", i, mp, static_cast<unsigned long long>(frva));
+            logApp(buf);
+        }
+    }
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
 struct AppWindowState {
     HWND hwnd = nullptr;
     gtip::InputState* input = nullptr;
@@ -243,6 +274,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR lpCmdLine, int nCmdShow) {
     SetProcessDPIAware();
+    SetUnhandledExceptionFilter(gtipCrashFilter);
 
     // Start a fresh runtime log for this session
     {
@@ -439,7 +471,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR lpCm
                           hud.activePoliceCount,
                           audioOk ? "ON" : "OFF");
             logApp(summary);
-            logApp("Active AAA Subsystems: DynamicGI=ON, CSM=4096x4-SDSM, VBAO=32-bit, SSR=ON, TAA=ON, VolClouds=ON, VolFog=ON, GerstnerWater=ON, LensFlare=ON, AutoExposure=ON");
+            logApp("Active AAA Subsystems: DynamicGI=ON, CSM=4096x4-SDSM, VBAO=32-bit, SSR=ON, TAA=ON, VolClouds=ON, VolFog=ON, FFTOcean=ON, LensFlare=ON, AutoExposure=ON");
             break;
         }
     }

@@ -907,6 +907,41 @@ Added a 2-mode World Wireframe View (Pure Wireframe and Dark Magenta Overlay —
 
 ---
 
+### Prompt #26 — Screen-Space Projected Grid Ocean, 3-Cascade GPU 2D FFT Waves & 256² Interactive Dynamic Height Field
+- **Timestamp (Start)**: `2026-12-23T17:40:58-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-23T17:59:35-05:00`
+- **Duration**: `~18m 37s`
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `214 chars` / `38 words` (`~54 est. input tokens`)
+- **Verified Runtime & Validation**: **47/47 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors (stdout & stderr completely clean)**, **93.0 FPS @ 1600×900** Release on NVIDIA GeForce RTX 3060 (`256×256` Claes Johanson screen-space projected grid ocean mesh, 3-cascade `128×128×3` shared-memory GPU radix-2 2D IFFT wave simulation across `260m / 47m / 11.3m` scales with choppy displacement + analytical slopes + Jacobian folding whitecaps, and `256×256` camera-anchored 2D wave-equation PDE dynamic height field driven by up to 64 live world interactors)
+
+#### Exact Prompt
+```text
+the water is low resolution, use a more advanced technqiue with screen space projected mesh with an FFT based wave simulation and multiple layers of waves. objects should modify the ocean mesh via displacement on a dynamic height field.
+```
+
+#### Assistant Response
+```text
+Upgraded GTIP's ocean to a full AAA Screen-Space Projected Grid + Multi-Cascade GPU Compute 2D FFT Wave Simulation + Interactive Dynamic Object Height Field, rebuilt all 47 GLSL 460 shaders and Release x64 GTIP.exe (0 warnings/errors), verified 0 Khronos Vulkan Validation errors on your RTX 3060 (93.0 FPS @ 1600x900), updated PROMPT.md, and pushed to https://github.com/WingedPixel/GTIP.
+
+1. Screen-Space Projected Grid Ocean Mesh (Claes Johanson Projected Grid Concept — src/world/mesh_generator.cpp, src/renderer/vulkan_renderer.cpp, shaders/common.glsl, shaders/water.vert, shaders/wireframe_water.vert):
+- Replaced the static world-space water plane with a high-density 256x256 normalized UV screen-space mesh (66,049 vertices / 131,072 triangles) projected each frame onto the ocean plane via a frustum-tight projector matrix (`waterRangeMat`) computed from the camera frustum's intersection with the [-3.8m, +3.8m] wave displacement slab.
+- Automatically concentrates ~10-15 cm triangle detail near the camera, shoreline, and boats while seamlessly spanning out to the 1,750m horizon with zero holes at any pitch or altitude, and matches identically in `Z` Wireframe / Dark Magenta Overlay modes.
+
+2. Multi-Cascade GPU Compute 2D FFT Wave Simulation (Tessendorf / JONSWAP — shaders/ocean_fft_init.comp, shaders/ocean_fft_step.comp, shaders/ocean_fft_normals.comp, shaders/water.frag):
+- Startup compute pass (`ocean_fft_init.comp`) generates 3 mutually incommensurate 128x128 band-passed Phillips+JONSWAP wave spectra (`L0 = 260.0m` deep swell, `L1 = 47.0m` wind waves, `L2 = 11.3m` choppy capillary waves) with slightly rotated wind axes so waves never repeat or tile.
+- Per-frame Pass 0b (`ocean_fft_step.comp` + `ocean_fft_normals.comp`) runs a 128-thread shared-memory radix-2 2D IFFT (horizontal dispersion evolution + vertical IFFT) across all 3 cascades to output choppy 3D displacement `(dx, dy, dz)`, analytical surface slopes `(dH/dx, dH/dz)`, and horizontal folding Jacobian whitecap foam — modulated live by storm/rain weather (`F4`) and distance-attenuated against horizon aliasing.
+
+3. Interactive 256x256 Dynamic Height-Field Ocean Displacement (shaders/ocean_ripple_sim.comp, src/game/game_world.h, src/game/game_world.cpp, src/renderer/vulkan_renderer.cpp):
+- Per-frame Pass 0c solves a Courant-stable 2D damped wave equation PDE (`c^2 = 0.21`) on a camera-anchored, texel-snapped 256x256 scrolling grid (`160m x 160m`, `0.625m/texel`) with absorbing borders and persistent advected wake foam.
+- Feeds up to 64 live dynamic world interactors every frame via `oceanInteractors` SSBO: moving/bobbing boats (positive bow crests + negative hull troughs + Kelvin wake foam), swimming player, vehicles in water, floating ragdolls, bullet water impacts, and water explosions (crater + outward shockwave ring), physically displacing the projected ocean mesh vertices and perturbing pixel normals/reflections.
+
+4. Bonus Vulkan Validation Cleanup (shaders/cloud_lut_gen.comp, shaders/weather_wetness_gen.comp, shaders/gi_sky_probes.comp, src/renderer/vulkan_renderer.cpp):
+- Audited full stdout/stderr Khronos validation output, fixed descriptor set indexing (`set = 1`) across all compute shaders, enabled `independentBlend` for deferred PBR decals, removed unused `uOutEnvCube` from `gi_sky_probes.comp`, and synchronized all 6 layers of `envProbeCube` during GGX prefiltering for 0 validation errors across the entire 15-pass engine.
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

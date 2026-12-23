@@ -3014,30 +3014,23 @@ MeshData buildWeaponRifle() {
 }
 
 MeshData buildWaterGrid() {
+    // High-density 256x256 Screen-Space Projected Grid mesh (normalized UV in [0..1]^2)!
+    // Projected onto the ocean plane in water.vert via Claes Johanson's Projected Grid Concept,
+    // delivering ~10cm triangle detail near the camera/boats while stretching cleanly to the 1750m horizon!
     MeshData mesh;
-    constexpr uint32_t CELLS = 160;
+    constexpr uint32_t CELLS = 256;
     constexpr uint32_t VERTS_PER_SIDE = CELLS + 1;
-    constexpr float HALF_EXTENT = 1400.0f;
 
     mesh.vertices.reserve(size_t(VERTS_PER_SIDE) * VERTS_PER_SIDE);
     mesh.indices.reserve(size_t(CELLS) * CELLS * 6);
 
-    auto mapCoord = [](float t) -> float {
-        return HALF_EXTENT * (0.58f * t + 0.42f * t * t * t);
-    };
-
     for (uint32_t gz = 0; gz < VERTS_PER_SIDE; ++gz) {
-        float tz = (float(gz) / float(CELLS)) * 2.0f - 1.0f;
-        float wz = mapCoord(tz);
-        float v  = (wz / HALF_EXTENT) * 0.5f + 0.5f;
-
+        float v = float(gz) / float(CELLS);
         for (uint32_t gx = 0; gx < VERTS_PER_SIDE; ++gx) {
-            float tx = (float(gx) / float(CELLS)) * 2.0f - 1.0f;
-            float wx = mapCoord(tx);
-            float u  = (wx / HALF_EXTENT) * 0.5f + 0.5f;
+            float u = float(gx) / float(CELLS);
 
             Vertex vert;
-            vert.pos      = Vec3(wx, 0.0f, wz);
+            vert.pos      = Vec3(u * 2.0f - 1.0f, 0.0f, v * 2.0f - 1.0f);
             vert.normal   = Vec3(0.0f, 1.0f, 0.0f);
             vert.tangent  = Vec4(1.0f, 0.0f, 0.0f, 1.0f);
             vert.uv       = Vec2(u, v);

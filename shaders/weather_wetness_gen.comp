@@ -18,8 +18,8 @@
 // ============================================================================
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
-layout(set = 2, binding = 0, rgba8) writeonly uniform image2D uOutWeather;
-layout(set = 2, binding = 1, rgba8) writeonly uniform image2D uOutWetness;
+layout(set = 1, binding = 0, rgba8) writeonly uniform image2D uOutWeather;
+layout(set = 1, binding = 1, rgba8) writeonly uniform image2D uOutWetness;
 
 float hash21Tile(vec2 p, float period) {
     p = mod(p, period);

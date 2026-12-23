@@ -4,8 +4,8 @@
 
 layout(location = 0) in vec3 vWorldPos;
 layout(location = 1) in vec3 vWaveNormal;
-layout(location = 2) in float vWaveHeight;
-layout(location = 3) in float vCrestFactor;
+layout(location = 2) in vec2 vBaseXZ;
+layout(location = 3) in vec4 vWaveFoam; // x=waveHeight, y=crestFoam, z=dynWakeFoam, w=camDist
 
 layout(location = 0) out vec4 outColor;
 
@@ -164,28 +164,58 @@ void main() {
     vec3 V = toCam / max(camDist, 1e-4);
 
     // Pixel footprint on water plane for exact Toksvig specular anti-aliasing to the horizon
-    float footprint = max(length(dFdx(vWorldPos.xz)), length(dFdy(vWorldPos.xz)));
+    float footprint = max(length(dFdx(vBaseXZ)), length(dFdy(vBaseXZ)));
 
-    // 6-octave irrational-angle domain-warped multi-scale normal blended with Gerstner macro swell normal
-    float specVar = 0.0;
-    vec3 multiScaleN = evalAperiodicOceanNormal(vWorldPos.xz, time, camDist, footprint, specVar);
+    // 1. Per-pixel 3-Cascade GPU FFT analytical wave slopes + Folding Jacobian whitecaps (zero tiling!)
+    float L0 = max(scene.oceanCascadeParams.x, 10.0);
+    float L1 = max(scene.oceanCascadeParams.y, 4.0);
+    float L2 = max(scene.oceanCascadeParams.z, 2.0);
+    vec4 nf0 = texture(uOceanNormFoamArray, vec3(vBaseXZ / L0, 0.0));
+    vec4 nf1 = texture(uOceanNormFoamArray, vec3(vBaseXZ / L1, 1.0));
+    vec4 nf2 = texture(uOceanNormFoamArray, vec3(vBaseXZ / L2, 2.0));
+    // Extra fine sub-meter capillary octave sampled from Cascade 2 at irrationally rotated scale!
+    const mat2 capRot = mat2(0.7955, 0.6060, -0.6060, 0.7955);
+    vec2 capUV = (capRot * vBaseXZ) / (L2 * 0.27) + vec2(time * 0.035, -time * 0.028);
+    float capFade = 1.0 - smoothstep(12.0, 95.0, camDist);
+    vec2 capSlope = texture(uOceanNormFoamArray, vec3(capUV, 2.0)).xy * (0.28 * capFade);
 
-    // Smoothly calm Gerstner macro normal at extreme horizon distances to prevent horizon jitter
-    float macroCalm = 1.0 - smoothstep(260.0, 900.0, camDist);
+    // 2. Live 256^2 Interactive Dynamic Height-Field Ripples & Boat/Object Wakes (per-pixel sharp!)
+    vec2 ripUV = (vBaseXZ - scene.oceanRippleParams.xy) * scene.oceanRippleParams.w;
+    vec2 dynSlope = vec2(0.0);
+    float dynWakeFoam = vWaveFoam.z;
+    if (all(greaterThan(ripUV, vec2(0.01))) && all(lessThan(ripUV, vec2(0.99)))) {
+        float edge = min(min(ripUV.x, 1.0 - ripUV.x), min(ripUV.y, 1.0 - ripUV.y));
+        float mask = smoothstep(0.01, 0.09, edge);
+        float tex = 1.0 / 256.0;
+        vec4 rC = texture(uOceanRippleTex, ripUV);
+        float hL = texture(uOceanRippleTex, ripUV + vec2(-tex, 0.0)).r;
+        float hR = texture(uOceanRippleTex, ripUV + vec2( tex, 0.0)).r;
+        float hD = texture(uOceanRippleTex, ripUV + vec2(0.0, -tex)).r;
+        float hU = texture(uOceanRippleTex, ripUV + vec2(0.0,  tex)).r;
+        float twoStep = 2.0 * (scene.oceanRippleParams.z / 256.0);
+        dynSlope = vec2((hR - hL) / twoStep, (hU - hD) / twoStep) * (1.65 * mask);
+        dynWakeFoam = max(dynWakeFoam, rC.b * mask);
+    }
+
+    // Distance-attenuated FFT slopes + micro capillary variance for Toksvig specular AA
+    float w1 = 1.0 - smoothstep(140.0, 620.0, camDist);
+    float w2 = 1.0 - smoothstep(35.0,  220.0, camDist);
+    float macroCalm = 1.0 - smoothstep(260.0, 950.0, camDist);
     vec2 rainRipple = evalRainRippleNormal(vWorldPos.xz, time, scene.weatherParams.x * (1.0 - smoothstep(20.0, 75.0, camDist)));
-    vec3 N = normalize(vec3(
-        vWaveNormal.x * macroCalm + multiScaleN.x * 0.92 - rainRipple.x * 1.15,
-        max(vWaveNormal.y, 0.35),
-        vWaveNormal.z * macroCalm + multiScaleN.z * 0.92 - rainRipple.y * 1.15
-    ));
 
-    // Smooth distance-based specular roughness growth (silky horizon sheen, crisp close-up sparkle)
+    vec2 totalSlope = nf0.xy * macroCalm + nf1.xy * w1 + nf2.xy * w2 + capSlope + dynSlope + rainRipple * 1.15;
+    vec3 N = normalize(vec3(-totalSlope.x, 1.0, -totalSlope.y));
+
+    float specVar = (1.0 - w2) * 0.025 + (1.0 - w1) * 0.032 + clamp(footprint * 0.015, 0.0, 0.14);
     float distRoughGrow = smoothstep(35.0, 520.0, camDist);
-    float specAA = sqrt(clamp(specVar * 1.8, 0.0, 0.25));
+    float specAA = sqrt(clamp(specVar * 1.6, 0.0, 0.25));
     float rainChop = scene.weatherParams.x * 0.065;
-    float roughSharp = clamp(0.028 + specAA * 0.38 + distRoughGrow * 0.14 + rainChop, 0.028, 0.36);
-    float roughBroad = clamp(0.135 + specAA * 0.45 + distRoughGrow * 0.20 + rainChop, 0.135, 0.48);
+    float roughSharp = clamp(0.024 + specAA * 0.36 + distRoughGrow * 0.14 + rainChop, 0.024, 0.36);
+    float roughBroad = clamp(0.125 + specAA * 0.44 + distRoughGrow * 0.20 + rainChop, 0.125, 0.48);
     float detailFade = 1.0 - smoothstep(40.0, 280.0, camDist);
+
+    float waveHeight = vWaveFoam.x;
+    float crestFactor = clamp(max(vWaveFoam.y, nf0.b * 0.50 + nf1.b * 0.72 + nf2.b * 0.48), 0.0, 1.0);
 
     // Real scene depth behind water surface
     float sceneDepth = texture(uDepthTex, screenUV).r;
@@ -222,7 +252,7 @@ void main() {
 
     // Subsurface backlit wave crest glow
     float sssBack = pow(clamp(dot(V, -sunDir + N * 0.45), 0.0, 1.0), 3.2);
-    float sssCrest = smoothstep(-0.12, 0.62, vWaveHeight) * (0.35 + 0.65 * sssBack);
+    float sssCrest = smoothstep(-0.10, 0.72, waveHeight) * (0.35 + 0.65 * sssBack);
     vec3 sssCol = vec3(0.05, 0.44, 0.39) * sunCol * (sunInt * sunUp * 0.58 * sssCrest);
 
     vec3 refractedBody = mix(waterScatter, underwaterHDR, transmittance) + sssCol;
@@ -309,11 +339,11 @@ void main() {
     float shoreWave = sin(opticalDepth * 7.0 - time * 3.2 + foamWarp.x * 2.4) * 0.5 + 0.5;
     float shoreFoam = shoreMask * smoothstep(0.32, 0.72, foamNoise + shoreWave * 0.32);
 
-    // 2. Ocean wave-crest whitecaps (smoothly attenuated toward horizon)
-    float crestFoam = vCrestFactor * macroCalm * smoothstep(0.46, 0.78, foamNoise);
+    // 2. FFT Jacobian wave-crest whitecaps (smoothly attenuated toward horizon)
+    float crestFoam = crestFactor * macroCalm * smoothstep(0.36, 0.76, foamNoise + crestFactor * 0.28);
 
-    // 3. Dynamic Boat Wake Foam V-Trail driven by scene.boatWakePosDir (xy=boat XZ, zw=vel XZ)
-    float wakeFoam = 0.0;
+    // 3. Dynamic Height-Field Object Wake Foam (from ALL boats, swimmers, splashes & blasts!) + Hero Kelvin V-Trail
+    float wakeFoam = clamp(dynWakeFoam * smoothstep(0.20, 0.72, foamNoise + dynWakeFoam * 0.35) * 1.25, 0.0, 1.0);
     vec2 boatVel = scene.boatWakePosDir.zw;
     float boatSpeed = length(boatVel);
     if (boatSpeed > 0.6) {
@@ -338,7 +368,7 @@ void main() {
             float speedScale = smoothstep(0.6, 5.5, boatSpeed);
             float bowMask = smoothstep(-1.5, 0.6, behind);
             float tailFade = (1.0 - alongT) * (1.0 - alongT);
-            wakeFoam = (vArm * 0.95 + propWash * 0.75) * smoothstep(0.24, 0.68, wakeTex) * bowMask * tailFade * speedScale;
+            wakeFoam = max(wakeFoam, (vArm * 0.95 + propWash * 0.75) * smoothstep(0.24, 0.68, wakeTex) * bowMask * tailFade * speedScale);
         }
     }
 

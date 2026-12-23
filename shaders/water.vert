@@ -2,6 +2,9 @@
 #extension GL_GOOGLE_include_directive : require
 #include "common.glsl"
 
+// ============================================================================
+// Screen-Space Projected Grid + 3-Cascade GPU FFT + Interactive Dynamic Height Field
+// ============================================================================
 layout(location = 0) in vec3 inPos;
 layout(location = 1) in vec3 inNormal;
 layout(location = 2) in vec4 inTangent;
@@ -11,26 +14,27 @@ layout(location = 5) in vec4 inBoneData;
 
 layout(location = 0) out vec3 vWorldPos;
 layout(location = 1) out vec3 vWaveNormal;
-layout(location = 2) out float vWaveHeight;
-layout(location = 3) out float vCrestFactor;
+layout(location = 2) out vec2 vBaseXZ;
+layout(location = 3) out vec4 vWaveFoam; // x=waveHeight, y=crestFoam, z=dynWakeFoam, w=camDist
 
 void main() {
-    uint instIdx = uint(gl_InstanceIndex) + pc.instanceOffset;
-    mat4 model = instances[instIdx].model;
-    vec4 worldPos = model * vec4(inPos, 1.0);
+    // 1. Project screen-space grid vertex (inUV in [0..1]^2) onto base ocean plane (y = 0)
+    vec3 basePos = evalProjectedOceanBasePos(inUV);
+    float camDist = length(basePos - scene.cameraPosTime.xyz);
 
+    // 2. Sample 3-cascade 2D FFT choppy displacement + 256^2 interactive dynamic height field!
+    vec3 disp;
     vec3 waveN;
-    float waveH = evalOceanWave(worldPos.xz, scene.cameraPosTime.w, waveN);
-    worldPos.y += waveH;
+    float crestFoam;
+    float dynFoam;
+    evalOceanFftAndDynamicDisplacement(basePos.xz, camDist, disp, waveN, crestFoam, dynFoam);
 
-    // Crest factor spikes on tall steep waves for realistic ocean whitecaps
-    float slope = 1.0 - clamp(waveN.y, 0.0, 1.0);
-    float crest = smoothstep(0.18, 0.72, waveH + slope * 1.4);
+    vec3 worldPos = basePos + disp;
 
-    vWorldPos = worldPos.xyz;
+    vWorldPos = worldPos;
     vWaveNormal = waveN;
-    vWaveHeight = waveH;
-    vCrestFactor = crest;
+    vBaseXZ = basePos.xz;
+    vWaveFoam = vec4(disp.y, crestFoam, dynFoam, camDist);
 
-    gl_Position = scene.viewProj * worldPos;
+    gl_Position = scene.viewProj * vec4(worldPos, 1.0);
 }
