@@ -439,7 +439,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR lpCm
                           hud.activePoliceCount,
                           audioOk ? "ON" : "OFF");
             logApp(summary);
-            logApp("Active AAA Subsystems: DynamicGI=ON, CSM=ON, SSSS=ON, SSAO=ON, SSR=ON, TAA=ON, VolClouds=ON, VolFog=ON, GerstnerWater=ON, LensFlare=ON, AutoExposure=ON");
+            logApp("Active AAA Subsystems: DynamicGI=ON, CSM=4096x4-SDSM, VBAO=32-bit, SSR=ON, TAA=ON, VolClouds=ON, VolFog=ON, GerstnerWater=ON, LensFlare=ON, AutoExposure=ON");
             break;
         }
     }

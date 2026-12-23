@@ -519,7 +519,6 @@ struct VulkanRenderer::Impl {
     GpuImage sceneDepthCopy;
     GpuImage ssaoRaw;
     GpuImage ssaoBlur;
-    GpuImage ssssTex;
     GpuImage ssrTex;
     GpuImage hdrLit;
     GpuImage hdrComposite;
@@ -529,7 +528,6 @@ struct VulkanRenderer::Impl {
     // Pre-baked descriptor sets for Set 1 (hazard-free per pass)
     VkDescriptorSet set1SsaoGen = VK_NULL_HANDLE;
     VkDescriptorSet set1SsaoBlur = VK_NULL_HANDLE;
-    VkDescriptorSet set1Ssss = VK_NULL_HANDLE;
     VkDescriptorSet set1Deferred = VK_NULL_HANDLE;
     VkDescriptorSet set1Ssr = VK_NULL_HANDLE;
     VkDescriptorSet set1Volumetric = VK_NULL_HANDLE;
@@ -541,7 +539,6 @@ struct VulkanRenderer::Impl {
     VkDescriptorSet set2EnvProbe = VK_NULL_HANDLE;
     VkDescriptorSet set2SsaoRaw = VK_NULL_HANDLE;
     VkDescriptorSet set2SsaoBlur = VK_NULL_HANDLE;
-    VkDescriptorSet set2Ssss = VK_NULL_HANDLE;
 
     // Pre-baked Bloom Set 1 descriptor sets
     VkDescriptorSet set1BloomFromTaa[2] = {};
@@ -570,7 +567,6 @@ struct VulkanRenderer::Impl {
     ComputePipelineObj pipeGiSkyProbes;
     ComputePipelineObj pipeSsao;
     ComputePipelineObj pipeSsaoBlur;
-    ComputePipelineObj pipeSsss;
     ComputePipelineObj pipeCsmDepthReduce;
     ComputePipelineObj pipeAutoExposure;
     float sdsmNearSmooth = 0.35f;
@@ -1514,7 +1510,6 @@ struct VulkanRenderer::Impl {
         // Allocate reusable Set 1 / Set 2 / Bloom descriptor sets (updated whenever targets are created/resized)
         set1SsaoGen = allocSet(set1SceneLayout);
         set1SsaoBlur = allocSet(set1SceneLayout);
-        set1Ssss = allocSet(set1SceneLayout);
         set1Deferred = allocSet(set1SceneLayout);
         set1Ssr = allocSet(set1SceneLayout);
         set1Volumetric = allocSet(set1SceneLayout);
@@ -1527,7 +1522,6 @@ struct VulkanRenderer::Impl {
         set2EnvProbe = allocSet(set2ComputeLayout);
         set2SsaoRaw = allocSet(set2ComputeLayout);
         set2SsaoBlur = allocSet(set2ComputeLayout);
-        set2Ssss = allocSet(set2ComputeLayout);
 
         set1BloomFromTaa[0] = allocSet(set1BloomLayout);
         set1BloomFromTaa[1] = allocSet(set1BloomLayout);
@@ -1678,7 +1672,6 @@ struct VulkanRenderer::Impl {
 
         if (!createImage(w, h, 1, VK_FORMAT_R16_SFLOAT, storageSampled, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, ssaoRaw)) return false;
         if (!createImage(w, h, 1, VK_FORMAT_R16_SFLOAT, storageSampled, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, ssaoBlur)) return false;
-        if (!createImage(w, h, 1, VK_FORMAT_R16_SFLOAT, storageSampled, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, ssssTex)) return false;
 
         if (!createImage(w, h, 1, VK_FORMAT_R16G16B16A16_SFLOAT, colorSampled, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, ssrTex)) return false;
         if (!createImage(w, h, 1, VK_FORMAT_R16G16B16A16_SFLOAT, colorSampled, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, hdrLit)) return false;
@@ -1731,7 +1724,6 @@ struct VulkanRenderer::Impl {
         destroyImage(sceneDepthCopy);
         destroyImage(ssaoRaw);
         destroyImage(ssaoBlur);
-        destroyImage(ssssTex);
         destroyImage(ssrTex);
         destroyImage(hdrLit);
         destroyImage(hdrComposite);
@@ -1809,27 +1801,25 @@ struct VulkanRenderer::Impl {
         VkImageView wht = dummyWhiteTex.view;
         VkImageView blk = dummyBlackTex.view;
 
-        writeSceneSet1(set1SsaoGen,    depthTex.view, wht,          wht,         blk,              blk,        blk,                blk);
-        writeSceneSet1(set1SsaoBlur,   depthTex.view, ssaoRaw.view, wht,         blk,              blk,        blk,                blk);
-        writeSceneSet1(set1Ssss,       depthTex.view, ssaoBlur.view,wht,         blk,              blk,        blk,                blk);
-        writeSceneSet1(set1Deferred,   depthTex.view, ssaoBlur.view,ssssTex.view,blk,              blk,        blk,                blk);
-        writeSceneSet1(set1Ssr,        depthTex.view, ssaoBlur.view,ssssTex.view,hdrLit.view,      blk,        blk,                blk);
-        writeSceneSet1(set1Volumetric, depthTex.view, ssaoBlur.view,ssssTex.view,hdrLit.view,      ssrTex.view,blk,                blk);
-        writeSceneSet1(set1Water,      sceneDepthCopy.view, ssaoBlur.view, ssssTex.view, hdrLit.view, ssrTex.view, blk,            blk);
+        writeSceneSet1(set1SsaoGen,    depthTex.view, wht,          wht, blk,              blk,        blk,                blk);
+        writeSceneSet1(set1SsaoBlur,   depthTex.view, ssaoRaw.view, wht, blk,              blk,        blk,                blk);
+        writeSceneSet1(set1Deferred,   depthTex.view, ssaoBlur.view,wht, blk,              blk,        blk,                blk);
+        writeSceneSet1(set1Ssr,        depthTex.view, ssaoBlur.view,wht, hdrLit.view,      blk,        blk,                blk);
+        writeSceneSet1(set1Volumetric, depthTex.view, ssaoBlur.view,wht, hdrLit.view,      ssrTex.view,blk,                blk);
+        writeSceneSet1(set1Water,      sceneDepthCopy.view, ssaoBlur.view, wht, hdrLit.view, ssrTex.view, blk,            blk);
 
         // TAA: curr=0 reads prev=1; curr=1 reads prev=0
-        writeSceneSet1(set1Taa[0],     depthTex.view, ssaoBlur.view, ssssTex.view, hdrComposite.view, ssrTex.view, taaHistory[1].view, blk);
-        writeSceneSet1(set1Taa[1],     depthTex.view, ssaoBlur.view, ssssTex.view, hdrComposite.view, ssrTex.view, taaHistory[0].view, blk);
+        writeSceneSet1(set1Taa[0],     depthTex.view, ssaoBlur.view, wht, hdrComposite.view, ssrTex.view, taaHistory[1].view, blk);
+        writeSceneSet1(set1Taa[1],     depthTex.view, ssaoBlur.view, wht, hdrComposite.view, ssrTex.view, taaHistory[0].view, blk);
 
         // AutoExposure & PostFX: curr=0 binds taaHistory[0] on both binding 8 (uHdrSceneTex) & binding 10 (uTaaHistoryTex) + bloomMip[0]
-        writeSceneSet1(set1PostFx[0],  depthTex.view, ssaoBlur.view, ssssTex.view, taaHistory[0].view, ssrTex.view, taaHistory[0].view, bloomMip[0].view);
-        writeSceneSet1(set1PostFx[1],  depthTex.view, ssaoBlur.view, ssssTex.view, taaHistory[1].view, ssrTex.view, taaHistory[1].view, bloomMip[0].view);
+        writeSceneSet1(set1PostFx[0],  depthTex.view, ssaoBlur.view, wht, taaHistory[0].view, ssrTex.view, taaHistory[0].view, bloomMip[0].view);
+        writeSceneSet1(set1PostFx[1],  depthTex.view, ssaoBlur.view, wht, taaHistory[1].view, ssrTex.view, taaHistory[1].view, bloomMip[0].view);
 
         // Compute Set 2 storage images
         writeComputeSet2(set2EnvProbe, ssaoRaw.view, envProbeStorageView);
         writeComputeSet2(set2SsaoRaw,  ssaoRaw.view, envProbeStorageView);
         writeComputeSet2(set2SsaoBlur, ssaoBlur.view, envProbeStorageView);
-        writeComputeSet2(set2Ssss,     ssssTex.view, envProbeStorageView);
 
         // Bloom Set 1 sources
         writeBloomSet1(set1BloomFromTaa[0], taaHistory[0].view);
@@ -2075,8 +2065,7 @@ struct VulkanRenderer::Impl {
         // Compute pipelines
         if (!createComputePipeline("gi_sky_probes.comp", layoutSet0Set1Set2Push, pipeGiSkyProbes)) return false;
         if (!createComputePipeline("ssao.comp",          layoutSet0Set1Set2Push, pipeSsao)) return false;
-        if (!createComputePipeline("ssao_blur.comp",     layoutSet0Set1Set2Push, pipeSsaoBlur)) return false;
-        if (!createComputePipeline("ssss.comp",             layoutSet0Set1Set2Push, pipeSsss)) return false;
+        if (!createComputePipeline("ssao_blur.comp",        layoutSet0Set1Set2Push, pipeSsaoBlur)) return false;
         if (!createComputePipeline("csm_depth_reduce.comp", layoutSet0Set1Push,     pipeCsmDepthReduce)) return false;
         if (!createComputePipeline("auto_exposure.comp",    layoutSet0Set1Push,     pipeAutoExposure)) return false;
 
@@ -2230,7 +2219,6 @@ struct VulkanRenderer::Impl {
         killP(pipeGiSkyProbes.pipeline);
         killP(pipeSsao.pipeline);
         killP(pipeSsaoBlur.pipeline);
-        killP(pipeSsss.pipeline);
         killP(pipeCsmDepthReduce.pipeline);
         killP(pipeAutoExposure.pipeline);
         killP(pipeShadowCsm);
@@ -2410,7 +2398,7 @@ struct VulkanRenderer::Impl {
         ubo.featureFlags0 = Vec4(
             settings.enableDynamicGI ? 1.0f : 0.0f,
             settings.enableCSM ? 1.0f : 0.0f,
-            settings.enableSSSS ? 1.0f : 0.0f,
+            0.0f,
             settings.enableSSAO ? 1.0f : 0.0f);
         ubo.featureFlags1 = Vec4(
             settings.enableSSR ? 1.0f : 0.0f,
@@ -3006,13 +2994,12 @@ struct VulkanRenderer::Impl {
                           sdsmNearSmooth, sdsmFarSmooth, hud.activePedCount);
             hb.addText(px + 12.0f, py + 68.0f, 1.5f, entBuf, colMuted);
 
-            // Live 11 AAA graphics toggles
+            // Live 10 AAA graphics toggles
             struct ToggleEntry { const char* label; bool on; };
-            const ToggleEntry toggles[11] = {
+            const ToggleEntry toggles[10] = {
                 {"F2 GI",     settings.enableDynamicGI},
                 {"F3 CSM",    settings.enableCSM},
-                {"F4 SSSS",   settings.enableSSSS},
-                {"F5 SSAO",   settings.enableSSAO},
+                {"F5 VBAO",   settings.enableSSAO},
                 {"F6 SSR",    settings.enableSSR},
                 {"F7 TAA",    settings.enableTAA},
                 {"F8 CLOUDS", settings.enableVolumetricClouds},
@@ -3022,7 +3009,7 @@ struct VulkanRenderer::Impl {
                 {"AUTO-EXP",  settings.enableAutoExposure}
             };
 
-            for (int i = 0; i < 11; ++i) {
+            for (int i = 0; i < 10; ++i) {
                 const int col = i % 4;
                 const int row = i / 4;
                 const float tx = px + 12.0f + float(col) * 110.0f;
@@ -3053,8 +3040,8 @@ struct VulkanRenderer::Impl {
                 "04/15 G-BUFFER EMISSIVE & INTERIORS",
                 "05/15 G-BUFFER MOTION VECTORS",
                 "06/15 LINEARIZED SCENE DEPTH",
-                "07/15 GTAO / SSAO (BLURRED)",
-                "08/15 SCREEN-SPACE CONTACT SHADOWS",
+                "07/15 32-BIT VBAO (BLURRED)",
+                "08/15 SDSM CSM CASCADE SPLITS",
                 "09/15 SCREEN-SPACE REFLECTIONS",
                 "10/15 SSR CONFIDENCE MASK",
                 "11/15 DYNAMIC GI / ENV PROBE",
@@ -3320,21 +3307,7 @@ struct VulkanRenderer::Impl {
                         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
                         VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 
-        // 4c. SSSS Contact Shadows -> ssssTex
-        transitionImage(cmd, ssssTex, VK_IMAGE_LAYOUT_GENERAL,
-                        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
-                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeSsss.pipeline);
-        {
-            VkDescriptorSet sets[3] = {frame.set0, set1Ssss, set2Ssss};
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeSsss.layout, 0, 3, sets, 0, nullptr);
-            vkCmdDispatch(cmd, divUp(W, pipeSsss.localSizeX), divUp(H, pipeSsss.localSizeY), 1);
-        }
-        transitionImage(cmd, ssssTex, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-
-        // 4d. GPU Depth-Buffer Analysis for SDSM (writes minSceneDepth / maxSceneDepth into exposureSSBO)
+        // 4c. GPU Depth-Buffer Analysis for SDSM (writes minSceneDepth / maxSceneDepth into exposureSSBO)
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeCsmDepthReduce.pipeline);
         {
             VkDescriptorSet sets[2] = {frame.set0, set1SsaoGen};

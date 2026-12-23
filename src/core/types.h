@@ -123,7 +123,6 @@ struct CameraState {
 struct GraphicsSettings {
     bool enableDynamicGI = true;
     bool enableCSM = true;
-    bool enableSSSS = true;
     bool enableSSAO = true;
     bool enableSSR = true;
     bool enableTAA = true;

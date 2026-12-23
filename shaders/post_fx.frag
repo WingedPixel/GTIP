@@ -13,7 +13,6 @@ layout(set = 1, binding = 3) uniform sampler2D uGBufVelocity;
 layout(set = 1, binding = 4) uniform sampler2D uDepthTex;
 layout(set = 1, binding = 5) uniform sampler2DArray uCsmShadowMap;
 layout(set = 1, binding = 6) uniform sampler2D uSsaoTex;
-layout(set = 1, binding = 7) uniform sampler2D uSsssTex;
 layout(set = 1, binding = 9) uniform sampler2D uSsrTex;
 layout(set = 1, binding = 10) uniform sampler2D uTaaHistoryTex;
 layout(set = 1, binding = 11) uniform sampler2D uBloomTex;
@@ -238,8 +237,17 @@ vec3 evalDebugView(uint mode, vec2 uv, float aspect) {
         // GTAO / SSAO (Blurred)
         return vec3(texture(uSsaoTex, uv).r);
     } else if (mode == 8u) {
-        // Screen-Space Contact Shadows (SSSS)
-        return vec3(texture(uSsssTex, uv).r);
+        // SDSM CSM Cascade Split Heatmap (Green=C0, Yellow=C1, Orange=C2, Red=C3)
+        float d = texture(uDepthTex, uv).r;
+        if (d >= 0.9999) return vec3(0.05, 0.06, 0.09);
+        float z = linearizeDepth(d);
+        vec4 s = cascades.splitDepths;
+        vec3 base = linearToSRGB(texture(uGBufAlbedo, uv).rgb) * 0.35;
+        vec3 tint = (z < s.x) ? vec3(0.15, 0.95, 0.35) :
+                    (z < s.y) ? vec3(0.95, 0.90, 0.15) :
+                    (z < s.z) ? vec3(1.00, 0.48, 0.12) :
+                    (z < s.w) ? vec3(0.95, 0.18, 0.22) : vec3(0.35, 0.35, 0.45);
+        return mix(base, tint, 0.65);
     } else if (mode == 9u) {
         // Screen-Space Reflections (SSR RGB)
         vec4 ssr = texture(uSsrTex, uv);

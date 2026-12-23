@@ -1014,9 +1014,8 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
 
     toggleFlag(VK_F1,  gfx.showDebugOverlay,       "Debug Telemetry Overlay");
     toggleFlag(VK_F2,  gfx.enableDynamicGI,        "Dynamic GI Probes");
-    toggleFlag(VK_F3,  gfx.enableCSM,              "Cascaded Shadow Maps (CSM)");
-    toggleFlag(VK_F4,  gfx.enableSSSS,             "Screen-Space Contact Shadows");
-    toggleFlag(VK_F5,  gfx.enableSSAO,             "GTAO Ambient Occlusion");
+    toggleFlag(VK_F3,  gfx.enableCSM,              "4096x4 SDSM Cascaded Shadows");
+    toggleFlag(VK_F5,  gfx.enableSSAO,             "32-Bit VBAO Ambient Occlusion");
     toggleFlag(VK_F6,  gfx.enableSSR,              "Screen-Space Reflections (SSR)");
     toggleFlag(VK_F7,  gfx.enableTAA,              "Temporal Anti-Aliasing (TAA)");
     toggleFlag(VK_F8,  gfx.enableVolumetricClouds, "Volumetric Clouds");
@@ -1034,8 +1033,8 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
         "04: G-BUFFER EMISSIVE & INTERIORS",
         "05: G-BUFFER MOTION VECTORS (TAA)",
         "06: LINEARIZED SCENE DEPTH",
-        "07: GTAO / SSAO (BLURRED)",
-        "08: SCREEN-SPACE CONTACT SHADOWS",
+        "07: 32-BIT VBAO (BLURRED)",
+        "08: SDSM CSM CASCADE SPLITS",
         "09: SCREEN-SPACE REFLECTIONS (SSR)",
         "10: SSR CONFIDENCE MASK",
         "11: DYNAMIC 3D GI / ENV PROBE",

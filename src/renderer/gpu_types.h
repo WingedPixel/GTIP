@@ -32,7 +32,7 @@ struct alignas(16) SceneUBO {
     Vec4 prevJitterNearFar;   // xy = prevJitterNDC, z = nearZ, w = farZ
     Vec4 giGridMin;           // xyz = world min, w = cellSizeXZ
     Vec4 giGridMax;           // xyz = world max, w = cellSizeY
-    Vec4 featureFlags0;       // x=GI, y=CSM, z=SSSS, w=SSAO
+    Vec4 featureFlags0;       // x=GI, y=CSM, z=reserved, w=VBAO
     Vec4 featureFlags1;       // x=SSR, y=TAA, z=VolClouds, w=VolFog
     Vec4 featureFlags2;       // x=LensFlare, y=AutoExposure, z=cloudCoverage, w=exposureBias
     Vec4 boatWakePosDir;      // xy = player/boat XZ, zw = velocity XZ

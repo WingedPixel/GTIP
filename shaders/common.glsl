@@ -53,7 +53,7 @@ layout(set = 0, binding = 0, std140) uniform SceneUBO {
     vec4 prevJitterNearFar;   // xy = prevJitterNDC, z = nearZ, w = farZ
     vec4 giGridMin;           // xyz = world min, w = cellSizeXZ
     vec4 giGridMax;           // xyz = world max, w = cellSizeY
-    vec4 featureFlags0;       // x=GI, y=CSM, z=SSSS, w=SSAO
+    vec4 featureFlags0;       // x=GI, y=CSM, z=reserved, w=VBAO
     vec4 featureFlags1;       // x=SSR, y=TAA, z=VolClouds, w=VolFog
     vec4 featureFlags2;       // x=LensFlare, y=AutoExposure, z=cloudCoverage, w=exposureBias
     vec4 boatWakePosDir;      // xy = boat XZ, zw = velocity XZ

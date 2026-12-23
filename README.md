@@ -46,9 +46,8 @@ powershell -ExecutionPolicy Bypass -File build.ps1 -Config Release
 ### Live AAA Graphics Feature Toggles
 - **F1**: Toggle Benchmark & Telemetry HUD
 - **F2**: Dynamic GI (3D L1 Spherical-Harmonics Probe Grid)
-- **F3**: 4-Cascade Shadow Maps (CSM)
-- **F4**: Screen-Space Contact Shadow Maps (SSSS)
-- **F5**: Ground-Truth Ambient Occlusion (GTAO)
+- **F3**: 4096×4096 × 4 SDSM Depth-Analyzed Cascaded Shadow Maps (CSM)
+- **F5**: 32-Bit Visibility Bitmask Ambient Occlusion (VBAO) + Joint Depth-Normal Bilateral Blur
 - **F6**: Dynamic Reflections (SSR + Live Cubemap Probe)
 - **F7**: Temporal Anti-Aliasing (TAA)
 - **F8**: Raymarched Volumetric Clouds

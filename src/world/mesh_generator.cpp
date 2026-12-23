@@ -254,7 +254,7 @@ public:
                          float chamfer, const Vec3& rgb,
                          float uvU = 2.0f, float uvV = 4.0f,
                          float ao0 = 0.80f, float ao1 = 1.0f,
-                         bool capTop = true) {
+                         bool capTop = true, bool capBottom = false) {
         auto makeRing = [&](float y, float rx, float rz) {
             float c = clampf(chamfer, 0.05f, 0.45f);
             float ix = rx * (1.0f - c);
@@ -292,6 +292,14 @@ public:
                 int j = (i + 1) & 7;
                 addTri(center, top[i], top[j], {0.5f, 0.5f}, {0.0f, 0.0f}, {1.0f, 0.0f},
                        rgb * 0.88f, ao1, ao1, ao1, {0,1,0});
+            }
+        }
+        if (capBottom) {
+            Vec3 center{cx, y0, cz};
+            for (int i = 0; i < 8; ++i) {
+                int j = (i + 1) & 7;
+                addTri(center, bot[j], bot[i], {0.5f, 0.5f}, {1.0f, 0.0f}, {0.0f, 0.0f},
+                       rgb * 0.72f, ao0, ao0, ao0, {0,-1,0});
             }
         }
     }
@@ -658,38 +666,38 @@ MeshData buildSkyscraperTower() {
     const Vec3 facadeMain{1.0f, 1.0f, 1.0f};
     const Vec3 darkMetal{0.30f, 0.34f, 0.40f};
 
-    // Grand lobby podium + stone cornice ledge (non-coplanar vertical offsets, zero hidden overlapping caps!)
+    // Grand lobby podium + overhanging stone cornice ledge (solid underside + non-coplanar Y!)
     mb.addArchitecturalBox({-0.50f, 0.00f, -0.50f}, {0.50f, 0.079f, 0.50f}, stoneTrim, 2.0f, 2.0f, 1.0f, 0.64f, 0.92f);
-    mb.addBox({-0.525f, 0.080f, -0.525f}, {0.525f, 0.100f, 0.525f}, stoneTrim * 0.96f, 2.0f, 0.2f, 0.86f, 1.0f, false);
+    mb.addBox({-0.525f, 0.080f, -0.525f}, {0.525f, 0.100f, 0.525f}, stoneTrim * 0.96f, 2.0f, 0.2f, 0.86f, 1.0f, true);
 
     // Lower tower shaft with crisp integer 3x6 window-bay UVs
     mb.addArchitecturalBox({-0.45f, 0.101f, -0.45f}, {0.45f, 0.439f, 0.45f}, facadeMain, 3.0f, 3.0f, 5.0f, 0.78f, 0.96f);
 
-    // Sculpted vertical corner pilasters split cleanly around cornice belts (zero coplanar Z-fighting!)
+    // Sculpted vertical corner pilasters split cleanly around cornice belts (solid undersides + zero Z-fighting!)
     for (int sx : {-1, 1}) {
         for (int sz : {-1, 1}) {
             float px = float(sx) * 0.456f;
             float pz = float(sz) * 0.456f;
             mb.addBox({px - 0.032f, 0.102f, pz - 0.032f}, {px + 0.032f, 0.438f, pz + 0.032f},
-                      stoneTrim, 0.4f, 3.0f, 0.76f, 0.96f, false);
+                      stoneTrim, 0.4f, 3.0f, 0.76f, 0.96f, true);
             float mx = float(sx) * 0.436f;
             float mz = float(sz) * 0.436f;
             mb.addBox({mx - 0.028f, 0.497f, mz - 0.028f}, {mx + 0.028f, 0.678f, mz + 0.028f},
-                      stoneTrim, 0.4f, 2.0f, 0.82f, 0.98f, false);
+                      stoneTrim, 0.4f, 2.0f, 0.82f, 0.98f, true);
         }
     }
 
-    // Recessed mechanical louver floor + overhanging cornice belt (non-coplanar offsets)
+    // Recessed mechanical louver floor + overhanging cornice belt (solid undersides!)
     mb.addArchitecturalBox({-0.42f, 0.441f, -0.42f}, {0.42f, 0.474f, 0.42f}, darkMetal, 2.0f, 2.0f, 0.5f, 0.62f, 0.80f);
-    mb.addBox({-0.475f, 0.475f, -0.475f}, {0.475f, 0.495f, 0.475f}, stoneTrim, 2.0f, 0.25f, 0.86f, 0.98f, false);
+    mb.addBox({-0.475f, 0.475f, -0.475f}, {0.475f, 0.495f, 0.475f}, stoneTrim, 2.0f, 0.25f, 0.86f, 0.98f, true);
 
     // Middle shaft (3x3 window tiles)
     mb.addArchitecturalBox({-0.43f, 0.496f, -0.43f}, {0.43f, 0.679f, 0.43f}, facadeMain, 3.0f, 3.0f, 3.0f, 0.84f, 0.98f);
-    mb.addBox({-0.465f, 0.680f, -0.465f}, {0.465f, 0.700f, 0.465f}, stoneTrim, 2.0f, 0.25f, 0.88f, 1.0f, false);
+    mb.addBox({-0.465f, 0.680f, -0.465f}, {0.465f, 0.700f, 0.465f}, stoneTrim, 2.0f, 0.25f, 0.88f, 1.0f, true);
 
     // Upper Art-Deco setback tier (2x2 window tiles)
     mb.addArchitecturalBox({-0.34f, 0.701f, -0.34f}, {0.34f, 0.859f, 0.34f}, facadeMain, 2.0f, 2.0f, 2.0f, 0.88f, 1.0f);
-    mb.addBox({-0.375f, 0.860f, -0.375f}, {0.375f, 0.885f, 0.375f}, stoneTrim, 1.5f, 0.2f, 0.90f, 1.0f, false);
+    mb.addBox({-0.375f, 0.860f, -0.375f}, {0.375f, 0.885f, 0.375f}, stoneTrim, 1.5f, 0.2f, 0.90f, 1.0f, true);
 
     // Stepped crown lantern, HVAC units & tall tapered spire
     mb.addFrustum(0.0f, 0.0f, 0.887f, 0.95f, 0.26f, 0.26f, 0.18f, 0.18f, facadeMain * 0.96f, 1.0f, 1.0f, 0.92f, 1.0f);
@@ -704,12 +712,13 @@ MeshData buildSkyscraperGlass() {
     const Vec3 glassTint{1.0f, 1.0f, 1.0f};
     const Vec3 trimSteel{0.58f, 0.65f, 0.74f};
 
-    mb.addOctagonShaft(0.0f, 0.0f, 0.0f, 0.09f, 0.50f, 0.50f, 0.48f, 0.48f, 0.22f, trimSteel, 2.0f, 1.0f, 0.66f, 0.92f, true);
-    mb.addOctagonShaft(0.0f, 0.0f, 0.09f, 0.50f, 0.465f, 0.465f, 0.44f, 0.44f, 0.25f, glassTint, 2.0f, 5.0f, 0.80f, 0.96f, false);
-    mb.addOctagonShaft(0.0f, 0.0f, 0.50f, 0.535f, 0.415f, 0.415f, 0.415f, 0.415f, 0.25f, trimSteel * 0.70f, 2.0f, 0.5f, 0.72f, 0.86f, false);
-    mb.addOctagonShaft(0.0f, 0.0f, 0.535f, 0.84f, 0.44f, 0.44f, 0.365f, 0.365f, 0.28f, glassTint, 2.0f, 4.0f, 0.88f, 1.0f, true);
+    mb.addOctagonShaft(0.0f, 0.0f, 0.0f, 0.089f, 0.50f, 0.50f, 0.48f, 0.48f, 0.22f, trimSteel, 2.0f, 1.0f, 0.66f, 0.92f, true, false);
+    mb.addOctagonShaft(0.0f, 0.0f, 0.090f, 0.499f, 0.465f, 0.465f, 0.44f, 0.44f, 0.25f, glassTint, 2.0f, 5.0f, 0.80f, 0.96f, true, false);
+    mb.addOctagonShaft(0.0f, 0.0f, 0.500f, 0.534f, 0.415f, 0.415f, 0.415f, 0.415f, 0.25f, trimSteel * 0.70f, 2.0f, 0.5f, 0.72f, 0.86f, false, false);
+    // Upper cantilevered glass tier overhangs recessed mechanical band -> capBottom=true for solid underside!
+    mb.addOctagonShaft(0.0f, 0.0f, 0.535f, 0.839f, 0.44f, 0.44f, 0.365f, 0.365f, 0.28f, glassTint, 2.0f, 4.0f, 0.88f, 1.0f, true, true);
 
-    // Sleek tapered vertical structural mullions cleanly proud of glass walls (zero Z-fighting on sloped faces!)
+    // Sleek tapered vertical structural mullions cleanly proud of glass walls (watertight top & bottom caps!)
     auto addTaperedFin = [&](float dirX, float dirZ, float y0, float y1, float r0, float r1) {
         float w = 0.020f;
         float thick = 0.018f;
@@ -727,6 +736,11 @@ MeshData buildSkyscraperGlass() {
                    {0, 0}, {0.1f, 0}, {0.1f, 4.0f}, {0, 4.0f}, trimSteel * 0.88f, 0.76f, 0.76f, 0.96f, 0.96f, normalize(perp));
         mb.addQuad(front0 - perp, out0 - perp, out1 - perp, front1 - perp,
                    {0, 0}, {0.1f, 0}, {0.1f, 4.0f}, {0, 4.0f}, trimSteel * 0.88f, 0.76f, 0.76f, 0.96f, 0.96f, -normalize(perp));
+        // Solid underside & top caps so fins look completely solid when viewed from below!
+        mb.addQuad(out0 - perp, out0 + perp, front0 + perp, front0 - perp,
+                   {0, 0}, {0.1f, 0}, {0.1f, 0.1f}, {0, 0.1f}, trimSteel * 0.76f, 0.74f, 0.74f, 0.78f, 0.78f, {0, -1, 0});
+        mb.addQuad(out1 - perp, front1 - perp, front1 + perp, out1 + perp,
+                   {0, 0}, {0.1f, 0}, {0.1f, 0.1f}, {0, 0.1f}, trimSteel * 0.96f, 0.94f, 0.94f, 1.0f, 1.0f, {0, 1, 0});
     };
     const float dirs[4][2] = {{0.0f, 1.0f}, {0.0f, -1.0f}, {1.0f, 0.0f}, {-1.0f, 0.0f}};
     for (const auto& d : dirs) {
@@ -879,8 +893,8 @@ MeshData buildBankBuilding() {
     // Monumental Entablature & Carved Cornice spanning portico and main hall
     mb.addBox({-0.50f, 0.76f, -0.48f}, {0.50f, 0.835f, 0.45f}, marbleStone, 2.0f, 0.3f, 0.86f, 0.98f, true);
     mb.addBox({-0.525f, 0.835f, -0.50f}, {0.525f, 0.875f, 0.48f}, marbleMain, 2.0f, 0.2f, 0.90f, 1.0f, true);
-    // Brushed gold frieze trim band across portico front
-    mb.addBox({-0.46f, 0.785f, 0.445f}, {0.46f, 0.818f, 0.465f}, brassGold, 1.5f, 0.15f, 0.92f, 1.0f, false);
+    // Brushed gold frieze trim band across portico front (solid underside!)
+    mb.addBox({-0.46f, 0.785f, 0.452f}, {0.46f, 0.818f, 0.472f}, brassGold, 1.5f, 0.15f, 0.92f, 1.0f, true);
 
     // Classical Triangular Neoclassical Pediment crowning the +Z Portico!
     const float pZ0 = 0.25f, pZ1 = 0.465f;
@@ -931,7 +945,7 @@ MeshData buildJewelryStore() {
         mb.addBox({px - 0.032f, 0.601f, 0.422f}, {px + 0.032f, 0.635f, 0.502f}, goldTrim, 0.2f, 0.1f, 0.90f, 1.0f, true);
     }
 
-    // Sculpted curved designer awning canopy over the +Z entrance
+    // Sculpted curved designer awning canopy over the +Z entrance (double-sided so solid from below!)
     constexpr int AWNING_SEGS = 8;
     for (int i = 0; i < AWNING_SEGS; ++i) {
         float t0 = float(i) / float(AWNING_SEGS);
@@ -942,14 +956,17 @@ MeshData buildJewelryStore() {
         float y1 = 0.64f - 0.085f * (t1 * t1);
         mb.addQuad({-0.46f, y0, z0}, {0.46f, y0, z0}, {0.46f, y1, z1}, {-0.46f, y1, z1},
                    {0,t0}, {2,t0}, {2,t1}, {0,t1}, canopyVelvet, 0.92f, 0.92f, 0.88f, 0.88f);
+        // Underside soffit slightly below top surface
+        mb.addQuad({-0.46f, y0 - 0.008f, z0}, {-0.46f, y1 - 0.008f, z1}, {0.46f, y1 - 0.008f, z1}, {0.46f, y0 - 0.008f, z0},
+                   {0,t0}, {0,t1}, {2,t1}, {2,t0}, canopyVelvet * 0.65f, 0.72f, 0.70f, 0.70f, 0.72f, {0, -1, 0});
     }
     // Gold canopy front trim valance
     mb.addBox({-0.465f, 0.535f, 0.56f}, {0.465f, 0.565f, 0.585f}, goldTrim, 2.0f, 0.1f, 0.90f, 1.0f, true);
 
-    // Illuminated boutique signage frieze & ornate rooftop cornice (clean non-coplanar offsets)
-    mb.addBox({-0.46f, 0.65f, 0.423f}, {0.46f, 0.75f, 0.460f}, onyxTrim, 1.5f, 0.3f, 0.88f, 0.98f, false);
-    mb.addBox({-0.42f, 0.675f, 0.462f}, {0.42f, 0.725f, 0.478f}, goldTrim * 1.05f, 1.2f, 0.15f, 0.96f, 1.0f, false);
-    mb.addBox({-0.52f, 0.902f, -0.49f}, {0.52f, 0.955f, 0.47f}, marbleBody * 0.94f, 2.0f, 0.2f, 0.88f, 1.0f, false);
+    // Illuminated boutique signage frieze & ornate rooftop cornice (solid undersides + clean non-coplanar offsets!)
+    mb.addBox({-0.46f, 0.65f, 0.423f}, {0.46f, 0.75f, 0.460f}, onyxTrim, 1.5f, 0.3f, 0.88f, 0.98f, true);
+    mb.addBox({-0.42f, 0.675f, 0.462f}, {0.42f, 0.725f, 0.478f}, goldTrim * 1.05f, 1.2f, 0.15f, 0.96f, 1.0f, true);
+    mb.addBox({-0.52f, 0.902f, -0.49f}, {0.52f, 0.955f, 0.47f}, marbleBody * 0.94f, 2.0f, 0.2f, 0.88f, 1.0f, true);
     mb.addBox({-0.49f, 0.957f, -0.46f}, {0.49f, 1.00f, 0.44f}, onyxTrim * 1.4f, 1.5f, 0.15f, 0.90f, 1.0f, false);
     return std::move(mb.data);
 }
@@ -972,16 +989,20 @@ MeshData buildCornerStore() {
     // Recessed glass entry door on +Z center-right (cleanly proud of wall z=0.44)
     mb.addBox({0.06f, 0.122f, 0.443f}, {0.28f, 0.558f, 0.468f}, doorDark, 0.4f, 0.8f, 0.65f, 0.88f, false);
 
-    // Striped slanted neighborhood storefront awning (8 alternating stripes!)
+    // Striped slanted neighborhood storefront awning (solid double-sided from below!)
     for (int s = 0; s < 8; ++s) {
         float x0 = lerpf(-0.46f, 0.46f, float(s) / 8.0f);
         float x1 = lerpf(-0.46f, 0.46f, float(s + 1) / 8.0f);
         const Vec3& sc = (s & 1) ? awningB : awningA;
         mb.addQuad({x0, 0.64f, 0.44f}, {x1, 0.64f, 0.44f}, {x1, 0.52f, 0.60f}, {x0, 0.52f, 0.60f},
                    {0,0}, {0.25f,0}, {0.25f,1}, {0,1}, sc, 0.96f, 0.96f, 0.86f, 0.86f);
-        // Front hanging valance flap
+        mb.addQuad({x0, 0.632f, 0.44f}, {x0, 0.512f, 0.60f}, {x1, 0.512f, 0.60f}, {x1, 0.632f, 0.44f},
+                   {0,0}, {0,1}, {0.25f,1}, {0.25f,0}, sc * 0.68f, 0.74f, 0.72f, 0.72f, 0.74f, {0, -1, 0});
+        // Front hanging valance flap (front + back)
         mb.addQuad({x0, 0.47f, 0.60f}, {x1, 0.47f, 0.60f}, {x1, 0.52f, 0.60f}, {x0, 0.52f, 0.60f},
                    {0,0}, {0.25f,0}, {0.25f,0.2f}, {0,0.2f}, sc * 0.92f, 0.82f, 0.82f, 0.88f, 0.88f, {0,0,1});
+        mb.addQuad({x1, 0.47f, 0.594f}, {x0, 0.47f, 0.594f}, {x0, 0.52f, 0.594f}, {x1, 0.52f, 0.594f},
+                   {0,0}, {0.25f,0}, {0.25f,0.2f}, {0,0.2f}, sc * 0.68f, 0.74f, 0.74f, 0.78f, 0.78f, {0,0,-1});
     }
 
     // Storefront sign fascia board + parapet wall + rooftop AC unit (non-coplanar offsets)

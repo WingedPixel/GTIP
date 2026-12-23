@@ -11,7 +11,6 @@ layout(set = 1, binding = 2) uniform sampler2D uGBufMaterial;
 layout(set = 1, binding = 4) uniform sampler2D uDepthTex;
 layout(set = 1, binding = 5) uniform sampler2DArray uCsmShadowMap;
 layout(set = 1, binding = 6) uniform sampler2D uSsaoTex;
-layout(set = 1, binding = 7) uniform sampler2D uSsssTex;
 layout(set = 1, binding = 12) uniform samplerCube uEnvProbeCube;
 
 // 9-tap Poisson disk for smooth rotated PCF CSM shadows
@@ -216,14 +215,12 @@ void main() {
 
     vec3 F0 = mix(vec3(0.04), albedo, metallic);
 
-    // 1. Direct Sun / Moon lighting with 4-Cascade CSM + SSSS contact shadows
+    // 1. Direct Sun / Moon lighting with 4096x4 SDSM 4-Cascade Shadow Maps
     vec3 sunDir = normalize(scene.sunDirIntensity.xyz);
     float sunIntensity = scene.sunDirIntensity.w;
     vec3 sunColor = scene.sunColorTimeOfDay.rgb;
 
-    float csmShadow = sampleCSM(worldPos, N, sunDir, viewDepth);
-    float ssssShadow = (scene.featureFlags0.z > 0.5) ? texture(uSsssTex, vUV).r : 1.0;
-    float sunVisibility = csmShadow * ssssShadow;
+    float sunVisibility = sampleCSM(worldPos, N, sunDir, viewDepth);
 
     // Gentle moonlit directional fill when sun is below horizon
     float sunUp = smoothstep(-0.08, 0.12, sunDir.y);

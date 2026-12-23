@@ -380,6 +380,38 @@ All four upgrades have been implemented, built cleanly (24/24 SPIR-V shaders, 0 
 
 ---
 
+### Prompt #10 — Restore Solid Building Undersides & Remove Screen-Space Shadows (SSSS)
+- **Timestamp (Start)**: `2026-12-22T19:15:37-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-22T19:18:30-05:00`
+- **Duration**: `~2m 53s`
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `173 chars` / `28 words` (`~44 est. input tokens`)
+- **Verified Runtime & Validation**: **23/23 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **118.1 FPS @ 1600×900** under validation on NVIDIA GeForce RTX 3060 (`62,671` vertices, `246,960` indices)
+- **Exact API Tokens (In / Out / Thinking)**: *(Optional: fill from Antigravity billing/usage panel)*
+
+#### Exact Prompt
+```text
+buildings are now missing parts of their geometry, the extruded parts of sky scrapers do not have geometry from below
+remove screen space shadows they look wrong and bad anyways
+```
+
+#### Assistant Response
+```text
+Restored solid underside geometry on all extruded/overhanging building parts, cleanly removed Screen-Space Shadows (SSSS) across the entire Vulkan 1.4 pipeline, rebuilt GTIP.exe, verified 0 Khronos Vulkan Validation errors on your RTX 3060 (118.1 FPS @ 1600×900 under validation), updated PROMPT.md, and pushed to https://github.com/WingedPixel/GTIP.
+
+1. Solid Underside Geometry Restored (src/world/mesh_generator.cpp):
+- SkyscraperTower: Restored solid underside faces (includeBottom = true) on all 4 overhanging cornice ledges and corner pilasters while preserving non-coplanar Y separation so there is zero Z-fighting and zero see-through undersides when looking up from street level.
+- SkyscraperGlass: Added capBottom = true to addOctagonShaft() so the cantilevered upper glass tier above the recessed mechanical floor has a solid soffit underside, and added solid top & bottom cap quads to all tapered vertical mullions.
+- JewelryStore, CornerStore & BankBuilding: Restored solid underside faces on cornices, signage friezes, and gold trim, and made curved/striped storefront awnings & valances double-sided so standing beneath them looks solid.
+
+2. Screen-Space Shadows (SSSS) Completely Removed:
+- Deleted shaders/ssss.comp (and ssss.comp.spv), removed uSsssTex and ssssShadow from shaders/deferred_lighting.frag (sun shadows now rely cleanly on the 4096x4096 x 4 SDSM Cascaded Shadow Maps).
+- Removed ssssTex, pipeSsss, set1Ssss, set2Ssss, and Pass 4c from src/renderer/vulkan_renderer.cpp, removed enableSSSS / F4 SSSS toggle from types.h / game_world.cpp / HUD / README.md.
+- Repurposed F12 Debug View Mode 08 to a live SDSM CSM Cascade Split Heatmap (Green=C0, Yellow=C1, Orange=C2, Red=C3) so you can inspect the depth-analyzed cascade boundaries in real time.
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build
