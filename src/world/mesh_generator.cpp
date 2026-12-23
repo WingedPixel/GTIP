@@ -3068,13 +3068,14 @@ MeshData buildWaterGrid() {
 }
 
 // ============================================================================
-// 11. CDLOD Quadtree Terrain Patch (16x16 unit grid + 4-edge downward skirts)
+// 11. CDLOD Quadtree Terrain Patch (32x32 unit grid + 4-edge downward skirts)
+//     At LOD 7 (12.5m patch), 32x32 quads = 0.390625m/quad (exact 1:1 with 4096^2 heightmap!)
 //     inColor.a == 0.0 -> surface vertex, inColor.a == 1.0 -> downward skirt vertex
 // ============================================================================
 MeshData buildTerrainPatch() {
     MeshData mesh;
-    constexpr uint32_t CELLS = 16;
-    constexpr uint32_t V = CELLS + 1; // 17
+    constexpr uint32_t CELLS = 32;
+    constexpr uint32_t V = CELLS + 1; // 33
     mesh.vertices.reserve(V * V + 4 * V);
     mesh.indices.reserve(CELLS * CELLS * 6 + 4 * CELLS * 6);
 

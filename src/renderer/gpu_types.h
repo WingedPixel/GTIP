@@ -7,7 +7,7 @@ namespace gtip {
 static constexpr uint32_t MAX_CSM_CASCADES = 4;
 static constexpr uint32_t MAX_DYNAMIC_LIGHTS = 64;
 static constexpr uint32_t MAX_INSTANCES = 32768;
-static constexpr uint32_t MAX_TERRAIN_NODES = 1024;
+static constexpr uint32_t MAX_TERRAIN_NODES = 2048;
 static constexpr uint32_t GI_GRID_X = 16;
 static constexpr uint32_t GI_GRID_Y = 6;
 static constexpr uint32_t GI_GRID_Z = 16;

@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <thread>
 #include <vector>
 
 namespace gtip {
@@ -33,6 +34,27 @@ inline uint16_t floatToHalf(float f) {
         return static_cast<uint16_t>(sign | 0x7BFFu);
     }
     return static_cast<uint16_t>(sign | (static_cast<uint32_t>(exp) << 10) | (mant >> 13));
+}
+
+// Lightweight parallel-for helper across hardware CPU cores for instant 4096x4096 generation
+template <typename Fn>
+void parallelForRows(int totalRows, Fn&& fn) {
+    unsigned int numThreads = std::thread::hardware_concurrency();
+    if (numThreads < 2u || totalRows < 64) {
+        fn(0, totalRows);
+        return;
+    }
+    numThreads = std::min(numThreads, 12u);
+    std::vector<std::thread> workers;
+    workers.reserve(numThreads);
+    int chunk = (totalRows + int(numThreads) - 1) / int(numThreads);
+    for (unsigned int t = 0; t < numThreads; ++t) {
+        int r0 = int(t) * chunk;
+        int r1 = std::min(totalRows, r0 + chunk);
+        if (r0 >= r1) break;
+        workers.emplace_back([&, r0, r1]() { fn(r0, r1); });
+    }
+    for (auto& w : workers) w.join();
 }
 
 // Deterministic smooth 2D value noise & multi-octave FBM for rich coastal topography
@@ -68,7 +90,6 @@ inline float terrainFbm(float x, float z, uint32_t seed, int octaves = 5) {
     for (int i = 0; i < octaves; ++i) {
         sum += amp * valueNoise2D(px, pz, seed + static_cast<uint32_t>(i) * 97u);
         norm += amp;
-        // Irrational rotation breaks axis-aligned grid artifacts
         float nx = 0.80f * px + 0.60f * pz + 17.3f;
         float nz = -0.60f * px + 0.80f * pz - 11.7f;
         px = nx * 2.02f;
@@ -112,21 +133,25 @@ inline int quadtreeNodeIndex(int level, int x, int z) {
     return quadtreeLevelOffset(level) + (z << level) + x;
 }
 
+// Exact C1-continuous Hermite road elevation profile between two flat intersections (zero crest kinks!)
+inline float evalRoadHermite(float ha, float hb, float s) {
+    s = clampf(s, 0.0f, 1.0f);
+    float h = s * s * (3.0f - 2.0f * s);
+    return lerpf(ha, hb, h);
+}
+
 struct PierSpec {
     float minX, maxX;
     float minZ, maxZ;
-    bool alongZ;      // true = extends +Z from North Quay; false = extends +X from West Industrial Quay
-    float rampOrigin; // quay coordinate where ramp starts descending from GROUND_LEVEL to PIER_DECK_Y
+    bool alongZ;
+    float rampOrigin;
 };
 
-// 4 Marina Piers along the North Harbor Quay + 2 Industrial Piers along the West Harbor Quay
 constexpr std::array<PierSpec, 6> kPiers = {{
-    // Marina piers (6.4m wide, 50m long, z = 182..232)
     { -69.2f, -62.8f, 182.0f, 232.0f, true,  182.0f },
     {  -9.2f,  -2.8f, 182.0f, 232.0f, true,  182.0f },
     {  54.8f,  61.2f, 182.0f, 232.0f, true,  182.0f },
     { 118.8f, 125.2f, 182.0f, 232.0f, true,  182.0f },
-    // Industrial harbor piers (6.4m wide, 48m long, x = -112..-64)
     {-112.0f, -64.0f, 292.8f, 299.2f, false, -112.0f },
     {-112.0f, -64.0f, 380.8f, 387.2f, false, -112.0f }
 }};
@@ -145,7 +170,6 @@ inline bool pointOnPier(float x, float z, float* outHeight = nullptr) {
     return false;
 }
 
-// Signed distance to solid land island boundary (>0 on land, <0 in water)
 inline float evaluateSolidLandSignedDist(float x, float z) {
     float coastWave = std::sin(x * 0.011f) * 14.0f + std::cos(z * 0.013f) * 14.0f
                     + std::sin((x + z) * 0.007f) * 10.0f;
@@ -161,12 +185,10 @@ inline float evaluateSolidLandSignedDist(float x, float z) {
 
     float outerDist = std::min(std::min(dWest, dEast), std::min(dNorth, dSouth));
 
-    // Carve Harbor Marina Bay (x in [-112, +188], z >= +182)
     float bayX = std::min(x - (-112.0f), 188.0f - x);
     float bayZ = z - 182.0f;
     float inBay = std::min(bayX, bayZ);
 
-    // Carve East Harbor Shipping Channel (x >= +180, z in [+234, +342])
     float chanX = x - 180.0f;
     float chanZ = std::min(z - 234.0f, 342.0f - z);
     float inChannel = std::min(chanX, chanZ);
@@ -240,17 +262,13 @@ struct StoreBlueprint {
     Vec3 neonColor;
 };
 
-// 12 Iconic Robbable Stores: 3 Grand Banks, 3 Luxury Jewelry Stores, 6 Neighborhood Corner Stores
 constexpr std::array<StoreBlueprint, 12> kStoreBlueprints = {{
-    // 3 Grand Financial Banks
     {  1,  0, "FEDERAL IP RESERVE BANK", StoreType::Bank,         -11.0f,  0.0f, -HALF_PI, 28.0f, 17.0f, 22.0f, 30000, 4, {0.96f, 0.94f, 0.90f}, {1.00f, 0.80f, 0.28f} },
     { -2, -1, "METRO TRUST BANK",        StoreType::Bank,           0.0f, 11.0f,  0.0f,    28.0f, 16.5f, 22.0f, 26000, 4, {0.94f, 0.93f, 0.90f}, {1.00f, 0.78f, 0.25f} },
     {  2,  1, "HARBOR CAPITAL BANK",     StoreType::Bank,           0.0f, 11.0f,  0.0f,    28.0f, 17.5f, 22.0f, 32000, 4, {0.95f, 0.94f, 0.92f}, {0.96f, 0.82f, 0.34f} },
-    // 3 Luxury Jewelry Stores
     { -1,  1, "VANDERBILT DIAMONDS",     StoreType::JewelryStore,   0.0f,-13.0f,  PI,      22.0f, 11.5f, 18.0f, 20000, 3, {0.98f, 0.96f, 0.94f}, {0.35f, 0.86f, 1.00f} },
     {  0, -2, "CROWN JEWELERS",          StoreType::JewelryStore,   0.0f, 13.0f,  0.0f,    22.0f, 11.5f, 18.0f, 18000, 3, {0.96f, 0.94f, 0.92f}, {1.00f, 0.72f, 0.32f} },
     {  2, -1, "APEX LUXURY WATCHES",     StoreType::JewelryStore, -13.0f,  0.0f, -HALF_PI, 22.0f, 12.0f, 18.0f, 22000, 3, {0.95f, 0.95f, 0.96f}, {0.42f, 0.92f, 1.00f} },
-    // 6 Lively Corner Stores & Cafes
     {  0,  1, "DOWNTOWN EXPRESS",        StoreType::GeneralStore, -10.0f,-14.0f,  PI,      16.0f,  8.5f, 15.0f,  4500, 2, {0.96f, 0.90f, 0.84f}, {0.22f, 0.98f, 0.48f} },
     {  1,  1, "PIER MARKET",             StoreType::GeneralStore,   0.0f, 14.0f,  0.0f,    17.0f,  8.5f, 15.0f,  4200, 2, {0.95f, 0.92f, 0.86f}, {0.28f, 0.90f, 1.00f} },
     { -3,  0, "MIDTOWN BODEGA",          StoreType::GeneralStore,   0.0f,-14.0f,  PI,      16.0f,  8.5f, 15.0f,  3800, 2, {0.94f, 0.88f, 0.82f}, {1.00f, 0.56f, 0.18f} },
@@ -259,7 +277,6 @@ constexpr std::array<StoreBlueprint, 12> kStoreBlueprints = {{
     {  1, -3, "COASTLINE MART",          StoreType::GeneralStore,   0.0f, 14.0f,  0.0f,    16.0f,  8.5f, 15.0f,  4000, 2, {0.94f, 0.92f, 0.88f}, {0.24f, 0.96f, 0.56f} }
 }};
 
-// Deferred building placement record (registered before heightmap carving, emitted after carving!)
 struct PendingBuilding {
     MeshID mesh = MeshID::MidriseBuilding;
     float cx = 0.0f;
@@ -277,7 +294,6 @@ struct PendingBuilding {
     DistrictType dist = DistrictType::Downtown;
     bool addPlinth = true;
     float colliderScale = 0.48f;
-    // Optional store metadata
     const StoreBlueprint* storeBp = nullptr;
 };
 
@@ -307,11 +323,9 @@ struct PendingProp {
     float gVar = 1.0f;
 };
 
-// Extract 6 normalized frustum planes (a,b,c,d: a*x+b*y+c*z+d >= 0 is inside) from column-major Vulkan VP
 struct FrustumPlanes {
     std::array<Vec4, 6> p{};
     void fromViewProj(const Mat4& vp) {
-        // Row r of column-major Mat4 is (vp.m[0+r], vp.m[4+r], vp.m[8+r], vp.m[12+r])
         auto row = [&](int r) -> Vec4 {
             return {vp.m[r], vp.m[4 + r], vp.m[8 + r], vp.m[12 + r]};
         };
@@ -320,8 +334,8 @@ struct FrustumPlanes {
         p[1] = r3 - r0; // Right
         p[2] = r3 + r1; // Bottom
         p[3] = r3 - r1; // Top
-        p[4] = r2;      // Near (Vulkan [0, 1] depth: z >= 0)
-        p[5] = r3 - r2; // Far  (z <= w)
+        p[4] = r2;      // Near (Vulkan [0,1] depth)
+        p[5] = r3 - r2; // Far
         for (auto& pl : p) {
             float l = std::sqrt(pl.x * pl.x + pl.y * pl.y + pl.z * pl.z);
             if (l > 1e-6f) {
@@ -345,10 +359,10 @@ struct FrustumPlanes {
 } // namespace
 
 // ============================================================================
-// Heightmap Sampling, Terrain Queries & Dynamic CDLOD Quadtree
+// Heightmap Sampling, Terrain Queries & 8-Level Error/Footprint CDLOD Quadtree
 // ============================================================================
-float CityWorld::sampleHeightmapBilinear(float x, float z) const {
-    if (m_heightmap.empty()) return GROUND_LEVEL;
+float CityWorld::sampleHeightGridBilinear(const std::vector<float>& grid, float x, float z) const {
+    if (grid.empty()) return GROUND_LEVEL;
     float fx = ((x - TERRAIN_MIN) / TERRAIN_SPAN) * float(HEIGHTMAP_RES) - 0.5f;
     float fz = ((z - TERRAIN_MIN) / TERRAIN_SPAN) * float(HEIGHTMAP_RES) - 0.5f;
     fx = clampf(fx, 0.0f, float(HEIGHTMAP_RES - 1));
@@ -361,10 +375,10 @@ float CityWorld::sampleHeightmapBilinear(float x, float z) const {
     float tx = fx - float(x0);
     float tz = fz - float(z0);
 
-    float h00 = m_heightmap[size_t(z0) * HEIGHTMAP_RES + size_t(x0)];
-    float h10 = m_heightmap[size_t(z0) * HEIGHTMAP_RES + size_t(x1)];
-    float h01 = m_heightmap[size_t(z1) * HEIGHTMAP_RES + size_t(x0)];
-    float h11 = m_heightmap[size_t(z1) * HEIGHTMAP_RES + size_t(x1)];
+    float h00 = grid[size_t(z0) * HEIGHTMAP_RES + size_t(x0)];
+    float h10 = grid[size_t(z0) * HEIGHTMAP_RES + size_t(x1)];
+    float h01 = grid[size_t(z1) * HEIGHTMAP_RES + size_t(x0)];
+    float h11 = grid[size_t(z1) * HEIGHTMAP_RES + size_t(x1)];
     return lerpf(lerpf(h00, h10, tx), lerpf(h01, h11, tx), tz);
 }
 
@@ -378,8 +392,11 @@ float CityWorld::getGroundHeight(float x, float z) const {
     if (pointOnPier(x, z, &pierH)) {
         return pierH;
     }
+    if (!m_physHeightmap.empty()) {
+        return sampleHeightGridBilinear(m_physHeightmap, x, z);
+    }
     if (!m_heightmap.empty()) {
-        return sampleHeightmapBilinear(x, z);
+        return sampleHeightGridBilinear(m_heightmap, x, z);
     }
 
     float sd = evaluateSolidLandSignedDist(x, z);
@@ -394,11 +411,13 @@ float CityWorld::getGroundHeight(float x, float z) const {
 
 Vec3 CityWorld::getGroundNormal(float x, float z) const {
     if (pointOnPier(x, z)) return {0.0f, 1.0f, 0.0f};
-    constexpr float eps = 1.6f;
-    float hL = sampleHeightmapBilinear(x - eps, z);
-    float hR = sampleHeightmapBilinear(x + eps, z);
-    float hD = sampleHeightmapBilinear(x, z - eps);
-    float hU = sampleHeightmapBilinear(x, z + eps);
+    const auto& grid = !m_physHeightmap.empty() ? m_physHeightmap : m_heightmap;
+    if (grid.empty()) return {0.0f, 1.0f, 0.0f};
+    constexpr float eps = 1.2f;
+    float hL = sampleHeightGridBilinear(grid, x - eps, z);
+    float hR = sampleHeightGridBilinear(grid, x + eps, z);
+    float hD = sampleHeightGridBilinear(grid, x, z - eps);
+    float hU = sampleHeightGridBilinear(grid, x, z + eps);
     Vec3 n{-(hR - hL) / (2.0f * eps), 1.0f, -(hU - hD) / (2.0f * eps)};
     return normalize(n);
 }
@@ -420,97 +439,131 @@ DistrictType CityWorld::getDistrict(float x, float z) const {
 }
 
 void CityWorld::buildBaseHeightmap(uint32_t seed) {
-    m_heightmap.assign(size_t(HEIGHTMAP_RES) * HEIGHTMAP_RES, GROUND_LEVEL);
-    m_biomeMap.assign(size_t(HEIGHTMAP_RES) * HEIGHTMAP_RES, 0.66f);
+    const size_t totalTexels = size_t(HEIGHTMAP_RES) * size_t(HEIGHTMAP_RES);
+    m_heightmap.assign(totalTexels, GROUND_LEVEL);
+    m_biomeMap.assign(totalTexels, 0.66f);
+    m_featureMask.assign(totalTexels, 0u);
+    m_roadSurfaceMap.assign(totalTexels, 0.0f);
+    m_roadWeightMap.assign(totalTexels, 0.0f);
 
+    // Step 1: Evaluate smooth macro topography on a 513x513 coarse grid (~5ms)
+    constexpr int COARSE_N = 513;
+    std::vector<float> coarseH(size_t(COARSE_N) * COARSE_N, GROUND_LEVEL);
+    std::vector<float> coarseBiome(size_t(COARSE_N) * COARSE_N, 0.66f);
+
+    parallelForRows(COARSE_N, [&](int r0, int r1) {
+        for (int iz = r0; iz < r1; ++iz) {
+            float wz = TERRAIN_MIN + (float(iz) / float(COARSE_N - 1)) * TERRAIN_SPAN;
+            for (int ix = 0; ix < COARSE_N; ++ix) {
+                float wx = TERRAIN_MIN + (float(ix) / float(COARSE_N - 1)) * TERRAIN_SPAN;
+                size_t idx = size_t(iz) * COARSE_N + size_t(ix);
+
+                float sd = evaluateSolidLandSignedDist(wx, wz);
+                if (sd < 0.0f) {
+                    float distOut = -sd;
+                    float harborDepth = -lerpf(1.1f, 6.5f, smoothstep(0.0f, 18.0f, distOut));
+                    float oceanExtra  = -lerpf(0.0f, 9.5f, smoothstep(45.0f, 260.0f, distOut));
+                    float seabedRipple = (terrainFbm(wx * 0.015f, wz * 0.015f, seed + 17u, 3) - 0.5f) * 1.4f;
+                    coarseH[idx] = harborDepth + oceanExtra + seabedRipple * smoothstep(2.0f, 25.0f, distOut);
+                    coarseBiome[idx] = 0.0f;
+                    continue;
+                }
+
+                float dxHarbor = std::max(0.0f, std::max(-155.0f - wx, wx - 220.0f));
+                float dzHarbor = std::max(0.0f, std::max(125.0f - wz, wz - 245.0f));
+                float harborMask = 1.0f - smoothstep(0.0f, 75.0f, std::sqrt(dxHarbor * dxHarbor + dzHarbor * dzHarbor));
+
+                float dxIndQuay = std::max(0.0f, std::max(-180.0f - wx, wx - (-96.0f)));
+                float dzIndQuay = std::max(0.0f, std::max(175.0f - wz, wz - 420.0f));
+                float indQuayMask = 1.0f - smoothstep(0.0f, 65.0f, std::sqrt(dxIndQuay * dxIndQuay + dzIndQuay * dzIndQuay));
+
+                float dxBridge = std::max(0.0f, std::max(245.0f - wx, wx - 475.0f));
+                float dzBridge = std::max(0.0f, std::max(175.0f - wz, wz - 405.0f));
+                float bridgeMask = 1.0f - smoothstep(0.0f, 60.0f, std::sqrt(dxBridge * dxBridge + dzBridge * dzBridge));
+
+                float quayFlatten = clampf(std::max(harborMask, std::max(indQuayMask, bridgeMask)), 0.0f, 1.0f);
+
+                float macroFbm   = terrainFbm(wx * 0.0028f, wz * 0.0028f, seed, 5);
+                float detailFbm  = terrainFbm(wx * 0.0085f, wz * 0.0085f, seed + 303u, 3);
+                float ridgedHill = terrainRidgedFbm(wx * 0.0032f, wz * 0.0032f, seed + 709u, 4);
+
+                float northRise = smoothstep(160.0f, -490.0f, wz);
+                float westRise  = smoothstep(-140.0f, -500.0f, wx) * smoothstep(220.0f, -120.0f, wz);
+                float eastRidge = smoothstep(140.0f, 480.0f, wx) * smoothstep(190.0f, -260.0f, wz);
+
+                float downtownRoll = (macroFbm * 10.5f + detailFbm * 3.0f) * (0.45f + 0.55f * northRise);
+                float hillZone = clampf(smoothstep(-165.0f, -340.0f, wz) + westRise * 0.85f, 0.0f, 1.0f);
+                float hillElevation = hillZone * (14.0f + ridgedHill * 26.0f + macroFbm * 10.0f);
+                float terraceElevation = eastRidge * (8.5f + macroFbm * 11.5f + ridgedHill * 6.0f);
+                float sePeninsula = smoothstep(170.0f, 340.0f, wx) * smoothstep(325.0f, 460.0f, wz);
+                float duneElevation = sePeninsula * (3.0f + macroFbm * 8.5f);
+
+                float inlandElev = GROUND_LEVEL + downtownRoll + hillElevation + terraceElevation + duneElevation;
+                inlandElev = lerpf(inlandElev, GROUND_LEVEL + detailFbm * 0.85f, quayFlatten);
+
+                bool nearConcreteQuay = (wx > -130.0f && wx < 205.0f && wz > 160.0f && wz < 410.0f) ||
+                                        (wx > 170.0f && wz > 218.0f && wz < 358.0f);
+                float beachBlend = nearConcreteQuay ? smoothstep(0.0f, 5.5f, sd) : smoothstep(0.0f, 44.0f, sd);
+                float h = nearConcreteQuay
+                              ? lerpf(GROUND_LEVEL - 0.15f, inlandElev, beachBlend)
+                              : lerpf(0.04f, inlandElev, beachBlend);
+
+                coarseH[idx] = clampf(h, -18.0f, 58.0f);
+
+                float biome = 0.66f;
+                if (!nearConcreteQuay && (sd < 34.0f || (wx > 175.0f && wz > 335.0f))) {
+                    biome = 0.33f;
+                } else if (hillZone > 0.28f || wz < -240.0f || (wx < -270.0f && wz < 130.0f) || eastRidge > 0.55f) {
+                    biome = 1.0f;
+                } else if (wx < -515.0f || wx > 515.0f || wz < -515.0f || wz > 485.0f) {
+                    biome = 0.33f;
+                }
+                coarseBiome[idx] = biome;
+            }
+        }
+    });
+
+    // Step 2: Upsample 513x513 -> 4096x4096 in parallel + crisp natural hillside micro-relief
+    const float scaleToCoarse = float(COARSE_N - 1) / float(HEIGHTMAP_RES);
     const float cellSize = TERRAIN_SPAN / float(HEIGHTMAP_RES);
 
-    for (int iz = 0; iz < HEIGHTMAP_RES; ++iz) {
-        float wz = TERRAIN_MIN + (float(iz) + 0.5f) * cellSize;
-        for (int ix = 0; ix < HEIGHTMAP_RES; ++ix) {
-            float wx = TERRAIN_MIN + (float(ix) + 0.5f) * cellSize;
-            size_t idx = size_t(iz) * HEIGHTMAP_RES + size_t(ix);
+    parallelForRows(HEIGHTMAP_RES, [&](int r0, int r1) {
+        for (int iz = r0; iz < r1; ++iz) {
+            float fz = clampf((float(iz) + 0.5f) * scaleToCoarse, 0.0f, float(COARSE_N - 1));
+            int z0 = int(std::floor(fz));
+            int z1 = std::min(z0 + 1, COARSE_N - 1);
+            float tz = fz - float(z0);
+            float wz = TERRAIN_MIN + (float(iz) + 0.5f) * cellSize;
 
-            float sd = evaluateSolidLandSignedDist(wx, wz);
-            if (sd < 0.0f) {
-                float distOut = -sd;
-                float harborDepth = -lerpf(1.1f, 6.5f, smoothstep(0.0f, 18.0f, distOut));
-                float oceanExtra  = -lerpf(0.0f, 9.5f, smoothstep(45.0f, 260.0f, distOut));
-                float seabedRipple = (terrainFbm(wx * 0.015f, wz * 0.015f, seed + 17u, 3) - 0.5f) * 1.4f;
-                m_heightmap[idx] = harborDepth + oceanExtra + seabedRipple * smoothstep(2.0f, 25.0f, distOut);
-                m_biomeMap[idx]  = 0.0f; // Underwater seabed
-                continue;
+            for (int ix = 0; ix < HEIGHTMAP_RES; ++ix) {
+                float fx = clampf((float(ix) + 0.5f) * scaleToCoarse, 0.0f, float(COARSE_N - 1));
+                int x0 = int(std::floor(fx));
+                int x1 = std::min(x0 + 1, COARSE_N - 1);
+                float tx = fx - float(x0);
+
+                size_t i00 = size_t(z0) * COARSE_N + size_t(x0);
+                size_t i10 = size_t(z0) * COARSE_N + size_t(x1);
+                size_t i01 = size_t(z1) * COARSE_N + size_t(x0);
+                size_t i11 = size_t(z1) * COARSE_N + size_t(x1);
+
+                float h = lerpf(lerpf(coarseH[i00], coarseH[i10], tx),
+                                lerpf(coarseH[i01], coarseH[i11], tx), tz);
+                float b = lerpf(lerpf(coarseBiome[i00], coarseBiome[i10], tx),
+                                lerpf(coarseBiome[i01], coarseBiome[i11], tx), tz);
+
+                // Subtle 0.14m natural micro-undulation on grassy hills (zero on flat urban quay/water)
+                if (b > 0.72f && h > 4.0f) {
+                    float wx = TERRAIN_MIN + (float(ix) + 0.5f) * cellSize;
+                    float micro = (valueNoise2D(wx * 0.08f, wz * 0.08f, seed + 997u) - 0.5f) * 0.28f;
+                    h += micro;
+                }
+
+                size_t dst = size_t(iz) * HEIGHTMAP_RES + size_t(ix);
+                m_heightmap[dst] = h;
+                m_biomeMap[dst]  = b;
             }
-
-            // Harbor Marina Quay & Industrial Waterfront flat mask (keeps piers, docks & bridges crisp)
-            float dxHarbor = std::max(0.0f, std::max(-155.0f - wx, wx - 220.0f));
-            float dzHarbor = std::max(0.0f, std::max(125.0f - wz, wz - 245.0f));
-            float harborMask = 1.0f - smoothstep(0.0f, 75.0f, std::sqrt(dxHarbor * dxHarbor + dzHarbor * dzHarbor));
-
-            float dxIndQuay = std::max(0.0f, std::max(-180.0f - wx, wx - (-96.0f)));
-            float dzIndQuay = std::max(0.0f, std::max(175.0f - wz, wz - 420.0f));
-            float indQuayMask = 1.0f - smoothstep(0.0f, 65.0f, std::sqrt(dxIndQuay * dxIndQuay + dzIndQuay * dzIndQuay));
-
-            float dxBridge = std::max(0.0f, std::max(245.0f - wx, wx - 475.0f));
-            float dzBridge = std::max(0.0f, std::max(175.0f - wz, wz - 405.0f));
-            float bridgeMask = 1.0f - smoothstep(0.0f, 60.0f, std::sqrt(dxBridge * dxBridge + dzBridge * dzBridge));
-
-            float quayFlatten = clampf(std::max(harborMask, std::max(indQuayMask, bridgeMask)), 0.0f, 1.0f);
-
-            // Multi-scale coastal metropolis topography (San Francisco / Los Santos style!)
-            float macroFbm   = terrainFbm(wx * 0.0028f, wz * 0.0028f, seed, 5);
-            float detailFbm  = terrainFbm(wx * 0.0085f, wz * 0.0085f, seed + 303u, 3);
-            float ridgedHill = terrainRidgedFbm(wx * 0.0032f, wz * 0.0032f, seed + 709u, 4);
-
-            // Broad northward climb from Harbor Bay (z=+180) up through Downtown to North Coastal Hills (z=-520)
-            float northRise = smoothstep(160.0f, -490.0f, wz);
-            // Westward coastal hills climb (x < -180)
-            float westRise  = smoothstep(-140.0f, -500.0f, wx) * smoothstep(220.0f, -120.0f, wz);
-            // East Midtown scenic ridge (x > 180, z < 150)
-            float eastRidge = smoothstep(140.0f, 480.0f, wx) * smoothstep(190.0f, -260.0f, wz);
-
-            // Downtown rolling Nob-Hill-like undulations (gentle enough for avenues, dramatic skyline!)
-            float downtownRoll = (macroFbm * 10.5f + detailFbm * 3.0f) * (0.45f + 0.55f * northRise);
-
-            // Residential Hills dramatic peaks (North & Northwest heights: 24m - 54m!)
-            float hillZone = clampf(smoothstep(-165.0f, -340.0f, wz) + westRise * 0.85f, 0.0f, 1.0f);
-            float hillElevation = hillZone * (14.0f + ridgedHill * 26.0f + macroFbm * 10.0f);
-
-            // Midtown east/west coastal terraces (8m - 22m)
-            float terraceElevation = eastRidge * (8.5f + macroFbm * 11.5f + ridgedHill * 6.0f);
-
-            // South-east peninsula gentle coastal dunes
-            float sePeninsula = smoothstep(170.0f, 340.0f, wx) * smoothstep(325.0f, 460.0f, wz);
-            float duneElevation = sePeninsula * (3.0f + macroFbm * 8.5f);
-
-            float inlandElev = GROUND_LEVEL + downtownRoll + hillElevation + terraceElevation + duneElevation;
-
-            // Keep harbor quay, industrial pier approach & bridge banks anchored smoothly to GROUND_LEVEL
-            inlandElev = lerpf(inlandElev, GROUND_LEVEL + detailFbm * 0.85f, quayFlatten);
-
-            // Smooth outer shoreline ramp down to water level (0.0m) along sandy beaches
-            bool nearConcreteQuay = (wx > -130.0f && wx < 205.0f && wz > 160.0f && wz < 410.0f) ||
-                                    (wx > 170.0f && wz > 218.0f && wz < 358.0f);
-            float beachBlend = nearConcreteQuay ? smoothstep(0.0f, 5.5f, sd) : smoothstep(0.0f, 44.0f, sd);
-            float h = nearConcreteQuay
-                          ? lerpf(GROUND_LEVEL - 0.15f, inlandElev, beachBlend)
-                          : lerpf(0.04f, inlandElev, beachBlend);
-
-            // Clamp playable ceiling cleanly
-            m_heightmap[idx] = clampf(h, -18.0f, 58.0f);
-
-            // Biome encoding: 0.0=seabed, 0.33=beach sand, 0.66=urban ground, 1.0=lush hillside grass
-            float biome = 0.66f;
-            if (!nearConcreteQuay && (sd < 34.0f || (wx > 175.0f && wz > 335.0f))) {
-                biome = 0.33f; // Coastal beach sand
-            } else if (hillZone > 0.28f || wz < -240.0f || (wx < -270.0f && wz < 130.0f) || eastRidge > 0.55f) {
-                biome = 1.0f;  // Lush hillside grass & parkland
-            } else if (wx < -515.0f || wx > 515.0f || wz < -515.0f || wz > 485.0f) {
-                biome = 0.33f;
-            }
-            m_biomeMap[idx] = biome;
         }
-    }
+    });
 }
 
 void CityWorld::smoothRoadCorridorsOnHeightmap() {
@@ -519,32 +572,19 @@ void CityWorld::smoothRoadCorridorsOnHeightmap() {
     const float cellSize = TERRAIN_SPAN / float(HEIGHTMAP_RES);
     const float invCell  = 1.0f / cellSize;
 
-    // Copy original heightmap as reference for smooth centerline sampling
-    std::vector<float> orig = m_heightmap;
-    auto sampleOrig = [&](float x, float z) -> float {
-        float fx = clampf((x - TERRAIN_MIN) * invCell - 0.5f, 0.0f, float(HEIGHTMAP_RES - 1));
-        float fz = clampf((z - TERRAIN_MIN) * invCell - 0.5f, 0.0f, float(HEIGHTMAP_RES - 1));
-        int x0 = int(std::floor(fx)), z0 = int(std::floor(fz));
-        int x1 = std::min(x0 + 1, HEIGHTMAP_RES - 1), z1 = std::min(z0 + 1, HEIGHTMAP_RES - 1);
-        float tx = fx - float(x0), tz = fz - float(z0);
-        float h00 = orig[size_t(z0) * HEIGHTMAP_RES + size_t(x0)];
-        float h10 = orig[size_t(z0) * HEIGHTMAP_RES + size_t(x1)];
-        float h01 = orig[size_t(z1) * HEIGHTMAP_RES + size_t(x0)];
-        float h11 = orig[size_t(z1) * HEIGHTMAP_RES + size_t(x1)];
-        return lerpf(lerpf(h00, h10, tx), lerpf(h01, h11, tx), tz);
-    };
-
-    // Precompute smooth elevation at every intersection node (average over 16m disk for gentle grades)
+    // Precompute smooth elevation at every intersection node
     std::vector<float> nodeElev(m_roadNodes.size(), GROUND_LEVEL);
     for (size_t i = 0; i < m_roadNodes.size(); ++i) {
         const Vec2& p = m_roadNodes[i].pos;
-        float sum = sampleOrig(p.x, p.y) * 2.0f
-                  + sampleOrig(p.x + 8.0f, p.y) + sampleOrig(p.x - 8.0f, p.y)
-                  + sampleOrig(p.x, p.y + 8.0f) + sampleOrig(p.x, p.y - 8.0f);
+        float sum = sampleHeightGridBilinear(m_heightmap, p.x, p.y) * 2.0f
+                  + sampleHeightGridBilinear(m_heightmap, p.x + 8.0f, p.y)
+                  + sampleHeightGridBilinear(m_heightmap, p.x - 8.0f, p.y)
+                  + sampleHeightGridBilinear(m_heightmap, p.x, p.y + 8.0f)
+                  + sampleHeightGridBilinear(m_heightmap, p.x, p.y - 8.0f);
         nodeElev[i] = std::max(GROUND_LEVEL, sum / 6.0f);
     }
 
-    // Two gentle Laplacian relaxation passes on intersection elevations so steep streets never have abrupt kinks
+    // Two Laplacian relaxation passes so steep hills maintain smooth, realistic San Francisco grades
     for (int iter = 0; iter < 2; ++iter) {
         std::vector<float> nextElev = nodeElev;
         for (size_t i = 0; i < m_roadNodes.size(); ++i) {
@@ -562,15 +602,60 @@ void CityWorld::smoothRoadCorridorsOnHeightmap() {
         nodeElev.swap(nextElev);
     }
 
-    // Grade every road segment & intersection across road + sidewalk width (halfWidth = 11.5m + 6m shoulder)
-    std::vector<float> accumH(size_t(HEIGHTMAP_RES) * HEIGHTMAP_RES, 0.0f);
-    std::vector<float> accumW(size_t(HEIGHTMAP_RES) * HEIGHTMAP_RES, 0.0f);
+    const size_t totalTexels = size_t(HEIGHTMAP_RES) * size_t(HEIGHTMAP_RES);
+    std::vector<float> accumH(totalTexels, 0.0f);
+    std::vector<float> accumW(totalTexels, 0.0f);
 
-    const float roadHalfW = ROAD_WIDTH * 0.5f + SIDEWALK_WIDTH; // 11.5m
-    const float shoulder  = 6.5f;
-    const float maxBand   = roadHalfW + shoulder;
+    const float asphaltHalfW  = ROAD_WIDTH * 0.5f + 0.35f;                 // 8.35m (strict asphalt corridor)
+    const float sidewalkOuter = ROAD_WIDTH * 0.5f + SIDEWALK_WIDTH + 0.35f; // 11.85m (road + sidewalk)
+    const float maxBand       = sidewalkOuter + 5.5f;                       // 17.35m (smooth shoulder blend)
 
-    auto stampRoadSegment = [&](Vec2 a, float ha, Vec2 b, float hb) {
+    // 1. Flat Intersection Landings (16.7m x 16.7m dead-flat landing at each intersection node!)
+    for (size_t i = 0; i < m_roadNodes.size(); ++i) {
+        const Vec2& p = m_roadNodes[i].pos;
+        const float hNode = nodeElev[i];
+        int ix0 = std::clamp(int(std::floor((p.x - maxBand - TERRAIN_MIN) * invCell)), 0, HEIGHTMAP_RES - 1);
+        int ix1 = std::clamp(int(std::ceil((p.x + maxBand - TERRAIN_MIN) * invCell)),  0, HEIGHTMAP_RES - 1);
+        int iz0 = std::clamp(int(std::floor((p.y - maxBand - TERRAIN_MIN) * invCell)), 0, HEIGHTMAP_RES - 1);
+        int iz1 = std::clamp(int(std::ceil((p.y + maxBand - TERRAIN_MIN) * invCell)),  0, HEIGHTMAP_RES - 1);
+
+        for (int iz = iz0; iz <= iz1; ++iz) {
+            float wz = TERRAIN_MIN + (float(iz) + 0.5f) * cellSize;
+            float az = std::abs(wz - p.y);
+            for (int ix = ix0; ix <= ix1; ++ix) {
+                float wx = TERRAIN_MIN + (float(ix) + 0.5f) * cellSize;
+                float ax = std::abs(wx - p.x);
+                float cheb = std::max(ax, az);
+                if (cheb >= maxBand) continue;
+
+                size_t idx = size_t(iz) * HEIGHTMAP_RES + size_t(ix);
+                if (cheb <= asphaltHalfW) {
+                    m_roadSurfaceMap[idx] = hNode;
+                    m_roadWeightMap[idx]  = 1.0f;
+                    m_featureMask[idx]   |= 2u; // Road asphalt lock
+                } else {
+                    float w = (cheb <= sidewalkOuter) ? 1.0f : (1.0f - smoothstep(sidewalkOuter, maxBand, cheb));
+                    accumH[idx] += hNode * w;
+                    accumW[idx] += w;
+                    m_roadWeightMap[idx] = std::max(m_roadWeightMap[idx], w);
+                    if (cheb <= sidewalkOuter) m_featureMask[idx] |= 4u; // Sidewalk band
+                }
+            }
+        }
+    }
+
+    // 2. Smooth C1 Hermite Road Arms between flat intersection edges
+    auto stampRoadArm = [&](Vec2 a, float ha, Vec2 b, float hb) {
+        Vec2 ab = b - a;
+        float totalLen = ab.length();
+        if (totalLen <= ROAD_WIDTH + 1.0f) return;
+        Vec2 dir = ab / totalLen;
+        Vec2 perp{-dir.y, dir.x};
+
+        float startD = ROAD_WIDTH * 0.5f;
+        float endD   = totalLen - ROAD_WIDTH * 0.5f;
+        float span   = std::max(endD - startD, 1.0f);
+
         float minX = std::min(a.x, b.x) - maxBand;
         float maxX = std::max(a.x, b.x) + maxBand;
         float minZ = std::min(a.y, b.y) - maxBand;
@@ -581,26 +666,31 @@ void CityWorld::smoothRoadCorridorsOnHeightmap() {
         int iz0 = std::clamp(int(std::floor((minZ - TERRAIN_MIN) * invCell)), 0, HEIGHTMAP_RES - 1);
         int iz1 = std::clamp(int(std::ceil((maxZ - TERRAIN_MIN) * invCell)),  0, HEIGHTMAP_RES - 1);
 
-        Vec2 ab = b - a;
-        float abLenSq = std::max(ab.lengthSq(), 1e-4f);
-
         for (int iz = iz0; iz <= iz1; ++iz) {
             float wz = TERRAIN_MIN + (float(iz) + 0.5f) * cellSize;
             for (int ix = ix0; ix <= ix1; ++ix) {
                 float wx = TERRAIN_MIN + (float(ix) + 0.5f) * cellSize;
                 Vec2 ap{wx - a.x, wz - a.y};
-                float t = clampf(dot(ap, ab) / abLenSq, 0.0f, 1.0f);
-                Vec2 closest = a + ab * t;
-                float dist = std::sqrt((wx - closest.x) * (wx - closest.x) + (wz - closest.y) * (wz - closest.y));
-                if (dist >= maxBand) continue;
+                float along = dot(ap, dir);
+                if (along < startD - 0.5f || along > endD + 0.5f) continue;
+                float lat = std::abs(dot(ap, perp));
+                if (lat >= maxBand) continue;
 
-                // Smooth Hermite S-curve along segment length + flat cross-section across road width
-                float tSmooth = t * t * (3.0f - 2.0f * t);
-                float targetH = lerpf(ha, hb, lerpf(t, tSmooth, 0.35f));
-                float w = (dist <= roadHalfW) ? 1.0f : (1.0f - smoothstep(roadHalfW, maxBand, dist));
+                float s = clampf((along - startD) / span, 0.0f, 1.0f);
+                float targetH = evalRoadHermite(ha, hb, s);
+
                 size_t idx = size_t(iz) * HEIGHTMAP_RES + size_t(ix);
-                accumH[idx] += targetH * w;
-                accumW[idx] += w;
+                if (lat <= asphaltHalfW && along >= startD && along <= endD) {
+                    m_roadSurfaceMap[idx] = targetH;
+                    m_roadWeightMap[idx]  = 1.0f;
+                    m_featureMask[idx]   |= 2u; // Road asphalt lock
+                } else {
+                    float w = (lat <= sidewalkOuter) ? 1.0f : (1.0f - smoothstep(sidewalkOuter, maxBand, lat));
+                    accumH[idx] += targetH * w;
+                    accumW[idx] += w;
+                    m_roadWeightMap[idx] = std::max(m_roadWeightMap[idx], w);
+                    if (lat <= sidewalkOuter) m_featureMask[idx] |= 4u; // Sidewalk band
+                }
             }
         }
     };
@@ -608,21 +698,32 @@ void CityWorld::smoothRoadCorridorsOnHeightmap() {
     for (size_t i = 0; i < m_roadNodes.size(); ++i) {
         const auto& n = m_roadNodes[i];
         int nbX = n.neighbors[0];
-        if (nbX >= 0) stampRoadSegment(n.pos, nodeElev[i], m_roadNodes[size_t(nbX)].pos, nodeElev[size_t(nbX)]);
+        if (nbX >= 0) stampRoadArm(n.pos, nodeElev[i], m_roadNodes[size_t(nbX)].pos, nodeElev[size_t(nbX)]);
         int nbZ = n.neighbors[2];
-        if (nbZ >= 0) stampRoadSegment(n.pos, nodeElev[i], m_roadNodes[size_t(nbZ)].pos, nodeElev[size_t(nbZ)]);
+        if (nbZ >= 0) stampRoadArm(n.pos, nodeElev[i], m_roadNodes[size_t(nbZ)].pos, nodeElev[size_t(nbZ)]);
     }
 
-    for (size_t idx = 0; idx < m_heightmap.size(); ++idx) {
-        if (accumW[idx] > 1e-4f) {
-            float roadTarget = accumH[idx] / accumW[idx];
-            float blend = clampf(accumW[idx], 0.0f, 1.0f);
-            // Never push water below shoreline or lift seabed out of water
-            if (m_heightmap[idx] > 0.3f) {
-                m_heightmap[idx] = lerpf(m_heightmap[idx], roadTarget, blend);
+    // Apply road corridor grading onto m_heightmap in parallel
+    parallelForRows(HEIGHTMAP_RES, [&](int r0, int r1) {
+        for (int iz = r0; iz < r1; ++iz) {
+            size_t row = size_t(iz) * HEIGHTMAP_RES;
+            for (int ix = 0; ix < HEIGHTMAP_RES; ++ix) {
+                size_t idx = row + size_t(ix);
+                if (m_heightmap[idx] <= 0.25f) continue; // Keep ocean seabed intact
+                if (m_featureMask[idx] & 2u) {
+                    m_heightmap[idx] = m_roadSurfaceMap[idx];
+                } else if (accumW[idx] > 1e-4f) {
+                    float roadTarget = accumH[idx] / accumW[idx];
+                    float blend = clampf(accumW[idx], 0.0f, 1.0f);
+                    m_heightmap[idx] = lerpf(m_heightmap[idx], roadTarget, blend);
+                    // Record sidewalk exact elevation as well for seamless curb transitions
+                    if (m_featureMask[idx] & 4u) {
+                        m_roadSurfaceMap[idx] = roadTarget;
+                    }
+                }
             }
         }
-    }
+    });
 }
 
 void CityWorld::carveBuildingPadsIntoHeightmap() {
@@ -630,23 +731,22 @@ void CityWorld::carveBuildingPadsIntoHeightmap() {
 
     const float cellSize = TERRAIN_SPAN / float(HEIGHTMAP_RES);
     const float invCell  = 1.0f / cellSize;
+    const size_t totalTexels = size_t(HEIGHTMAP_RES) * size_t(HEIGHTMAP_RES);
 
-    // Two-pass pad carving:
-    // Pass 1: Smooth graded retaining embankments (0 < d < skirtMargin) accumulated cleanly across neighbors.
-    // Pass 2: Hard lock dead-flat horizontal terrace (d <= 0) so every building footprint is 100% level!
-    std::vector<float> skirtSumH(size_t(HEIGHTMAP_RES) * HEIGHTMAP_RES, 0.0f);
-    std::vector<float> skirtSumW(size_t(HEIGHTMAP_RES) * HEIGHTMAP_RES, 0.0f);
-    std::vector<uint8_t> lockedFlat(size_t(HEIGHTMAP_RES) * HEIGHTMAP_RES, 0);
+    // Two-pass road-safe building footprint carving:
+    // Pass 1: Smooth graded retaining embankments (masked cleanly outside road/sidewalk corridors!)
+    // Pass 2: Hard-lock dead-flat horizontal building terrace pads at 39cm precision (never overwriting roads!)
+    std::vector<float> skirtSumH(totalTexels, 0.0f);
+    std::vector<float> skirtSumW(totalTexels, 0.0f);
 
     for (const auto& pad : m_carvedPads) {
         float c = std::cos(pad.yaw);
         float s = std::sin(pad.yaw);
-        float flatHW = pad.halfW + 1.35f; // Flat architectural terrace apron around walls
-        float flatHD = pad.halfD + 1.35f;
+        float flatHW = pad.halfW + 1.15f; // Crisp 1.15m paved architectural apron around building walls
+        float flatHD = pad.halfD + 1.15f;
         float extHW  = flatHW + pad.skirtMargin;
         float extHD  = flatHD + pad.skirtMargin;
 
-        // World-space conservative AABB of rotated expanded pad
         float boundX = std::abs(c) * extHW + std::abs(s) * extHD;
         float boundZ = std::abs(s) * extHW + std::abs(c) * extHD;
 
@@ -658,15 +758,17 @@ void CityWorld::carveBuildingPadsIntoHeightmap() {
         for (int iz = iz0; iz <= iz1; ++iz) {
             float wz = TERRAIN_MIN + (float(iz) + 0.5f) * cellSize;
             float dz = wz - pad.cz;
+            size_t row = size_t(iz) * HEIGHTMAP_RES;
             for (int ix = ix0; ix <= ix1; ++ix) {
+                size_t idx = row + size_t(ix);
+                // NEVER allow a building pad or embankment skirt to corrupt road asphalt!
+                if (m_featureMask[idx] & 2u) continue;
+
                 float wx = TERRAIN_MIN + (float(ix) + 0.5f) * cellSize;
                 float dx = wx - pad.cx;
-
-                // Transform into building local frame (inverse rotateY(yaw))
                 float lx =  c * dx - s * dz;
                 float lz =  s * dx + c * dz;
 
-                // Exact Euclidean signed distance to flat rectangle [-flatHW..flatHW] x [-flatHD..flatHD]
                 float qx = std::abs(lx) - flatHW;
                 float qz = std::abs(lz) - flatHD;
                 float ox = std::max(qx, 0.0f);
@@ -674,33 +776,80 @@ void CityWorld::carveBuildingPadsIntoHeightmap() {
                 float distOut = std::sqrt(ox * ox + oz * oz);
                 if (distOut >= pad.skirtMargin) continue;
 
-                size_t idx = size_t(iz) * HEIGHTMAP_RES + size_t(ix);
                 if (qx <= 0.0f && qz <= 0.0f) {
                     // Inside building footprint -> dead-flat carved terrace pad!
-                    m_heightmap[idx] = pad.targetY;
-                    m_biomeMap[idx]  = pad.biomeValue;
-                    lockedFlat[idx]  = 1;
+                    if (!(m_featureMask[idx] & 4u)) {
+                        m_heightmap[idx] = pad.targetY;
+                        m_biomeMap[idx]  = pad.biomeValue;
+                        m_featureMask[idx] |= 1u; // Building footprint flag for Quadtree LOD refinement!
+                    }
                 } else {
-                    float w = 1.0f - smoothstep(0.0f, pad.skirtMargin, distOut);
-                    skirtSumH[idx] += pad.targetY * w;
-                    skirtSumW[idx] += w;
-                    if (distOut < 1.8f && m_biomeMap[idx] > 0.4f) {
-                        m_biomeMap[idx] = lerpf(m_biomeMap[idx], pad.biomeValue, 1.0f - distOut / 1.8f);
+                    // Retaining embankment skirt: smoothly attenuated near sidewalks/roads so roads NEVER clip!
+                    float roadProtect = 1.0f - clampf(m_roadWeightMap[idx], 0.0f, 1.0f);
+                    if (m_featureMask[idx] & 4u) roadProtect = 0.0f;
+                    float w = (1.0f - smoothstep(0.0f, pad.skirtMargin, distOut)) * roadProtect;
+                    if (w > 1e-4f) {
+                        skirtSumH[idx] += pad.targetY * w;
+                        skirtSumW[idx] += w;
+                        if (distOut < pad.skirtMargin * 0.85f) {
+                            m_featureMask[idx] |= 1u; // Force high Quadtree LOD along retaining cut slopes too!
+                        }
+                        if (distOut < 1.5f && m_biomeMap[idx] > 0.4f) {
+                            m_biomeMap[idx] = lerpf(m_biomeMap[idx], pad.biomeValue, 1.0f - distOut / 1.5f);
+                        }
                     }
                 }
             }
         }
     }
 
-    // Apply smooth graded embankment slopes around every carved building pad (without breaking locked flat pads!)
-    for (size_t idx = 0; idx < m_heightmap.size(); ++idx) {
-        if (lockedFlat[idx]) continue;
-        if (skirtSumW[idx] > 1e-4f && m_heightmap[idx] > 0.25f) {
-            float avgPadH = skirtSumH[idx] / skirtSumW[idx];
-            float blend = clampf(skirtSumW[idx], 0.0f, 1.0f);
-            m_heightmap[idx] = lerpf(m_heightmap[idx], avgPadH, blend);
+    parallelForRows(HEIGHTMAP_RES, [&](int r0, int r1) {
+        for (int iz = r0; iz < r1; ++iz) {
+            size_t row = size_t(iz) * HEIGHTMAP_RES;
+            for (int ix = 0; ix < HEIGHTMAP_RES; ++ix) {
+                size_t idx = row + size_t(ix);
+                // Skip locked building interior flats, road asphalt, and sidewalk curbs
+                if (m_featureMask[idx] & (2u | 4u)) continue;
+                if (skirtSumW[idx] > 1e-4f && m_heightmap[idx] > 0.25f) {
+                    float avgPadH = skirtSumH[idx] / skirtSumW[idx];
+                    float blend = clampf(skirtSumW[idx], 0.0f, 1.0f);
+                    m_heightmap[idx] = lerpf(m_heightmap[idx], avgPadH, blend);
+                }
+            }
         }
-    }
+    });
+}
+
+void CityWorld::applyRoadbedRecessionAndSyncPhysics() {
+    // 1. Exact physical heightmap: flush on top of roads, sidewalks, carved pads & natural hillsides
+    m_physHeightmap = m_heightmap;
+
+    // 2. Visual GPU heightmap: recess terrain strictly BELOW asphalt roadbeds (-0.38m) and under
+    //    inner sidewalk curbs (-0.18m) so even coarse distant quadtree triangles can NEVER poke through roads!
+    parallelForRows(HEIGHTMAP_RES, [&](int r0, int r1) {
+        for (int iz = r0; iz < r1; ++iz) {
+            size_t row = size_t(iz) * HEIGHTMAP_RES;
+            for (int ix = 0; ix < HEIGHTMAP_RES; ++ix) {
+                size_t idx = row + size_t(ix);
+                uint8_t fm = m_featureMask[idx];
+                if (fm & 2u) {
+                    // Road asphalt: physics sits flush on roadSurfaceMap, GPU terrain sits 38cm below!
+                    float rH = m_roadSurfaceMap[idx];
+                    m_physHeightmap[idx] = rH;
+                    m_heightmap[idx]     = rH - 0.38f;
+                    m_biomeMap[idx]      = 0.66f;
+                } else if (fm & 4u) {
+                    // Under solid 1.2m-thick concrete sidewalks: recess 18cm below sidewalk base
+                    float sH = m_roadSurfaceMap[idx];
+                    if (sH > 0.5f) {
+                        m_physHeightmap[idx] = sH + 0.14f;
+                        m_heightmap[idx]     = sH - 0.18f;
+                        m_biomeMap[idx]      = 0.66f;
+                    }
+                }
+            }
+        }
+    });
 }
 
 void CityWorld::bakeHeightmapGpuAndQuadtree() {
@@ -710,84 +859,166 @@ void CityWorld::bakeHeightmapGpuAndQuadtree() {
 
     m_heightmapGpuRgba16f.resize(size_t(N) * size_t(N) * 4u);
 
-    for (int iz = 0; iz < N; ++iz) {
-        int zm = std::max(iz - 1, 0);
-        int zp = std::min(iz + 1, N - 1);
-        for (int ix = 0; ix < N; ++ix) {
-            int xm = std::max(ix - 1, 0);
-            int xp = std::min(ix + 1, N - 1);
+    // Parallel central-difference normal & IEEE fp16 GPU heightmap packing
+    parallelForRows(N, [&](int r0, int r1) {
+        for (int iz = r0; iz < r1; ++iz) {
+            int zm = std::max(iz - 1, 0);
+            int zp = std::min(iz + 1, N - 1);
+            size_t row  = size_t(iz) * size_t(N);
+            size_t rowM = size_t(zm) * size_t(N);
+            size_t rowP = size_t(zp) * size_t(N);
+            for (int ix = 0; ix < N; ++ix) {
+                int xm = std::max(ix - 1, 0);
+                int xp = std::min(ix + 1, N - 1);
 
-            size_t idx = size_t(iz) * size_t(N) + size_t(ix);
-            float h  = m_heightmap[idx];
-            float hL = m_heightmap[size_t(iz) * size_t(N) + size_t(xm)];
-            float hR = m_heightmap[size_t(iz) * size_t(N) + size_t(xp)];
-            float hD = m_heightmap[size_t(zm) * size_t(N) + size_t(ix)];
-            float hU = m_heightmap[size_t(zp) * size_t(N) + size_t(ix)];
+                size_t idx = row + size_t(ix);
+                float h  = m_heightmap[idx];
+                float hL = m_heightmap[row + size_t(xm)];
+                float hR = m_heightmap[row + size_t(xp)];
+                float hD = m_heightmap[rowM + size_t(ix)];
+                float hU = m_heightmap[rowP + size_t(ix)];
 
-            Vec3 n = normalize(Vec3{-(hR - hL) * inv2Cell, 1.0f, -(hU - hD) * inv2Cell});
+                Vec3 n = normalize(Vec3{-(hR - hL) * inv2Cell, 1.0f, -(hU - hD) * inv2Cell});
 
-            size_t dst = idx * 4u;
-            m_heightmapGpuRgba16f[dst + 0u] = floatToHalf(h);
-            m_heightmapGpuRgba16f[dst + 1u] = floatToHalf(n.x);
-            m_heightmapGpuRgba16f[dst + 2u] = floatToHalf(n.z);
-            m_heightmapGpuRgba16f[dst + 3u] = floatToHalf(m_biomeMap[idx]);
-        }
-    }
-
-    // Build complete 7-level CDLOD Quadtree bounds (levels 0..6, 5,461 nodes total)
-    m_quadtreeBounds.assign(static_cast<size_t>(quadtreeTotalNodes(QUADTREE_MAX_LEVEL)), QuadtreeBounds{});
-
-    // Leaf level (level = 6 => 64 x 64 leaves, each covering 16 x 16 heightmap texels = 25m x 25m)
-    const int leafGrid = 1 << QUADTREE_MAX_LEVEL; // 64
-    const int texelsPerLeaf = N / leafGrid;       // 16
-
-    for (int lz = 0; lz < leafGrid; ++lz) {
-        for (int lx = 0; lx < leafGrid; ++lx) {
-            float mn = 1e9f;
-            float mx = -1e9f;
-            int z0 = std::max(lz * texelsPerLeaf - 1, 0);
-            int z1 = std::min((lz + 1) * texelsPerLeaf + 1, N - 1);
-            int x0 = std::max(lx * texelsPerLeaf - 1, 0);
-            int x1 = std::min((lx + 1) * texelsPerLeaf + 1, N - 1);
-            for (int iz = z0; iz <= z1; ++iz) {
-                for (int ix = x0; ix <= x1; ++ix) {
-                    float h = m_heightmap[size_t(iz) * size_t(N) + size_t(ix)];
-                    mn = std::min(mn, h);
-                    mx = std::max(mx, h);
-                }
+                size_t dst = idx * 4u;
+                m_heightmapGpuRgba16f[dst + 0u] = floatToHalf(h);
+                m_heightmapGpuRgba16f[dst + 1u] = floatToHalf(n.x);
+                m_heightmapGpuRgba16f[dst + 2u] = floatToHalf(n.z);
+                m_heightmapGpuRgba16f[dst + 3u] = floatToHalf(m_biomeMap[idx]);
             }
-            // Account for downward edge skirt depth
-            m_quadtreeBounds[static_cast<size_t>(quadtreeNodeIndex(QUADTREE_MAX_LEVEL, lx, lz))] = {mn - 2.5f, mx + 0.5f};
         }
-    }
+    });
 
-    // Bottom-up min/max reduction from level 5 up to root level 0
+    // Build complete 8-level Error & Footprint-Aware CDLOD Quadtree (levels 0..7, 21,845 nodes)
+    m_quadtreeNodes.assign(static_cast<size_t>(quadtreeTotalNodes(QUADTREE_MAX_LEVEL)), QuadtreeNodeInfo{});
+
+    // Leaf level (level 7 => 128 x 128 leaves, each covering 32 x 32 heightmap texels = 12.5m x 12.5m)
+    const int leafGrid = 1 << QUADTREE_MAX_LEVEL; // 128
+    const int texelsPerLeaf = N / leafGrid;       // 32
+
+    parallelForRows(leafGrid, [&](int lz0, int lz1) {
+        for (int lz = lz0; lz < lz1; ++lz) {
+            for (int lx = 0; lx < leafGrid; ++lx) {
+                int z0 = lz * texelsPerLeaf;
+                int z1 = std::min(z0 + texelsPerLeaf, N - 1);
+                int x0 = lx * texelsPerLeaf;
+                int x1 = std::min(x0 + texelsPerLeaf, N - 1);
+
+                float h00 = m_heightmap[size_t(z0) * N + size_t(x0)];
+                float h10 = m_heightmap[size_t(z0) * N + size_t(x1)];
+                float h01 = m_heightmap[size_t(z1) * N + size_t(x0)];
+                float h11 = m_heightmap[size_t(z1) * N + size_t(x1)];
+
+                float mn = 1e9f;
+                float mx = -1e9f;
+                float maxErr = 0.0f;
+                uint8_t flags = 0u;
+
+                int zStart = std::max(z0 - 1, 0);
+                int zEnd   = std::min(z1 + 1, N - 1);
+                int xStart = std::max(x0 - 1, 0);
+                int xEnd   = std::min(x1 + 1, N - 1);
+                float invSpan = 1.0f / float(texelsPerLeaf);
+
+                for (int iz = zStart; iz <= zEnd; ++iz) {
+                    float tz = clampf(float(iz - z0) * invSpan, 0.0f, 1.0f);
+                    size_t row = size_t(iz) * N;
+                    for (int ix = xStart; ix <= xEnd; ++ix) {
+                        size_t idx = row + size_t(ix);
+                        float h = m_heightmap[idx];
+                        mn = std::min(mn, h);
+                        mx = std::max(mx, h);
+
+                        float tx = clampf(float(ix - x0) * invSpan, 0.0f, 1.0f);
+                        float approx = lerpf(lerpf(h00, h10, tx), lerpf(h01, h11, tx), tz);
+                        maxErr = std::max(maxErr, std::abs(h - approx));
+
+                        uint8_t fm = m_featureMask[idx];
+                        if (fm & 1u) flags |= 1u;      // Building footprint or retaining slope!
+                        if (fm & (2u | 4u)) flags |= 2u; // Road or sidewalk edge!
+                    }
+                }
+
+                QuadtreeNodeInfo info;
+                info.minY = mn - 2.0f;
+                info.maxY = mx + 0.5f;
+                info.geometricError = maxErr;
+                info.flags = flags;
+                m_quadtreeNodes[static_cast<size_t>(quadtreeNodeIndex(QUADTREE_MAX_LEVEL, lx, lz))] = info;
+            }
+        }
+    });
+
+    // Bottom-up reduction (level 6 .. level 0) with true geometric error measurement at each coarse scale
     for (int level = QUADTREE_MAX_LEVEL - 1; level >= 0; --level) {
         int dim = 1 << level;
+        int texelsPerNode = N / dim;
+        int sampleStep = std::max(1, texelsPerNode / 16);
+
         for (int z = 0; z < dim; ++z) {
             for (int x = 0; x < dim; ++x) {
-                const auto& c00 = m_quadtreeBounds[static_cast<size_t>(quadtreeNodeIndex(level + 1, x * 2,     z * 2))];
-                const auto& c10 = m_quadtreeBounds[static_cast<size_t>(quadtreeNodeIndex(level + 1, x * 2 + 1, z * 2))];
-                const auto& c01 = m_quadtreeBounds[static_cast<size_t>(quadtreeNodeIndex(level + 1, x * 2,     z * 2 + 1))];
-                const auto& c11 = m_quadtreeBounds[static_cast<size_t>(quadtreeNodeIndex(level + 1, x * 2 + 1, z * 2 + 1))];
-                QuadtreeBounds b;
-                b.minY = std::min(std::min(c00.minY, c10.minY), std::min(c01.minY, c11.minY));
-                b.maxY = std::max(std::max(c00.maxY, c10.maxY), std::max(c01.maxY, c11.maxY));
-                m_quadtreeBounds[static_cast<size_t>(quadtreeNodeIndex(level, x, z))] = b;
+                const auto& c00 = m_quadtreeNodes[static_cast<size_t>(quadtreeNodeIndex(level + 1, x * 2,     z * 2))];
+                const auto& c10 = m_quadtreeNodes[static_cast<size_t>(quadtreeNodeIndex(level + 1, x * 2 + 1, z * 2))];
+                const auto& c01 = m_quadtreeNodes[static_cast<size_t>(quadtreeNodeIndex(level + 1, x * 2,     z * 2 + 1))];
+                const auto& c11 = m_quadtreeNodes[static_cast<size_t>(quadtreeNodeIndex(level + 1, x * 2 + 1, z * 2 + 1))];
+
+                QuadtreeNodeInfo info;
+                info.minY = std::min(std::min(c00.minY, c10.minY), std::min(c01.minY, c11.minY));
+                info.maxY = std::max(std::max(c00.maxY, c10.maxY), std::max(c01.maxY, c11.maxY));
+                info.flags = c00.flags | c10.flags | c01.flags | c11.flags;
+
+                // Measure true vertical deviation if rendered at this coarse LOD instead of its 4 children
+                int x0 = x * texelsPerNode;
+                int x1 = std::min(x0 + texelsPerNode, N - 1);
+                int z0 = z * texelsPerNode;
+                int z1 = std::min(z0 + texelsPerNode, N - 1);
+                float h00 = m_heightmap[size_t(z0) * N + size_t(x0)];
+                float h10 = m_heightmap[size_t(z0) * N + size_t(x1)];
+                float h01 = m_heightmap[size_t(z1) * N + size_t(x0)];
+                float h11 = m_heightmap[size_t(z1) * N + size_t(x1)];
+                float invSpan = 1.0f / float(texelsPerNode);
+
+                float coarseErr = std::max(std::max(c00.geometricError, c10.geometricError),
+                                           std::max(c01.geometricError, c11.geometricError));
+                for (int iz = z0; iz <= z1; iz += sampleStep) {
+                    float tz = clampf(float(iz - z0) * invSpan, 0.0f, 1.0f);
+                    size_t row = size_t(iz) * N;
+                    for (int ix = x0; ix <= x1; ix += sampleStep) {
+                        float tx = clampf(float(ix - x0) * invSpan, 0.0f, 1.0f);
+                        float approx = lerpf(lerpf(h00, h10, tx), lerpf(h01, h11, tx), tz);
+                        coarseErr = std::max(coarseErr, std::abs(m_heightmap[row + size_t(ix)] - approx));
+                    }
+                }
+                info.geometricError = coarseErr;
+                m_quadtreeNodes[static_cast<size_t>(quadtreeNodeIndex(level, x, z))] = info;
             }
         }
     }
+
+    // Release temporary CPU build maps to keep runtime RAM footprint lean
+    m_biomeMap.clear();
+    m_biomeMap.shrink_to_fit();
+    m_featureMask.clear();
+    m_featureMask.shrink_to_fit();
+    m_roadSurfaceMap.clear();
+    m_roadSurfaceMap.shrink_to_fit();
+    m_roadWeightMap.clear();
+    m_roadWeightMap.shrink_to_fit();
+    m_heightmap.clear();
+    m_heightmap.shrink_to_fit();
 }
 
 void CityWorld::selectTerrainNodes(
     const Vec3& camPos,
     const Mat4& viewProj,
+    float viewportHeightPx,
+    float fovYRad,
     bool frustumCull,
     int maxLodCap,
     std::vector<GpuTerrainNode>& outNodes) const
 {
     outNodes.clear();
-    if (m_quadtreeBounds.empty()) return;
+    if (m_quadtreeNodes.empty()) return;
 
     const int maxLevel = std::clamp(maxLodCap, 1, QUADTREE_MAX_LEVEL);
     FrustumPlanes frustum;
@@ -795,16 +1026,21 @@ void CityWorld::selectTerrainNodes(
         frustum.fromViewProj(viewProj);
     }
 
-    // Distance split thresholds per level (level 0=1600m .. level 6=25m patch with 1.5625m quads)
-    // Guarantees finest LOD 6 within ~95m, LOD 5 within ~190m, LOD 4 within ~370m, etc.
+    const float tanHalfFov = std::max(std::tan(fovYRad * 0.5f), 0.1f);
+    const float projScaleY = viewportHeightPx / (2.0f * tanHalfFov);
+    // Screen-space pixel error threshold: tighter for camera G-Buffer, relaxed for shadow/probe
+    const float pixelErrorThreshold = frustumCull ? 2.1f : 9.0f;
+
+    // Baseline distance ranges per level (Level 0 = 1600m .. Level 7 = 12.5m => 0.39m/quad!)
     constexpr std::array<float, QUADTREE_MAX_LEVEL + 1> kLodRange = {
         3600.0f, // L0 (1600m)
         1800.0f, // L1 (800m)
-         920.0f, // L2 (400m)
-         470.0f, // L3 (200m)
-         235.0f, // L4 (100m)
-         115.0f, // L5 (50m)
-          60.0f  // L6 (25m finest)
+         940.0f, // L2 (400m)
+         490.0f, // L3 (200m)
+         255.0f, // L4 (100m)
+         135.0f, // L5 (50m)
+          72.0f, // L6 (25m)
+          38.0f  // L7 (12.5m finest -> 0.39m per rendered quad!)
     };
 
     auto distToAABB = [&](float minX, float minY, float minZ, float maxX, float maxY, float maxZ) -> float {
@@ -817,22 +1053,21 @@ void CityWorld::selectTerrainNodes(
     auto emitNode = [&](int level, float minX, float minZ, float size) {
         if (outNodes.size() >= MAX_TERRAIN_NODES) return;
         float range = kLodRange[static_cast<size_t>(level)];
-        float morphStart = range * 0.68f;
+        float morphStart = range * 0.65f;
         float morphEnd   = range * 0.98f;
-        float skirtDepth = std::max(0.45f, size * 0.022f);
+        float skirtDepth = std::max(0.42f, size * 0.032f);
         GpuTerrainNode node;
         node.originSizeLevel = {minX, minZ, size, float(level)};
-        node.morphSkirt      = {morphStart, morphEnd, skirtDepth, 16.0f};
+        node.morphSkirt      = {morphStart, morphEnd, skirtDepth, 32.0f}; // 32x32 quads per patch!
         outNodes.push_back(node);
     };
 
-    // Iterative explicit stack traversal (zero recursion overhead)
     struct StackItem {
         int level;
         int x;
         int z;
     };
-    std::array<StackItem, 512> stack{};
+    std::array<StackItem, 1024> stack{};
     int sp = 0;
     stack[sp++] = {0, 0, 0};
 
@@ -845,18 +1080,45 @@ void CityWorld::selectTerrainNodes(
         float maxX = minX + size;
         float maxZ = minZ + size;
 
-        const QuadtreeBounds& b = m_quadtreeBounds[static_cast<size_t>(quadtreeNodeIndex(it.level, it.x, it.z))];
+        const QuadtreeNodeInfo& info = m_quadtreeNodes[static_cast<size_t>(quadtreeNodeIndex(it.level, it.x, it.z))];
 
-        if (frustumCull && !frustum.intersectsAABB(minX, b.minY, minZ, maxX, b.maxY, maxZ)) {
+        if (frustumCull && !frustum.intersectsAABB(minX, info.minY, minZ, maxX, info.maxY, maxZ)) {
             continue;
         }
 
-        float dist = distToAABB(minX, b.minY, minZ, maxX, b.maxY, maxZ);
+        float dist = distToAABB(minX, info.minY, minZ, maxX, info.maxY, maxZ);
 
-        // Subdivide if camera is inside the child LOD range and we haven't reached maxLevel
-        bool wantSubdivide = (it.level < maxLevel) && (dist < kLodRange[static_cast<size_t>(it.level + 1)]);
-        // Always split root levels 0 & 1 so frustum culling & shadow/probe coverage stay tight
-        if (it.level < 2 && it.level < maxLevel) wantSubdivide = true;
+        bool wantSubdivide = false;
+        if (it.level < maxLevel) {
+            // 1. Always split coarse root levels 0..1 for tight frustum culling & coverage
+            if (it.level < 2) {
+                wantSubdivide = true;
+            } else {
+                // 2. Baseline distance LOD split
+                if (dist < kLodRange[static_cast<size_t>(it.level + 1)]) {
+                    wantSubdivide = true;
+                }
+                // 3. Dynamic Screen-Space Error + Building Footprint & Road Edge Refinement!
+                //    Nodes containing carved building pads or road curbs automatically refine to high LOD!
+                if (!wantSubdivide) {
+                    float effErr = info.geometricError * 0.25f;
+                    if (info.flags & 1u) {
+                        // Building footprint / retaining cut -> prioritize sharp terrace edges!
+                        effErr = std::max(effErr, size * 0.022f) + 0.35f;
+                    }
+                    if (info.flags & 2u) {
+                        // Road / sidewalk curb -> keep terrain cleanly tessellated beneath curbs!
+                        effErr = std::max(effErr, size * 0.015f) + 0.20f;
+                    }
+                    float screenErrPx = (effErr * projScaleY) / std::max(dist, 0.5f);
+                    // Cap error-driven subdivision distance cleanly so distant horizon stays fast
+                    float maxErrorDist = kLodRange[static_cast<size_t>(it.level + 1)] * 2.15f;
+                    if (screenErrPx > pixelErrorThreshold && dist < maxErrorDist) {
+                        wantSubdivide = true;
+                    }
+                }
+            }
+        }
 
         if (wantSubdivide && (sp + 4 <= int(stack.size()))) {
             stack[sp++] = {it.level + 1, it.x * 2,     it.z * 2};
@@ -1091,7 +1353,7 @@ bool CityWorld::raycastBuildings(const Vec3& origin, const Vec3& dir, float maxD
 }
 
 // ============================================================================
-// Procedural Coastal Metropolis Generation (GTIP) — Heightmap + Carved Pads
+// Procedural Coastal Metropolis Generation (GTIP) — 4096^2 Heightmap & Pads
 // ============================================================================
 void CityWorld::generate(uint32_t seed) {
     m_staticInstances.clear();
@@ -1106,7 +1368,7 @@ void CityWorld::generate(uint32_t seed) {
     m_carvedPads.clear();
     m_spatialGrid.assign(size_t(GRID_DIM) * GRID_DIM, {});
 
-    m_staticInstances.reserve(14000);
+    m_staticInstances.reserve(18000);
     m_colliders.reserve(1800);
     m_pedSpawnPoints.reserve(380);
     m_trafficSignals.reserve(240);
@@ -1119,7 +1381,7 @@ void CityWorld::generate(uint32_t seed) {
     // ------------------------------------------------------------------------
     constexpr int GMIN = -7;
     constexpr int GMAX =  7;
-    constexpr int GSPAN = GMAX - GMIN + 1; // 15
+    constexpr int GSPAN = GMAX - GMIN + 1;
     std::array<int, GSPAN * GSPAN> nodeGrid{};
     nodeGrid.fill(-1);
 
@@ -1174,13 +1436,13 @@ void CityWorld::generate(uint32_t seed) {
     }
 
     // ------------------------------------------------------------------------
-    // PHASE 2: Generate 1024x1024 Base Heightmap & Smooth Road Corridors
+    // PHASE 2: Generate 4096x4096 Base Heightmap & Flat-Intersection Road Corridors
     // ------------------------------------------------------------------------
     buildBaseHeightmap(seed);
     smoothRoadCorridorsOnHeightmap();
 
     // ------------------------------------------------------------------------
-    // PHASE 3: Plan All Buildings, Stores, Parks & Carve Flat Footprints!
+    // PHASE 3: Plan All Buildings, Stores, Parks & Register Carved Flat Pads
     // ------------------------------------------------------------------------
     const std::array<Vec3, 6> glassTints = {{
         {0.80f, 0.90f, 0.98f}, {0.74f, 0.85f, 0.95f}, {0.86f, 0.91f, 0.96f},
@@ -1232,12 +1494,13 @@ void CityWorld::generate(uint32_t seed) {
         pendingProps.push_back({PendingProp::Kind::TrashBin, tx, tz, 1.0f, 0.0f, 1.0f});
     };
 
-    auto registerBuildingWithPad = [&](PendingBuilding b, float skirtMargin = 6.0f) {
-        float baseH = std::max(GROUND_LEVEL + 0.15f, sampleHeightmapBilinear(b.cx, b.cz));
+    auto registerBuildingWithPad = [&](PendingBuilding b, float skirtMargin = 5.0f) {
+        float baseH = std::max(GROUND_LEVEL + 0.15f, sampleHeightGridBilinear(m_heightmap, b.cx, b.cz));
         if (b.storeBp) {
             Vec3 fwd{std::sin(b.yaw), 0.0f, std::cos(b.yaw)};
-            float entH = sampleHeightmapBilinear(b.cx + fwd.x * (b.d * 0.5f + 2.5f),
-                                                 b.cz + fwd.z * (b.d * 0.5f + 2.5f));
+            float entH = sampleHeightGridBilinear(m_heightmap,
+                                                  b.cx + fwd.x * (b.d * 0.5f + 2.5f),
+                                                  b.cz + fwd.z * (b.d * 0.5f + 2.5f));
             baseH = std::max(GROUND_LEVEL + 0.15f, 0.5f * (baseH + entH));
         }
         b.padY = baseH;
@@ -1254,7 +1517,6 @@ void CityWorld::generate(uint32_t seed) {
         return nullptr;
     };
 
-    // Harborfront promenade blocks recorded for flat quay pad
     struct PromenadeSpec { float px, pz, pw, pd; };
     std::vector<PromenadeSpec> promenades;
 
@@ -1319,7 +1581,6 @@ void CityWorld::generate(uint32_t seed) {
                 continue;
             }
 
-            // Harborfront Quay Promenade (z = 144..182, x in [-112..+188])
             if (bz == 2 && bx >= -2 && bx <= 2) {
                 float promMinX = std::max(minX + 8.0f, -110.0f);
                 float promMaxX = std::min(maxX - 8.0f, 186.0f);
@@ -1329,14 +1590,13 @@ void CityWorld::generate(uint32_t seed) {
                     float px = (promMinX + promMaxX) * 0.5f;
                     float pz = (152.5f + 181.5f) * 0.5f;
                     promenades.push_back({px, pz, pw, pd});
-                    m_carvedPads.push_back(BuildingPad{px, pz, pw * 0.5f, pd * 0.5f, 0.0f, GROUND_LEVEL, 4.0f, 0.66f});
+                    m_carvedPads.push_back(BuildingPad{px, pz, pw * 0.5f, pd * 0.5f, 0.0f, GROUND_LEVEL, 3.5f, 0.66f});
                 }
                 continue;
             }
 
             if (slabW < 42.0f || slabD < 42.0f) continue;
 
-            // Dedicated Robbable Store Lots (Banks, Jewelry Stores & Corner Stores)
             if (const StoreBlueprint* bp = findStoreBlueprint(bx, bz)) {
                 Vec3 fwd{std::sin(bp->facingYaw), 0.0f, std::cos(bp->facingYaw)};
                 Vec3 right{std::cos(bp->facingYaw), 0.0f, -std::sin(bp->facingYaw)};
@@ -1365,9 +1625,8 @@ void CityWorld::generate(uint32_t seed) {
                 sb.dist = dist;
                 sb.colliderScale = 0.485f;
                 sb.storeBp = bp;
-                registerBuildingWithPad(sb, 5.5f);
+                registerBuildingWithPad(sb, 4.8f);
 
-                // Companion skyscraper/midrise behind storefront
                 float bxBack = cx - fwd.x * 14.5f;
                 float bzBack = cz - fwd.z * 14.5f;
                 float compW = 22.0f, compD = 20.0f;
@@ -1375,12 +1634,7 @@ void CityWorld::generate(uint32_t seed) {
                 bool glassComp = (dist == DistrictType::Downtown);
                 PendingBuilding cb;
                 cb.mesh = glassComp ? MeshID::SkyscraperGlass : MeshID::MidriseBuilding;
-                cb.cx = bxBack;
-                cb.cz = bzBack;
-                cb.yaw = 0.0f;
-                cb.w = compW;
-                cb.h = compH;
-                cb.d = compD;
+                cb.cx = bxBack; cb.cz = bzBack; cb.yaw = 0.0f; cb.w = compW; cb.h = compH; cb.d = compD;
                 cb.tint = glassComp ? glassTints[rng.nextU32() % glassTints.size()]
                                     : midriseTints[rng.nextU32() % midriseTints.size()];
                 cb.mat = glassComp ? MaterialType::GlassFacade : MaterialType::BrickFacade;
@@ -1388,7 +1642,7 @@ void CityWorld::generate(uint32_t seed) {
                 cb.metal = glassComp ? 0.40f : 0.06f;
                 cb.emissive = 1.0f;
                 cb.dist = dist;
-                registerBuildingWithPad(cb, 5.5f);
+                registerBuildingWithPad(cb, 4.8f);
 
                 Vec3 sideBase = Vec3{sb.cx, 0.0f, sb.cz} + fwd * (bp->depth * 0.5f + 1.4f);
                 queueBush(sideBase.x + right.x * (bp->width * 0.42f), sideBase.z + right.z * (bp->width * 0.42f), 0.92f);
@@ -1400,7 +1654,6 @@ void CityWorld::generate(uint32_t seed) {
                 continue;
             }
 
-            // District-Specific Architectural Population
             if (dist == DistrictType::Downtown) {
                 float distFromCenter = std::sqrt(cx * cx + cz * cz);
                 float heightBoost = lerpf(1.38f, 0.78f, clampf(distFromCenter / 270.0f, 0.0f, 1.0f));
@@ -1418,7 +1671,7 @@ void CityWorld::generate(uint32_t seed) {
                     b.metal = glass ? 0.42f : 0.25f;
                     b.emissive = 1.0f;
                     b.dist = dist;
-                    registerBuildingWithPad(b, 6.5f);
+                    registerBuildingWithPad(b, 5.2f);
 
                     queueTree(cx - 22.5f, cz - 22.5f, 1.05f);
                     queueTree(cx + 22.5f, cz + 22.5f, 1.05f);
@@ -1445,7 +1698,7 @@ void CityWorld::generate(uint32_t seed) {
                         b.metal = glass ? 0.40f : 0.22f;
                         b.emissive = 1.0f;
                         b.dist = dist;
-                        registerBuildingWithPad(b, 6.5f);
+                        registerBuildingWithPad(b, 5.2f);
 
                         queueTree(cx + 22.0f, cz - 22.0f, rng.range(0.92f, 1.15f));
                         queueBush(cx - 22.0f, cz + 22.0f, 0.95f);
@@ -1468,15 +1721,15 @@ void CityWorld::generate(uint32_t seed) {
                             b.metal = glass ? 0.38f : 0.22f;
                             b.emissive = 1.0f;
                             b.dist = dist;
-                            registerBuildingWithPad(b, 5.5f);
+                            registerBuildingWithPad(b, 4.8f);
                         }
                     }
                 }
             } else if (dist == DistrictType::Midtown || dist == DistrictType::HarborMarina) {
                 bool isParkBlock = (bx == 3 && bz == -1) || (bx == -4 && bz == 0) || (bx == -2 && bz == 1);
                 if (isParkBlock) {
-                    float parkY = std::max(GROUND_LEVEL + 0.2f, sampleHeightmapBilinear(cx, cz));
-                    m_carvedPads.push_back(BuildingPad{cx, cz, 22.0f, 22.0f, 0.0f, parkY, 6.5f, 1.0f});
+                    float parkY = std::max(GROUND_LEVEL + 0.2f, sampleHeightGridBilinear(m_heightmap, cx, cz));
+                    m_carvedPads.push_back(BuildingPad{cx, cz, 21.0f, 21.0f, 0.0f, parkY, 5.5f, 1.0f});
                     pendingParks.push_back({cx, cz, parkY, dist});
                     for (float tx : {-15.0f, 0.0f, 15.0f}) {
                         for (float tz : {-15.0f, 15.0f}) {
@@ -1524,15 +1777,15 @@ void CityWorld::generate(uint32_t seed) {
                             b.metal = modernGlass ? 0.28f : 0.04f;
                             b.emissive = modernGlass ? 0.85f : 0.60f;
                             b.dist = dist;
-                            registerBuildingWithPad(b, 5.5f);
+                            registerBuildingWithPad(b, 4.8f);
                         }
                     }
                 }
             } else if (dist == DistrictType::IndustrialDocks) {
                 bool containerYard = ((bx + bz) & 1) == 0;
                 if (containerYard) {
-                    float yardY = std::max(GROUND_LEVEL + 0.1f, sampleHeightmapBilinear(cx, cz));
-                    m_carvedPads.push_back(BuildingPad{cx, cz, 22.0f, 18.0f, 0.0f, yardY, 6.0f, 0.66f});
+                    float yardY = std::max(GROUND_LEVEL + 0.1f, sampleHeightGridBilinear(m_heightmap, cx, cz));
+                    m_carvedPads.push_back(BuildingPad{cx, cz, 21.0f, 17.5f, 0.0f, yardY, 5.0f, 0.66f});
                     for (int row : {-1, 1}) {
                         for (int col = -1; col <= 1; ++col) {
                             PendingCrateStack cs;
@@ -1559,10 +1812,9 @@ void CityWorld::generate(uint32_t seed) {
                     b.rough = 0.62f; b.metal = 0.44f; b.emissive = 0.0f;
                     b.dist = dist;
                     b.colliderScale = 0.49f;
-                    registerBuildingWithPad(b, 6.0f);
+                    registerBuildingWithPad(b, 5.2f);
                 }
             } else {
-                // Residential Hills & Sunny Beach Coast: hillside villas carve terraced pads into the slopes!
                 for (int sx : {-1, 1}) {
                     for (int sz : {-1, 1}) {
                         float ox = float(sx) * 13.0f;
@@ -1588,8 +1840,7 @@ void CityWorld::generate(uint32_t seed) {
                         b.rough = 0.80f; b.metal = 0.0f; b.emissive = 0.40f;
                         b.dist = dist;
                         b.colliderScale = 0.46f;
-                        // Wider graded embankment skirt on dramatic hillsides!
-                        registerBuildingWithPad(b, 7.5f);
+                        registerBuildingWithPad(b, 6.2f);
 
                         if (rng.next01() < 0.55f) {
                             if (dist == DistrictType::BeachCoast) {
@@ -1606,16 +1857,17 @@ void CityWorld::generate(uint32_t seed) {
     }
 
     // ------------------------------------------------------------------------
-    // PHASE 4: Carve ALL Building Footprints Into Heightmap & Bake Quadtree!
+    // PHASE 4: Carve Building Pads, Recess Roadbeds (-0.38m) & Bake 8-Level Quadtree!
     // ------------------------------------------------------------------------
     carveBuildingPadsIntoHeightmap();
+    applyRoadbedRecessionAndSyncPhysics();
     bakeHeightmapGpuAndQuadtree();
 
     // ------------------------------------------------------------------------
-    // PHASE 5: Emit Terrain-Conforming Subdivided Roads, Sidewalks & Street Props
+    // PHASE 5: Emit Zero-Clip Subdivided Hermite Roads (12 strips/arm), Sidewalks & Props
     // ------------------------------------------------------------------------
     auto placeTrafficGantry = [&](int nodeIdx, float px, float pz, float yaw, bool controlsXAxis) {
-        float gy = getGroundHeight(px, pz) + 0.18f;
+        float gy = getGroundHeight(px, pz) + 0.06f;
         Mat4 m = Mat4::trs({px, gy, pz}, yaw, 0.0f, 0.0f, Vec3(1.0f));
         m_staticInstances.push_back(makeStaticInst(
             MeshID::TrafficLight, m,
@@ -1632,33 +1884,33 @@ void CityWorld::generate(uint32_t seed) {
         }
     };
 
-    // Helper: emits a subdivided pitched asphalt strip + optional left/right raised concrete sidewalks
-    auto emitSlopedRoadArm = [&](Vec2 a, Vec2 b, float yaw, bool emitSidewalks) {
-        constexpr int SUBDIV = 6;
+    // High-density 12-strip Hermite road arm (~4.65m per strip) matching recessed roadbed to <1cm!
+    auto emitSlopedRoadArm = [&](Vec2 a, float ha, Vec2 b, float hb, float yaw, bool emitSidewalks) {
+        constexpr int SUBDIV = 12;
         Vec2 ab = b - a;
         float totalLen = ab.length();
         if (totalLen <= ROAD_WIDTH + 1.0f) return;
         Vec2 dir = ab / totalLen;
-        Vec2 perp{-dir.y, dir.x}; // Right-hand perpendicular in XZ
+        Vec2 perp{-dir.y, dir.x};
 
-        float startD = ROAD_WIDTH * 0.5f - 0.15f;
-        float endD   = totalLen - ROAD_WIDTH * 0.5f + 0.15f;
+        float startD = ROAD_WIDTH * 0.5f;
+        float endD   = totalLen - ROAD_WIDTH * 0.5f;
         float span   = endD - startD;
         float step   = span / float(SUBDIV);
 
         for (int s = 0; s < SUBDIV; ++s) {
-            float d0 = startD + float(s) * step;
-            float d1 = startD + float(s + 1) * step;
-            Vec2 p0 = a + dir * d0;
-            Vec2 p1 = a + dir * d1;
-            Vec2 pm = (p0 + p1) * 0.5f;
+            float t0 = float(s) / float(SUBDIV);
+            float t1 = float(s + 1) / float(SUBDIV);
+            float d0 = startD + t0 * span;
+            float d1 = startD + t1 * span;
+            Vec2 pm  = a + dir * ((d0 + d1) * 0.5f);
 
-            float h0 = getGroundHeight(p0.x, p0.y);
-            float h1 = getGroundHeight(p1.x, p1.y);
-            float hm = 0.5f * (h0 + h1) + 0.10f;
+            float h0 = evalRoadHermite(ha, hb, t0);
+            float h1 = evalRoadHermite(ha, hb, t1);
+            float hm = 0.5f * (h0 + h1) + 0.02f;
             float dh = h1 - h0;
             float pitch = -std::atan2(dh, step);
-            float len3D = std::sqrt(step * step + dh * dh) + 0.20f;
+            float len3D = std::sqrt(step * step + dh * dh) + 0.14f;
 
             m_staticInstances.push_back(makeStaticInst(
                 MeshID::RoadSegment,
@@ -1671,8 +1923,7 @@ void CityWorld::generate(uint32_t seed) {
                 for (float side : {-1.0f, 1.0f}) {
                     Vec2 sp = pm + perp * (side * swOff);
                     if (evaluateSolidLandSignedDist(sp.x, sp.y) < 3.5f) continue;
-                    // Sidewalk block sits from local y=0..1, so shift down by 1.0m to embed solid concrete curb!
-                    float swH = 1.20f;
+                    float swH = 1.35f;
                     float swTop = hm + 0.14f;
                     m_staticInstances.push_back(makeStaticInst(
                         MeshID::SidewalkBlock,
@@ -1689,17 +1940,11 @@ void CityWorld::generate(uint32_t seed) {
         int gx = int(std::round(n.pos.x / BLOCK_SIZE));
         int gz = int(std::round(n.pos.y / BLOCK_SIZE));
 
-        // Sloped intersection asphalt pad conforming to local terrain normal
-        float hNode = getGroundHeight(n.pos.x, n.pos.y) + 0.09f;
-        Vec3 nNode = getGroundNormal(n.pos.x, n.pos.y);
-        float slopeZ = -nNode.z / std::max(nNode.y, 0.25f);
-        float slopeX = -nNode.x / std::max(nNode.y, 0.25f);
-        float nodePitch = -std::atan(slopeZ);
-        float nodeRoll  =  std::atan(slopeX);
-
+        // Dead-flat intersection asphalt pad matching the flat intersection landing at nodeElev[i]!
+        float hNode = getGroundHeight(n.pos.x, n.pos.y);
         m_staticInstances.push_back(makeStaticInst(
             MeshID::RoadSegment,
-            Mat4::trs({n.pos.x, hNode, n.pos.y}, 0.0f, nodePitch, nodeRoll, {ROAD_WIDTH + 0.3f, 1.0f, ROAD_WIDTH + 0.3f}),
+            Mat4::trs({n.pos.x, hNode + 0.02f, n.pos.y}, 0.0f, 0.0f, 0.0f, {ROAD_WIDTH + 0.18f, 1.0f, ROAD_WIDTH + 0.18f}),
             {0.84f, 0.84f, 0.86f}, MaterialType::Asphalt, 0.78f, 0.0f, 0.0f, false
         ));
 
@@ -1708,7 +1953,6 @@ void CityWorld::generate(uint32_t seed) {
             if (n.neighbors[d] >= 0) ++deg;
         }
 
-        // Traffic Light Gantries at major Downtown & Midtown intersections
         bool inSignalCore = (std::abs(gx) <= 3 && std::abs(gz) <= 2) ||
                             (std::abs(gx) <= 4 && std::abs(gz) <= 3 && ((gx + gz) & 1) == 0);
         if (n.hasTrafficLight && deg >= 3 && inSignalCore) {
@@ -1721,16 +1965,14 @@ void CityWorld::generate(uint32_t seed) {
             }
         }
 
-        // Roadside Fire Hydrant, Blue Mailbox & Trash Bin
         if (std::abs(gx) <= 4 && std::abs(gz) <= 3 && deg >= 3) {
             float curbOff = ROAD_WIDTH * 0.5f + 0.95f;
             float hx = n.pos.x - curbOff;
             float hz = n.pos.y + curbOff + 3.2f;
             if (evaluateSolidLandSignedDist(hx, hz) > 4.0f) {
-                float hy = getGroundHeight(hx, hz) + 0.20f;
                 m_staticInstances.push_back(makeStaticInst(
                     MeshID::FireHydrant,
-                    Mat4::trs({hx, hy, hz}, HALF_PI, 0.0f, 0.0f, Vec3(1.0f)),
+                    Mat4::trs({hx, getGroundHeight(hx, hz) + 0.04f, hz}, HALF_PI, 0.0f, 0.0f, Vec3(1.0f)),
                     {0.88f, 0.14f, 0.10f}, MaterialType::CarPaint, 0.24f, 0.45f, 0.0f, true
                 ));
             }
@@ -1738,10 +1980,9 @@ void CityWorld::generate(uint32_t seed) {
                 float mx = n.pos.x + curbOff + 0.6f;
                 float mz = n.pos.y - curbOff - 3.6f;
                 if (evaluateSolidLandSignedDist(mx, mz) > 4.0f) {
-                    float my = getGroundHeight(mx, mz) + 0.20f;
                     m_staticInstances.push_back(makeStaticInst(
                         MeshID::Mailbox,
-                        Mat4::trs({mx, my, mz}, -HALF_PI, 0.0f, 0.0f, Vec3(1.0f)),
+                        Mat4::trs({mx, getGroundHeight(mx, mz) + 0.04f, mz}, -HALF_PI, 0.0f, 0.0f, Vec3(1.0f)),
                         {0.14f, 0.30f, 0.66f}, MaterialType::CarPaint, 0.26f, 0.42f, 0.0f, true
                     ));
                 }
@@ -1750,10 +1991,9 @@ void CityWorld::generate(uint32_t seed) {
                 float tx = n.pos.x + curbOff + 0.5f;
                 float tz = n.pos.y + curbOff + 3.4f;
                 if (evaluateSolidLandSignedDist(tx, tz) > 4.0f) {
-                    float ty = getGroundHeight(tx, tz) + 0.20f;
                     m_staticInstances.push_back(makeStaticInst(
                         MeshID::TrashBin,
-                        Mat4::trs({tx, ty, tz}, 0.0f, 0.0f, 0.0f, Vec3(1.0f)),
+                        Mat4::trs({tx, getGroundHeight(tx, tz) + 0.04f, tz}, 0.0f, 0.0f, 0.0f, Vec3(1.0f)),
                         {0.24f, 0.36f, 0.30f}, MaterialType::WoodMetal, 0.52f, 0.48f, 0.0f, true
                     ));
                 }
@@ -1764,14 +2004,15 @@ void CityWorld::generate(uint32_t seed) {
         int nbX = n.neighbors[0];
         if (nbX >= 0) {
             const auto& m = m_roadNodes[size_t(nbX)];
+            float hNbX = getGroundHeight(m.pos.x, m.pos.y);
             float midX = (n.pos.x + m.pos.x) * 0.5f;
             bool urbanSW = (std::abs(gx) <= 5 && std::abs(gz) <= 5);
-            emitSlopedRoadArm(n.pos, m.pos, HALF_PI, urbanSW);
+            emitSlopedRoadArm(n.pos, hNode, m.pos, hNbX, HALF_PI, urbanSW);
 
             bool placeLamp = (std::abs(n.pos.x) <= 440.0f && std::abs(n.pos.y) <= 440.0f) && ((gz & 1) == 0);
             if (placeLamp) {
                 float lz = n.pos.y - (ROAD_WIDTH * 0.5f + 1.25f);
-                float ly = getGroundHeight(midX, lz) + 0.18f;
+                float ly = getGroundHeight(midX, lz) + 0.04f;
                 m_staticInstances.push_back(makeStaticInst(
                     MeshID::StreetLamp,
                     Mat4::trs({midX, ly, lz}, 0.0f, 0.0f, 0.0f, Vec3(1.0f)),
@@ -1786,7 +2027,7 @@ void CityWorld::generate(uint32_t seed) {
                 for (float dxOff : {-14.0f, 14.0f}) {
                     float tx = midX + dxOff;
                     if (evaluateSolidLandSignedDist(tx, swZ) > 5.0f) {
-                        float ty = getGroundHeight(tx, swZ) + 0.18f;
+                        float ty = getGroundHeight(tx, swZ) + 0.04f;
                         if (coastalAv) {
                             Mat4 pm = Mat4::trs({tx, ty, swZ}, rng.range(0.0f, TWO_PI), 0.0f, 0.0f, Vec3(rng.range(0.88f, 1.08f)));
                             m_staticInstances.push_back(makeStaticInst(MeshID::PalmTrunk, pm, {0.92f, 0.84f, 0.74f}, MaterialType::WoodMetal, 0.88f, 0.0f, 0.0f, true));
@@ -1805,11 +2046,10 @@ void CityWorld::generate(uint32_t seed) {
                 }
             }
 
-            // Bus stop along prime E-W boulevards
             if (std::abs(gx) <= 3 && (gz == 0 || gz == 2 || gz == -2) && ((gx & 1) == 0)) {
                 float bsz = n.pos.y + (ROAD_WIDTH * 0.5f + 2.1f);
                 if (evaluateSolidLandSignedDist(midX + 6.0f, bsz) > 4.0f) {
-                    float bsy = getGroundHeight(midX + 6.0f, bsz) + 0.18f;
+                    float bsy = getGroundHeight(midX + 6.0f, bsz) + 0.04f;
                     m_staticInstances.push_back(makeStaticInst(
                         MeshID::BusStop,
                         Mat4::trs({midX + 6.0f, bsy, bsz}, PI, 0.0f, 0.0f, Vec3(1.0f)),
@@ -1817,7 +2057,7 @@ void CityWorld::generate(uint32_t seed) {
                     ));
                     m_staticInstances.push_back(makeStaticInst(
                         MeshID::TrashBin,
-                        Mat4::trs({midX + 8.9f, getGroundHeight(midX + 8.9f, bsz) + 0.18f, bsz}, 0.0f, 0.0f, 0.0f, Vec3(1.0f)),
+                        Mat4::trs({midX + 8.9f, getGroundHeight(midX + 8.9f, bsz) + 0.04f, bsz}, 0.0f, 0.0f, 0.0f, Vec3(1.0f)),
                         {0.24f, 0.36f, 0.30f}, MaterialType::WoodMetal, 0.52f, 0.48f, 0.0f, true
                     ));
                     m_pedSpawnPoints.push_back({midX + 5.2f, getGroundHeight(midX + 5.2f, bsz - 1.0f), bsz - 1.0f});
@@ -1838,14 +2078,15 @@ void CityWorld::generate(uint32_t seed) {
         int nbZ = n.neighbors[2];
         if (nbZ >= 0) {
             const auto& m = m_roadNodes[size_t(nbZ)];
+            float hNbZ = getGroundHeight(m.pos.x, m.pos.y);
             float midZ = (n.pos.y + m.pos.y) * 0.5f;
             bool urbanSW = (std::abs(gx) <= 5 && std::abs(gz) <= 5);
-            emitSlopedRoadArm(n.pos, m.pos, 0.0f, urbanSW);
+            emitSlopedRoadArm(n.pos, hNode, m.pos, hNbZ, 0.0f, urbanSW);
 
             bool placeLamp = (std::abs(n.pos.x) <= 440.0f && std::abs(n.pos.y) <= 440.0f) && ((gx & 1) == 0);
             if (placeLamp) {
                 float lx = n.pos.x - (ROAD_WIDTH * 0.5f + 1.25f);
-                float ly = getGroundHeight(lx, midZ) + 0.18f;
+                float ly = getGroundHeight(lx, midZ) + 0.04f;
                 m_staticInstances.push_back(makeStaticInst(
                     MeshID::StreetLamp,
                     Mat4::trs({lx, ly, midZ}, HALF_PI, 0.0f, 0.0f, Vec3(1.0f)),
@@ -1860,7 +2101,7 @@ void CityWorld::generate(uint32_t seed) {
                 for (float dzOff : {-14.0f, 14.0f}) {
                     float tz = midZ + dzOff;
                     if (evaluateSolidLandSignedDist(swX, tz) > 5.0f) {
-                        float ty = getGroundHeight(swX, tz) + 0.18f;
+                        float ty = getGroundHeight(swX, tz) + 0.04f;
                         if (coastalAv || gx == 0) {
                             Mat4 pm = Mat4::trs({swX, ty, tz}, rng.range(0.0f, TWO_PI), 0.0f, 0.0f, Vec3(rng.range(0.88f, 1.08f)));
                             m_staticInstances.push_back(makeStaticInst(MeshID::PalmTrunk, pm, {0.92f, 0.84f, 0.74f}, MaterialType::WoodMetal, 0.88f, 0.0f, 0.0f, true));
@@ -1871,7 +2112,7 @@ void CityWorld::generate(uint32_t seed) {
                             m_staticInstances.push_back(makeStaticInst(MeshID::TreeCanopy, tm, {0.88f, 1.00f, 0.86f}, MaterialType::Foliage, 0.76f, 0.0f, 0.0f, true));
                         }
                         if (gx == 0 || ((gx + gz) & 1) == 0) {
-                            float by = getGroundHeight(swX - 0.5f, midZ) + 0.18f;
+                            float by = getGroundHeight(swX - 0.5f, midZ) + 0.04f;
                             m_staticInstances.push_back(makeStaticInst(
                                 MeshID::BenchProp,
                                 Mat4::trs({swX - 0.5f, by, midZ}, HALF_PI, 0.0f, 0.0f, Vec3(1.0f)),
@@ -1885,7 +2126,7 @@ void CityWorld::generate(uint32_t seed) {
             if (std::abs(gz) <= 2 && (gx == 0 || gx == -2 || gx == 2) && ((gz & 1) == 0)) {
                 float bsx = n.pos.x + (ROAD_WIDTH * 0.5f + 2.1f);
                 if (evaluateSolidLandSignedDist(bsx, midZ - 6.0f) > 4.0f) {
-                    float bsy = getGroundHeight(bsx, midZ - 6.0f) + 0.18f;
+                    float bsy = getGroundHeight(bsx, midZ - 6.0f) + 0.04f;
                     m_staticInstances.push_back(makeStaticInst(
                         MeshID::BusStop,
                         Mat4::trs({bsx, bsy, midZ - 6.0f}, -HALF_PI, 0.0f, 0.0f, Vec3(1.0f)),
@@ -1905,7 +2146,6 @@ void CityWorld::generate(uint32_t seed) {
         }
     }
 
-    // Prominent parked cars right around Downtown spawn (0, 0)
     const std::array<Vec2, 4> heroParkedXZ = {{{5.6f, 26.0f}, {-5.6f, -28.0f}, {28.0f, 5.6f}, {-30.0f, -5.6f}}};
     for (int k = 3; k >= 0; --k) {
         Vec2 p = heroParkedXZ[size_t(k)];
@@ -1915,7 +2155,6 @@ void CityWorld::generate(uint32_t seed) {
     // ------------------------------------------------------------------------
     // PHASE 6: Emit Carved-Pad Buildings, Foundation Plinths, Stores, Parks & Props
     // ------------------------------------------------------------------------
-    // Harborfront Quay Promenades
     for (const auto& pr : promenades) {
         m_staticInstances.push_back(makeStaticInst(
             MeshID::SidewalkBlock,
@@ -1944,7 +2183,6 @@ void CityWorld::generate(uint32_t seed) {
         m_pedSpawnPoints.push_back({pr.px - 2.0f,  swTop, 160.0f});
     }
 
-    // Pedestrian spawns around every urban city block
     float pedOff = (BLOCK_SIZE - ROAD_WIDTH - 0.08f) * 0.5f - 1.8f;
     for (int bz = -7; bz <= 6; ++bz) {
         for (int bx = -7; bx <= 6; ++bx) {
@@ -1955,7 +2193,7 @@ void CityWorld::generate(uint32_t seed) {
             DistrictType dist = getDistrict(cx, cz);
             auto pushPed = [&](float px, float pz) {
                 if (evaluateSolidLandSignedDist(px, pz) > 4.0f) {
-                    m_pedSpawnPoints.push_back({px, getGroundHeight(px, pz) + 0.18f, pz});
+                    m_pedSpawnPoints.push_back({px, getGroundHeight(px, pz) + 0.04f, pz});
                 }
             };
             if (dist == DistrictType::Downtown || dist == DistrictType::Midtown || dist == DistrictType::HarborMarina) {
@@ -1971,7 +2209,6 @@ void CityWorld::generate(uint32_t seed) {
         }
     }
 
-    // Emit every carved-pad building + concrete architectural foundation plinth + elevated AABB collider!
     for (const auto& b : pendingBuildings) {
         Vec3 bPos{b.cx, b.padY, b.cz};
         m_staticInstances.push_back(makeStaticInst(
@@ -1980,11 +2217,10 @@ void CityWorld::generate(uint32_t seed) {
             b.tint, b.mat, b.rough, b.metal, b.emissive, true
         ));
 
-        // Architectural concrete foundation terrace plinth embedded 3.2m into the carved pad (zero hillside gaps!)
         if (b.addPlinth) {
             m_staticInstances.push_back(makeStaticInst(
                 MeshID::GroundQuad,
-                Mat4::trs({b.cx, b.padY + 0.03f, b.cz}, b.yaw, 0.0f, 0.0f, {b.w + 1.6f, 3.2f, b.d + 1.6f}),
+                Mat4::trs({b.cx, b.padY + 0.03f, b.cz}, b.yaw, 0.0f, 0.0f, {b.w + 1.4f, 3.5f, b.d + 1.4f}),
                 {0.78f, 0.77f, 0.75f}, MaterialType::Concrete, 0.86f, 0.0f, 0.0f, false
             ));
         }
@@ -2033,7 +2269,6 @@ void CityWorld::generate(uint32_t seed) {
         }
     }
 
-    // Emit industrial container yard stacks on their carved flat yard pads
     for (const auto& cs : pendingCrates) {
         float cw = 3.2f, ch = 2.9f, cl = 8.4f;
         for (int st = 0; st < cs.stackH; ++st) {
@@ -2047,13 +2282,11 @@ void CityWorld::generate(uint32_t seed) {
                          {cs.px + 4.3f, cs.padY + float(cs.stackH) * 2.95f, cs.pz + 1.7f}}, cs.dist, false);
     }
 
-    // Emit pocket park pedestrian spawns
     for (const auto& pk : pendingParks) {
         m_pedSpawnPoints.push_back({pk.cx - 5.0f, pk.padY, pk.cz});
         m_pedSpawnPoints.push_back({pk.cx + 5.0f, pk.padY, pk.cz});
     }
 
-    // Emit ALL queued trees, palms, bushes, benches & trash bins at exact final carved heightmap elevation!
     for (const auto& pr : pendingProps) {
         float gy = getGroundHeight(pr.x, pr.z);
         if (gy < 0.35f) continue;

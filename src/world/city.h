@@ -78,10 +78,10 @@ public:
     static constexpr float GROUND_LEVEL = 2.4f;
 
     // Dynamically tessellated CDLOD Quadtree Heightmap Terrain constants
-    static constexpr int   HEIGHTMAP_RES = 1024;
+    static constexpr int   HEIGHTMAP_RES = 4096;   // 0.390625m / texel across 1600m world (16x higher res!)
     static constexpr float TERRAIN_MIN   = -800.0f;
     static constexpr float TERRAIN_SPAN  = 1600.0f;
-    static constexpr int   QUADTREE_MAX_LEVEL = 6; // Level 0 = 1600m .. Level 6 = 25m (1.5625m/quad)
+    static constexpr int   QUADTREE_MAX_LEVEL = 7; // Level 0 = 1600m .. Level 7 = 12.5m (32x32 quads => 0.39m/quad!)
 
     struct BuildingPad {
         float cx = 0.0f;
@@ -103,10 +103,12 @@ public:
     float getWaterDepth(float x, float z) const;     // > 0 in water, 0 on land
     DistrictType getDistrict(float x, float z) const;
 
-    // Dynamic CDLOD Quadtree node selection (frustum-culled for camera, omnidirectional for CSM/probe)
+    // Dynamic CDLOD Quadtree node selection (screen-space geometric error + building footprint + road edge aware!)
     void selectTerrainNodes(
         const Vec3& camPos,
         const Mat4& viewProj,
+        float viewportHeightPx,
+        float fovYRad,
         bool frustumCull,
         int maxLodCap,
         std::vector<GpuTerrainNode>& outNodes) const;
@@ -153,21 +155,28 @@ private:
     static constexpr float GRID_CELL = 1600.0f / GRID_DIM;
     std::vector<std::vector<uint32_t>> m_spatialGrid;
 
-    // Heightmap terrain + carved building footprints + CDLOD Quadtree bounds
-    struct QuadtreeBounds {
+    // Heightmap terrain + carved building footprints + roadbed lock + 8-level Error/Footprint Quadtree
+    struct QuadtreeNodeInfo {
         float minY = -16.0f;
         float maxY = 64.0f;
+        float geometricError = 0.0f;     // True max height deviation inside node (meters)
+        uint8_t flags = 0;               // bit 0 = hasBuildingFootprint, bit 1 = hasRoadEdge
     };
-    std::vector<float> m_heightmap;           // HEIGHTMAP_RES * HEIGHTMAP_RES
-    std::vector<float> m_biomeMap;            // HEIGHTMAP_RES * HEIGHTMAP_RES
+    std::vector<float> m_heightmap;              // Visual GPU heightmap (roadbeds recessed -0.35m so roads NEVER clip!)
+    std::vector<float> m_physHeightmap;          // Exact physical surface heightmap (flush on roads/pads/hills)
+    std::vector<float> m_biomeMap;               // Surface biome mask (cleared after GPU bake)
+    std::vector<uint8_t> m_featureMask;          // bit 0 = building pad, bit 1 = road asphalt, bit 2 = sidewalk
+    std::vector<float> m_roadSurfaceMap;         // Exact analytical road/intersection elevation inside road corridors
+    std::vector<float> m_roadWeightMap;          // Smooth corridor mask (1.0 on asphalt, fades across shoulder)
     std::vector<uint16_t> m_heightmapGpuRgba16f; // 4 * HEIGHTMAP_RES * HEIGHTMAP_RES (IEEE fp16)
     std::vector<BuildingPad> m_carvedPads;
-    std::vector<QuadtreeBounds> m_quadtreeBounds; // Complete quadtree levels 0..QUADTREE_MAX_LEVEL
+    std::vector<QuadtreeNodeInfo> m_quadtreeNodes; // Complete 8-level quadtree (levels 0..7, 21,845 nodes)
 
-    float sampleHeightmapBilinear(float x, float z) const;
+    float sampleHeightGridBilinear(const std::vector<float>& grid, float x, float z) const;
     void  buildBaseHeightmap(uint32_t seed);
     void  smoothRoadCorridorsOnHeightmap();
     void  carveBuildingPadsIntoHeightmap();
+    void  applyRoadbedRecessionAndSyncPhysics();
     void  bakeHeightmapGpuAndQuadtree();
 
     void addCollider(const AABB& box, DistrictType dist, bool isPier = false);

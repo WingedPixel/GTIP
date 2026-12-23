@@ -123,8 +123,8 @@ vec3 evalTerrainVertex(vec2 patchUV, float isSkirt, GpuTerrainNode node, bool en
     if (enableMorph && node.originSizeLevel.w > 0.5) {
         float dist = length(vec3(rawXZ.x, hmRaw.r, rawXZ.y) - scene.cameraPosTime.xyz);
         float morphK = clamp((dist - node.morphSkirt.x) / max(node.morphSkirt.y - node.morphSkirt.x, 1.0), 0.0, 1.0);
-        vec2 gridCoord = patchUV * gridQuads;
-        vec2 fracOdd = fract(gridCoord * 0.5) * 2.0; // 1.0 on odd verts, 0.0 on even coarse-parent verts
+        vec2 gridCoord = round(patchUV * gridQuads);
+        vec2 fracOdd = mod(gridCoord, 2.0); // Exact 1.0 on odd verts, 0.0 on even coarse-parent verts
         finalUV = (gridCoord - fracOdd * morphK) / gridQuads;
     }
 

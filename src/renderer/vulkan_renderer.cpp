@@ -2778,9 +2778,10 @@ struct VulkanRenderer::Impl {
         }
         std::memcpy(frame.cascadeUBO.mapped, &csm, sizeof(CascadeUBO));
 
-        // Select dynamically tessellated CDLOD Quadtree Terrain leaves (frustum-culled for camera + global for CSM/probe)
-        city.selectTerrainNodes(cam.position, viewProjUnjit, true, CityWorld::QUADTREE_MAX_LEVEL, cpuTerrainCamNodes);
-        city.selectTerrainNodes(cam.position, viewProjUnjit, false, 4, cpuTerrainGlobalNodes);
+        // Select dynamically tessellated 8-level Error & Footprint-Aware CDLOD Quadtree Terrain leaves
+        const float vpHeightPx = static_cast<float>(swapchainExtent.height);
+        city.selectTerrainNodes(cam.position, viewProjUnjit, vpHeightPx, cam.fovY, true, CityWorld::QUADTREE_MAX_LEVEL, cpuTerrainCamNodes);
+        city.selectTerrainNodes(cam.position, viewProjUnjit, vpHeightPx, cam.fovY, false, 4, cpuTerrainGlobalNodes);
 
         terrainCamCount = std::min(static_cast<uint32_t>(cpuTerrainCamNodes.size()), MAX_TERRAIN_NODES);
         terrainGlobalOffset = terrainCamCount;
@@ -3267,7 +3268,7 @@ struct VulkanRenderer::Impl {
             hb.addText(px + 12.0f, py + 50.0f, 1.5f, perfBuf, colGreen);
 
             char entBuf[128];
-            std::snprintf(entBuf, sizeof(entBuf), "CSM:4096 %.0f-%.0fM | PRB:512 GGX | QT:%u NODES",
+            std::snprintf(entBuf, sizeof(entBuf), "CSM:4096 %.0f-%.0fM | PRB:512 | HM:4K QT:%u",
                           sdsmNearSmooth, sdsmFarSmooth, terrainCamCount);
             hb.addText(px + 12.0f, py + 68.0f, 1.5f, entBuf, colMuted);
 
