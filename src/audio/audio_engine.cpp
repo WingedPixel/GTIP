@@ -35,7 +35,8 @@ enum class SoundKind : uint8_t {
     Rifle = 1,
     Shotgun = 2,
     Impact = 3,
-    Explosion = 4
+    Explosion = 4,
+    Thunder = 5
 };
 
 struct SoundEvent {
@@ -95,6 +96,7 @@ struct AudioEngine::Impl {
     std::atomic<float> sirenProximity{0.0f};
 
     std::atomic<float> oceanProximity{0.0f};
+    std::atomic<float> rainIntensity{0.0f};
 
     std::atomic<float> screechIntensity{0.0f};
     std::atomic<uint32_t> screechTriggerStamp{0};
@@ -115,6 +117,7 @@ struct AudioEngine::Impl {
     float smEngineSpeed = 0.0f;
     float smSirenAmp = 0.0f;
     float smOceanAmp = 0.0f;
+    float smRainAmp = 0.0f;
     float smScreechAmp = 0.0f;
     float screechHoldTimer = 0.0f;
     uint32_t lastScreechStamp = 0;
@@ -134,6 +137,8 @@ struct AudioEngine::Impl {
     float pinkL0 = 0.0f, pinkL1 = 0.0f, pinkL2 = 0.0f;
     float pinkR0 = 0.0f, pinkR1 = 0.0f, pinkR2 = 0.0f;
     float oceanLpL = 0.0f, oceanLpR = 0.0f;
+    float rainLpL = 0.0f, rainLpR = 0.0f;
+    float rainHpL = 0.0f, rainHpR = 0.0f;
     double oceanTime = 0.0;
 
     // Tire screech dual-resonant state-variable filter
@@ -205,6 +210,10 @@ struct AudioEngine::Impl {
             case SoundKind::Explosion:
                 v.duration = 1.65f;
                 v.pan = nextWhiteNoise(rng) * 0.15f;
+                break;
+            case SoundKind::Thunder:
+                v.duration = 2.85f;
+                v.pan = nextWhiteNoise(rng) * 0.30f;
                 break;
         }
     }
@@ -312,6 +321,17 @@ struct AudioEngine::Impl {
                 s = softClip((sub + roar + shock + crackle) * 1.45f) * 0.85f;
                 break;
             }
+            case SoundKind::Thunder: {
+                const float swell = clampfAudio(t * 2.4f, 0.0f, 1.0f);
+                const float rumbleEnv = swell * std::exp(-t * 0.92f) * (0.72f + 0.28f * std::sin(t * 7.2f));
+                const float crackEnv = std::exp(-t * 6.5f);
+                v.phaseA += (30.0f + 18.0f * crackEnv) * kInvSampleRate;
+                if (v.phaseA >= 1.0f) v.phaseA -= 1.0f;
+                const float sub = std::sin(v.phaseA * kTwoPi) * rumbleEnv * 0.56f;
+                v.lpState += (0.018f + 0.055f * crackEnv) * (n - v.lpState);
+                s = softClip((sub + v.lpState * rumbleEnv * 1.95f) * 0.95f) * 0.56f;
+                break;
+            }
         }
 
         s *= v.intensity;
@@ -334,6 +354,7 @@ struct AudioEngine::Impl {
             ? clampfAudio(sirenProximity.load(std::memory_order_relaxed), 0.0f, 1.0f)
             : 0.0f;
         const float targetOcean = clampfAudio(oceanProximity.load(std::memory_order_relaxed), 0.0f, 1.0f);
+        const float targetRain  = clampfAudio(rainIntensity.load(std::memory_order_relaxed), 0.0f, 1.0f);
 
         const uint32_t stamp = screechTriggerStamp.load(std::memory_order_relaxed);
         if (stamp != lastScreechStamp) {
@@ -355,6 +376,7 @@ struct AudioEngine::Impl {
             smEngineSpeed += smoothMed * (targetSpeed - smEngineSpeed);
             smSirenAmp += smoothFast * (targetSiren - smSirenAmp);
             smOceanAmp += smoothMed * (targetOcean - smOceanAmp);
+            smRainAmp  += smoothMed * (targetRain  - smRainAmp);
 
             if (screechHoldTimer > 0.0f) {
                 screechHoldTimer = std::max(0.0f, screechHoldTimer - kInvSampleRate);
@@ -466,6 +488,21 @@ struct AudioEngine::Impl {
                 const float oceanGain = smOceanAmp * 0.30f;
                 outL += oceanLpL * oceanGain * (0.65f + 0.55f * swellL);
                 outR += oceanLpR * oceanGain * (0.65f + 0.55f * swellR);
+            }
+
+            // 3b. Continuous Stereo Rain Ambience (band-passed patter + crisp droplet hiss)
+            if (smRainAmp > 0.002f) {
+                const float rL = nextWhiteNoise(rng);
+                const float rR = nextWhiteNoise(rng);
+                rainLpL += 0.24f * (rL - rainLpL);
+                rainLpR += 0.24f * (rR - rainLpR);
+                rainHpL += 0.035f * (rainLpL - rainHpL);
+                rainHpR += 0.035f * (rainLpR - rainHpR);
+                const float patL = rainLpL - rainHpL * 0.72f;
+                const float patR = rainLpR - rainHpR * 0.72f;
+                const float rainGain = smRainAmp * 0.20f;
+                outL += (patL * 0.85f + rL * 0.08f) * rainGain;
+                outR += (patR * 0.85f + rR * 0.08f) * rainGain;
             }
 
             // 4. Tire Screech (dual high-Q resonant bandpass noise)
@@ -655,6 +692,11 @@ void AudioEngine::setOceanState(float proximity01) {
     m_impl->oceanProximity.store(clampfAudio(proximity01, 0.0f, 1.0f), std::memory_order_relaxed);
 }
 
+void AudioEngine::setWeatherState(float rainIntensity01) {
+    if (!m_impl) return;
+    m_impl->rainIntensity.store(clampfAudio(rainIntensity01, 0.0f, 1.0f), std::memory_order_relaxed);
+}
+
 void AudioEngine::playGunshot(int weaponType) {
     if (!m_impl || !m_impl->deviceOpen) return;
     SoundKind kind = SoundKind::Rifle;
@@ -677,6 +719,11 @@ void AudioEngine::playTireScreech(float intensity) {
     if (!m_impl || !m_impl->deviceOpen) return;
     m_impl->screechIntensity.store(clampfAudio(intensity, 0.0f, 1.0f), std::memory_order_relaxed);
     m_impl->screechTriggerStamp.fetch_add(1, std::memory_order_relaxed);
+}
+
+void AudioEngine::playThunder(float intensity) {
+    if (!m_impl || !m_impl->deviceOpen) return;
+    m_impl->pushEvent(SoundKind::Thunder, intensity);
 }
 
 } // namespace gtip

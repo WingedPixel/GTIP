@@ -29,9 +29,18 @@ void main() {
     vec3 camRight = vec3(scene.view[0][0], scene.view[1][0], scene.view[2][0]);
     vec3 camUp    = vec3(scene.view[0][1], scene.view[1][1], scene.view[2][1]);
 
-    // Slightly stretch horizontal halo for siren/neon flares (type == 2)
-    vec2 scale = (inType > 1.5) ? vec2(1.45, 1.0) : vec2(1.0);
-    vec3 worldPos = inPos + (camRight * (corner.x * scale.x) + camUp * (corner.y * scale.y)) * inSize;
+    // Type 3: World-space slanted falling rain streaks (thin crisp motion-stretched raindrop ribbons!)
+    vec3 worldPos;
+    if (inType > 2.5) {
+        vec3 rainAxis = normalize(vec3(scene.weatherWind.x * 0.08, -1.0, scene.weatherWind.y * 0.08));
+        vec3 toCam = normalize(scene.cameraPosTime.xyz - inPos);
+        vec3 sideAxis = normalize(cross(toCam, rainAxis) + vec3(1e-4, 0.0, 0.0));
+        worldPos = inPos + sideAxis * (corner.x * inSize * 0.045) + rainAxis * (corner.y * inSize * 1.45);
+    } else {
+        // Slightly stretch horizontal halo for siren/neon flares (type == 2)
+        vec2 scale = (inType > 1.5) ? vec2(1.45, 1.0) : vec2(1.0);
+        worldPos = inPos + (camRight * (corner.x * scale.x) + camUp * (corner.y * scale.y)) * inSize;
+    }
 
     vLocalUV = corner;
     vColor = inColor;

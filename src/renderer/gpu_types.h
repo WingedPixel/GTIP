@@ -44,6 +44,8 @@ struct alignas(16) SceneUBO {
     Vec4 probeBoxMin;         // xyz = parallax correction AABB min, w = maxMip (5.0)
     Vec4 probeBoxMax;         // xyz = parallax correction AABB max, w = pad
     Vec4 terrainParams;       // x = worldMinX (-800), y = worldMinZ (-800), z = worldSpan (1600), w = invWorldSpan
+    Vec4 weatherParams;       // x = rainIntensity (0..1), y = wetness (0..1), z = fogWeatherBoost (0..1), w = lightningFlash (0..1)
+    Vec4 weatherWind;         // xy = windXZ (m/s), z = cloudTypeBias (0..1), w = cloudTemporalValid (0/1)
     uint32_t lightCount;
     uint32_t frameIndex;
     uint32_t debugViewMode;

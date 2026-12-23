@@ -220,7 +220,7 @@ void main() {
     float sunIntensity = scene.sunDirIntensity.w;
     vec3 sunColor = scene.sunColorTimeOfDay.rgb;
 
-    float sunVisibility = sampleCSM(worldPos, N, sunDir, viewDepth);
+    float sunVisibility = sampleCSM(worldPos, N, sunDir, viewDepth) * sampleCloudShadow(worldPos, sunDir);
 
     // Gentle moonlit directional fill when sun is below horizon
     float sunUp = smoothstep(-0.08, 0.12, sunDir.y);
@@ -288,6 +288,8 @@ void main() {
         float hemi = N.y * 0.5 + 0.5;
         giIrradiance = mix(scene.skyHorizonColor.rgb * 0.14, scene.skyZenithColor.rgb * 0.22, hemi);
     }
+    // Brief cool-white storm lightning ambient bounce across the city
+    giIrradiance += vec3(0.45, 0.55, 0.85) * (scene.weatherParams.w * (0.45 + 0.55 * max(N.y, 0.0)) * 0.95);
 
     float NdotV = max(dot(N, V), 1e-4);
     vec3 F_ibl = F_SchlickRoughness(NdotV, F0, roughness);

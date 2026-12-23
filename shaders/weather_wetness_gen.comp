@@ -1,0 +1,143 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+
+// ============================================================================
+// GPU Startup Baker for:
+//   pc.cascadeIndex == 0 -> 512x512 Tileable Synoptic Cloud Weather Map (binding 0):
+//       R = Regional Cloud Coverage (cumulus bands & clearings)
+//       G = Cloud Type (0.0=Stratus, 0.5=Stratocumulus, 1.0=Towering Cumulus/Cumulonimbus)
+//       B = Precipitation / Storm Core Optical Thickness
+//       A = High-Altitude Wispy Cirrus Filaments
+//   pc.cascadeIndex == 1 -> 1024x1024 World-Space Wetness & Puddle Map (binding 1):
+//       Derived directly from the 4096x4096 city/terrain heightmap (uHeightmap)!
+//       R = Puddle Basin Depth (flat/concave road & ground depressions; 0 on steep hills)
+//       G = Material Porosity / Water Absorption (darkening strength)
+//       B = Vertical Rain-Runoff / Drip Streak Mask
+//       A = Uneven Evaporation / Drying Mask
+// ============================================================================
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 2, binding = 0, rgba8) writeonly uniform image2D uOutWeather;
+layout(set = 2, binding = 1, rgba8) writeonly uniform image2D uOutWetness;
+
+float hash21Tile(vec2 p, float period) {
+    p = mod(p, period);
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+float noise2DTile(vec2 uv, float freq) {
+    vec2 p = uv * freq;
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    float a = hash21Tile(i, freq);
+    float b = hash21Tile(i + vec2(1.0, 0.0), freq);
+    float c = hash21Tile(i + vec2(0.0, 1.0), freq);
+    float d = hash21Tile(i + vec2(1.0, 1.0), freq);
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float fbm2DTile(vec2 uv, float baseFreq, int octaves) {
+    float sum = 0.0;
+    float amp = 0.5;
+    float norm = 0.0;
+    float f = baseFreq;
+    for (int i = 0; i < octaves; ++i) {
+        sum += amp * noise2DTile(uv, f);
+        norm += amp;
+        f *= 2.0;
+        amp *= 0.5;
+    }
+    return sum / max(norm, 1e-4);
+}
+
+float worley2DTile(vec2 uv, float freq) {
+    vec2 p = uv * freq;
+    vec2 id = floor(p);
+    vec2 f  = fract(p);
+    float minD = 10.0;
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            vec2 nb = vec2(float(dx), float(dy));
+            vec2 o = vec2(hash21Tile(id + nb, freq), hash21Tile(id + nb + vec2(19.0, 7.0), freq));
+            vec2 diff = nb + o - f;
+            minD = min(minD, dot(diff, diff));
+        }
+    }
+    return clamp(1.0 - sqrt(minD), 0.0, 1.0);
+}
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+
+    if (pc.cascadeIndex == 0u) {
+        ivec2 dim = imageSize(uOutWeather);
+        if (any(greaterThanEqual(gid, dim))) return;
+        vec2 uv = (vec2(gid) + 0.5) / vec2(dim);
+
+        // Domain-warped synoptic weather fronts
+        vec2 warp = vec2(fbm2DTile(uv + vec2(0.13, 0.27), 4.0, 3),
+                         fbm2DTile(uv + vec2(0.61, 0.43), 4.0, 3)) - 0.5;
+        vec2 wuv = fract(uv + warp * 0.14);
+
+        float covA = fbm2DTile(wuv, 4.0, 5);
+        float covB = worley2DTile(wuv, 6.0);
+        float coverage = clamp(mix(covA, covB, 0.34), 0.0, 1.0);
+
+        // Cloud Type: varied mix of flat stratus, stratocumulus, and towering cumulus
+        float cType = clamp(fbm2DTile(fract(uv + vec2(0.37, 0.19) + warp * 0.08), 3.0, 4) * 1.15 - 0.06, 0.0, 1.0);
+
+        // Precipitation / Optical Density cores
+        float precip = clamp(smoothstep(0.28, 0.85, fbm2DTile(fract(uv + vec2(0.71, 0.53)), 4.0, 4)), 0.0, 1.0);
+
+        // High-altitude sheared cirrus streaks
+        vec2 cirrusUV = fract(vec2(uv.x * 1.0 + warp.x * 0.25, uv.y * 2.0 + warp.y * 0.18));
+        float cNoise = fbm2DTile(cirrusUV, 6.0, 4);
+        float cDetail = fbm2DTile(fract(uv * 2.0 + warp * 0.35), 8.0, 3);
+        float cirrus = clamp(smoothstep(0.46, 0.82, cNoise * 0.72 + cDetail * 0.28), 0.0, 1.0);
+
+        imageStore(uOutWeather, gid, vec4(coverage, cType, precip, cirrus));
+    } else {
+        ivec2 dim = imageSize(uOutWetness);
+        if (any(greaterThanEqual(gid, dim))) return;
+        vec2 uv = (vec2(gid) + 0.5) / vec2(dim);
+
+        // Sample the 4096x4096 world heightmap + surrounding neighborhood to find flat/concave drainage basins!
+        vec4 hmC = textureLod(uHeightmap, uv, 2.0);
+        float texStep = 1.0 / 512.0;
+        float hL = textureLod(uHeightmap, clamp(uv + vec2(-texStep, 0.0), 0.0, 1.0), 2.0).r;
+        float hR = textureLod(uHeightmap, clamp(uv + vec2( texStep, 0.0), 0.0, 1.0), 2.0).r;
+        float hD = textureLod(uHeightmap, clamp(uv + vec2(0.0, -texStep), 0.0, 1.0), 2.0).r;
+        float hU = textureLod(uHeightmap, clamp(uv + vec2(0.0,  texStep), 0.0, 1.0), 2.0).r;
+
+        float slopeLen = length(hmC.gb);
+        float flatness = smoothstep(0.24, 0.03, slopeLen); // Puddles only pool on flat/gentle surfaces!
+        float avgNb = 0.25 * (hL + hR + hD + hU);
+        float concavity = clamp((avgNb - hmC.r) * 1.65 + 0.5, 0.0, 1.0);
+
+        // Multi-scale organic puddle pockets (road ruts, curb gutters, plaza depressions)
+        float puddleMacro = fbm2DTile(uv, 32.0, 4);
+        float puddleMid   = fbm2DTile(fract(uv + vec2(0.17, 0.41)), 64.0, 3);
+        float puddleMicro = worley2DTile(uv, 96.0);
+
+        // Urban paved areas (biome ~ 0.66) collect sleek street puddles; grass/hills collect smaller damp hollows
+        float urbanBoost = 1.0 - smoothstep(0.75, 0.96, hmC.a);
+        float rawPuddle = puddleMacro * 0.52 + puddleMid * 0.32 + puddleMicro * 0.16;
+        rawPuddle = mix(rawPuddle, rawPuddle * 0.72 + concavity * 0.34, 0.45);
+        float puddleDepth = clamp(rawPuddle * flatness * mix(0.72, 1.15, urbanBoost), 0.0, 1.0);
+
+        // Porosity: high on urban asphalt/concrete/soil, varies organically
+        float porosity = clamp(0.62 + 0.34 * fbm2DTile(fract(uv + vec2(0.53, 0.11)), 48.0, 3), 0.25, 1.0);
+
+        // Vertical rain-runoff streak mask (sampled by facades/windows during rain)
+        float runoff = clamp(fbm2DTile(vec2(uv.x, uv.y), 64.0, 3), 0.0, 1.0);
+
+        // Uneven drying variation mask (depressions stay damp longest)
+        float dryVar = clamp(0.45 * puddleDepth + 0.55 * fbm2DTile(fract(uv + vec2(0.29, 0.77)), 24.0, 3), 0.0, 1.0);
+
+        imageStore(uOutWetness, gid, vec4(puddleDepth, porosity, runoff, dryVar));
+    }
+}

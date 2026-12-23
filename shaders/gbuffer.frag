@@ -475,6 +475,9 @@ void main() {
         N = -N;
     }
 
+    // Apply World-Space Rain Wetness Map, porosity darkening, standing puddles & animated raindrop ripples!
+    applyRainWetnessPBR(vWorldPos, N, albedo, roughness, coat, metallic, matType);
+
     // Unjittered screen-space motion vector: currUV - prevUV
     vec2 currNDC = vCurrClipUnjittered.xy / (abs(vCurrClipUnjittered.w) > 1e-5 ? vCurrClipUnjittered.w : 1e-5);
     vec2 prevNDC = vPrevClipUnjittered.xy / (abs(vPrevClipUnjittered.w) > 1e-5 ? vPrevClipUnjittered.w : 1e-5);

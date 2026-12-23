@@ -13,6 +13,7 @@ layout(set = 1, binding = 3) uniform sampler2D uGBufVelocity;
 layout(set = 1, binding = 4) uniform sampler2D uDepthTex;
 layout(set = 1, binding = 5) uniform sampler2DArray uCsmShadowMap;
 layout(set = 1, binding = 6) uniform sampler2D uSsaoTex;
+layout(set = 1, binding = 7) uniform sampler2D uCloudTex;
 layout(set = 1, binding = 9) uniform sampler2D uSsrTex;
 layout(set = 1, binding = 10) uniform sampler2D uTaaHistoryTex;
 layout(set = 1, binding = 11) uniform sampler2D uBloomTex;
@@ -100,7 +101,8 @@ vec3 evalPhysicalLensFlare(vec2 uv, float aspect) {
                 vis *= 0.2;
 
                 float screenFade = 1.0 - smoothstep(0.55, 1.05, length(sunUV - 0.5) * 1.45);
-                float sunEnergy = vis * sunUp * screenFade * clamp(scene.sunDirIntensity.w * 0.14, 0.0, 1.2);
+                float weatherOcc = 1.0 - clamp(scene.weatherParams.x * 0.90 + scene.weatherParams.z * 0.85, 0.0, 0.95);
+                float sunEnergy = vis * sunUp * screenFade * weatherOcc * clamp(scene.sunDirIntensity.w * 0.14, 0.0, 1.2);
 
                 if (sunEnergy > 0.002) {
                     vec3 sunCol = scene.sunColorTimeOfDay.rgb;
@@ -282,7 +284,7 @@ vec3 evalDebugView(uint mode, vec2 uv, float aspect) {
         // Thin border lines between quadrants
         if (abs(uv.x - 0.5) < 0.002 || abs(uv.y - 0.5) < 0.002) return vec3(1.0, 0.85, 0.2);
         return vec3(pow(clamp(sd, 0.0, 1.0), 0.7));
-    } else {
+    } else if (mode == 15u) {
         // Mode 15: 2x2 Split-Screen Inspector (TL=Final, TR=SSAO, BL=SSR, BR=Bloom+Glare)
         if (abs(uv.x - 0.5) < 0.002 || abs(uv.y - 0.5) < 0.002) return vec3(1.0, 0.85, 0.2);
         vec2 qUV = fract(uv * 2.0);
@@ -295,6 +297,25 @@ vec3 evalDebugView(uint mode, vec2 uv, float aspect) {
         vec3 b = max(texture(uBloomTex, qUV).rgb, vec3(0.0));
         vec3 g = evalAnamorphicGlare(qUV) + evalPhysicalLensFlare(qUV, aspect);
         return linearToSRGB(acesFilmic(b * 0.6 + g * 3.0));
+    } else if (mode == 16u) {
+        // Mode 16: Half-Res SIGGRAPH Temporal Volumetric Cloud Buffer (RGB=Radiance, Checker=Transmittance)
+        vec4 cl = texture(uCloudTex, uv);
+        vec3 skyBg = vec3(0.06, 0.10, 0.18);
+        return linearToSRGB(acesFilmic(skyBg * cl.a + cl.rgb));
+    } else {
+        // Mode 17: World-Space Wetness & Puddle Map (R=PuddleBasin, G=Porosity, B=Active Puddle Mask)
+        float d = texture(uDepthTex, uv).r;
+        if (d >= 0.9999) {
+            // Show top-down 1024x1024 Wetness Map texture on sky pixels!
+            vec4 wm = texture(uWetnessMapTex, uv);
+            return vec3(wm.r, wm.g * 0.65, wm.a);
+        }
+        vec3 wp = reconstructWorldPos(uv, d);
+        vec2 wetUV = clamp((wp.xz - scene.terrainParams.xy) * scene.terrainParams.w, vec2(0.0), vec2(1.0));
+        vec4 wm = texture(uWetnessMapTex, wetUV);
+        float wet = scene.weatherParams.y;
+        float puddleMask = smoothstep(1.0 - wet * 0.88 - 0.16, 1.0 - wet * 0.88 + 0.14, wm.r) * smoothstep(0.18, 0.55, wet);
+        return vec3(wm.r * 0.45, wm.g * wet * 0.55, clamp(puddleMask + wet * 0.25, 0.0, 1.0));
     }
 }
 

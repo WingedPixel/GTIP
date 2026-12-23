@@ -9,13 +9,26 @@ layout(location = 2) in float vType;
 layout(location = 0) out vec4 outColor;
 
 void main() {
+    vec3 rgb = vColor.rgb;
+    float alpha = vColor.a;
+
+    if (vType > 2.5) {
+        // Type 3: Crisp motion-stretched raindrop streak (rectangular tapered ribbon)
+        float xFade = exp(-vLocalUV.x * vLocalUV.x * 5.5);
+        float yFade = smoothstep(1.0, 0.25, abs(vLocalUV.y));
+        float streak = xFade * yFade;
+        vec3 rainLit = max(scene.skyHorizonColor.rgb * 0.85 + vec3(0.28, 0.34, 0.44) + vec3(0.7, 0.8, 1.0) * scene.weatherParams.w, vec3(0.22));
+        rgb *= rainLit;
+        alpha *= streak;
+        if (alpha < 0.005) discard;
+        outColor = vec4(max(rgb, vec3(0.0)), clamp(alpha, 0.0, 0.85));
+        return;
+    }
+
     float r = length(vLocalUV);
     if (r >= 1.0) {
         discard;
     }
-
-    vec3 rgb = vColor.rgb;
-    float alpha = vColor.a;
 
     if (vType < 0.5) {
         // Type 0: Soft radial smoke / tire dust / ocean water spray

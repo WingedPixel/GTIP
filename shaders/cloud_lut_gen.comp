@@ -1,0 +1,133 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+
+// ============================================================================
+// SIGGRAPH Nubis / Nubis Evolved 3D Tileable Perlin-Worley & Worley Erosion LUT Generator
+//   pc.cascadeIndex == 0 -> 128^3 cloudShapeTex3D:
+//       R = Perlin-Worley (cauliflower cumulus silhouette)
+//       G = Worley FBM octave 1 (freq 4)
+//       B = Worley FBM octave 2 (freq 8)
+//       A = Worley FBM octave 3 (freq 16)
+//   pc.cascadeIndex == 1 -> 64^3 cloudDetailTex3D:
+//       R = High-freq Worley erosion 1 (freq 6)
+//       G = High-freq Worley erosion 2 (freq 12)
+//       B = High-freq Worley erosion 3 (freq 24)
+//       A = Tileable 3D Curl/Turbulence warp
+// ============================================================================
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 4) in;
+
+layout(set = 2, binding = 0, rgba8) writeonly uniform image3D uOutCloud3D;
+
+vec3 hash33Tile(vec3 p, float period) {
+    p = mod(p, period);
+    vec3 q = vec3(
+        dot(p, vec3(127.1, 311.7,  74.7)),
+        dot(p, vec3(269.5, 183.3, 246.1)),
+        dot(p, vec3(113.5, 271.9, 124.6))
+    );
+    return fract(sin(q) * 43758.5453123);
+}
+
+// Tileable 3D gradient Perlin noise in [0, 1]
+float perlin3DTile(vec3 uvw, float freq) {
+    vec3 p = uvw * freq;
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    vec3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+
+    float n[8];
+    int idx = 0;
+    for (int dz = 0; dz <= 1; ++dz) {
+        for (int dy = 0; dy <= 1; ++dy) {
+            for (int dx = 0; dx <= 1; ++dx) {
+                vec3 cell = i + vec3(float(dx), float(dy), float(dz));
+                vec3 grad = normalize(hash33Tile(cell, freq) * 2.0 - 1.0 + vec3(1e-4));
+                vec3 rel  = f - vec3(float(dx), float(dy), float(dz));
+                n[idx++] = dot(grad, rel);
+            }
+        }
+    }
+    float nx00 = mix(n[0], n[1], u.x);
+    float nx10 = mix(n[2], n[3], u.x);
+    float nx01 = mix(n[4], n[5], u.x);
+    float nx11 = mix(n[6], n[7], u.x);
+    float nxy0 = mix(nx00, nx10, u.y);
+    float nxy1 = mix(nx01, nx11, u.y);
+    return clamp(mix(nxy0, nxy1, u.z) * 0.72 + 0.5, 0.0, 1.0);
+}
+
+float perlinFbmTile(vec3 uvw, float baseFreq, int octaves) {
+    float sum = 0.0;
+    float amp = 0.5;
+    float norm = 0.0;
+    float f = baseFreq;
+    for (int i = 0; i < octaves; ++i) {
+        sum += amp * perlin3DTile(uvw, f);
+        norm += amp;
+        f *= 2.0;
+        amp *= 0.5;
+    }
+    return sum / max(norm, 1e-4);
+}
+
+// Inverted tileable 3D Worley cellular billow noise (1.0 at bubble centers, 0.0 at cell walls)
+float worley3DTile(vec3 uvw, float freq) {
+    vec3 p = uvw * freq;
+    vec3 id = floor(p);
+    vec3 f  = fract(p);
+
+    float minDistSq = 10.0;
+    for (int dz = -1; dz <= 1; ++dz) {
+        for (int dy = -1; dy <= 1; ++dy) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                vec3 neighbor = vec3(float(dx), float(dy), float(dz));
+                vec3 rnd = hash33Tile(id + neighbor, freq);
+                vec3 diff = neighbor + rnd - f;
+                minDistSq = min(minDistSq, dot(diff, diff));
+            }
+        }
+    }
+    return clamp(1.0 - sqrt(minDistSq), 0.0, 1.0);
+}
+
+float worleyFbmTile(vec3 uvw, float freq) {
+    float w0 = worley3DTile(uvw, freq);
+    float w1 = worley3DTile(uvw, freq * 2.0);
+    float w2 = worley3DTile(uvw, freq * 4.0);
+    return w0 * 0.625 + w1 * 0.25 + w2 * 0.125;
+}
+
+float remap01(float v, float lo, float hi) {
+    return clamp((v - lo) / max(hi - lo, 1e-4), 0.0, 1.0);
+}
+
+void main() {
+    ivec3 dim = imageSize(uOutCloud3D);
+    ivec3 gid = ivec3(gl_GlobalInvocationID.xyz);
+    if (any(greaterThanEqual(gid, dim))) return;
+
+    vec3 uvw = (vec3(gid) + 0.5) / vec3(dim);
+
+    if (pc.cascadeIndex == 0u) {
+        // 128^3 Base Cloud Shape Volume (Perlin-Worley + 3-Octave Worley FBM)
+        float perlin = perlinFbmTile(uvw, 4.0, 5);
+        float w1 = worleyFbmTile(uvw, 4.0);
+        float w2 = worleyFbmTile(uvw, 8.0);
+        float w3 = worleyFbmTile(uvw, 16.0);
+
+        // Nubis Perlin-Worley blend: sculpts fluffy billowy cumulus lobes with crisp silhouettes
+        float perlinWorley = remap01(perlin, 1.0 - w1, 1.0);
+        perlinWorley = clamp(mix(perlinWorley, w1, 0.28), 0.0, 1.0);
+
+        imageStore(uOutCloud3D, gid, vec4(perlinWorley, w1, w2, w3));
+    } else {
+        // 64^3 High-Frequency Erosion Volume (3-Octave Worley + 3D Turbulence/Curl Warp)
+        float e1 = worleyFbmTile(uvw, 6.0);
+        float e2 = worleyFbmTile(uvw, 12.0);
+        float e3 = worleyFbmTile(uvw, 24.0);
+        float turb = perlinFbmTile(uvw + vec3(0.31, 0.17, 0.43), 6.0, 3);
+
+        imageStore(uOutCloud3D, gid, vec4(e1, e2, e3, turb));
+    }
+}

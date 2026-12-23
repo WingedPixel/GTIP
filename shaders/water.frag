@@ -172,17 +172,19 @@ void main() {
 
     // Smoothly calm Gerstner macro normal at extreme horizon distances to prevent horizon jitter
     float macroCalm = 1.0 - smoothstep(260.0, 900.0, camDist);
+    vec2 rainRipple = evalRainRippleNormal(vWorldPos.xz, time, scene.weatherParams.x * (1.0 - smoothstep(20.0, 75.0, camDist)));
     vec3 N = normalize(vec3(
-        vWaveNormal.x * macroCalm + multiScaleN.x * 0.92,
+        vWaveNormal.x * macroCalm + multiScaleN.x * 0.92 - rainRipple.x * 1.15,
         max(vWaveNormal.y, 0.35),
-        vWaveNormal.z * macroCalm + multiScaleN.z * 0.92
+        vWaveNormal.z * macroCalm + multiScaleN.z * 0.92 - rainRipple.y * 1.15
     ));
 
     // Smooth distance-based specular roughness growth (silky horizon sheen, crisp close-up sparkle)
     float distRoughGrow = smoothstep(35.0, 520.0, camDist);
     float specAA = sqrt(clamp(specVar * 1.8, 0.0, 0.25));
-    float roughSharp = clamp(0.028 + specAA * 0.38 + distRoughGrow * 0.14, 0.028, 0.32);
-    float roughBroad = clamp(0.135 + specAA * 0.45 + distRoughGrow * 0.20, 0.135, 0.45);
+    float rainChop = scene.weatherParams.x * 0.065;
+    float roughSharp = clamp(0.028 + specAA * 0.38 + distRoughGrow * 0.14 + rainChop, 0.028, 0.36);
+    float roughBroad = clamp(0.135 + specAA * 0.45 + distRoughGrow * 0.20 + rainChop, 0.135, 0.48);
     float detailFade = 1.0 - smoothstep(40.0, 280.0, camDist);
 
     // Real scene depth behind water surface
@@ -207,7 +209,7 @@ void main() {
     vec3 underwaterHDR = texture(uHdrSceneTex, refrUV).rgb;
 
     vec3 sunDir = normalize(scene.sunDirIntensity.xyz);
-    float sunInt = scene.sunDirIntensity.w;
+    float sunInt = scene.sunDirIntensity.w * sampleCloudShadow(vWorldPos, sunDir);
     vec3 sunCol = scene.sunColorTimeOfDay.rgb;
     float sunUp = smoothstep(-0.08, 0.14, sunDir.y);
 

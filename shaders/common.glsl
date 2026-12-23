@@ -84,6 +84,8 @@ layout(set = 0, binding = 0, std140) uniform SceneUBO {
     vec4 probeBoxMin;         // xyz = parallax box min, w = maxMip (5.0)
     vec4 probeBoxMax;         // xyz = parallax box max, w = pad
     vec4 terrainParams;       // x=minX (-800), y=minZ (-800), z=worldSpan (1600), w=invWorldSpan
+    vec4 weatherParams;       // x=rainIntensity (0..1), y=wetness (0..1), z=fogWeatherBoost (0..1), w=lightningFlash (0..1)
+    vec4 weatherWind;         // xy=windXZ (m/s), z=cloudTypeBias (0..1), w=cloudTemporalValid (0/1)
     uint lightCount;
     uint frameIndex;
     uint debugViewMode;
@@ -143,6 +145,11 @@ layout(set = 0, binding = 17, std430) buffer RvtFeedbackBuffer {
 layout(set = 0, binding = 18, std430) readonly buffer RvtBakeJobBuffer {
     GpuRvtBakeJob rvtBakeJobs[];
 };
+// SIGGRAPH Volumetric Cloud LUTs & 1024x1024 World-Space Rain Wetness Map
+layout(set = 0, binding = 19) uniform sampler3D uCloudShapeTex;   // 128^3 Perlin-Worley + 3-Octave Worley
+layout(set = 0, binding = 20) uniform sampler3D uCloudDetailTex;  // 64^3 High-Freq Worley Erosion + Curl
+layout(set = 0, binding = 21) uniform sampler2D uCloudWeatherTex; // 512^2 Coverage / CloudType / Precip / Cirrus
+layout(set = 0, binding = 22) uniform sampler2D uWetnessMapTex;   // 1024^2 PuddleBasin / Porosity / Runoff / DryMask
 
 // Shared CDLOD Quadtree Terrain Vertex Geomorphing + Heightmap Displacement
 vec3 evalTerrainVertex(vec2 patchUV, float isSkirt, GpuTerrainNode node, bool enableMorph, out vec2 outHeightUV, out vec4 outHmSample) {
@@ -582,4 +589,120 @@ float evalOceanWave(vec2 xz, float time, out vec3 outNormal) {
 
     outNormal = normalize(vec3(-dh.x, 1.0, -dh.y));
     return h;
+}
+
+// ============================================================================
+// World-Space Rain Wetness Map + Animated Concentric Raindrop Ripples (Lagarde PBR)
+// Shared by G-Buffer meshes (streets, sidewalks, buildings, cars) & RVT Terrain!
+// ============================================================================
+vec2 evalRainRippleNormal(vec2 worldXZ, float time, float intensity) {
+    if (intensity < 0.02) return vec2(0.0);
+    vec2 totalGrad = vec2(0.0);
+    // Two offset cellular grids at different scales for natural overlapping rain rings
+    for (int layer = 0; layer < 2; ++layer) {
+        float scale = (layer == 0) ? 1.45 : 2.35;
+        vec2 p = worldXZ * scale + vec2(float(layer) * 13.7, float(layer) * 29.3);
+        vec2 cell = floor(p);
+        vec2 f = fract(p);
+
+        vec3 h3 = fract(vec3(cell.xyx) * vec3(0.1031, 0.1030, 0.0973));
+        h3 += dot(h3, h3.yzx + 33.33);
+        vec3 rnd = fract((h3.xxy + h3.yzz) * h3.zyx);
+
+        vec2 center = 0.2 + 0.6 * rnd.xy;
+        float t = fract(time * (1.25 + 0.55 * rnd.z) + rnd.z * 7.13);
+        vec2 dVec = f - center;
+        float dist = length(dVec);
+        float ringR = t * 0.48;
+        float ring = sin((dist - ringR) * 44.0) * exp(-abs(dist - ringR) * 18.0) * (1.0 - t) * smoothstep(0.02, 0.08, dist);
+        vec2 dir = dVec / max(dist, 1e-4);
+        totalGrad += dir * (ring * 0.24);
+    }
+    return totalGrad * intensity;
+}
+
+void applyRainWetnessPBR(
+    vec3 worldPos,
+    inout vec3 N,
+    inout vec3 albedo,
+    inout float roughness,
+    inout float coat,
+    float metallic,
+    int matType
+) {
+    float wetness = scene.weatherParams.y;
+    if (wetness < 0.005 || matType == 10) return; // Skip self-luminous neon
+
+    float rainInt = scene.weatherParams.x;
+    float time = scene.cameraPosTime.w;
+    vec2 wetUV = clamp((worldPos.xz - scene.terrainParams.xy) * scene.terrainParams.w, vec2(0.0005), vec2(0.9995));
+    vec4 wetSample = texture(uWetnessMapTex, wetUV);
+    // R = puddle basin depth, G = porosity, B = rain runoff, A = drying variation
+    float puddleBasin = wetSample.r;
+    float porosity    = wetSample.g;
+    float dryMask     = wetSample.a;
+
+    // Effective local dampness (depressions & porous zones stay wet longest)
+    float localWet = clamp(wetness * mix(0.65, 1.32, dryMask), 0.0, 1.0);
+    float upMask = smoothstep(0.32, 0.82, N.y);
+
+    // 1. Material-aware porosity darkening (internal total reflection in water film — Lagarde 2012)
+    float matPorosity = (matType == 0 || matType == 1 || matType == 3 || matType == 11) ? 1.0 :
+                        ((matType == 5 || matType == 6 || matType == 7) ? 0.72 : 0.12);
+    float effPorosity = porosity * matPorosity * (1.0 - metallic * 0.85);
+    float wetFilm = localWet * mix(0.45, 1.0, upMask);
+
+    // Rich darkened wet asphalt, concrete, brick & soil (pow darkening preserves chromatic saturation!)
+    vec3 darkened = pow(max(albedo, vec3(0.001)), vec3(1.0 + 0.78 * effPorosity * wetFilm));
+    albedo = mix(albedo, darkened * mix(1.0, 0.78, effPorosity * wetFilm), wetFilm);
+
+    // Base damp roughness drop & wet sheen
+    roughness = mix(roughness, min(roughness, mix(0.24, 0.09, effPorosity)), wetFilm * 0.82);
+    coat = max(coat, wetFilm * mix(0.35, 0.65, upMask));
+
+    // 2. Standing Rain Puddles on upward-facing surfaces (streets, sidewalks, bridges, flat plazas)
+    if (upMask > 0.05 && matType != 6 && matType != 7 && matType != 8 && matType != 9) {
+        float puddleThresh = 1.0 - wetness * 0.88;
+        float puddle = smoothstep(puddleThresh - 0.16, puddleThresh + 0.14, puddleBasin) * upMask * smoothstep(0.18, 0.55, wetness);
+        if (puddle > 0.01) {
+            albedo *= mix(1.0, 0.72, puddle * 0.65);
+            roughness = mix(roughness, 0.028, puddle);
+            coat = max(coat, puddle * 0.96);
+
+            // Flatten puddle surface toward horizontal + animated concentric raindrop ripples!
+            vec3 flatN = vec3(0.0, 1.0, 0.0);
+            float camDist = length(scene.cameraPosTime.xyz - worldPos);
+            float rippleFade = (1.0 - smoothstep(18.0, 62.0, camDist)) * rainInt * puddle;
+            if (rippleFade > 0.01) {
+                vec2 ripG = evalRainRippleNormal(worldPos.xz, time, rippleFade);
+                flatN = normalize(vec3(-ripG.x, 1.0, -ripG.y));
+            }
+            N = normalize(mix(N, flatN, puddle * 0.92));
+        }
+    }
+
+    // 3. Vertical Rain Runoff Streaks on Building Facades & Windows
+    if (upMask < 0.5 && rainInt > 0.05 && (matType == 2 || matType == 3 || matType == 4)) {
+        float streakCoord = (abs(N.x) > abs(N.z)) ? worldPos.z : worldPos.x;
+        vec2 streakUV = vec2(streakCoord * 0.18, worldPos.y * 0.055 + time * 0.42);
+        float streak = texture(uWetnessMapTex, fract(streakUV)).b;
+        float streakMask = smoothstep(0.55, 0.88, streak) * rainInt * (1.0 - upMask);
+        roughness = mix(roughness, 0.07, streakMask * 0.75);
+        coat = max(coat, streakMask * 0.78);
+    }
+}
+
+// ============================================================================
+// Fast Real-Time Volumetric Cloud Shadow Projection onto City, Terrain & Water
+// ============================================================================
+float sampleCloudShadow(vec3 worldPos, vec3 sunDir) {
+    if (scene.featureFlags1.z < 0.5 || sunDir.y < 0.04) return 1.0;
+    float tCloud = (1350.0 - worldPos.y) / max(sunDir.y, 0.18);
+    vec2 cloudXZ = worldPos.xz + sunDir.xz * tCloud;
+    vec2 wUV = (cloudXZ + scene.weatherWind.xy * (scene.cameraPosTime.w * 0.85)) * 0.000092 + vec2(0.17, 0.31);
+    vec4 w = textureLod(uCloudWeatherTex, wUV, 1.0);
+    float cov = clamp(scene.featureFlags2.z, 0.0, 1.0);
+    float localCov = clamp(mix(w.r, 1.0, cov * 0.62) - (1.0 - cov) * 0.55, 0.0, 1.0);
+    float shadowMask = smoothstep(0.24, 0.78, localCov * (0.65 + 0.55 * w.b));
+    return mix(1.0, mix(0.42, 0.24, scene.weatherParams.x), shadowMask * smoothstep(0.04, 0.22, sunDir.y));
 }

@@ -145,6 +145,14 @@ struct CameraState {
     bool firstPerson = false;
 };
 
+enum class WeatherType : uint32_t {
+    Clear = 0,
+    PartlyCloudy = 1,
+    Foggy = 2,
+    Rainy = 3,
+    Count = 4
+};
+
 struct GraphicsSettings {
     bool enableDynamicGI = true;
     bool enableCSM = true;
@@ -159,10 +167,18 @@ struct GraphicsSettings {
     bool showDebugOverlay = true;
     float timeOfDay = 16.75f; // Golden hour default (0..24)
     bool autoCycleTime = true;
-    float cloudCoverage = 0.52f;
+    WeatherType weather = WeatherType::PartlyCloudy;
+    float cloudCoverage = 0.54f;
     float fogDensity = 0.0011f;
+    float rainIntensity = 0.0f;    // Live smoothed 0..1 rain rate
+    float wetness = 0.0f;          // Live smoothed 0..1 accumulated surface wetness & puddle depth
+    float fogWeatherBoost = 0.0f;  // Live smoothed 0..1 coastal marine fog bank intensity
+    float lightningFlash = 0.0f;   // Live storm lightning pulse 0..1
+    float cloudTypeBias = 0.65f;   // 0=Stratus, 0.5=Stratocumulus, 1.0=Towering Cumulus/Cumulonimbus
+    float windSpeedX = 8.5f;
+    float windSpeedZ = -4.2f;
     float exposureBias = 0.0f;
-    int debugViewMode = 0; // 0=Final, 1..15=Offscreen/PostFX Visualizer
+    int debugViewMode = 0; // 0=Final, 1..17=Offscreen/PostFX/Clouds/Wetness Visualizer
 };
 
 enum class WeaponType : uint32_t {

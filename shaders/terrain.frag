@@ -87,8 +87,15 @@ void main() {
     vec2 velocity = (currNDC - prevNDC) * 0.5;
 
     float matTypeCode = (rvtNrmRough.a > 0.5) ? 11.0 : 1.0;
-    outAlbedo      = vec4(rvtAlbAO.rgb, rvtAlbAO.a);
-    outNormalRough = vec4(finalN, clamp(rvtNrmRough.b, 0.14, 0.98));
-    outMaterial    = vec4(0.0, 0.0, matTypeCode / 16.0, 0.0);
+    vec3 finalAlb = rvtAlbAO.rgb;
+    float finalRough = clamp(rvtNrmRough.b, 0.14, 0.98);
+    float finalCoat = 0.0;
+
+    // Apply World-Space Rain Wetness Map, standing puddles & animated raindrop ripples on CDLOD RVT terrain!
+    applyRainWetnessPBR(vWorldPos, finalN, finalAlb, finalRough, finalCoat, 0.0, int(matTypeCode + 0.5));
+
+    outAlbedo      = vec4(clamp(finalAlb, 0.0, 1.0), rvtAlbAO.a);
+    outNormalRough = vec4(finalN, clamp(finalRough, 0.025, 0.98));
+    outMaterial    = vec4(0.0, 0.0, matTypeCode / 16.0, finalCoat);
     outVelocity    = velocity;
 }

@@ -1022,14 +1022,120 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
     toggleFlag(VK_F5,  gfx.enableSSAO,             "32-Bit VBAO Ambient Occlusion");
     toggleFlag(VK_F6,  gfx.enableSSR,              "Screen-Space Reflections (SSR)");
     toggleFlag(VK_F7,  gfx.enableTAA,              "Temporal Anti-Aliasing (TAA)");
-    toggleFlag(VK_F8,  gfx.enableVolumetricClouds, "Volumetric Clouds");
+    toggleFlag(VK_F8,  gfx.enableVolumetricClouds, "SIGGRAPH Volumetric Clouds");
     toggleFlag(VK_F9,  gfx.enableVolumetricFog,    "Volumetric Fog & God Rays");
     toggleFlag(VK_F10, gfx.enableWater,            "Simulated Gerstner Water");
     toggleFlag(VK_F11, gfx.enableLensFlare,        "Anamorphic Lens Flare & Glare");
     toggleFlag('T',    gfx.autoCycleTime,          "Auto Time-of-Day Cycle");
 
-    // F12 cycles through 16 Live Offscreen & Post-Processing Debug Views (Shift+F12 previous, Backspace reset)
-    static const char* kDebugViewNames[16] = {
+    // F4 cycles Dynamic Weather Presets (Clear -> Partly Cloudy -> Coastal Fog -> Rainstorm)
+    if (input.wasPressed(VK_F4)) {
+        const uint32_t count = static_cast<uint32_t>(WeatherType::Count);
+        const uint32_t step  = input.isDown(VK_SHIFT) ? (count - 1u) : 1u;
+        gfx.weather = static_cast<WeatherType>((static_cast<uint32_t>(gfx.weather) + step) % count);
+        static const char* kWeatherBanners[4] = {
+            "WEATHER  |  CLEAR SKIES (HIGH-RES CUMULUS & CIRRUS)",
+            "WEATHER  |  PARTLY CLOUDY (TOWERING CUMULUS)",
+            "WEATHER  |  FOGGY (COASTAL MARINE FOG & MIST)",
+            "WEATHER  |  RAINY (STORM CLOUDS, PUDDLES & WETNESS)"
+        };
+        m_hud.statusBanner = kWeatherBanners[static_cast<uint32_t>(gfx.weather) % 4u];
+        m_bannerTimer = 3.2f;
+    }
+
+    // Smoothly drive Weather Simulation: clouds, fog density, rain intensity, wind, wetness accumulation & lightning
+    {
+        float tgtCov = 0.54f, tgtFog = 0.0011f, tgtRain = 0.0f, tgtFogBoost = 0.0f;
+        float tgtWet = 0.0f, tgtCloudType = 0.65f, tgtWindX = 8.5f, tgtWindZ = -4.2f;
+        switch (gfx.weather) {
+        case WeatherType::Clear:
+            tgtCov = 0.34f; tgtFog = 0.00070f; tgtRain = 0.0f; tgtFogBoost = 0.0f;
+            tgtWet = 0.0f;  tgtCloudType = 0.58f; tgtWindX = 6.0f; tgtWindZ = -3.0f;
+            break;
+        case WeatherType::PartlyCloudy:
+            tgtCov = 0.56f; tgtFog = 0.00115f; tgtRain = 0.0f; tgtFogBoost = 0.0f;
+            tgtWet = 0.0f;  tgtCloudType = 0.72f; tgtWindX = 9.0f; tgtWindZ = -4.5f;
+            break;
+        case WeatherType::Foggy:
+            tgtCov = 0.74f; tgtFog = 0.00860f; tgtRain = 0.0f; tgtFogBoost = 1.0f;
+            tgtWet = 0.24f; tgtCloudType = 0.22f; tgtWindX = 4.5f; tgtWindZ = -2.0f;
+            break;
+        case WeatherType::Rainy:
+        default:
+            tgtCov = 0.90f; tgtFog = 0.00440f; tgtRain = 1.0f; tgtFogBoost = 0.55f;
+            tgtWet = 1.0f;  tgtCloudType = 0.92f; tgtWindX = 19.0f; tgtWindZ = -11.5f;
+            break;
+        }
+        const float wRate = clampf(dt * 0.75f, 0.0f, 1.0f);
+        gfx.cloudCoverage   = lerpf(gfx.cloudCoverage,   tgtCov,       wRate);
+        gfx.fogDensity      = lerpf(gfx.fogDensity,      tgtFog,       wRate);
+        gfx.rainIntensity   = lerpf(gfx.rainIntensity,   tgtRain,      clampf(dt * 0.95f, 0.0f, 1.0f));
+        gfx.fogWeatherBoost = lerpf(gfx.fogWeatherBoost, tgtFogBoost,  wRate);
+        gfx.cloudTypeBias   = lerpf(gfx.cloudTypeBias,   tgtCloudType, wRate);
+        gfx.windSpeedX      = lerpf(gfx.windSpeedX,      tgtWindX,     wRate);
+        gfx.windSpeedZ      = lerpf(gfx.windSpeedZ,      tgtWindZ,     wRate);
+
+        // Physical surface wetness accumulation (faster soaking in rain, gradual evaporation when dry)
+        const float wetRate = (tgtWet > gfx.wetness) ? (0.16f + 0.14f * gfx.rainIntensity) : 0.055f;
+        if (gfx.wetness < tgtWet) {
+            gfx.wetness = std::min(tgtWet, gfx.wetness + wetRate * dt);
+        } else {
+            gfx.wetness = std::max(tgtWet, gfx.wetness - wetRate * dt);
+        }
+
+        // Periodic Storm Lightning + Distant Rolling Thunder during Rainy weather!
+        static float s_lightningCooldown = 5.0f;
+        static float s_lightningTimer = 0.0f;
+        if (gfx.rainIntensity > 0.65f) {
+            s_lightningCooldown -= dt;
+            if (s_lightningCooldown <= 0.0f) {
+                s_lightningTimer = 0.42f;
+                s_lightningCooldown = randRange(7.5f, 16.5f);
+                if (m_audio) {
+                    m_audio->playThunder(randRange(0.75f, 1.15f));
+                }
+            }
+        }
+        if (s_lightningTimer > 0.0f) {
+            s_lightningTimer = std::max(0.0f, s_lightningTimer - dt);
+            float p = s_lightningTimer / 0.42f;
+            // Authentic double-flicker sheet lightning envelope
+            float pulseA = std::exp(-std::pow((p - 0.85f) * 9.0f, 2.0f));
+            float pulseB = std::exp(-std::pow((p - 0.35f) * 7.0f, 2.0f)) * 0.72f;
+            gfx.lightningFlash = clampf((pulseA + pulseB) * gfx.rainIntensity, 0.0f, 1.0f);
+        } else {
+            gfx.lightningFlash = 0.0f;
+        }
+
+        // Spawn dense camera-centered slanted 3D rain streaks & puddle mist puffs when raining!
+        if (gfx.rainIntensity > 0.05f) {
+            static float s_rainAccum = 0.0f;
+            s_rainAccum += dt * (420.0f * gfx.rainIntensity);
+            int spawnCount = std::min(static_cast<int>(s_rainAccum), 28);
+            s_rainAccum -= static_cast<float>(spawnCount);
+            const Vec3 rainVel{gfx.windSpeedX * 0.22f, -25.0f, gfx.windSpeedZ * 0.22f};
+            for (int r = 0; r < spawnCount; ++r) {
+                float ang = randRange(0.0f, TWO_PI);
+                float rad = std::sqrt(rand01()) * 28.0f + 1.2f;
+                Vec3 rp{
+                    m_camera.position.x + std::cos(ang) * rad + m_camera.forward.x * 6.0f,
+                    m_camera.position.y + randRange(4.0f, 19.0f),
+                    m_camera.position.z + std::sin(ang) * rad + m_camera.forward.z * 6.0f
+                };
+                spawnParticle(
+                    rp,
+                    rainVel,
+                    {0.78f, 0.86f, 0.96f, randRange(0.24f, 0.46f) * gfx.rainIntensity},
+                    randRange(0.45f, 0.78f),
+                    randRange(0.55f, 0.95f),
+                    3.0f // Type 3: Motion-stretched rain streak!
+                );
+            }
+        }
+    }
+
+    // F12 cycles through 18 Live Offscreen, Post-Processing, Cloud & Wetness Debug Views (Shift+F12 previous, Backspace reset)
+    static const char* kDebugViewNames[18] = {
         "00: FINAL LIT + POST-FX",
         "01: G-BUFFER ALBEDO",
         "02: G-BUFFER WORLD NORMALS",
@@ -1045,11 +1151,13 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
         "12: HDR BLOOM BUFFER",
         "13: GLARE & LENS FLARE ISOLATED",
         "14: 4-CASCADE SHADOW MAPS (2X2)",
-        "15: 2X2 SPLIT-SCREEN INSPECTOR"
+        "15: 2X2 SPLIT-SCREEN INSPECTOR",
+        "16: SIGGRAPH VOLUMETRIC CLOUDS",
+        "17: WORLD-SPACE RAIN WETNESS MAP"
     };
     if (input.wasPressed(VK_F12)) {
-        const int dir = input.isDown(VK_SHIFT) ? 15 : 1;
-        gfx.debugViewMode = (gfx.debugViewMode + dir) % 16;
+        const int dir = input.isDown(VK_SHIFT) ? 17 : 1;
+        gfx.debugViewMode = (gfx.debugViewMode + dir) % 18;
         m_hud.statusBanner = std::string("DEBUG VIEW  |  ") + kDebugViewNames[gfx.debugViewMode];
         m_bannerTimer = 3.2f;
     }
@@ -1220,6 +1328,7 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
             }
         }
         m_audio->setOceanState(oceanProx);
+        m_audio->setWeatherState(gfx.rainIntensity);
     }
 
     // ---- Update Interact Prompt (Store Robbery prompt takes priority when at storefront) ----
@@ -4190,8 +4299,9 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         });
     }
 
-    // Priority 5: Vehicle Headlights (player vehicle + nearest traffic vehicles at dusk/night)
-    if (nightFactor > 0.05f) {
+    // Priority 5: Vehicle Headlights (player vehicle + nearest traffic vehicles at dusk/night, fog & rain!)
+    const float lampIntensity = std::max(nightFactor, std::max(gfx.fogWeatherBoost * 0.85f, gfx.rainIntensity * 0.90f));
+    if (lampIntensity > 0.05f) {
         auto addHeadlights = [&](const Vehicle& v, float intensityScale) {
             const VehicleProfile& prof = getVehicleProfile(v.bodyMesh);
             Vec3 fwd = forwardFromYaw(v.yaw);
@@ -4201,7 +4311,7 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                 Vec3 hp = v.pos + fwd * prof.headlightZ + right * side + Vec3{0.0f, prof.headlightY, 0.0f};
                 pushLight({
                     {hp.x, hp.y, hp.z, 48.0f},
-                    {1.0f, 0.94f, 0.80f, 24.0f * nightFactor * intensityScale},
+                    {1.0f, 0.94f, 0.80f, 24.0f * lampIntensity * intensityScale},
                     {spotDir.x, spotDir.y, spotDir.z, 0.80f}
                 });
             }
@@ -4250,7 +4360,7 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                 const Vec3 bulbPos = lamp.pos + forwardFromYaw(lamp.yaw) * 2.30f + Vec3{0.0f, 7.25f, 0.0f};
                 pushLight({
                     {bulbPos.x, bulbPos.y, bulbPos.z, 29.0f},
-                    {1.0f, 0.76f, 0.44f, 13.5f * nightFactor},
+                    {1.0f, 0.76f, 0.44f, 13.5f * lampIntensity},
                     {0.0f, 0.0f, 0.0f, -2.0f}
                 });
             }

@@ -481,6 +481,7 @@ struct VulkanRenderer::Impl {
 
     // Samplers
     VkSampler samplerLinearRepeat = VK_NULL_HANDLE;
+    VkSampler samplerLinearRepeat3D = VK_NULL_HANDLE;
     VkSampler samplerLinearClamp = VK_NULL_HANDLE;
     VkSampler samplerAnisoClamp = VK_NULL_HANDLE;
     VkSampler samplerNearestClamp = VK_NULL_HANDLE;
@@ -508,6 +509,10 @@ struct VulkanRenderer::Impl {
     GpuImage rvtPageTable;        // 256x256 RGBA8_UINT indirection table (R=slotX, G=slotY, B=residentMip)
     GpuImage rvtPhysAlbedo;       // 4096x4096 RGBA8_UNORM physical tile cache (16x16 x 256^2 tiles, Albedo+AO)
     GpuImage rvtPhysNormalRough;  // 4096x4096 RGBA8_UNORM physical tile cache (16x16 x 256^2 tiles, NormXZ+Rough+Grass)
+    GpuImage cloudShapeTex3D;     // 128^3 RGBA8_UNORM Perlin-Worley + 3-Octave Worley FBM (Nubis)
+    GpuImage cloudDetailTex3D;    // 64^3 RGBA8_UNORM High-Freq Worley Erosion + 3D Curl Warp
+    GpuImage cloudWeatherTex2D;   // 512^2 RGBA8_UNORM Synoptic Coverage / CloudType / Precip / Cirrus
+    GpuImage wetnessMapTex;       // 1024^2 RGBA8_UNORM Heightmap-Derived Puddle Basin / Porosity / Runoff / Drying
     GpuImage dummyWhiteTex;
     GpuImage dummyBlackTex;
 
@@ -539,6 +544,7 @@ struct VulkanRenderer::Impl {
     GpuImage ssaoRaw;
     GpuImage ssaoBlur;
     GpuImage ssrTex;
+    GpuImage cloudHistory[2];     // Half-res temporal-reprojected SIGGRAPH volumetric clouds (RGBA16F)
     GpuImage hdrLit;
     GpuImage hdrComposite;
     GpuImage taaHistory[2];
@@ -550,7 +556,8 @@ struct VulkanRenderer::Impl {
     VkDescriptorSet set1SsaoBlur = VK_NULL_HANDLE;
     VkDescriptorSet set1Deferred = VK_NULL_HANDLE;
     VkDescriptorSet set1Ssr = VK_NULL_HANDLE;
-    VkDescriptorSet set1Volumetric = VK_NULL_HANDLE;
+    VkDescriptorSet set1Cloud[2] = {};
+    VkDescriptorSet set1Volumetric[2] = {};
     VkDescriptorSet set1Water = VK_NULL_HANDLE;
     VkDescriptorSet set1Taa[2] = {};
     VkDescriptorSet set1PostFx[2] = {}; // also used for auto_exposure (reads taaHistory[curr] on both binding 8 & 10)
@@ -560,6 +567,10 @@ struct VulkanRenderer::Impl {
     VkDescriptorSet set2SsaoRaw = VK_NULL_HANDLE;
     VkDescriptorSet set2SsaoBlur = VK_NULL_HANDLE;
     VkDescriptorSet set2RvtBake = VK_NULL_HANDLE;
+    VkDescriptorSet set2CloudShape3D = VK_NULL_HANDLE;
+    VkDescriptorSet set2CloudDetail3D = VK_NULL_HANDLE;
+    VkDescriptorSet set2WeatherWetness = VK_NULL_HANDLE;
+    bool cloudHistoryValid = false;
 
     // Runtime Virtual Texturing (RVT) CPU LRU Page Cache Manager (64K virtual domain, 256 physical 256^2 slots)
     static constexpr uint32_t RVT_CACHE_SLOTS_X  = 16;
@@ -606,6 +617,8 @@ struct VulkanRenderer::Impl {
     VkPipelineLayout layoutEmpty = VK_NULL_HANDLE;
 
     // Compute pipelines
+    ComputePipelineObj pipeCloudLutGen;
+    ComputePipelineObj pipeWeatherWetnessGen;
     ComputePipelineObj pipeRvtBakeTile;
     ComputePipelineObj pipeGiSkyProbes;
     ComputePipelineObj pipeEnvPrefilter;
@@ -629,6 +642,7 @@ struct VulkanRenderer::Impl {
     VkPipeline pipeDecalPbrProps = VK_NULL_HANDLE;
     VkPipeline pipeDeferredLighting = VK_NULL_HANDLE;
     VkPipeline pipeSsr = VK_NULL_HANDLE;
+    VkPipeline pipeVolumetricClouds = VK_NULL_HANDLE;
     VkPipeline pipeVolumetricSkyFog = VK_NULL_HANDLE;
     VkPipeline pipeWater = VK_NULL_HANDLE;
     VkPipeline pipeParticles = VK_NULL_HANDLE;
@@ -760,6 +774,54 @@ struct VulkanRenderer::Impl {
         ivci.subresourceRange.layerCount = outImg.layers;
 
         if (!vkCheck(vkCreateImageView(device, &ivci, nullptr, &outImg.view), "vkCreateImageView")) return false;
+        return true;
+    }
+
+    bool createImage3D(uint32_t w, uint32_t h, uint32_t d, VkFormat fmt, VkImageUsageFlags usage, GpuImage& outImg) {
+        outImg.width = std::max(1u, w);
+        outImg.height = std::max(1u, h);
+        outImg.layers = 1u;
+        outImg.mipLevels = 1u;
+        outImg.format = fmt;
+        outImg.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+
+        VkImageCreateInfo ici{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        ici.imageType = VK_IMAGE_TYPE_3D;
+        ici.format = fmt;
+        ici.extent = {outImg.width, outImg.height, std::max(1u, d)};
+        ici.mipLevels = 1u;
+        ici.arrayLayers = 1u;
+        ici.samples = VK_SAMPLE_COUNT_1_BIT;
+        ici.tiling = VK_IMAGE_TILING_OPTIMAL;
+        ici.usage = usage;
+        ici.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        ici.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+
+        if (!vkCheck(vkCreateImage(device, &ici, nullptr, &outImg.image), "vkCreateImage(3D)")) return false;
+
+        VkMemoryRequirements req{};
+        vkGetImageMemoryRequirements(device, outImg.image, &req);
+        uint32_t memType = findMemoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        if (memType == UINT32_MAX) {
+            logMsg("ERROR: findMemoryType failed for 3D image");
+            return false;
+        }
+        VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        mai.allocationSize = req.size;
+        mai.memoryTypeIndex = memType;
+        if (!vkCheck(vkAllocateMemory(device, &mai, nullptr, &outImg.memory), "vkAllocateMemory(3D)")) return false;
+        if (!vkCheck(vkBindImageMemory(device, outImg.image, outImg.memory, 0), "vkBindImageMemory(3D)")) return false;
+
+        VkImageViewCreateInfo ivci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        ivci.image = outImg.image;
+        ivci.viewType = VK_IMAGE_VIEW_TYPE_3D;
+        ivci.format = fmt;
+        ivci.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        ivci.subresourceRange.baseMipLevel = 0;
+        ivci.subresourceRange.levelCount = 1u;
+        ivci.subresourceRange.baseArrayLayer = 0;
+        ivci.subresourceRange.layerCount = 1u;
+        if (!vkCheck(vkCreateImageView(device, &ivci, nullptr, &outImg.view), "vkCreateImageView(3D)")) return false;
         return true;
     }
 
@@ -1373,6 +1435,12 @@ struct VulkanRenderer::Impl {
         sci.maxLod = VK_LOD_CLAMP_NONE;
         if (!vkCheck(vkCreateSampler(device, &sci, nullptr, &samplerLinearRepeat), "vkCreateSampler(repeat)")) return false;
 
+        // Non-anisotropic trilinear REPEAT sampler for 3D volumetric cloud LUTs & 2D weather map
+        sci.anisotropyEnable = VK_FALSE;
+        sci.maxAnisotropy = 1.0f;
+        sci.mipLodBias = 0.0f;
+        if (!vkCheck(vkCreateSampler(device, &sci, nullptr, &samplerLinearRepeat3D), "vkCreateSampler(repeat3D)")) return false;
+
         sci.mipLodBias = 0.0f;
         sci.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
         sci.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
@@ -1406,14 +1474,14 @@ struct VulkanRenderer::Impl {
     }
 
     bool createDescriptorLayoutsAndPool() {
-        // Set 0: 0..1 UBO, 2..5 SSBO, 6..11 Samplers, 12..13 SSBO, 14..16 RVT Samplers, 17..18 RVT SSBOs
-        std::array<VkDescriptorSetLayoutBinding, 19> b0{};
-        for (uint32_t i = 0; i < 19; ++i) {
+        // Set 0: 0..1 UBO, 2..5 SSBO, 6..11 Samplers, 12..13 SSBO, 14..16 RVT Samplers, 17..18 RVT SSBOs, 19..22 Cloud/Wetness Samplers
+        std::array<VkDescriptorSetLayoutBinding, 23> b0{};
+        for (uint32_t i = 0; i < 23; ++i) {
             b0[i].binding = i;
             b0[i].descriptorCount = 1;
             b0[i].stageFlags = VK_SHADER_STAGE_ALL;
             if (i <= 1) b0[i].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-            else if (i <= 5 || i == 12 || i == 13 || i >= 17) b0[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            else if (i <= 5 || i == 12 || i == 13 || i == 17 || i == 18) b0[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
             else b0[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         }
         VkDescriptorSetLayoutCreateInfo lci0{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
@@ -1462,11 +1530,11 @@ struct VulkanRenderer::Impl {
         std::array<VkDescriptorPoolSize, 4> poolSizes = {{
             {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 16},
             {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 32},
-            {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 384},
+            {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 512},
             {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 64}
         }};
         VkDescriptorPoolCreateInfo dpci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-        dpci.maxSets = 80;
+        dpci.maxSets = 96;
         dpci.poolSizeCount = static_cast<uint32_t>(poolSizes.size());
         dpci.pPoolSizes = poolSizes.data();
         if (!vkCheck(vkCreateDescriptorPool(device, &dpci, nullptr, &descriptorPool), "vkCreateDescriptorPool")) return false;
@@ -1561,6 +1629,18 @@ struct VulkanRenderer::Impl {
         rvtInitialized = false;
         rvtPhysReady = false;
         logMsg("Allocated Runtime Virtual Texturing (RVT) cache: 64K virtual domain, 256x256 Page Table, 2x 4096x4096 physical caches (256x 256^2 tiles w/ 4px 16x-AF gutter).");
+
+        // 2d. SIGGRAPH Nubis 3D Volumetric Cloud Noise LUTs (128^3 + 64^3), 512^2 Weather Map & 1024^2 World-Space Wetness Map!
+        if (!createImage3D(128, 128, 128, VK_FORMAT_R8G8B8A8_UNORM,
+                           VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, cloudShapeTex3D)) return false;
+        if (!createImage3D(64, 64, 64, VK_FORMAT_R8G8B8A8_UNORM,
+                           VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, cloudDetailTex3D)) return false;
+        if (!createImage(512, 512, 1, VK_FORMAT_R8G8B8A8_UNORM,
+                         VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                         VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, cloudWeatherTex2D, 1)) return false;
+        if (!createImage(1024, 1024, 1, VK_FORMAT_R8G8B8A8_UNORM,
+                         VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                         VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, wetnessMapTex, 1)) return false;
 
         // 3. Persistent Device-Local GIProbeBuffer & ExposureSSBO
         std::vector<GpuGIProbe> initProbes(GI_PROBE_COUNT);
@@ -1692,19 +1772,23 @@ struct VulkanRenderer::Impl {
                 {f.rvtFeedbackSSBO.buffer, 0, sizeof(uint32_t) * RVT_FEEDBACK_SLOTS},            // binding 17
                 {f.rvtBakeJobsSSBO.buffer, 0, sizeof(GpuRvtBakeJob) * RVT_MAX_BAKES_PER_FRAME}   // binding 18
             };
-            VkDescriptorImageInfo ii[9] = {
-                {samplerLinearRepeat, albedoArray.view,         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 6
-                {samplerLinearRepeat, normalArray.view,         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 7
-                {samplerLinearRepeat, ormArray.view,            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 8
-                {samplerLinearRepeat, blueNoiseTex.view,        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 9
-                {samplerCubeLinear,   interiorCube.view,        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 10
-                {samplerAnisoClamp,   terrainHeightmapTex.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 11
-                {samplerNearestClamp, rvtPageTable.view,        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 14
-                {samplerAnisoClamp,   rvtPhysAlbedo.view,       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 15 (16x AF!)
-                {samplerAnisoClamp,   rvtPhysNormalRough.view,  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}  // binding 16 (16x AF!)
+            VkDescriptorImageInfo ii[13] = {
+                {samplerLinearRepeat,   albedoArray.view,         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 6
+                {samplerLinearRepeat,   normalArray.view,         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 7
+                {samplerLinearRepeat,   ormArray.view,            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 8
+                {samplerLinearRepeat,   blueNoiseTex.view,        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 9
+                {samplerCubeLinear,     interiorCube.view,        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 10
+                {samplerAnisoClamp,     terrainHeightmapTex.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 11
+                {samplerNearestClamp,   rvtPageTable.view,        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 14
+                {samplerAnisoClamp,     rvtPhysAlbedo.view,       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 15 (16x AF!)
+                {samplerAnisoClamp,     rvtPhysNormalRough.view,  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 16 (16x AF!)
+                {samplerLinearRepeat3D, cloudShapeTex3D.view,     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 19
+                {samplerLinearRepeat3D, cloudDetailTex3D.view,    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 20
+                {samplerLinearRepeat3D, cloudWeatherTex2D.view,   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 21
+                {samplerAnisoClamp,     wetnessMapTex.view,       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}  // binding 22
             };
 
-            std::array<VkWriteDescriptorSet, 19> writes{};
+            std::array<VkWriteDescriptorSet, 23> writes{};
             for (uint32_t b = 0; b < 6; ++b) {
                 writes[b].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
                 writes[b].dstSet = f.set0;
@@ -1745,6 +1829,14 @@ struct VulkanRenderer::Impl {
                 writes[17 + rsb].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
                 writes[17 + rsb].pBufferInfo = &bi[8 + rsb];
             }
+            for (uint32_t ct = 0; ct < 4; ++ct) {
+                writes[19 + ct].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+                writes[19 + ct].dstSet = f.set0;
+                writes[19 + ct].dstBinding = 19 + ct;
+                writes[19 + ct].descriptorCount = 1;
+                writes[19 + ct].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+                writes[19 + ct].pImageInfo = &ii[9 + ct];
+            }
             vkUpdateDescriptorSets(device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
         }
 
@@ -1754,7 +1846,10 @@ struct VulkanRenderer::Impl {
         set1SsaoBlur = allocSet(set1SceneLayout);
         set1Deferred = allocSet(set1SceneLayout);
         set1Ssr = allocSet(set1SceneLayout);
-        set1Volumetric = allocSet(set1SceneLayout);
+        set1Cloud[0] = allocSet(set1SceneLayout);
+        set1Cloud[1] = allocSet(set1SceneLayout);
+        set1Volumetric[0] = allocSet(set1SceneLayout);
+        set1Volumetric[1] = allocSet(set1SceneLayout);
         set1Water = allocSet(set1SceneLayout);
         set1Taa[0] = allocSet(set1SceneLayout);
         set1Taa[1] = allocSet(set1SceneLayout);
@@ -1766,6 +1861,9 @@ struct VulkanRenderer::Impl {
         set2SsaoRaw = allocSet(set2ComputeLayout);
         set2SsaoBlur = allocSet(set2ComputeLayout);
         set2RvtBake = allocSet(set2ComputeLayout);
+        set2CloudShape3D = allocSet(set2ComputeLayout);
+        set2CloudDetail3D = allocSet(set2ComputeLayout);
+        set2WeatherWetness = allocSet(set2ComputeLayout);
         for (uint32_t m = 0; m < ENV_PROBE_MIP_LEVELS; ++m) {
             set2EnvPrefilterMip[m] = allocSet(set2ComputeLayout);
         }
@@ -1921,6 +2019,10 @@ struct VulkanRenderer::Impl {
         if (!createImage(w, h, 1, VK_FORMAT_R16_SFLOAT, storageSampled, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, ssaoBlur)) return false;
 
         if (!createImage(w, h, 1, VK_FORMAT_R16G16B16A16_SFLOAT, colorSampled, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, ssrTex)) return false;
+        const uint32_t cw = std::max(1u, w / 2u);
+        const uint32_t ch = std::max(1u, h / 2u);
+        if (!createImage(cw, ch, 1, VK_FORMAT_R16G16B16A16_SFLOAT, colorSampled | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, cloudHistory[0])) return false;
+        if (!createImage(cw, ch, 1, VK_FORMAT_R16G16B16A16_SFLOAT, colorSampled | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, cloudHistory[1])) return false;
         if (!createImage(w, h, 1, VK_FORMAT_R16G16B16A16_SFLOAT, colorSampled, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, hdrLit)) return false;
         if (!createImage(w, h, 1, VK_FORMAT_R16G16B16A16_SFLOAT, colorSampled, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, hdrComposite)) return false;
         if (!createImage(w, h, 1, VK_FORMAT_R16G16B16A16_SFLOAT, colorSampled | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, taaHistory[0])) return false;
@@ -1935,10 +2037,12 @@ struct VulkanRenderer::Impl {
             bh = std::max(1u, bh / 2);
         }
 
-        // Clear TAA history buffers & initialize all sampled targets into valid SHADER_READ_ONLY_OPTIMAL layout
+        // Clear TAA & Cloud history buffers & initialize all sampled targets into valid SHADER_READ_ONLY_OPTIMAL layout
         VkCommandBuffer cmd = beginOneTimeCommands();
         if (!cmd) return false;
         VkClearColorValue zeroClear{};
+        VkClearColorValue cloudClear{};
+        cloudClear.float32[3] = 1.0f; // transmittance = 1.0 (clear sky)
         VkImageSubresourceRange subRange{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
         for (int i = 0; i < 2; ++i) {
             transitionImage(cmd, taaHistory[i], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
@@ -1946,6 +2050,14 @@ struct VulkanRenderer::Impl {
                             VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
             vkCmdClearColorImage(cmd, taaHistory[i].image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zeroClear, 1, &subRange);
             transitionImage(cmd, taaHistory[i], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                            VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+
+            transitionImage(cmd, cloudHistory[i], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                            VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
+                            VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+            vkCmdClearColorImage(cmd, cloudHistory[i].image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &cloudClear, 1, &subRange);
+            transitionImage(cmd, cloudHistory[i], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                             VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                             VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         }
@@ -1957,6 +2069,7 @@ struct VulkanRenderer::Impl {
         if (!endOneTimeCommands(cmd)) return false;
 
         taaHistoryValid = false;
+        cloudHistoryValid = false;
         hasPrevViewProj = false;
         updateAllRenderTargetDescriptors();
         return true;
@@ -1972,6 +2085,8 @@ struct VulkanRenderer::Impl {
         destroyImage(ssaoRaw);
         destroyImage(ssaoBlur);
         destroyImage(ssrTex);
+        destroyImage(cloudHistory[0]);
+        destroyImage(cloudHistory[1]);
         destroyImage(hdrLit);
         destroyImage(hdrComposite);
         destroyImage(taaHistory[0]);
@@ -2077,20 +2192,25 @@ struct VulkanRenderer::Impl {
             vkUpdateDescriptorSets(device, static_cast<uint32_t>(dw.size()), dw.data(), 0, nullptr);
         }
 
-        writeSceneSet1(set1SsaoGen,    depthTex.view, wht,          wht, blk,              blk,        blk,                blk);
-        writeSceneSet1(set1SsaoBlur,   depthTex.view, ssaoRaw.view, wht, blk,              blk,        blk,                blk);
-        writeSceneSet1(set1Deferred,   depthTex.view, ssaoBlur.view,wht, blk,              blk,        blk,                blk);
-        writeSceneSet1(set1Ssr,        depthTex.view, ssaoBlur.view,wht, hdrLit.view,      blk,        blk,                blk);
-        writeSceneSet1(set1Volumetric, depthTex.view, ssaoBlur.view,wht, hdrLit.view,      ssrTex.view,blk,                blk);
-        writeSceneSet1(set1Water,      sceneDepthCopy.view, ssaoBlur.view, wht, hdrLit.view, ssrTex.view, blk,            blk);
+        writeSceneSet1(set1SsaoGen,        depthTex.view, wht,           wht,                   blk,               blk,         blk,                blk);
+        writeSceneSet1(set1SsaoBlur,       depthTex.view, ssaoRaw.view,  wht,                   blk,               blk,         blk,                blk);
+        writeSceneSet1(set1Deferred,       depthTex.view, ssaoBlur.view, wht,                   blk,               blk,         blk,                blk);
+        writeSceneSet1(set1Ssr,            depthTex.view, ssaoBlur.view, wht,                   hdrLit.view,       blk,         blk,                blk);
+        // Temporal Volumetric Clouds: curr=0 reads prev=1 on binding 7; curr=1 reads prev=0 on binding 7
+        writeSceneSet1(set1Cloud[0],       depthTex.view, ssaoBlur.view, cloudHistory[1].view,  blk,               blk,         blk,                blk);
+        writeSceneSet1(set1Cloud[1],       depthTex.view, ssaoBlur.view, cloudHistory[0].view,  blk,               blk,         blk,                blk);
+        // Volumetric Sky & Fog: reads freshly rendered cloudHistory[curr] on binding 7
+        writeSceneSet1(set1Volumetric[0],  depthTex.view, ssaoBlur.view, cloudHistory[0].view,  hdrLit.view,       ssrTex.view, blk,                blk);
+        writeSceneSet1(set1Volumetric[1],  depthTex.view, ssaoBlur.view, cloudHistory[1].view,  hdrLit.view,       ssrTex.view, blk,                blk);
+        writeSceneSet1(set1Water,          sceneDepthCopy.view, ssaoBlur.view, wht,             hdrLit.view,       ssrTex.view, blk,                blk);
 
         // TAA: curr=0 reads prev=1; curr=1 reads prev=0
-        writeSceneSet1(set1Taa[0],     depthTex.view, ssaoBlur.view, wht, hdrComposite.view, ssrTex.view, taaHistory[1].view, blk);
-        writeSceneSet1(set1Taa[1],     depthTex.view, ssaoBlur.view, wht, hdrComposite.view, ssrTex.view, taaHistory[0].view, blk);
+        writeSceneSet1(set1Taa[0],         depthTex.view, ssaoBlur.view, wht,                   hdrComposite.view, ssrTex.view, taaHistory[1].view, blk);
+        writeSceneSet1(set1Taa[1],         depthTex.view, ssaoBlur.view, wht,                   hdrComposite.view, ssrTex.view, taaHistory[0].view, blk);
 
-        // AutoExposure & PostFX: curr=0 binds taaHistory[0] on both binding 8 (uHdrSceneTex) & binding 10 (uTaaHistoryTex) + bloomMip[0]
-        writeSceneSet1(set1PostFx[0],  depthTex.view, ssaoBlur.view, wht, taaHistory[0].view, ssrTex.view, taaHistory[0].view, bloomMip[0].view);
-        writeSceneSet1(set1PostFx[1],  depthTex.view, ssaoBlur.view, wht, taaHistory[1].view, ssrTex.view, taaHistory[1].view, bloomMip[0].view);
+        // AutoExposure & PostFX: binds taaHistory[curr] + cloudHistory[curr] (for F12 Debug View 16) + bloomMip[0]
+        writeSceneSet1(set1PostFx[0],      depthTex.view, ssaoBlur.view, cloudHistory[0].view,  taaHistory[0].view, ssrTex.view, taaHistory[0].view, bloomMip[0].view);
+        writeSceneSet1(set1PostFx[1],      depthTex.view, ssaoBlur.view, cloudHistory[1].view,  taaHistory[1].view, ssrTex.view, taaHistory[1].view, bloomMip[0].view);
 
         // Prefilter source Set 1: override binding 12 (uEnvProbeCube) to read envProbeRaw (512^2x6 mipmapped 3D capture!)
         writeSceneSet1(set1EnvRawRead, depthTex.view, wht, wht, blk, blk, blk, blk);
@@ -2110,6 +2230,9 @@ struct VulkanRenderer::Impl {
         writeComputeSet2(set2SsaoRaw,  ssaoRaw.view, envProbeMipStorageViews[0]);
         writeComputeSet2(set2SsaoBlur, ssaoBlur.view, envProbeMipStorageViews[0]);
         writeComputeSet2(set2RvtBake,  rvtPhysAlbedo.view, rvtPhysNormalRough.view);
+        writeComputeSet2(set2CloudShape3D,   cloudShapeTex3D.view,  cloudDetailTex3D.view);
+        writeComputeSet2(set2CloudDetail3D,  cloudDetailTex3D.view, cloudShapeTex3D.view);
+        writeComputeSet2(set2WeatherWetness, cloudWeatherTex2D.view, wetnessMapTex.view);
         for (uint32_t m = 0; m < ENV_PROBE_MIP_LEVELS; ++m) {
             writeComputeSet2(set2EnvPrefilterMip[m], ssaoRaw.view, envProbeMipStorageViews[m]);
         }
@@ -2362,7 +2485,9 @@ struct VulkanRenderer::Impl {
         if (!createPipelineLayouts()) return false;
 
         // Compute pipelines
-        if (!createComputePipeline("rvt_bake_tile.comp",    layoutSet0ComputePush,  pipeRvtBakeTile)) return false;
+        if (!createComputePipeline("cloud_lut_gen.comp",       layoutSet0ComputePush,  pipeCloudLutGen)) return false;
+        if (!createComputePipeline("weather_wetness_gen.comp", layoutSet0ComputePush,  pipeWeatherWetnessGen)) return false;
+        if (!createComputePipeline("rvt_bake_tile.comp",       layoutSet0ComputePush,  pipeRvtBakeTile)) return false;
         if (!createComputePipeline("gi_sky_probes.comp",    layoutSet0Set1Set2Push, pipeGiSkyProbes)) return false;
         if (!createComputePipeline("env_prefilter.comp",    layoutSet0Set1Set2Push, pipeEnvPrefilter)) return false;
         if (!createComputePipeline("ssao.comp",             layoutSet0Set1Set2Push, pipeSsao)) return false;
@@ -2553,7 +2678,17 @@ struct VulkanRenderer::Impl {
             d.cullMode = VK_CULL_MODE_NONE;
             if (!createGraphicsPipeline(d, pipeSsr)) return false;
         }
-        // 5. Volumetric Sky / Clouds / Fog / God Rays
+        // 4b. Half-Res SIGGRAPH Temporal Volumetric Clouds (Nubis / Nubis Evolved / Frostbite Multi-Scattering)
+        {
+            GraphicsPipeDesc d;
+            d.vertName = "fullscreen.vert";
+            d.fragName = "volumetric_clouds.frag";
+            d.layout = layoutSet0Set1Push;
+            d.colorFormats = {VK_FORMAT_R16G16B16A16_SFLOAT};
+            d.cullMode = VK_CULL_MODE_NONE;
+            if (!createGraphicsPipeline(d, pipeVolumetricClouds)) return false;
+        }
+        // 5. Volumetric Sky / Bilateral Cloud Composite / 3D Fog / God Rays
         {
             GraphicsPipeDesc d;
             d.vertName = "fullscreen.vert";
@@ -2647,6 +2782,8 @@ struct VulkanRenderer::Impl {
         auto killP = [&](VkPipeline& p) {
             if (p) { vkDestroyPipeline(device, p, nullptr); p = VK_NULL_HANDLE; }
         };
+        killP(pipeCloudLutGen.pipeline);
+        killP(pipeWeatherWetnessGen.pipeline);
         killP(pipeRvtBakeTile.pipeline);
         killP(pipeGiSkyProbes.pipeline);
         killP(pipeEnvPrefilter.pipeline);
@@ -2665,6 +2802,7 @@ struct VulkanRenderer::Impl {
         killP(pipeDecalPbrProps);
         killP(pipeDeferredLighting);
         killP(pipeSsr);
+        killP(pipeVolumetricClouds);
         killP(pipeVolumetricSkyFog);
         killP(pipeWater);
         killP(pipeParticles);
@@ -2801,6 +2939,24 @@ struct VulkanRenderer::Impl {
         Vec3 horizonCol = lerp(nightHorizon, dayHorizon, dayT);
         float ambientBoost = lerpf(0.32f, 1.0f, dayT);
 
+        // Weather atmospheric lighting modulation (Foggy coastal marine haze & Rainy overcast storm sky!)
+        const float rainAmt = clampf(settings.rainIntensity, 0.0f, 1.0f);
+        const float fogAmt  = clampf(settings.fogWeatherBoost, 0.0f, 1.0f);
+        const float overcast = clampf(std::max(rainAmt * 0.92f, fogAmt * 0.68f), 0.0f, 1.0f);
+        if (overcast > 0.005f) {
+            const float skyLuma = lerpf(0.06f, 0.52f, dayT);
+            Vec3 fogZenith  = Vec3{0.58f, 0.64f, 0.70f} * skyLuma;
+            Vec3 fogHorizon = Vec3{0.76f, 0.80f, 0.84f} * lerpf(0.09f, 0.74f, dayT);
+            Vec3 rainZenith  = Vec3{0.24f, 0.30f, 0.38f} * skyLuma;
+            Vec3 rainHorizon = Vec3{0.36f, 0.43f, 0.52f} * lerpf(0.07f, 0.62f, dayT);
+            Vec3 wZenith  = lerp(fogZenith,  rainZenith,  rainAmt);
+            Vec3 wHorizon = lerp(fogHorizon, rainHorizon, rainAmt);
+            zenithCol  = lerp(zenithCol,  wZenith,  overcast * 0.85f);
+            horizonCol = lerp(horizonCol, wHorizon, overcast * 0.88f);
+            sunIntensity *= lerpf(1.0f, 0.26f, overcast);
+            sunColor = lerp(sunColor, Vec3{0.76f, 0.82f, 0.90f}, overcast * 0.60f);
+        }
+
         // Upload Dynamic Lights (clamped to MAX_DYNAMIC_LIGHTS)
         const auto& dynLights = game.dynamicLights();
         const uint32_t lightCount = static_cast<uint32_t>(std::min<size_t>(dynLights.size(), MAX_DYNAMIC_LIGHTS));
@@ -2869,9 +3025,16 @@ struct VulkanRenderer::Impl {
         ubo.probeBoxMax    = Vec4(activeProbeOrigin.x + 85.0f, activeProbeOrigin.y + 155.0f, activeProbeOrigin.z + 85.0f, 0.0f);
         ubo.terrainParams  = Vec4(CityWorld::TERRAIN_MIN, CityWorld::TERRAIN_MIN,
                                   CityWorld::TERRAIN_SPAN, 1.0f / CityWorld::TERRAIN_SPAN);
+        ubo.weatherParams  = Vec4(clampf(settings.rainIntensity, 0.0f, 1.0f),
+                                  clampf(settings.wetness, 0.0f, 1.0f),
+                                  clampf(settings.fogWeatherBoost, 0.0f, 1.0f),
+                                  clampf(settings.lightningFlash, 0.0f, 1.0f));
+        ubo.weatherWind    = Vec4(settings.windSpeedX, settings.windSpeedZ,
+                                  clampf(settings.cloudTypeBias, 0.0f, 1.0f),
+                                  cloudHistoryValid ? 1.0f : 0.0f);
         ubo.lightCount = lightCount;
         ubo.frameIndex = frameCounter;
-        ubo.debugViewMode = static_cast<uint32_t>(std::clamp(settings.debugViewMode, 0, 15));
+        ubo.debugViewMode = static_cast<uint32_t>(std::clamp(settings.debugViewMode, 0, 17));
 
         std::memcpy(frame.sceneUBO.mapped, &ubo, sizeof(SceneUBO));
 
@@ -3671,8 +3834,11 @@ struct VulkanRenderer::Impl {
             hb.addText(px + 12.0f, py + 50.0f, 1.5f, perfBuf, colGreen);
 
             char entBuf[128];
-            std::snprintf(entBuf, sizeof(entBuf), "QT:%u | RVT:%u/256 | DEC:%u | AF:%dX",
-                          terrainCamCount, rvtResidentCount, activeDecalCount, static_cast<int>(maxAnisotropy));
+            static const char* kWeatherLabels[4] = {"CLEAR", "CLOUDY", "FOGGY", "RAINY"};
+            const uint32_t wi = std::min<uint32_t>(static_cast<uint32_t>(settings.weather), 3u);
+            std::snprintf(entBuf, sizeof(entBuf), "WTH:%s | WET:%d%% | RVT:%u/256 | AF:%dX",
+                          kWeatherLabels[wi], static_cast<int>(settings.wetness * 100.0f + 0.5f),
+                          rvtResidentCount, static_cast<int>(maxAnisotropy));
             hb.addText(px + 12.0f, py + 68.0f, 1.5f, entBuf, colMuted);
 
             // Live 10 AAA graphics toggles
@@ -3703,7 +3869,7 @@ struct VulkanRenderer::Impl {
             hb.addText(px + 12.0f, py + 168.0f, 1.35f,
                        "WASD MOVE | F CAR/BOAT | E ROB | V CAM | 1-3 GUNS", colMuted);
             hb.addText(px + 12.0f, py + 184.0f, 1.35f,
-                       "F1 HUD | F12 DEBUG BUFFERS | BKSP FINAL | [ ] TIME", colMuted);
+                       "F1 HUD | F4 WEATHER | F12 DEBUG | BKSP FINAL | [ ] TIME", colMuted);
         } else {
             hb.addRect(18.0f, 18.0f, 152.0f, 24.0f, colBgDark);
             char miniBuf[48];
@@ -3712,24 +3878,26 @@ struct VulkanRenderer::Impl {
         }
 
         // Prominent Top-Center Offscreen / PostFX Debug Buffer Indicator when F12 Debug View is active!
-        if (settings.debugViewMode > 0 && settings.debugViewMode <= 15) {
-            static const char* kHudViewLabels[16] = {
+        if (settings.debugViewMode > 0 && settings.debugViewMode <= 17) {
+            static const char* kHudViewLabels[18] = {
                 "FINAL OUTPUT",
-                "01/15 G-BUFFER ALBEDO",
-                "02/15 G-BUFFER WORLD NORMALS",
-                "03/15 G-BUFFER ROUGH/METAL/COAT",
-                "04/15 G-BUFFER EMISSIVE & INTERIORS",
-                "05/15 G-BUFFER MOTION VECTORS",
-                "06/15 LINEARIZED SCENE DEPTH",
-                "07/15 32-BIT VBAO (BLURRED)",
-                "08/15 SDSM CSM CASCADE SPLITS",
-                "09/15 SCREEN-SPACE REFLECTIONS",
-                "10/15 SSR CONFIDENCE MASK",
-                "11/15 DYNAMIC GI / ENV PROBE",
-                "12/15 HDR BLOOM BUFFER",
-                "13/15 GLARE & LENS FLARE ONLY",
-                "14/15 4-CASCADE SHADOW MAPS (2X2)",
-                "15/15 SPLIT: FINAL|SSAO|SSR|BLOOM"
+                "01/17 G-BUFFER ALBEDO",
+                "02/17 G-BUFFER WORLD NORMALS",
+                "03/17 G-BUFFER ROUGH/METAL/COAT",
+                "04/17 G-BUFFER EMISSIVE & INTERIORS",
+                "05/17 G-BUFFER MOTION VECTORS",
+                "06/17 LINEARIZED SCENE DEPTH",
+                "07/17 32-BIT VBAO (BLURRED)",
+                "08/17 SDSM CSM CASCADE SPLITS",
+                "09/17 SCREEN-SPACE REFLECTIONS",
+                "10/17 SSR CONFIDENCE MASK",
+                "11/17 DYNAMIC GI / ENV PROBE",
+                "12/17 HDR BLOOM BUFFER",
+                "13/17 GLARE & LENS FLARE ONLY",
+                "14/17 4-CASCADE SHADOW MAPS (2X2)",
+                "15/17 SPLIT: FINAL|SSAO|SSR|BLOOM",
+                "16/17 SIGGRAPH VOLUMETRIC CLOUDS",
+                "17/17 RAIN WETNESS & PUDDLE MAP"
             };
             const std::string dbgTxt = std::string("VIEW [F12]: ") + kHudViewLabels[settings.debugViewMode] + "  (BKSP RESET)";
             const float dw = std::min(W - 40.0f, static_cast<float>(dbgTxt.size()) * 9.5f + 26.0f);
@@ -4362,9 +4530,17 @@ struct VulkanRenderer::Impl {
                         VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 
         // --------------------------------------------------------------------
-        // PASS 7: Graphics — Volumetric Sky, Clouds, Height Fog & God Rays -> hdrComposite
+        // PASS 6b: Graphics — Half-Res SIGGRAPH Temporal Volumetric Clouds -> cloudHistory[taaCurr]
         // --------------------------------------------------------------------
-        runFullscreenPass(hdrComposite, pipeVolumetricSkyFog, layoutSet0Set1Push, set1Volumetric);
+        runFullscreenPass(cloudHistory[taaCurr], pipeVolumetricClouds, layoutSet0Set1Push, set1Cloud[taaCurr]);
+        transitionImage(cmd, cloudHistory[taaCurr], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+
+        // --------------------------------------------------------------------
+        // PASS 7: Graphics — Volumetric Sky, Bilateral Cloud Upsample, 3D Fog & God Rays -> hdrComposite
+        // --------------------------------------------------------------------
+        runFullscreenPass(hdrComposite, pipeVolumetricSkyFog, layoutSet0Set1Push, set1Volumetric[taaCurr]);
 
         // --------------------------------------------------------------------
         // PASS 8: Graphics — Gerstner Ocean & Harbor Water onto hdrComposite
@@ -4628,8 +4804,81 @@ struct VulkanRenderer::Impl {
         }
 
         taaHistoryValid = true;
+        cloudHistoryValid = true;
         currentFrame = (currentFrame + 1u) % MAX_FRAMES_IN_FLIGHT;
         frameCounter++;
+        return true;
+    }
+
+    // One-time GPU Compute Baker for 128^3 Perlin-Worley + 64^3 Worley/Curl Cloud LUTs,
+    // 512^2 Synoptic Weather Map & 1024^2 Heightmap-Derived World-Space Wetness Map!
+    bool bakeCloudAndWetnessLuts() {
+        VkCommandBuffer cmd = beginOneTimeCommands();
+        if (!cmd) return false;
+
+        transitionImage(cmd, cloudShapeTex3D, VK_IMAGE_LAYOUT_GENERAL,
+                        VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
+                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        transitionImage(cmd, cloudDetailTex3D, VK_IMAGE_LAYOUT_GENERAL,
+                        VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
+                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        transitionImage(cmd, cloudWeatherTex2D, VK_IMAGE_LAYOUT_GENERAL,
+                        VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
+                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        transitionImage(cmd, wetnessMapTex, VK_IMAGE_LAYOUT_GENERAL,
+                        VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
+                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+
+        // 1. 128^3 Perlin-Worley + 3-Octave Worley Base Cloud Shape LUT
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeCloudLutGen.pipeline);
+        {
+            VkDescriptorSet sets[2] = {frames[0].set0, set2CloudShape3D};
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeCloudLutGen.layout, 0, 2, sets, 0, nullptr);
+            PushDraw pc{};
+            pc.cascadeIndex = 0u;
+            vkCmdPushConstants(cmd, pipeCloudLutGen.layout, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &pc);
+            vkCmdDispatch(cmd, 128u / 8u, 128u / 8u, 128u / 4u);
+        }
+        // 2. 64^3 High-Freq Worley Erosion + 3D Curl Warp LUT
+        {
+            VkDescriptorSet sets[2] = {frames[0].set0, set2CloudDetail3D};
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeCloudLutGen.layout, 0, 2, sets, 0, nullptr);
+            PushDraw pc{};
+            pc.cascadeIndex = 1u;
+            vkCmdPushConstants(cmd, pipeCloudLutGen.layout, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &pc);
+            vkCmdDispatch(cmd, 64u / 8u, 64u / 8u, 64u / 4u);
+        }
+        // 3. 512^2 Synoptic Cloud Weather Map + 1024^2 Heightmap-Derived World-Space Wetness & Puddle Map
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeWeatherWetnessGen.pipeline);
+        {
+            VkDescriptorSet sets[2] = {frames[0].set0, set2WeatherWetness};
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeWeatherWetnessGen.layout, 0, 2, sets, 0, nullptr);
+            PushDraw pc{};
+            pc.cascadeIndex = 0u;
+            vkCmdPushConstants(cmd, pipeWeatherWetnessGen.layout, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &pc);
+            vkCmdDispatch(cmd, 512u / 8u, 512u / 8u, 1u);
+
+            pc.cascadeIndex = 1u;
+            vkCmdPushConstants(cmd, pipeWeatherWetnessGen.layout, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &pc);
+            vkCmdDispatch(cmd, 1024u / 8u, 1024u / 8u, 1u);
+        }
+
+        const VkPipelineStageFlags2 sampleStages = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        transitionImage(cmd, cloudShapeTex3D, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                        sampleStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        transitionImage(cmd, cloudDetailTex3D, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                        sampleStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        transitionImage(cmd, cloudWeatherTex2D, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                        sampleStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        transitionImage(cmd, wetnessMapTex, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                        sampleStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+
+        if (!endOneTimeCommands(cmd)) return false;
+        logMsg("Baked SIGGRAPH Nubis Volumetric Cloud LUTs (128^3 Perlin-Worley + 64^3 Worley/Curl + 512^2 Weather) & 1024^2 World-Space Wetness Map.");
         return true;
     }
 
@@ -4686,6 +4935,10 @@ struct VulkanRenderer::Impl {
         destroyImage(rvtPageTable);
         destroyImage(rvtPhysAlbedo);
         destroyImage(rvtPhysNormalRough);
+        destroyImage(cloudShapeTex3D);
+        destroyImage(cloudDetailTex3D);
+        destroyImage(cloudWeatherTex2D);
+        destroyImage(wetnessMapTex);
         destroyImage(dummyWhiteTex);
         destroyImage(dummyBlackTex);
 
@@ -4698,6 +4951,7 @@ struct VulkanRenderer::Impl {
             if (s) { vkDestroySampler(device, s, nullptr); s = VK_NULL_HANDLE; }
         };
         killSamp(samplerLinearRepeat);
+        killSamp(samplerLinearRepeat3D);
         killSamp(samplerLinearClamp);
         killSamp(samplerAnisoClamp);
         killSamp(samplerNearestClamp);
@@ -4749,6 +5003,7 @@ bool VulkanRenderer::init(HWND hwnd, uint32_t width, uint32_t height, const City
     if (!m_impl->createSwapchain()) return false;
     if (!m_impl->createScreenRenderTargets()) return false;
     if (!m_impl->createAllPipelines()) return false;
+    if (!m_impl->bakeCloudAndWetnessLuts()) return false;
 
     m_impl->initialized = true;
     logMsg("Vulkan 1.4 AAA Engine initialized successfully on " + m_impl->gpuDeviceName + "!");
