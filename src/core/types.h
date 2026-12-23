@@ -153,6 +153,13 @@ enum class WeatherType : uint32_t {
     Count = 4
 };
 
+enum class WireframeMode : uint32_t {
+    Off = 0,
+    Wireframe = 1,       // Pure depth-tested wireframe world
+    MagentaOverlay = 2,  // Dark magenta wireframe overlaid on top of the normal view
+    Count = 3
+};
+
 struct GraphicsSettings {
     bool enableDynamicGI = true;
     bool enableCSM = true;
@@ -168,6 +175,7 @@ struct GraphicsSettings {
     float timeOfDay = 16.75f; // Golden hour default (0..24)
     bool autoCycleTime = true;
     WeatherType weather = WeatherType::PartlyCloudy;
+    WireframeMode wireframeMode = WireframeMode::Off;
     float cloudCoverage = 0.54f;
     float fogDensity = 0.0011f;
     float rainIntensity = 0.0f;    // Live smoothed 0..1 rain rate

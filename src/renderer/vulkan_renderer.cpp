@@ -466,6 +466,7 @@ struct VulkanRenderer::Impl {
     uint32_t presentQueueFamily = 0;
     VkPhysicalDeviceMemoryProperties memProps{};
     bool samplerAnisotropySupported = false;
+    bool fillModeNonSolidSupported = false;
     float maxAnisotropy = 1.0f;
 
     VkCommandPool commandPool = VK_NULL_HANDLE;
@@ -650,6 +651,9 @@ struct VulkanRenderer::Impl {
     VkPipeline pipeBloomDown = VK_NULL_HANDLE;
     VkPipeline pipeBloomUp = VK_NULL_HANDLE;
     VkPipeline pipePostFx = VK_NULL_HANDLE;
+    VkPipeline pipeWireMesh = VK_NULL_HANDLE;
+    VkPipeline pipeWireTerrain = VK_NULL_HANDLE;
+    VkPipeline pipeWireWater = VK_NULL_HANDLE;
     VkPipeline pipeHud = VK_NULL_HANDLE;
 
     // CPU-side reusable scratch containers to avoid per-frame allocations
@@ -1367,6 +1371,7 @@ struct VulkanRenderer::Impl {
         VkPhysicalDeviceFeatures supportedFeatures{};
         vkGetPhysicalDeviceFeatures(physicalDevice, &supportedFeatures);
         samplerAnisotropySupported = (supportedFeatures.samplerAnisotropy == VK_TRUE);
+        fillModeNonSolidSupported  = (supportedFeatures.fillModeNonSolid == VK_TRUE);
         maxAnisotropy = samplerAnisotropySupported ? std::min(16.0f, props.limits.maxSamplerAnisotropy) : 1.0f;
 
         logMsg("Selected GPU: " + gpuDeviceName + " (Vulkan " +
@@ -1394,6 +1399,7 @@ struct VulkanRenderer::Impl {
         VkPhysicalDeviceFeatures2 enable2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
         enable2.pNext = &enable13;
         enable2.features.samplerAnisotropy = samplerAnisotropySupported ? VK_TRUE : VK_FALSE;
+        enable2.features.fillModeNonSolid = fillModeNonSolidSupported ? VK_TRUE : VK_FALSE;
         enable2.features.fragmentStoresAndAtomics = supportedFeatures.fragmentStoresAndAtomics;
         enable2.features.imageCubeArray = supportedFeatures.imageCubeArray;
 
@@ -2320,7 +2326,10 @@ struct VulkanRenderer::Impl {
         VkCompareOp depthCompare = VK_COMPARE_OP_LESS_OR_EQUAL;
         VkCullModeFlags cullMode = VK_CULL_MODE_BACK_BIT;
         VkFrontFace frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+        VkPolygonMode polygonMode = VK_POLYGON_MODE_FILL;
         bool depthBias = false;
+        float depthBiasConst = 1.5f;
+        float depthBiasSlope = 2.25f;
         enum class VertexMode { None, Mesh3D, ParticleInstance, Hud2D } vertexMode = VertexMode::None;
         enum class BlendMode { Opaque, Alpha, Additive } blendMode = BlendMode::Opaque;
         std::vector<VkPipelineColorBlendAttachmentState> customBlends;
@@ -2401,13 +2410,13 @@ struct VulkanRenderer::Impl {
         vps.scissorCount = 1;
 
         VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
-        rs.polygonMode = VK_POLYGON_MODE_FILL;
+        rs.polygonMode = d.polygonMode;
         rs.cullMode = d.cullMode;
         rs.frontFace = d.frontFace;
         rs.lineWidth = 1.0f;
         rs.depthBiasEnable = d.depthBias ? VK_TRUE : VK_FALSE;
-        rs.depthBiasConstantFactor = d.depthBias ? 1.5f : 0.0f;
-        rs.depthBiasSlopeFactor = d.depthBias ? 2.25f : 0.0f;
+        rs.depthBiasConstantFactor = d.depthBias ? d.depthBiasConst : 0.0f;
+        rs.depthBiasSlopeFactor = d.depthBias ? d.depthBiasSlope : 0.0f;
 
         VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
         ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
@@ -2762,6 +2771,31 @@ struct VulkanRenderer::Impl {
             d.cullMode = VK_CULL_MODE_NONE;
             if (!createGraphicsPipeline(d, pipePostFx)) return false;
         }
+        // 10b. World Wireframe Pipelines (Mode 1: Pure Wireframe | Mode 2: Dark Magenta Overlay)
+        if (fillModeNonSolidSupported) {
+            auto buildWirePipe = [&](const char* vertName, VkCullModeFlags cull, VkPipeline& outPipe) -> bool {
+                GraphicsPipeDesc d;
+                d.vertName = vertName;
+                d.fragName = "wireframe.frag";
+                d.layout = layoutSet0Push;
+                d.colorFormats = {swapchainFormat};
+                d.depthFormat = VK_FORMAT_D32_SFLOAT;
+                d.depthTest = true;
+                d.depthWrite = false;
+                d.depthCompare = VK_COMPARE_OP_LESS_OR_EQUAL;
+                d.cullMode = cull;
+                d.polygonMode = VK_POLYGON_MODE_LINE;
+                d.depthBias = true;
+                d.depthBiasConst = -2.5f; // Pull wireframe lines slightly forward so zero Z-fighting with depth buffer
+                d.depthBiasSlope = -2.0f;
+                d.vertexMode = GraphicsPipeDesc::VertexMode::Mesh3D;
+                d.blendMode = GraphicsPipeDesc::BlendMode::Alpha;
+                return createGraphicsPipeline(d, outPipe);
+            };
+            if (!buildWirePipe("wireframe.vert",         VK_CULL_MODE_BACK_BIT, pipeWireMesh)) return false;
+            if (!buildWirePipe("wireframe_terrain.vert", VK_CULL_MODE_BACK_BIT, pipeWireTerrain)) return false;
+            if (!buildWirePipe("wireframe_water.vert",   VK_CULL_MODE_NONE,     pipeWireWater)) return false;
+        }
         // 11. 2D Vector + Bitmap HUD -> Swapchain
         {
             GraphicsPipeDesc d;
@@ -2810,6 +2844,9 @@ struct VulkanRenderer::Impl {
         killP(pipeBloomDown);
         killP(pipeBloomUp);
         killP(pipePostFx);
+        killP(pipeWireMesh);
+        killP(pipeWireTerrain);
+        killP(pipeWireWater);
         killP(pipeHud);
 
         auto killL = [&](VkPipelineLayout& l) {
@@ -2833,8 +2870,11 @@ struct VulkanRenderer::Impl {
         if (!createScreenRenderTargets()) return false;
         if (swapchainFormat != prevSwapFmt) {
             // Rebuild swapchain-format-dependent pipelines if surface format changed
-            if (pipePostFx) { vkDestroyPipeline(device, pipePostFx, nullptr); pipePostFx = VK_NULL_HANDLE; }
-            if (pipeHud)    { vkDestroyPipeline(device, pipeHud, nullptr);    pipeHud = VK_NULL_HANDLE; }
+            if (pipePostFx)      { vkDestroyPipeline(device, pipePostFx, nullptr);      pipePostFx = VK_NULL_HANDLE; }
+            if (pipeWireMesh)    { vkDestroyPipeline(device, pipeWireMesh, nullptr);    pipeWireMesh = VK_NULL_HANDLE; }
+            if (pipeWireTerrain) { vkDestroyPipeline(device, pipeWireTerrain, nullptr); pipeWireTerrain = VK_NULL_HANDLE; }
+            if (pipeWireWater)   { vkDestroyPipeline(device, pipeWireWater, nullptr);   pipeWireWater = VK_NULL_HANDLE; }
+            if (pipeHud)         { vkDestroyPipeline(device, pipeHud, nullptr);         pipeHud = VK_NULL_HANDLE; }
             GraphicsPipeDesc d;
             d.vertName = "fullscreen.vert";
             d.fragName = "post_fx.frag";
@@ -2842,6 +2882,31 @@ struct VulkanRenderer::Impl {
             d.colorFormats = {swapchainFormat};
             d.cullMode = VK_CULL_MODE_NONE;
             if (!createGraphicsPipeline(d, pipePostFx)) return false;
+
+            if (fillModeNonSolidSupported) {
+                auto buildWirePipe = [&](const char* vertName, VkCullModeFlags cull, VkPipeline& outPipe) -> bool {
+                    GraphicsPipeDesc dw;
+                    dw.vertName = vertName;
+                    dw.fragName = "wireframe.frag";
+                    dw.layout = layoutSet0Push;
+                    dw.colorFormats = {swapchainFormat};
+                    dw.depthFormat = VK_FORMAT_D32_SFLOAT;
+                    dw.depthTest = true;
+                    dw.depthWrite = false;
+                    dw.depthCompare = VK_COMPARE_OP_LESS_OR_EQUAL;
+                    dw.cullMode = cull;
+                    dw.polygonMode = VK_POLYGON_MODE_LINE;
+                    dw.depthBias = true;
+                    dw.depthBiasConst = -2.5f;
+                    dw.depthBiasSlope = -2.0f;
+                    dw.vertexMode = GraphicsPipeDesc::VertexMode::Mesh3D;
+                    dw.blendMode = GraphicsPipeDesc::BlendMode::Alpha;
+                    return createGraphicsPipeline(dw, outPipe);
+                };
+                if (!buildWirePipe("wireframe.vert",         VK_CULL_MODE_BACK_BIT, pipeWireMesh)) return false;
+                if (!buildWirePipe("wireframe_terrain.vert", VK_CULL_MODE_BACK_BIT, pipeWireTerrain)) return false;
+                if (!buildWirePipe("wireframe_water.vert",   VK_CULL_MODE_NONE,     pipeWireWater)) return false;
+            }
 
             GraphicsPipeDesc dh;
             dh.vertName = "hud.vert";
@@ -3867,7 +3932,7 @@ struct VulkanRenderer::Impl {
             }
 
             hb.addText(px + 12.0f, py + 168.0f, 1.35f,
-                       "WASD MOVE | F CAR/BOAT | E ROB | V CAM | 1-3 GUNS", colMuted);
+                       "WASD MOVE | F CAR/BOAT | E ROB | V CAM | Z WIREFRAME", colMuted);
             hb.addText(px + 12.0f, py + 184.0f, 1.35f,
                        "F1 HUD | F4 WEATHER | F12 DEBUG | BKSP FINAL | [ ] TIME", colMuted);
         } else {
@@ -3905,6 +3970,21 @@ struct VulkanRenderer::Impl {
             hb.addRect(dx, 14.0f, dw, 28.0f, Vec4{0.05f, 0.08f, 0.14f, 0.88f});
             hb.addRectOutline(dx, 14.0f, dw, 28.0f, 1.5f, colCyan);
             hb.addText(dx + 13.0f, 22.0f, 1.5f, dbgTxt, colCyan);
+        }
+
+        // Prominent Top-Center Wireframe Mode Indicator when Wireframe or Dark Magenta Overlay is active!
+        if (settings.wireframeMode != WireframeMode::Off) {
+            const bool isOverlay = (settings.wireframeMode == WireframeMode::MagentaOverlay);
+            const std::string wireTxt = isOverlay
+                ? "WIREFRAME [Z]: DARK MAGENTA OVERLAY  (BKSP RESET)"
+                : "WIREFRAME [Z]: PURE WIREFRAME WORLD  (BKSP RESET)";
+            const float wy = (settings.debugViewMode > 0 && settings.debugViewMode <= 17) ? 46.0f : 14.0f;
+            const float dw = std::min(W - 40.0f, static_cast<float>(wireTxt.size()) * 9.5f + 26.0f);
+            const float dx = (W - dw) * 0.5f;
+            const Vec4 borderCol = isOverlay ? Vec4{0.82f, 0.14f, 0.64f, 0.96f} : colCyan;
+            hb.addRect(dx, wy, dw, 28.0f, Vec4{0.05f, 0.04f, 0.09f, 0.88f});
+            hb.addRectOutline(dx, wy, dw, 28.0f, 1.5f, borderCol);
+            hb.addText(dx + 13.0f, wy + 8.0f, 1.5f, wireTxt, borderCol);
         }
 
         const uint32_t vertCount = static_cast<uint32_t>(std::min<size_t>(cpuHudVerts.size(), MAX_HUD_VERTICES));
@@ -4734,6 +4814,98 @@ struct VulkanRenderer::Impl {
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layoutSet0Set1Push, 0, 2, sets, 0, nullptr);
             vkCmdDraw(cmd, 3, 1, 0, 0);
             vkCmdEndRendering(cmd);
+        }
+
+        // --------------------------------------------------------------------
+        // PASS 12b: Graphics — World Wireframe View (Mode 1: Pure Wireframe | Mode 2: Dark Magenta Overlay)
+        // --------------------------------------------------------------------
+        if (settings.wireframeMode != WireframeMode::Off && fillModeNonSolidSupported &&
+            pipeWireMesh && pipeWireTerrain && pipeWireWater) {
+            const bool isOverlay = (settings.wireframeMode == WireframeMode::MagentaOverlay);
+
+            transitionImageRaw(cmd, swapchainImages[imageIndex], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                               VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                               VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                               VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                               VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                               VK_IMAGE_ASPECT_COLOR_BIT);
+            transitionImage(cmd, depthTex, VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL,
+                            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                            VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                            VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT,
+                            VK_IMAGE_ASPECT_DEPTH_BIT);
+
+            VkRenderingAttachmentInfo wColAtt{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+            wColAtt.imageView = swapchainImageViews[imageIndex];
+            wColAtt.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            wColAtt.loadOp = isOverlay ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
+            wColAtt.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            wColAtt.clearValue.color = {{0.045f, 0.060f, 0.095f, 1.0f}};
+
+            VkRenderingAttachmentInfo wDepAtt{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+            wDepAtt.imageView = depthTex.view;
+            wDepAtt.imageLayout = VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL;
+            wDepAtt.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+            wDepAtt.storeOp = VK_ATTACHMENT_STORE_OP_NONE;
+
+            VkRenderingInfo wri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+            wri.renderArea = {{0, 0}, {W, H}};
+            wri.layerCount = 1;
+            wri.colorAttachmentCount = 1;
+            wri.pColorAttachments = &wColAtt;
+            wri.pDepthAttachment = &wDepAtt;
+            vkCmdBeginRendering(cmd, &wri);
+
+            setViewportScissor(cmd, W, H);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layoutSet0Push, 0, 1, &frame.set0, 0, nullptr);
+            vkCmdBindVertexBuffers(cmd, 0, 1, &vertexBuffer.buffer, &vbOffset);
+            vkCmdBindIndexBuffer(cmd, indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
+
+            const float wireModeParam = isOverlay ? 2.0f : 1.0f;
+
+            // 1. CDLOD Quadtree Heightmap Terrain Wireframe
+            const uint32_t terrainMeshIdx = static_cast<uint32_t>(MeshID::TerrainPatch);
+            if (terrainCamCount > 0 && meshSlices[terrainMeshIdx].indexCount > 0) {
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeWireTerrain);
+                PushDraw tp{};
+                tp.instanceOffset = 0;
+                tp.param0 = wireModeParam;
+                vkCmdPushConstants(cmd, layoutSet0Push, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &tp);
+                vkCmdDrawIndexed(cmd, meshSlices[terrainMeshIdx].indexCount, terrainCamCount,
+                                 meshSlices[terrainMeshIdx].firstIndex, meshSlices[terrainMeshIdx].vertexOffset, 0);
+            }
+
+            // 2. All Instanced City, Buildings, Roads, Bridges, Vehicles, Skinned Characters & Props Wireframe
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeWireMesh);
+            for (uint32_t m = 0; m < static_cast<uint32_t>(MeshID::Count); ++m) {
+                if (bucketTotalCount[m] == 0 || meshSlices[m].indexCount == 0) continue;
+                PushDraw mp{};
+                mp.instanceOffset = bucketOffset[m];
+                mp.param0 = wireModeParam;
+                vkCmdPushConstants(cmd, layoutSet0Push, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &mp);
+                vkCmdDrawIndexed(cmd, meshSlices[m].indexCount, bucketTotalCount[m],
+                                 meshSlices[m].firstIndex, meshSlices[m].vertexOffset, 0);
+            }
+
+            // 3. Simulated Gerstner Ocean Water Wireframe
+            const uint32_t waterMeshIdx = static_cast<uint32_t>(MeshID::WaterGrid);
+            if (settings.enableWater && waterInstCount > 0 && meshSlices[waterMeshIdx].indexCount > 0) {
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeWireWater);
+                PushDraw wp{};
+                wp.instanceOffset = waterInstOffset;
+                wp.param0 = wireModeParam;
+                vkCmdPushConstants(cmd, layoutSet0Push, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &wp);
+                vkCmdDrawIndexed(cmd, meshSlices[waterMeshIdx].indexCount, waterInstCount,
+                                 meshSlices[waterMeshIdx].firstIndex, meshSlices[waterMeshIdx].vertexOffset, 0);
+            }
+
+            vkCmdEndRendering(cmd);
+
+            transitionImage(cmd, depthTex, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                            VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                            VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT,
+                            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                            VK_IMAGE_ASPECT_DEPTH_BIT);
         }
 
         // --------------------------------------------------------------------

@@ -878,6 +878,35 @@ Rebuilt all 39 GLSL 460 shaders and linked Release x64 GTIP.exe cleanly (0 warni
 
 ---
 
+### Prompt #25 — World Wireframe View (Pure Wireframe & Dark Magenta Overlay Modes)
+- **Timestamp (Start)**: `2026-12-23T17:30:25-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-23T17:34:08-05:00`
+- **Duration**: `~3m 43s`
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `147 chars` / `29 words` (`~37 est. input tokens`)
+- **Verified Runtime & Validation**: **43/43 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **97.6 FPS @ 1600×900** Release on NVIDIA GeForce RTX 3060 (`fillModeNonSolid` enabled, Pass 12b unjittered depth-tested wireframe across CDLOD terrain, instanced meshes, GPU-skinned humans/ragdolls, and Gerstner water, toggled with `Z`)
+
+#### Exact Prompt
+```text
+add a wire frame view to the world, with 2 modes - wire frame and overlay where the wire frame is drawn in dark magenta over top of the normal view
+```
+
+#### Assistant Response
+```text
+Added a 2-mode World Wireframe View (Pure Wireframe and Dark Magenta Overlay — cycle live with [Z], or reset with [Backspace]), rebuilt all 43 GLSL 460 shaders + Release x64 GTIP.exe (0 warnings/errors), verified 0 Khronos Vulkan Validation errors on your RTX 3060 (97.6 FPS @ 1600x900), updated PROMPT.md, and pushed to https://github.com/WingedPixel/GTIP.
+
+1. Two World Wireframe Modes (src/core/types.h, src/game/game_world.cpp, shaders/wireframe.frag):
+- Press [Z] (or Shift+Z) to cycle: Off -> Mode 1: Pure Wireframe World -> Mode 2: Dark Magenta Overlay (with a top-center HUD banner and F1 controls hint).
+- Mode 1 (Pure Wireframe World): Clears the viewport to dark blueprint slate and renders crisp depth-tested 1px wireframes across the entire world (cyan-white city/buildings/vehicles/characters, emerald-teal CDLOD quadtree terrain, sky-blue Gerstner water) with smooth distance attenuation.
+- Mode 2 (Dark Magenta Overlay): Preserves the full normal PostFX-shaded world and draws razor-sharp dark magenta wireframe lines (RGB 0.46, 0.02, 0.34) directly over top of every surface using negative depth bias (-2.5, -2.0) and unjittered projection so lines align rock-steady with TAA without Z-fighting.
+
+2. Full Geometry Coverage & Vulkan 1.4 Pass 12b (shaders/wireframe.vert, shaders/wireframe_terrain.vert, shaders/wireframe_water.vert, src/renderer/vulkan_renderer.cpp):
+- Enabled Vulkan `fillModeNonSolid` and created 3 dedicated `VK_POLYGON_MODE_LINE` pipelines (`pipeWireMesh`, `pipeWireTerrain`, `pipeWireWater`) that reproduce exact GPU 10-bone human/ragdoll skinning, CDLOD quadtree heightmap geomorphing, and Gerstner ocean wave displacement.
+- Executes in Pass 12b right after PostFX and before the 2D HUD using read-only depth testing (`VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL` + `VK_ATTACHMENT_STORE_OP_NONE`), with zero overhead when `WireframeMode::Off`.
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

@@ -1187,9 +1187,25 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
         m_hud.statusBanner = std::string("DEBUG VIEW  |  ") + kDebugViewNames[gfx.debugViewMode];
         m_bannerTimer = 3.2f;
     }
-    if (input.wasPressed(VK_BACK) && gfx.debugViewMode != 0) {
+
+    // Z cycles World Wireframe Modes: Off -> Pure Wireframe -> Dark Magenta Overlay
+    if (input.wasPressed('Z')) {
+        const uint32_t count = static_cast<uint32_t>(WireframeMode::Count);
+        const uint32_t step  = input.isDown(VK_SHIFT) ? (count - 1u) : 1u;
+        gfx.wireframeMode = static_cast<WireframeMode>((static_cast<uint32_t>(gfx.wireframeMode) + step) % count);
+        static const char* kWireBanners[3] = {
+            "WIREFRAME  |  OFF (NORMAL SHADED VIEW)",
+            "WIREFRAME  |  MODE 1: PURE WIREFRAME WORLD",
+            "WIREFRAME  |  MODE 2: DARK MAGENTA OVERLAY"
+        };
+        m_hud.statusBanner = kWireBanners[static_cast<uint32_t>(gfx.wireframeMode) % 3u];
+        m_bannerTimer = 3.0f;
+    }
+
+    if (input.wasPressed(VK_BACK) && (gfx.debugViewMode != 0 || gfx.wireframeMode != WireframeMode::Off)) {
         gfx.debugViewMode = 0;
-        m_hud.statusBanner = "DEBUG VIEW  |  00: FINAL LIT + POST-FX";
+        gfx.wireframeMode = WireframeMode::Off;
+        m_hud.statusBanner = "VIEW RESET  |  FINAL SHADED OUTPUT";
         m_bannerTimer = 2.0f;
     }
 
