@@ -422,6 +422,73 @@ Vec3 CityWorld::getGroundNormal(float x, float z) const {
     return normalize(n);
 }
 
+bool CityWorld::sampleBridgeSurface(float x, float z, float& outY, Vec3* outNormal) const {
+    for (const auto& b : m_bridges) {
+        if (std::abs(x - b.centerX) > b.halfWidth) continue;
+        if (z < b.northStartZ || z > b.southEndZ) continue;
+
+        if (z < b.spanMinZ) {
+            float rampLen = b.spanMinZ - b.northStartZ;
+            float t = clampf((z - b.northStartZ) / rampLen, 0.0f, 1.0f);
+            outY = lerpf(b.hNorth, b.deckY, t);
+            if (outNormal) {
+                float slopeZ = (b.deckY - b.hNorth) / rampLen;
+                *outNormal = normalize(Vec3{0.0f, 1.0f, -slopeZ});
+            }
+            return true;
+        }
+        if (z <= b.spanMaxZ) {
+            outY = b.deckY;
+            if (outNormal) *outNormal = Vec3{0.0f, 1.0f, 0.0f};
+            return true;
+        }
+        float rampLen = b.southEndZ - b.spanMaxZ;
+        float t = clampf((z - b.spanMaxZ) / rampLen, 0.0f, 1.0f);
+        outY = lerpf(b.deckY, b.hSouth, t);
+        if (outNormal) {
+            float slopeZ = (b.hSouth - b.deckY) / rampLen;
+            *outNormal = normalize(Vec3{0.0f, 1.0f, -slopeZ});
+        }
+        return true;
+    }
+    return false;
+}
+
+bool CityWorld::sampleSupportSurface(float x, float z, float currentY, float& outY, Vec3* outNormal, bool* outOnBridge) const {
+    if (outOnBridge) *outOnBridge = false;
+
+    float bridgeY = 0.0f;
+    Vec3 bridgeN{0.0f, 1.0f, 0.0f};
+    if (sampleBridgeSurface(x, z, bridgeY, &bridgeN)) {
+        // Snap onto the bridge deck/ramp whenever the entity is near or above the deck,
+        // while allowing cars passing East-West under the ramp overpass and boats/swimmers
+        // in the channel below to pass cleanly underneath!
+        if (currentY >= bridgeY - 2.0f) {
+            outY = bridgeY;
+            if (outNormal) *outNormal = bridgeN;
+            if (outOnBridge) *outOnBridge = true;
+            return true;
+        }
+    }
+
+    float pierH = 0.0f;
+    if (pointOnPier(x, z, &pierH)) {
+        outY = pierH;
+        if (outNormal) *outNormal = Vec3{0.0f, 1.0f, 0.0f};
+        return true;
+    }
+
+    if (isWater(x, z) && getWaterDepth(x, z) > 1.2f) {
+        outY = getGroundHeight(x, z);
+        if (outNormal) *outNormal = Vec3{0.0f, 1.0f, 0.0f};
+        return false;
+    }
+
+    outY = std::max(0.05f, getGroundHeight(x, z));
+    if (outNormal) *outNormal = getGroundNormal(x, z);
+    return true;
+}
+
 float CityWorld::getWaterDepth(float x, float z) const {
     float h = getGroundHeight(x, z);
     return h < WATER_LEVEL ? (WATER_LEVEL - h) : 0.0f;
@@ -1132,6 +1199,8 @@ void CityWorld::selectTerrainNodes(
 }
 
 bool CityWorld::isOnRoad(float x, float z) const {
+    float dummyY = 0.0f;
+    if (sampleBridgeSurface(x, z, dummyY)) return true;
     if (evaluateSolidLandSignedDist(x, z) < 2.0f) return false;
     if (std::abs(x) > 516.0f || std::abs(z) > 516.0f) return false;
 
@@ -1367,6 +1436,7 @@ void CityWorld::generate(uint32_t seed) {
     m_trafficSignals.clear();
     m_staticDecals.clear();
     m_carvedPads.clear();
+    m_bridges.clear();
     m_spatialGrid.assign(size_t(GRID_DIM) * GRID_DIM, {});
 
     m_staticInstances.reserve(18000);
@@ -2070,7 +2140,11 @@ void CityWorld::generate(uint32_t seed) {
                 if (rng.next01() < 0.40f || (std::abs(n.pos.x) <= 72.0f && std::abs(n.pos.y) <= 72.0f)) {
                     float cxCar = midX - 10.0f;
                     float czCar = n.pos.y + 5.6f;
-                    m_parkedCarSpawns.push_back({cxCar, getGroundHeight(cxCar, czCar), czCar});
+                    bool inBridgeApproach = (czCar >= 180.0f && czCar <= 396.0f) &&
+                        (std::abs(cxCar - 288.0f) < 12.0f || std::abs(cxCar - 432.0f) < 12.0f);
+                    if (!inBridgeApproach) {
+                        m_parkedCarSpawns.push_back({cxCar, getGroundHeight(cxCar, czCar), czCar});
+                    }
                 }
             }
         }
@@ -2141,7 +2215,11 @@ void CityWorld::generate(uint32_t seed) {
                 if (rng.next01() < 0.38f || (std::abs(n.pos.x) <= 72.0f && std::abs(n.pos.y) <= 72.0f)) {
                     float cxCar = n.pos.x + 5.6f;
                     float czCar = midZ + 8.0f;
-                    m_parkedCarSpawns.push_back({cxCar, getGroundHeight(cxCar, czCar), czCar});
+                    bool inBridgeApproach = (czCar >= 180.0f && czCar <= 396.0f) &&
+                        (std::abs(cxCar - 288.0f) < 12.0f || std::abs(cxCar - 432.0f) < 12.0f);
+                    if (!inBridgeApproach) {
+                        m_parkedCarSpawns.push_back({cxCar, getGroundHeight(cxCar, czCar), czCar});
+                    }
                 }
             }
         }
@@ -2390,12 +2468,36 @@ void CityWorld::generate(uint32_t seed) {
 
     // ------------------------------------------------------------------------
     // PHASE 8: Iconic Twin Coastal Arch Bridges spanning East Harbor Channel
+    //   Full analytical ramp/deck height profiles, elevated steel guardrails,
+    //   concrete ramp parapets, and under-deck channel bank abutments so cars
+    //   drive smoothly across while boats still sail freely underneath!
     // ------------------------------------------------------------------------
     for (float bridgeX : {288.0f, 432.0f}) {
-        float spanLen   = 112.0f;
-        float bridgeW   = 20.0f;
-        float bridgeH   = 18.0f;
-        float channelCZ = 288.0f;
+        constexpr float spanLen     = 112.0f;
+        constexpr float bridgeW     = 20.0f;
+        constexpr float bridgeH     = 18.0f;
+        constexpr float channelCZ   = 288.0f;
+        constexpr float northStartZ = 188.0f;
+        constexpr float spanMinZ    = 234.0f;
+        constexpr float spanMaxZ    = 342.0f;
+        constexpr float southEndZ   = 388.0f;
+        constexpr float rampLen     = 46.0f;
+
+        float hNorth = std::max(GROUND_LEVEL, getGroundHeight(bridgeX, northStartZ));
+        float hSouth = std::max(GROUND_LEVEL, getGroundHeight(bridgeX, southEndZ));
+
+        // Register analytical driveable bridge surface for vehicles, player, peds, ragdolls & camera
+        BridgeSpec spec;
+        spec.centerX     = bridgeX;
+        spec.halfWidth   = 9.2f;
+        spec.deckY       = BRIDGE_DECK_Y;
+        spec.northStartZ = northStartZ;
+        spec.spanMinZ    = spanMinZ;
+        spec.spanMaxZ    = spanMaxZ;
+        spec.southEndZ   = southEndZ;
+        spec.hNorth      = hNorth;
+        spec.hSouth      = hSouth;
+        m_bridges.push_back(spec);
 
         m_staticInstances.push_back(makeStaticInst(
             MeshID::BridgeDeck,
@@ -2403,31 +2505,95 @@ void CityWorld::generate(uint32_t seed) {
             {0.96f, 0.94f, 0.92f}, MaterialType::WoodMetal, 0.42f, 0.62f, 0.0f, true
         ));
 
-        float rampLen = 46.0f;
-        float hNorth = getGroundHeight(bridgeX, 188.0f);
-        float hSouth = getGroundHeight(bridgeX, 388.0f);
-        float rampPitchN = std::atan2(BRIDGE_DECK_Y - hNorth, rampLen);
-        float rampPitchS = std::atan2(BRIDGE_DECK_Y - hSouth, rampLen);
+        float dyN = BRIDGE_DECK_Y - hNorth;
+        float dyS = BRIDGE_DECK_Y - hSouth;
+        float rampPitchN = std::atan2(dyN, rampLen);
+        float rampPitchS = std::atan2(dyS, rampLen);
+        float hypN = std::hypot(rampLen, dyN);
+        float hypS = std::hypot(rampLen, dyS);
 
+        // Sleek sloped approach ramps (exact hypotenuse fit, +0.03m anti-Z-fight lip, generous overpass clearance)
         m_staticInstances.push_back(makeStaticInst(
             MeshID::RoadSegment,
-            Mat4::trs({bridgeX, (hNorth + BRIDGE_DECK_Y) * 0.5f, 211.0f}, 0.0f, -rampPitchN, 0.0f, {ROAD_WIDTH + 2.0f, 1.0f, rampLen + 2.0f}),
+            Mat4::trs({bridgeX, (hNorth + BRIDGE_DECK_Y) * 0.5f + 0.03f, (northStartZ + spanMinZ) * 0.5f},
+                      0.0f, -rampPitchN, 0.0f, {ROAD_WIDTH + 2.0f, 0.65f, hypN + 0.8f}),
             {0.84f, 0.84f, 0.86f}, MaterialType::Asphalt, 0.76f, 0.0f, 0.0f, true
         ));
         m_staticInstances.push_back(makeStaticInst(
             MeshID::RoadSegment,
-            Mat4::trs({bridgeX, (hSouth + BRIDGE_DECK_Y) * 0.5f, 365.0f}, 0.0f, rampPitchS, 0.0f, {ROAD_WIDTH + 2.0f, 1.0f, rampLen + 2.0f}),
+            Mat4::trs({bridgeX, (hSouth + BRIDGE_DECK_Y) * 0.5f + 0.03f, (spanMaxZ + southEndZ) * 0.5f},
+                      0.0f, rampPitchS, 0.0f, {ROAD_WIDTH + 2.0f, 0.65f, hypS + 0.8f}),
             {0.84f, 0.84f, 0.86f}, MaterialType::Asphalt, 0.76f, 0.0f, 0.0f, true
         ));
 
-        for (float bankZ : {234.0f, 342.0f}) {
+        // Visual concrete Jersey-barrier parapets along both edges of both approach ramps (exact 194..234 & 342..382 fit)
+        float nzMid = 0.5f * ((northStartZ + 6.0f) + spanMinZ);
+        float nyMid = lerpf(hNorth, BRIDGE_DECK_Y, (nzMid - northStartZ) / rampLen);
+        float hypParapetN = (spanMinZ - (northStartZ + 6.0f)) / std::max(0.5f, std::cos(rampPitchN));
+
+        float szMid = 0.5f * (spanMaxZ + (southEndZ - 6.0f));
+        float syMid = lerpf(BRIDGE_DECK_Y, hSouth, (szMid - spanMaxZ) / rampLen);
+        float hypParapetS = ((southEndZ - 6.0f) - spanMaxZ) / std::max(0.5f, std::cos(rampPitchS));
+
+        for (float sx : {-1.0f, 1.0f}) {
+            float wallX = bridgeX + sx * 8.95f;
             m_staticInstances.push_back(makeStaticInst(
                 MeshID::GroundQuad,
-                Mat4::trs({bridgeX, BRIDGE_DECK_Y - 0.3f, bankZ}, 0.0f, 0.0f, 0.0f, {bridgeW, BRIDGE_DECK_Y + 4.0f, 8.0f}),
+                Mat4::trs({wallX, nyMid + 0.95f, nzMid},
+                          0.0f, -rampPitchN, 0.0f, {0.95f, 1.10f, hypParapetN}),
+                {0.78f, 0.77f, 0.75f}, MaterialType::Concrete, 0.84f, 0.0f, 0.0f, true
+            ));
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::GroundQuad,
+                Mat4::trs({wallX, syMid + 0.95f, szMid},
+                          0.0f, rampPitchS, 0.0f, {0.95f, 1.10f, hypParapetS}),
+                {0.78f, 0.77f, 0.75f}, MaterialType::Concrete, 0.84f, 0.0f, 0.0f, true
+            ));
+        }
+
+        // Under-deck concrete channel bank abutments (tucked cleanly BELOW the deck so vehicles pass freely
+        // over the top at y=9.2m while boats in the channel at y=0..2.7m collide solidly with the banks!)
+        for (float bankZ : {236.5f, 339.5f}) {
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::GroundQuad,
+                Mat4::trs({bridgeX, BRIDGE_DECK_Y - 0.55f, bankZ}, 0.0f, 0.0f, 0.0f, {bridgeW, BRIDGE_DECK_Y + 4.0f, 5.0f}),
                 {0.72f, 0.71f, 0.69f}, MaterialType::Concrete, 0.86f, 0.0f, 0.0f, true
             ));
-            addCollider(AABB{{bridgeX - bridgeW * 0.5f, -4.0f, bankZ - 4.0f},
-                             {bridgeX + bridgeW * 0.5f, BRIDGE_DECK_Y, bankZ + 4.0f}}, DistrictType::HarborMarina, false);
+            addCollider(AABB{{bridgeX - bridgeW * 0.5f, -4.5f, bankZ - 2.5f},
+                             {bridgeX + bridgeW * 0.5f, BRIDGE_DECK_Y - 1.2f, bankZ + 2.5f}}, DistrictType::HarborMarina, false);
+        }
+
+        // Elevated bridge deck steel guardrails (left & right): keeps vehicles/peds on the 16.7m roadway,
+        // elevated at y >= 8.6m so boats sail cleanly underneath!
+        addCollider(AABB{{bridgeX - 10.2f, BRIDGE_DECK_Y - 0.6f, spanMinZ - 2.0f},
+                         {bridgeX -  8.35f, BRIDGE_DECK_Y + 3.2f, spanMaxZ + 2.0f}}, DistrictType::HarborMarina, false);
+        addCollider(AABB{{bridgeX +  8.35f, BRIDGE_DECK_Y - 0.6f, spanMinZ - 2.0f},
+                         {bridgeX + 10.2f,  BRIDGE_DECK_Y + 3.2f, spanMaxZ + 2.0f}}, DistrictType::HarborMarina, false);
+
+        // Stepped elevated ramp parapet colliders (8x 5m segments per ramp, leaving 6m wide mouth at ramp base
+        // and keeping min.y flush with ramp top so East-West traffic including Semi Trucks passes cleanly underneath!)
+        constexpr int RAMP_RAIL_SEGS = 8;
+        for (int s = 0; s < RAMP_RAIL_SEGS; ++s) {
+            float t0 = float(s) / float(RAMP_RAIL_SEGS);
+            float t1 = float(s + 1) / float(RAMP_RAIL_SEGS);
+
+            // North ramp guardrails (z: 194 -> 234)
+            float nz0 = lerpf(northStartZ + 6.0f, spanMinZ, t0);
+            float nz1 = lerpf(northStartZ + 6.0f, spanMinZ, t1);
+            float ny0 = lerpf(hNorth, BRIDGE_DECK_Y, (nz0 - northStartZ) / rampLen);
+            float ny1 = lerpf(hNorth, BRIDGE_DECK_Y, (nz1 - northStartZ) / rampLen);
+            addCollider(AABB{{bridgeX - 9.8f, ny0, nz0}, {bridgeX - 8.35f, ny1 + 1.85f, nz1}}, DistrictType::HarborMarina, false);
+            addCollider(AABB{{bridgeX + 8.35f, ny0, nz0}, {bridgeX + 9.8f, ny1 + 1.85f, nz1}}, DistrictType::HarborMarina, false);
+
+            // South ramp guardrails (z: 342 -> 382)
+            float sz0 = lerpf(spanMaxZ, southEndZ - 6.0f, t0);
+            float sz1 = lerpf(spanMaxZ, southEndZ - 6.0f, t1);
+            float sy0 = lerpf(BRIDGE_DECK_Y, hSouth, (sz0 - spanMaxZ) / rampLen);
+            float sy1 = lerpf(BRIDGE_DECK_Y, hSouth, (sz1 - spanMaxZ) / rampLen);
+            float sMinY = std::min(sy0, sy1);
+            float sMaxY = std::max(sy0, sy1);
+            addCollider(AABB{{bridgeX - 9.8f, sMinY, sz0}, {bridgeX - 8.35f, sMaxY + 1.85f, sz1}}, DistrictType::HarborMarina, false);
+            addCollider(AABB{{bridgeX + 8.35f, sMinY, sz0}, {bridgeX + 9.8f, sMaxY + 1.85f, sz1}}, DistrictType::HarborMarina, false);
         }
 
         for (float lz : {256.0f, 288.0f, 320.0f}) {

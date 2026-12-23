@@ -1474,8 +1474,11 @@ void GameWorld::updatePlayerOnFoot(float dt, const InputState& input) {
     const bool aiming = input.mouseDown(1);
     const bool sprinting = input.isDown(VK_SHIFT) && !aiming;
     const float waveH = sampleOceanWaveHeight(m_playerPos.x, m_playerPos.z, m_simTime);
-    const float groundH = m_city ? m_city->getGroundHeight(m_playerPos.x, m_playerPos.z) : CityWorld::GROUND_LEVEL;
-    const bool inDeepWater = m_city && m_city->isWater(m_playerPos.x, m_playerPos.z) && (groundH < waveH - 0.55f);
+    float supportH = CityWorld::GROUND_LEVEL;
+    bool onBridge = false;
+    const bool hasSupport = m_city ? m_city->sampleSupportSurface(m_playerPos.x, m_playerPos.z, m_playerPos.y, supportH, nullptr, &onBridge) : true;
+    const float groundH = hasSupport ? supportH : (m_city ? m_city->getGroundHeight(m_playerPos.x, m_playerPos.z) : CityWorld::GROUND_LEVEL);
+    const bool inDeepWater = m_city && !onBridge && !hasSupport && m_city->isWater(m_playerPos.x, m_playerPos.z) && (groundH < waveH - 0.55f);
 
     if (inDeepWater && m_playerPos.y <= waveH - 0.25f) {
         g_aux.playerSwimming = true;
@@ -1571,12 +1574,16 @@ void GameWorld::updatePlayerOnFoot(float dt, const InputState& input) {
     m_playerPos.x = pxz.x;
     m_playerPos.z = pxz.y;
 
-    // Ground & pier landing check (with smooth downhill slope snap!)
+    // Ground, bridge & pier landing check (with smooth downhill slope snap!)
     if (!g_aux.playerSwimming) {
-        float newGround = m_city ? m_city->getGroundHeight(m_playerPos.x, m_playerPos.z) : CityWorld::GROUND_LEVEL;
-        if (m_city && !m_city->isWater(m_playerPos.x, m_playerPos.z)) {
-            if (m_playerPos.y <= newGround || (m_playerGrounded && m_playerVel.y <= 0.0f && m_playerPos.y - newGround < 0.45f)) {
-                m_playerPos.y = newGround;
+        float newSupport = CityWorld::GROUND_LEVEL;
+        bool onBridgeSurf = false;
+        bool hasNewSupport = m_city
+            ? m_city->sampleSupportSurface(m_playerPos.x, m_playerPos.z, m_playerPos.y + 0.35f, newSupport, nullptr, &onBridgeSurf)
+            : true;
+        if (hasNewSupport) {
+            if (m_playerPos.y <= newSupport || (m_playerGrounded && m_playerVel.y <= 0.0f && m_playerPos.y - newSupport < 0.65f)) {
+                m_playerPos.y = newSupport;
                 m_playerVel.y = 0.0f;
                 m_playerGrounded = true;
             } else {
@@ -1709,14 +1716,17 @@ void GameWorld::updateVehiclePhysics(Vehicle& v, float dt, float throttle, float
     // Body suspension lean + terrain slope pitch & roll alignment on hills!
     float terrainPitch = 0.0f;
     float terrainRoll  = 0.0f;
-    if (m_city && !m_city->isWater(v.pos.x, v.pos.z)) {
-        Vec3 gn = m_city->getGroundNormal(v.pos.x, v.pos.z);
-        float ny = std::max(gn.y, 0.25f);
-        Vec3 localRight{std::cos(v.yaw), 0.0f, -std::sin(v.yaw)};
-        float slopeFwd   = -dot(gn, fwd) / ny;
-        float slopeRight = -dot(gn, localRight) / ny;
-        terrainPitch = clampf(-std::atan(slopeFwd), -0.42f, 0.42f);
-        terrainRoll  = clampf( std::atan(slopeRight), -0.35f, 0.35f);
+    if (m_city) {
+        float surfY = 0.0f;
+        Vec3 gn{0.0f, 1.0f, 0.0f};
+        if (m_city->sampleSupportSurface(v.pos.x, v.pos.z, v.pos.y, surfY, &gn)) {
+            float ny = std::max(gn.y, 0.25f);
+            Vec3 localRight{std::cos(v.yaw), 0.0f, -std::sin(v.yaw)};
+            float slopeFwd   = -dot(gn, fwd) / ny;
+            float slopeRight = -dot(gn, localRight) / ny;
+            terrainPitch = clampf(-std::atan(slopeFwd), -0.42f, 0.42f);
+            terrainRoll  = clampf( std::atan(slopeRight), -0.35f, 0.35f);
+        }
     }
     const float rollGain = (v.bodyMesh == MeshID::SemiBoxTruckBody || v.bodyMesh == MeshID::SUVBody) ? 0.0042f : 0.0032f;
     const float targetPitch = terrainPitch + clampf(-longAccel * 0.0024f, -0.065f, 0.075f);
@@ -1765,9 +1775,16 @@ void GameWorld::updateVehiclePhysics(Vehicle& v, float dt, float throttle, float
     v.pos.x = posXZ.x;
     v.pos.z = posXZ.y;
 
-    // Ground height & water hazard check
+    // Ground, bridge deck/ramp & water hazard check
     if (m_city) {
-        if (m_city->isWater(v.pos.x, v.pos.z) && m_city->getWaterDepth(v.pos.x, v.pos.z) > 1.2f) {
+        float surfY = 0.0f;
+        bool onBridge = false;
+        if (m_city->sampleSupportSurface(v.pos.x, v.pos.z, v.pos.y, surfY, nullptr, &onBridge)) {
+            // Never let wheels dip below rising bridge ramps or steep terrain even at full nitro speed
+            float targetY = std::max(0.05f, surfY);
+            float trackedY = lerpf(v.pos.y, targetY, clampf(dt * 24.0f, 0.0f, 1.0f));
+            v.pos.y = (targetY > v.pos.y) ? targetY : trackedY;
+        } else {
             float deckY = -100.0f;
             for (const auto& col : m_city->colliders()) {
                 if (col.isPier && col.box.containsXZ(v.pos.x, v.pos.z)) {
@@ -1785,9 +1802,6 @@ void GameWorld::updateVehiclePhysics(Vehicle& v, float dt, float throttle, float
                     m_bannerTimer = 3.0f;
                 }
             }
-        } else {
-            float gy = m_city->getGroundHeight(v.pos.x, v.pos.z);
-            v.pos.y = lerpf(v.pos.y, std::max(0.05f, gy), clampf(dt * 18.0f, 0.0f, 1.0f));
         }
     }
 
@@ -1814,17 +1828,20 @@ void GameWorld::updateVehiclePhysics(Vehicle& v, float dt, float throttle, float
                         randRange(0.45f, 0.85f),
                         0.0f
                     );
-                    // Lay down rubberized drift tire skidmark decal on asphalt/terrain!
-                    if (m_city && !m_city->isWater(wheelPos.x, wheelPos.z)) {
-                        Vec3 gn = m_city->getGroundNormal(wheelPos.x, wheelPos.z);
-                        Vec3 skidPos{wheelPos.x, m_city->getGroundHeight(wheelPos.x, wheelPos.z) + 0.02f, wheelPos.z};
-                        Vec3 velDir = v.vel.lengthSq() > 0.25f ? normalize(Vec3{v.vel.x, 0.0f, v.vel.z}) : fwd;
-                        spawnDynamicDecal(
-                            DecalType::TireSkidmark, skidPos, gn, velDir,
-                            v.isTruck ? 0.46f : 0.34f, 0.75f, 1.45f,
-                            {0.06f, 0.06f, 0.07f, clampf(0.45f + 0.40f * intensity, 0.35f, 0.85f)},
-                            0.38f, 0.22f
-                        );
+                    // Lay down rubberized drift tire skidmark decal on asphalt/terrain/bridge!
+                    if (m_city) {
+                        float skidY = 0.0f;
+                        Vec3 gn{0.0f, 1.0f, 0.0f};
+                        if (m_city->sampleSupportSurface(wheelPos.x, wheelPos.z, v.pos.y, skidY, &gn)) {
+                            Vec3 skidPos{wheelPos.x, skidY + 0.02f, wheelPos.z};
+                            Vec3 velDir = v.vel.lengthSq() > 0.25f ? normalize(Vec3{v.vel.x, 0.0f, v.vel.z}) : fwd;
+                            spawnDynamicDecal(
+                                DecalType::TireSkidmark, skidPos, gn, velDir,
+                                v.isTruck ? 0.46f : 0.34f, 0.75f, 1.45f,
+                                {0.06f, 0.06f, 0.07f, clampf(0.45f + 0.40f * intensity, 0.35f, 0.85f)},
+                                0.38f, 0.22f
+                            );
+                        }
                     }
                 }
             }
@@ -2397,12 +2414,12 @@ void GameWorld::updatePedestrians(float dt) {
             p.ragBlend = clampf(p.ragBlend + dt * 5.5f, 0.0f, 1.0f);
             p.ragFlailPhase += dt * (7.0f + p.ragFlailAmp * 6.5f);
 
-            // Check if settled & sleeping to save CPU cycles on far corpses
-            const bool inWater = m_city && m_city->isWater(p.pos.x, p.pos.z);
-            const float groundH = m_city ? m_city->getGroundHeight(p.pos.x, p.pos.z) : CityWorld::GROUND_LEVEL;
-            const float uprightFrac = std::abs(std::cos(p.ragPitch) * std::cos(p.ragRoll));
-            const float comAbove = lerpf(0.16f, 0.92f, uprightFrac) * p.heightScale;
-            const float minPosY = groundH + (comAbove - 0.92f * p.heightScale);
+            // Check support surface (terrain, pier, or bridge deck/ramp) vs open water
+            float initSurfY = CityWorld::GROUND_LEVEL;
+            const bool initHasSupport = m_city
+                ? m_city->sampleSupportSurface(p.pos.x, p.pos.z, p.pos.y + 0.92f * p.heightScale, initSurfY)
+                : true;
+            const bool inWater = !initHasSupport;
 
             if (!inWater) {
                 p.vel.y -= 19.5f * dt; // Snappy realistic gravity
@@ -2419,7 +2436,7 @@ void GameWorld::updatePedestrians(float dt) {
             p.ragPitch += p.ragVelPitch * dt;
             p.ragRoll  += p.ragVelRoll * dt;
 
-            // Building wall collision & bounce
+            // Building & bridge guardrail wall collision & bounce
             if (m_city) {
                 Vec2 pxz{p.pos.x, p.pos.z};
                 Vec2 wallN{0.0f, 0.0f};
@@ -2440,9 +2457,13 @@ void GameWorld::updatePedestrians(float dt) {
             p.pos.x = clampf(p.pos.x, -CityWorld::CITY_HALF_EXTENT, CityWorld::CITY_HALF_EXTENT);
             p.pos.z = clampf(p.pos.z, -CityWorld::CITY_HALF_EXTENT, CityWorld::CITY_HALF_EXTENT);
 
-            // Ground / hillside landing, bounce, slope sliding & natural flat draping!
+            // Ground / bridge / hillside landing, bounce, slope sliding & natural flat draping!
             if (!inWater) {
-                float newGH = m_city ? m_city->getGroundHeight(p.pos.x, p.pos.z) : CityWorld::GROUND_LEVEL;
+                float newGH = CityWorld::GROUND_LEVEL;
+                Vec3 gn{0.0f, 1.0f, 0.0f};
+                if (m_city) {
+                    m_city->sampleSupportSurface(p.pos.x, p.pos.z, p.pos.y + 0.92f * p.heightScale, newGH, &gn);
+                }
                 float newUpright = std::abs(std::cos(p.ragPitch) * std::cos(p.ragRoll));
                 float newMinY = newGH + (lerpf(0.16f, 0.92f, newUpright) - 0.92f) * p.heightScale;
 
@@ -2458,8 +2479,7 @@ void GameWorld::updatePedestrians(float dt) {
                         p.ragFlailAmp  = std::max(0.20f, p.ragFlailAmp * 0.62f);
                     } else {
                         p.vel.y = 0.0f;
-                        // Hillside gravity slide + ground friction
-                        Vec3 gn = m_city ? m_city->getGroundNormal(p.pos.x, p.pos.z) : Vec3{0.0f, 1.0f, 0.0f};
+                        // Hillside / ramp gravity slide + ground friction
                         if (gn.y < 0.94f) {
                             p.vel.x += gn.x * 11.0f * dt;
                             p.vel.z += gn.z * 11.0f * dt;
@@ -2563,17 +2583,20 @@ void GameWorld::updatePedestrians(float dt) {
 
         Vec2 nextXZ{p.pos.x + p.vel.x * dt, p.pos.z + p.vel.z * dt};
         if (m_city) {
-            if (m_city->isWater(nextXZ.x, nextXZ.y)) {
+            float pedSurfY = CityWorld::GROUND_LEVEL;
+            if (!m_city->sampleSupportSurface(nextXZ.x, nextXZ.y, p.pos.y, pedSurfY)) {
                 p.patrolTarget = {p.pos.x - desiredDir.x * 20.0f, p.pos.z - desiredDir.y * 20.0f};
                 p.vel.x = -p.vel.x;
                 p.vel.z = -p.vel.z;
                 nextXZ = {p.pos.x, p.pos.z};
+                m_city->sampleSupportSurface(nextXZ.x, nextXZ.y, p.pos.y, pedSurfY);
             }
             Vec2 colN{0.0f, 0.0f};
             if (m_city->resolveCircleCollision(nextXZ, 0.45f, p.pos.y, 1.8f, &colN)) {
                 p.patrolTarget = {nextXZ.x + colN.x * 16.0f - colN.y * 16.0f, nextXZ.y + colN.y * 16.0f + colN.x * 16.0f};
             }
-            p.pos.y = std::max(0.05f, m_city->getGroundHeight(nextXZ.x, nextXZ.y));
+            m_city->sampleSupportSurface(nextXZ.x, nextXZ.y, p.pos.y, pedSurfY);
+            p.pos.y = std::max(0.05f, pedSurfY);
         }
 
         p.pos.x = clampf(nextXZ.x, -CityWorld::CITY_HALF_EXTENT, CityWorld::CITY_HALF_EXTENT);
@@ -2603,9 +2626,12 @@ void GameWorld::updatePoliceSystem(float dt) {
         return;
     }
 
+    float playerSurfY = 0.0f;
+    bool playerOnBridge = false;
+    const bool playerHasGround = m_city ? m_city->sampleSupportSurface(m_playerPos.x, m_playerPos.z, m_playerPos.y, playerSurfY, nullptr, &playerOnBridge) : true;
     const bool playerOnWater = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isBoat)
                             || g_aux.playerSwimming
-                            || (m_city && m_city->isWater(m_playerPos.x, m_playerPos.z));
+                            || (!playerOnBridge && !playerHasGround && m_city && m_city->isWater(m_playerPos.x, m_playerPos.z));
 
     bool anyPoliceHasLOS = false;
     int activeCruisers = 0;
@@ -2698,7 +2724,9 @@ void GameWorld::updatePoliceSystem(float dt) {
             bool bR = m_city->raycastBuildings(rayOrig, dirR, 16.0f, hitR, n);
 
             Vec3 waterProbe = v.pos + fwd * 14.0f;
-            bool waterAhead = m_city->isWater(waterProbe.x, waterProbe.z) && m_city->getWaterDepth(waterProbe.x, waterProbe.z) > 1.0f;
+            float probeSurfY = 0.0f;
+            bool probeHasRoad = m_city->sampleSupportSurface(waterProbe.x, waterProbe.z, v.pos.y + 1.2f, probeSurfY);
+            bool waterAhead = !probeHasRoad && m_city->isWater(waterProbe.x, waterProbe.z) && m_city->getWaterDepth(waterProbe.x, waterProbe.z) > 1.0f;
 
             if (bC || waterAhead) {
                 blockedAhead = true;
@@ -2779,11 +2807,13 @@ void GameWorld::updatePoliceSystem(float dt) {
 
         Vec2 nextXZ{cop.pos.x + cop.vel.x * dt, cop.pos.z + cop.vel.z * dt};
         if (m_city) {
-            if (!m_city->isWater(nextXZ.x, nextXZ.y)) {
+            float copSurfY = CityWorld::GROUND_LEVEL;
+            if (m_city->sampleSupportSurface(nextXZ.x, nextXZ.y, cop.pos.y, copSurfY)) {
                 m_city->resolveCircleCollision(nextXZ, 0.45f, cop.pos.y, 1.8f);
                 cop.pos.x = nextXZ.x;
                 cop.pos.z = nextXZ.y;
-                cop.pos.y = std::max(0.05f, m_city->getGroundHeight(nextXZ.x, nextXZ.y));
+                m_city->sampleSupportSurface(nextXZ.x, nextXZ.y, cop.pos.y, copSurfY);
+                cop.pos.y = std::max(0.05f, copSurfY);
             }
         } else {
             cop.pos.x = nextXZ.x;
@@ -3096,16 +3126,22 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
         }
 
         float endY = proj.prevPos.y + step.y;
-        float groundH = m_city ? m_city->getGroundHeight(proj.prevPos.x + step.x, proj.prevPos.z + step.z) : CityWorld::GROUND_LEVEL;
-        float surfH = (m_city && m_city->isWater(proj.prevPos.x + step.x, proj.prevPos.z + step.z))
-            ? sampleOceanWaveHeight(proj.prevPos.x + step.x, proj.prevPos.z + step.z, m_simTime)
-            : groundH;
+        float endX = proj.prevPos.x + step.x;
+        float endZ = proj.prevPos.z + step.z;
+        float surfH = CityWorld::GROUND_LEVEL;
+        Vec3 surfN{0.0f, 1.0f, 0.0f};
+        if (m_city) {
+            if (!m_city->sampleSupportSurface(endX, endZ, proj.prevPos.y, surfH, &surfN)) {
+                surfH = sampleOceanWaveHeight(endX, endZ, m_simTime);
+                surfN = {0.0f, 1.0f, 0.0f};
+            }
+        }
         if (endY <= surfH && proj.prevPos.y > surfH) {
             float frac = clampf((proj.prevPos.y - surfH) / std::max(0.001f, proj.prevPos.y - endY), 0.0f, 1.0f);
             if (frac * stepLen < bestT) {
                 bestT = frac * stepLen;
                 hitKind = 1;
-                hitNormal = {0.0f, 1.0f, 0.0f};
+                hitNormal = surfN;
             }
         }
 
@@ -3351,7 +3387,12 @@ void GameWorld::tryEnterOrExitVehicle() {
                 m_city->resolveCircleCollision(exz, 0.6f, v.pos.y, 1.8f);
                 exitPos.x = exz.x;
                 exitPos.z = exz.y;
-                exitPos.y = std::max(0.05f, m_city->getGroundHeight(exz.x, exz.y));
+                float exitSurfY = v.pos.y;
+                if (m_city->sampleSupportSurface(exz.x, exz.y, v.pos.y, exitSurfY)) {
+                    exitPos.y = std::max(0.05f, exitSurfY);
+                } else {
+                    exitPos.y = std::max(0.05f, m_city->getGroundHeight(exz.x, exz.y));
+                }
             }
             m_playerPos = exitPos;
         }
@@ -3367,7 +3408,7 @@ void GameWorld::tryEnterOrExitVehicle() {
         if (v.wrecked) continue;
         float maxR = kInteractRadius + (v.isTruck ? 1.5f : 0.0f);
         float d = distanceXZ(v.pos, m_playerPos);
-        if (d < maxR && d < bestDist) {
+        if (d < maxR && std::abs(v.pos.y - m_playerPos.y) < 3.5f && d < bestDist) {
             bestDist = d;
             bestIdx = i;
         }
@@ -3499,15 +3540,18 @@ void GameWorld::spawnExplosion(const Vec3& pos) {
     if (m_audio) {
         m_audio->playExplosion();
     }
-    if (m_city && !m_city->isWater(pos.x, pos.z)) {
-        Vec3 gn = m_city->getGroundNormal(pos.x, pos.z);
-        Vec3 craterPos{pos.x, m_city->getGroundHeight(pos.x, pos.z) + 0.04f, pos.z};
-        float ang = randRange(0.0f, TWO_PI);
-        float sz = randRange(4.8f, 6.4f);
-        spawnDynamicDecal(
-            DecalType::ExplosionScorch, craterPos, gn, {std::sin(ang), 0.0f, std::cos(ang)},
-            sz, 1.4f, sz, {0.05f, 0.05f, 0.055f, 0.94f}, 0.90f, 0.95f
-        );
+    if (m_city) {
+        float craterY = 0.0f;
+        Vec3 gn{0.0f, 1.0f, 0.0f};
+        if (m_city->sampleSupportSurface(pos.x, pos.z, pos.y, craterY, &gn)) {
+            Vec3 craterPos{pos.x, craterY + 0.04f, pos.z};
+            float ang = randRange(0.0f, TWO_PI);
+            float sz = randRange(4.8f, 6.4f);
+            spawnDynamicDecal(
+                DecalType::ExplosionScorch, craterPos, gn, {std::sin(ang), 0.0f, std::cos(ang)},
+                sz, 1.4f, sz, {0.05f, 0.05f, 0.055f, 0.94f}, 0.90f, 0.95f
+            );
+        }
     }
 
     if (g_aux.explosionLights.size() < 4) {
@@ -3677,8 +3721,11 @@ void GameWorld::updateCamera(float dt, const InputState& input) {
         Vec3 camPos = pivot - lookFwd * g_aux.camCurrentDist + lookRight * (shoulderOffset * clampf(g_aux.camCurrentDist / desiredDist, 0.2f, 1.0f));
 
         float minCamY = sampleOceanWaveHeight(camPos.x, camPos.z, m_simTime) + 0.65f;
-        if (m_city && !m_city->isWater(camPos.x, camPos.z)) {
-            minCamY = std::max(minCamY, m_city->getGroundHeight(camPos.x, camPos.z) + 0.45f);
+        if (m_city) {
+            float camSurfY = 0.0f;
+            if (m_city->sampleSupportSurface(camPos.x, camPos.z, pivot.y, camSurfY)) {
+                minCamY = std::max(minCamY, camSurfY + 0.45f);
+            }
         }
         if (camPos.y < minCamY) camPos.y = minCamY;
 

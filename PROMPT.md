@@ -713,6 +713,45 @@ Implemented persistent bodies and full 3D rigid-body + 10-bone articulated GPU r
 
 ---
 
+### Prompt #19 — Twin Coastal Arch Bridge Driveable Deck, Sloped Ramps & Elevated Guardrail Collisions
+- **Timestamp (Start)**: `2026-12-22T23:05:21-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-22T23:11:15-05:00`
+- **Duration**: `~5m 54s`
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `70 chars` / `13 words` (`~17 est. input tokens`)
+- **Verified Runtime & Validation**: **36/36 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **95.7 FPS @ 1600×900** Release on NVIDIA GeForce RTX 3060 (`StaticInst=12144`, smooth driveable ramps & 9.2m arch decks, elevated guardrails, under-bridge boating & crossroad clearance preserved)
+- **Exact API Tokens (In / Out / Thinking)**: *(Optional: fill from Antigravity billing/usage panel)*
+
+#### Exact Prompt
+```text
+the bridge doesn't have proper collision detection, I can't drive over it
+```
+
+#### Assistant Response
+```text
+Fixed all bridge collision, ramp elevation, and guardrail issues on both Twin Coastal Arch Bridges (x = 288 and x = 432), rebuilt all 36 shaders + Release x64 GTIP.exe (0 warnings/errors), verified 0 Khronos Vulkan Validation errors on your RTX 3060 (95.7 FPS @ 1600x900), updated PROMPT.md, and pushed to https://github.com/WingedPixel/GTIP.
+
+Root Causes Fixed:
+1. Blocking Concrete Abutment Walls: Previously, both bridge bank abutments (z = 234 & 342) had solid 20m-wide AABB colliders rising all the way up to BRIDGE_DECK_Y (9.2m), blocking cars head-on at the bridge entrance.
+2. Missing Bridge & Ramp Height/Normal Queries: CityWorld::getGroundHeight() only sampled the terrain heightmap & piers, so cars stayed at ground level underneath the ramps and flooded into the East Harbor Channel once they crossed onto the bridge span.
+3. Missing Bridge Side Guardrails: Neither the arch bridge decks nor the sloped approach ramps had side barrier colliders.
+
+Changes Implemented:
+1. Analytical Bridge Surface & Height-Aware Support Queries (src/world/city.h, src/world/city.cpp):
+- Added CityWorld::sampleBridgeSurface() and height-aware CityWorld::sampleSupportSurface(x, z, currentY, ...) covering both bridges' North ramps (z = 188..234), 9.2m flat arch spans (z = 234..342), and South ramps (z = 342..388) with exact sloped surface normals.
+- Leaves the East Harbor Channel water open underneath so boats and swimmers pass freely below the 9.2m bridge deck, and allows East-West traffic (including 6-wheel Semi Box Trucks) on z = 216 and z = 360 to pass cleanly underneath the ramp overpasses.
+
+2. Bridge Colliders, Ramp Parapets & Clear Approaches (src/world/city.cpp):
+- Repositioned the concrete channel bank abutments cleanly under the deck ends (z = 236.5 & 339.5, collider top capped at BRIDGE_DECK_Y - 1.2m = 8.0m) so vehicles roll smoothly over at y = 9.2m while boats below still collide solidly with the channel banks.
+- Added elevated steel guardrail colliders along both edges of the bridge span (y = 8.6..12.4m, keeping a 16.7m wide roadway) and 8-segment stepped parapet colliders + visual concrete Jersey barriers along both ramps (leaving a wide 6m entry mouth at each ramp base and full clearance over the z = 216 / 360 crossroads).
+- Excluded parked car spawns from bridge ramp mouths so approaches stay unobstructed.
+
+3. Full Gameplay Integration (src/game/game_world.cpp):
+- Updated vehicle physics (seamless ramp climbing with natural 8.4 deg slope pitch, zero wheel dip at full nitro speed, tire skidmarks on bridge decks), player on-foot walking/jumping/exiting cars on the bridge, pedestrian/cop pathing & ragdoll landing/draping, police chase pursuit across bridges, bullet hits/decals, explosion craters, and 3rd-person camera deck clamping to use sampleSupportSurface().
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

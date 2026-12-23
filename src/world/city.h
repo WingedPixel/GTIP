@@ -96,12 +96,16 @@ public:
 
     void generate(uint32_t seed = 2026);
 
-    // Terrain & water queries
+    // Terrain, bridge & water queries
     bool isWater(float x, float z) const;
     float getGroundHeight(float x, float z) const;   // > 0 on land, < 0 seabed
     Vec3  getGroundNormal(float x, float z) const;   // Smooth analytical surface normal from heightmap
     float getWaterDepth(float x, float z) const;     // > 0 in water, 0 on land
     DistrictType getDistrict(float x, float z) const;
+
+    // Twin Coastal Arch Bridge elevated roadway queries (leaves channel water open below for boats/swimmers!)
+    bool sampleBridgeSurface(float x, float z, float& outY, Vec3* outNormal = nullptr) const;
+    bool sampleSupportSurface(float x, float z, float currentY, float& outY, Vec3* outNormal = nullptr, bool* outOnBridge = nullptr) const;
 
     // Dynamic CDLOD Quadtree node selection (screen-space geometric error + building footprint + road edge aware!)
     void selectTerrainNodes(
@@ -150,6 +154,19 @@ private:
     std::vector<StoreLocation> m_stores;
     std::vector<TrafficSignalMount> m_trafficSignals;
     std::vector<DecalInstance> m_staticDecals;
+
+    struct BridgeSpec {
+        float centerX    = 288.0f;
+        float halfWidth  = 9.2f;   // Driveable roadway + curb half-width
+        float deckY      = 9.2f;   // Main arch span elevation
+        float northStartZ = 188.0f;
+        float spanMinZ   = 234.0f;
+        float spanMaxZ   = 342.0f;
+        float southEndZ  = 388.0f;
+        float hNorth     = GROUND_LEVEL;
+        float hSouth     = GROUND_LEVEL;
+    };
+    std::vector<BridgeSpec> m_bridges;
 
     // Spatial hash grid for fast collision/raycast
     static constexpr int GRID_DIM = 48;
