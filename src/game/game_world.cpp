@@ -535,6 +535,8 @@ void GameWorld::init(const CityWorld* city, AudioEngine* audio) {
     m_peds.clear();
     m_projectiles.clear();
     m_particles.clear();
+    m_dynamicDecals.clear();
+    m_decalRingCursor = 0;
     m_dynamicInstances.clear();
     m_dynamicLights.clear();
     m_particleVertices.clear();
@@ -1812,6 +1814,18 @@ void GameWorld::updateVehiclePhysics(Vehicle& v, float dt, float throttle, float
                         randRange(0.45f, 0.85f),
                         0.0f
                     );
+                    // Lay down rubberized drift tire skidmark decal on asphalt/terrain!
+                    if (m_city && !m_city->isWater(wheelPos.x, wheelPos.z)) {
+                        Vec3 gn = m_city->getGroundNormal(wheelPos.x, wheelPos.z);
+                        Vec3 skidPos{wheelPos.x, m_city->getGroundHeight(wheelPos.x, wheelPos.z) + 0.02f, wheelPos.z};
+                        Vec3 velDir = v.vel.lengthSq() > 0.25f ? normalize(Vec3{v.vel.x, 0.0f, v.vel.z}) : fwd;
+                        spawnDynamicDecal(
+                            DecalType::TireSkidmark, skidPos, gn, velDir,
+                            v.isTruck ? 0.46f : 0.34f, 0.75f, 1.45f,
+                            {0.06f, 0.06f, 0.07f, clampf(0.45f + 0.40f * intensity, 0.35f, 0.85f)},
+                            0.38f, 0.22f
+                        );
+                    }
                 }
             }
         }
@@ -2944,6 +2958,15 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
                         waterHit ? 0.0f : 1.0f
                     );
                 }
+                if (!waterHit) {
+                    Vec3 upRef = (std::abs(hitNormal.y) < 0.92f) ? Vec3{0.0f, 1.0f, 0.0f} : Vec3{1.0f, 0.0f, 0.0f};
+                    float bSize = randRange(0.26f, 0.40f);
+                    spawnDynamicDecal(
+                        DecalType::BulletImpact, hitPos, hitNormal, upRef,
+                        bSize, 0.55f, bSize,
+                        {0.08f, 0.08f, 0.09f, 0.92f}, 0.85f, 0.95f
+                    );
+                }
                 if (proj.fromPlayer && m_audio) {
                     m_audio->playImpact(0.65f);
                 }
@@ -3221,9 +3244,58 @@ void GameWorld::updateParticles(float dt) {
     }
 }
 
+void GameWorld::spawnDynamicDecal(
+    DecalType type, const Vec3& pos, const Vec3& normal, const Vec3& forwardHint,
+    float sizeX, float depthY, float sizeZ, const Vec4& colorAlpha,
+    float roughOverride, float normStr)
+{
+    constexpr uint32_t MAX_DYNAMIC_DECALS = 1024;
+    Vec3 up = normal.lengthSq() > 1e-4f ? normalize(normal) : Vec3{0.0f, 1.0f, 0.0f};
+    Vec3 fwd = forwardHint - up * dot(forwardHint, up);
+    if (fwd.lengthSq() < 1e-4f) {
+        Vec3 alt = (std::abs(up.y) < 0.9f) ? Vec3{0.0f, 1.0f, 0.0f} : Vec3{0.0f, 0.0f, 1.0f};
+        fwd = alt - up * dot(alt, up);
+    }
+    fwd = normalize(fwd);
+    Vec3 rightV = normalize(cross(up, fwd));
+    fwd = normalize(cross(rightV, up));
+
+    Mat4 m;
+    m.m[0]  = rightV.x * sizeX; m.m[1]  = rightV.y * sizeX; m.m[2]  = rightV.z * sizeX; m.m[3]  = 0.0f;
+    m.m[4]  = up.x * depthY;    m.m[5]  = up.y * depthY;    m.m[6]  = up.z * depthY;    m.m[7]  = 0.0f;
+    m.m[8]  = fwd.x * sizeZ;    m.m[9]  = fwd.y * sizeZ;    m.m[10] = fwd.z * sizeZ;    m.m[11] = 0.0f;
+    m.m[12] = pos.x;            m.m[13] = pos.y;            m.m[14] = pos.z;            m.m[15] = 1.0f;
+
+    DecalInstance dec;
+    dec.model = m;
+    dec.invModel = m.inverse();
+    dec.colorAlpha = colorAlpha;
+    dec.type = type;
+    dec.roughnessOverride = roughOverride;
+    dec.normalStrength = normStr;
+    dec.seed = randRange(0.0f, 256.0f);
+
+    if (m_dynamicDecals.size() < MAX_DYNAMIC_DECALS) {
+        m_dynamicDecals.push_back(dec);
+    } else {
+        m_dynamicDecals[m_decalRingCursor % MAX_DYNAMIC_DECALS] = dec;
+        m_decalRingCursor = (m_decalRingCursor + 1u) % MAX_DYNAMIC_DECALS;
+    }
+}
+
 void GameWorld::spawnExplosion(const Vec3& pos) {
     if (m_audio) {
         m_audio->playExplosion();
+    }
+    if (m_city && !m_city->isWater(pos.x, pos.z)) {
+        Vec3 gn = m_city->getGroundNormal(pos.x, pos.z);
+        Vec3 craterPos{pos.x, m_city->getGroundHeight(pos.x, pos.z) + 0.04f, pos.z};
+        float ang = randRange(0.0f, TWO_PI);
+        float sz = randRange(4.8f, 6.4f);
+        spawnDynamicDecal(
+            DecalType::ExplosionScorch, craterPos, gn, {std::sin(ang), 0.0f, std::cos(ang)},
+            sz, 1.4f, sz, {0.05f, 0.05f, 0.055f, 0.94f}, 0.90f, 0.95f
+        );
     }
 
     if (g_aux.explosionLights.size() < 4) {

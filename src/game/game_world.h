@@ -96,6 +96,7 @@ public:
     const std::vector<RenderInstance>& dynamicInstances() const { return m_dynamicInstances; }
     const std::vector<DynamicLight>& dynamicLights() const { return m_dynamicLights; }
     const std::vector<ParticleVertex>& particleVertices() const { return m_particleVertices; }
+    const std::vector<DecalInstance>& dynamicDecals() const { return m_dynamicDecals; }
     Vec4 boatWakeData() const { return m_boatWakeData; }
     float simTime() const { return m_simTime; }
 
@@ -152,7 +153,13 @@ private:
     std::vector<RenderInstance> m_dynamicInstances;
     std::vector<DynamicLight> m_dynamicLights;
     std::vector<ParticleVertex> m_particleVertices;
+    std::vector<DecalInstance> m_dynamicDecals;
+    uint32_t m_decalRingCursor = 0;
     Vec4 m_boatWakeData{0.0f, 0.0f, 0.0f, 0.0f};
+
+    void spawnDynamicDecal(DecalType type, const Vec3& pos, const Vec3& normal, const Vec3& forwardHint,
+                           float sizeX, float depthY, float sizeZ, const Vec4& colorAlpha,
+                           float roughOverride, float normStr);
 
     void spawnInitialWorldEntities();
     void updatePlayerOnFoot(float dt, const InputState& input);

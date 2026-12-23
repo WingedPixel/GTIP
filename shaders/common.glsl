@@ -35,6 +35,13 @@ struct GpuTerrainNode {
     vec4 morphSkirt;      // x=morphStartDist, y=morphEndDist, z=skirtDepth, w=gridQuads (16.0)
 };
 
+struct GpuDecalInstance {
+    mat4 model;           // Decal unit cube [-0.5..+0.5]^3 -> World
+    mat4 invModel;        // World -> Decal Local [-0.5..+0.5]^3
+    vec4 colorAlpha;      // rgb = tint, a = opacity
+    vec4 params;          // x = decalType (0..9), y = roughnessOverride, z = normalStrength, w = seed
+};
+
 // ============================================================================
 // SET 0: Global Scene UBOs, SSBOs, Mipmapped PBR 2D Texture Arrays & Interior Cubemap
 // ============================================================================
@@ -110,6 +117,10 @@ layout(set = 0, binding = 11) uniform sampler2D uHeightmap;
 // Dynamically tessellated Quadtree Terrain leaf nodes selected per frame
 layout(set = 0, binding = 12, std430) readonly buffer TerrainNodeBuffer {
     GpuTerrainNode terrainNodes[];
+};
+// Deferred G-Buffer Decal OBB instances (static street/building detail + dynamic skidmarks/bullets/scorch)
+layout(set = 0, binding = 13, std430) readonly buffer DecalBuffer {
+    GpuDecalInstance decals[];
 };
 
 // Shared CDLOD Quadtree Terrain Vertex Geomorphing + Heightmap Displacement

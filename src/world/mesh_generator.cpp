@@ -3155,6 +3155,16 @@ MeshData buildTerrainPatch() {
     return mesh;
 }
 
+// ============================================================================
+// 12. Centered Unit Cube [-0.5..+0.5]^3 for Deferred OBB Decal Projection
+// ============================================================================
+MeshData buildDecalCube() {
+    MeshBuilder mb;
+    mb.addBox({-0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, 0.5f}, {1.0f, 1.0f, 1.0f},
+              1.0f, 1.0f, 1.0f, 1.0f, true);
+    return std::move(mb.data);
+}
+
 } // namespace
 
 std::vector<MeshData> MeshGenerator::generateAllMeshes() {
@@ -3208,6 +3218,7 @@ std::vector<MeshData> MeshGenerator::generateAllMeshes() {
     meshes[size_t(MeshID::WeaponRifle)]       = buildWeaponRifle();
     meshes[size_t(MeshID::WaterGrid)]         = buildWaterGrid();
     meshes[size_t(MeshID::TerrainPatch)]      = buildTerrainPatch();
+    meshes[size_t(MeshID::DecalCube)]         = buildDecalCube();
 
     return meshes;
 }

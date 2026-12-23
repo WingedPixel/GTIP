@@ -137,6 +137,7 @@ public:
     const std::vector<Vec3>& pedSpawnPoints() const { return m_pedSpawnPoints; }
     const std::vector<StoreLocation>& stores() const { return m_stores; }
     const std::vector<TrafficSignalMount>& trafficSignals() const { return m_trafficSignals; }
+    const std::vector<DecalInstance>& staticDecals() const { return m_staticDecals; }
 
 private:
     std::vector<RenderInstance> m_staticInstances;
@@ -148,6 +149,7 @@ private:
     std::vector<Vec3> m_pedSpawnPoints;
     std::vector<StoreLocation> m_stores;
     std::vector<TrafficSignalMount> m_trafficSignals;
+    std::vector<DecalInstance> m_staticDecals;
 
     // Spatial hash grid for fast collision/raycast
     static constexpr int GRID_DIM = 48;

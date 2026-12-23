@@ -8,6 +8,7 @@ static constexpr uint32_t MAX_CSM_CASCADES = 4;
 static constexpr uint32_t MAX_DYNAMIC_LIGHTS = 64;
 static constexpr uint32_t MAX_INSTANCES = 32768;
 static constexpr uint32_t MAX_TERRAIN_NODES = 2048;
+static constexpr uint32_t MAX_DECALS = 4096;
 static constexpr uint32_t GI_GRID_X = 16;
 static constexpr uint32_t GI_GRID_Y = 6;
 static constexpr uint32_t GI_GRID_Z = 16;
@@ -77,6 +78,13 @@ struct alignas(16) GpuGIProbe {
 struct alignas(16) GpuTerrainNode {
     Vec4 originSizeLevel; // x=minX, y=minZ, z=patchWorldSize, w=lodLevel (0=coarsest..6=finest)
     Vec4 morphSkirt;      // x=morphStartDist, y=morphEndDist, z=skirtDepth, w=gridQuads (16.0)
+};
+
+struct alignas(16) GpuDecalInstance {
+    Mat4 model;           // Decal unit OBB [-0.5..+0.5]^3 -> World
+    Mat4 invModel;        // World -> Decal Local [-0.5..+0.5]^3
+    Vec4 colorAlpha;      // rgb = tint, a = opacity
+    Vec4 params;          // x = decalType (0..9), y = roughnessOverride, z = normalStrength, w = seed
 };
 
 struct alignas(16) PushDraw {

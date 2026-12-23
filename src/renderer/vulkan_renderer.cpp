@@ -431,6 +431,7 @@ struct FrameData {
     GpuBuffer instanceSSBO;
     GpuBuffer lightSSBO;
     GpuBuffer terrainNodeSSBO;
+    GpuBuffer decalSSBO;
     GpuBuffer particleVB;
     GpuBuffer hudVB;
 
@@ -538,6 +539,7 @@ struct VulkanRenderer::Impl {
     GpuImage bloomMip[BLOOM_MIP_COUNT];
 
     // Pre-baked descriptor sets for Set 1 (hazard-free per pass)
+    VkDescriptorSet set1Decal = VK_NULL_HANDLE;
     VkDescriptorSet set1SsaoGen = VK_NULL_HANDLE;
     VkDescriptorSet set1SsaoBlur = VK_NULL_HANDLE;
     VkDescriptorSet set1Deferred = VK_NULL_HANDLE;
@@ -594,6 +596,8 @@ struct VulkanRenderer::Impl {
     VkPipeline pipeTerrainShadow = VK_NULL_HANDLE;
     VkPipeline pipeGBuffer = VK_NULL_HANDLE;
     VkPipeline pipeTerrainGBuffer = VK_NULL_HANDLE;
+    VkPipeline pipeDecalAlbedoNorm = VK_NULL_HANDLE;
+    VkPipeline pipeDecalPbrProps = VK_NULL_HANDLE;
     VkPipeline pipeDeferredLighting = VK_NULL_HANDLE;
     VkPipeline pipeSsr = VK_NULL_HANDLE;
     VkPipeline pipeVolumetricSkyFog = VK_NULL_HANDLE;
@@ -612,6 +616,8 @@ struct VulkanRenderer::Impl {
     uint32_t terrainCamCount = 0;
     uint32_t terrainGlobalOffset = 0;
     uint32_t terrainGlobalCount = 0;
+    std::vector<GpuDecalInstance> cpuDecals;
+    uint32_t activeDecalCount = 0;
     std::vector<HudVertex> cpuHudVerts;
     std::array<std::vector<const RenderInstance*>, static_cast<size_t>(MeshID::Count)> meshBuckets;
     std::array<uint32_t, static_cast<size_t>(MeshID::Count)> bucketOffset{};
@@ -1371,14 +1377,14 @@ struct VulkanRenderer::Impl {
     }
 
     bool createDescriptorLayoutsAndPool() {
-        // Set 0: 0..1 UBO, 2..5 SSBO, 6..11 Combined Image Samplers (incl. 10 uInteriorCubes, 11 uHeightmap), 12 TerrainNode SSBO
-        std::array<VkDescriptorSetLayoutBinding, 13> b0{};
-        for (uint32_t i = 0; i < 13; ++i) {
+        // Set 0: 0..1 UBO, 2..5 SSBO, 6..11 Combined Image Samplers, 12 TerrainNode SSBO, 13 Decal SSBO
+        std::array<VkDescriptorSetLayoutBinding, 14> b0{};
+        for (uint32_t i = 0; i < 14; ++i) {
             b0[i].binding = i;
             b0[i].descriptorCount = 1;
             b0[i].stageFlags = VK_SHADER_STAGE_ALL;
             if (i <= 1) b0[i].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-            else if (i <= 5 || i == 12) b0[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            else if (i <= 5 || i >= 12) b0[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
             else b0[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         }
         VkDescriptorSetLayoutCreateInfo lci0{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
@@ -1605,6 +1611,7 @@ struct VulkanRenderer::Impl {
             if (!createBuffer(sizeof(GpuInstanceData) * MAX_INSTANCES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, hostProps, f.instanceSSBO, true)) return false;
             if (!createBuffer(sizeof(GpuDynamicLight) * MAX_DYNAMIC_LIGHTS, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, hostProps, f.lightSSBO, true)) return false;
             if (!createBuffer(sizeof(GpuTerrainNode) * MAX_TERRAIN_NODES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, hostProps, f.terrainNodeSSBO, true)) return false;
+            if (!createBuffer(sizeof(GpuDecalInstance) * MAX_DECALS, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, hostProps, f.decalSSBO, true)) return false;
             if (!createBuffer(sizeof(ParticleVertex) * MAX_PARTICLES, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, hostProps, f.particleVB, true)) return false;
             if (!createBuffer(sizeof(HudVertex) * MAX_HUD_VERTICES, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, hostProps, f.hudVB, true)) return false;
 
@@ -1624,14 +1631,15 @@ struct VulkanRenderer::Impl {
             f.set0 = allocSet(set0Layout);
             if (!f.set0) return false;
 
-            VkDescriptorBufferInfo bi[7] = {
+            VkDescriptorBufferInfo bi[8] = {
                 {f.sceneUBO.buffer, 0, sizeof(SceneUBO)},
                 {f.cascadeUBO.buffer, 0, sizeof(CascadeUBO)},
                 {f.instanceSSBO.buffer, 0, sizeof(GpuInstanceData) * MAX_INSTANCES},
                 {f.lightSSBO.buffer, 0, sizeof(GpuDynamicLight) * MAX_DYNAMIC_LIGHTS},
                 {giProbeSSBO.buffer, 0, giProbeSSBO.size},
                 {exposureSSBO.buffer, 0, exposureSSBO.size},
-                {f.terrainNodeSSBO.buffer, 0, sizeof(GpuTerrainNode) * MAX_TERRAIN_NODES} // binding 12
+                {f.terrainNodeSSBO.buffer, 0, sizeof(GpuTerrainNode) * MAX_TERRAIN_NODES}, // binding 12
+                {f.decalSSBO.buffer, 0, sizeof(GpuDecalInstance) * MAX_DECALS}            // binding 13
             };
             VkDescriptorImageInfo ii[6] = {
                 {samplerLinearRepeat, albedoArray.view,         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 6
@@ -1642,7 +1650,7 @@ struct VulkanRenderer::Impl {
                 {samplerAnisoClamp,   terrainHeightmapTex.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}  // binding 11 (16x AF + 13 mips)
             };
 
-            std::array<VkWriteDescriptorSet, 13> writes{};
+            std::array<VkWriteDescriptorSet, 14> writes{};
             for (uint32_t b = 0; b < 6; ++b) {
                 writes[b].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
                 writes[b].dstSet = f.set0;
@@ -1659,16 +1667,19 @@ struct VulkanRenderer::Impl {
                 writes[6 + t].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
                 writes[6 + t].pImageInfo = &ii[t];
             }
-            writes[12].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            writes[12].dstSet = f.set0;
-            writes[12].dstBinding = 12;
-            writes[12].descriptorCount = 1;
-            writes[12].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-            writes[12].pBufferInfo = &bi[6];
+            for (uint32_t sb = 0; sb < 2; ++sb) {
+                writes[12 + sb].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+                writes[12 + sb].dstSet = f.set0;
+                writes[12 + sb].dstBinding = 12 + sb;
+                writes[12 + sb].descriptorCount = 1;
+                writes[12 + sb].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                writes[12 + sb].pBufferInfo = &bi[6 + sb];
+            }
             vkUpdateDescriptorSets(device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
         }
 
         // Allocate reusable Set 1 / Set 2 / Bloom descriptor sets (updated whenever targets are created/resized)
+        set1Decal = allocSet(set1SceneLayout);
         set1SsaoGen = allocSet(set1SceneLayout);
         set1SsaoBlur = allocSet(set1SceneLayout);
         set1Deferred = allocSet(set1SceneLayout);
@@ -1966,6 +1977,35 @@ struct VulkanRenderer::Impl {
         VkImageView wht = dummyWhiteTex.view;
         VkImageView blk = dummyBlackTex.view;
 
+        // Hazard-free Deferred Decal Set 1: binds dummy textures to 0..3 (never samples active G-Buffer MRTs!) and sceneDepthCopy to binding 4
+        {
+            VkDescriptorImageInfo decInfos[13] = {
+                {samplerNearestClamp, wht,                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 0
+                {samplerNearestClamp, wht,                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 1
+                {samplerNearestClamp, wht,                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 2
+                {samplerNearestClamp, blk,                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 3
+                {samplerNearestClamp, sceneDepthCopy.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 4 (copied depth!)
+                {samplerShadow,       csmShadowMap.view,   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 5
+                {samplerLinearClamp,  wht,                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 6
+                {samplerLinearClamp,  wht,                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 7
+                {samplerLinearClamp,  blk,                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 8
+                {samplerLinearClamp,  blk,                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 9
+                {samplerLinearClamp,  blk,                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 10
+                {samplerLinearClamp,  blk,                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 11
+                {samplerCubeLinear,   envProbeCube.view,   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}  // 12
+            };
+            std::array<VkWriteDescriptorSet, 13> dw{};
+            for (uint32_t i = 0; i < 13; ++i) {
+                dw[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+                dw[i].dstSet = set1Decal;
+                dw[i].dstBinding = i;
+                dw[i].descriptorCount = 1;
+                dw[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+                dw[i].pImageInfo = &decInfos[i];
+            }
+            vkUpdateDescriptorSets(device, static_cast<uint32_t>(dw.size()), dw.data(), 0, nullptr);
+        }
+
         writeSceneSet1(set1SsaoGen,    depthTex.view, wht,          wht, blk,              blk,        blk,                blk);
         writeSceneSet1(set1SsaoBlur,   depthTex.view, ssaoRaw.view, wht, blk,              blk,        blk,                blk);
         writeSceneSet1(set1Deferred,   depthTex.view, ssaoBlur.view,wht, blk,              blk,        blk,                blk);
@@ -2087,6 +2127,7 @@ struct VulkanRenderer::Impl {
         bool depthBias = false;
         enum class VertexMode { None, Mesh3D, ParticleInstance, Hud2D } vertexMode = VertexMode::None;
         enum class BlendMode { Opaque, Alpha, Additive } blendMode = BlendMode::Opaque;
+        std::vector<VkPipelineColorBlendAttachmentState> customBlends;
     };
 
     bool createGraphicsPipeline(const GraphicsPipeDesc& d, VkPipeline& outPipe) {
@@ -2181,27 +2222,31 @@ struct VulkanRenderer::Impl {
         ds.depthCompareOp = d.depthCompare;
 
         std::vector<VkPipelineColorBlendAttachmentState> blendAtts(d.colorFormats.size());
-        for (auto& ba : blendAtts) {
-            ba.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
-                                VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-            if (d.blendMode == GraphicsPipeDesc::BlendMode::Alpha) {
-                ba.blendEnable = VK_TRUE;
-                ba.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
-                ba.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-                ba.colorBlendOp = VK_BLEND_OP_ADD;
-                ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-                ba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-                ba.alphaBlendOp = VK_BLEND_OP_ADD;
-            } else if (d.blendMode == GraphicsPipeDesc::BlendMode::Additive) {
-                ba.blendEnable = VK_TRUE;
-                ba.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
-                ba.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
-                ba.colorBlendOp = VK_BLEND_OP_ADD;
-                ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-                ba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-                ba.alphaBlendOp = VK_BLEND_OP_ADD;
-            } else {
-                ba.blendEnable = VK_FALSE;
+        if (d.customBlends.size() == d.colorFormats.size()) {
+            blendAtts = d.customBlends;
+        } else {
+            for (auto& ba : blendAtts) {
+                ba.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+                                    VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+                if (d.blendMode == GraphicsPipeDesc::BlendMode::Alpha) {
+                    ba.blendEnable = VK_TRUE;
+                    ba.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+                    ba.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+                    ba.colorBlendOp = VK_BLEND_OP_ADD;
+                    ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+                    ba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+                    ba.alphaBlendOp = VK_BLEND_OP_ADD;
+                } else if (d.blendMode == GraphicsPipeDesc::BlendMode::Additive) {
+                    ba.blendEnable = VK_TRUE;
+                    ba.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+                    ba.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+                    ba.colorBlendOp = VK_BLEND_OP_ADD;
+                    ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+                    ba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+                    ba.alphaBlendOp = VK_BLEND_OP_ADD;
+                } else {
+                    ba.blendEnable = VK_FALSE;
+                }
             }
         }
 
@@ -2357,6 +2402,63 @@ struct VulkanRenderer::Impl {
             d.vertexMode = GraphicsPipeDesc::VertexMode::Mesh3D;
             if (!createGraphicsPipeline(d, pipeTerrainGBuffer)) return false;
         }
+        // 2b. Deferred G-Buffer Decals (Pass 3b: OBB projection with back-face rendering & exact PBR blending!)
+        {
+            GraphicsPipeDesc d;
+            d.vertName = "decal.vert";
+            d.fragName = "decal_albedo_norm.frag";
+            d.layout = layoutSet0Set1Push;
+            d.colorFormats = {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R16G16B16A16_SFLOAT};
+            d.depthTest = false;
+            d.depthWrite = false;
+            d.cullMode = VK_CULL_MODE_FRONT_BIT; // Render OBB back faces so decals render even when camera is inside box!
+            d.vertexMode = GraphicsPipeDesc::VertexMode::Mesh3D;
+            VkPipelineColorBlendAttachmentState baRgb{};
+            baRgb.blendEnable = VK_TRUE;
+            baRgb.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+            baRgb.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+            baRgb.colorBlendOp = VK_BLEND_OP_ADD;
+            baRgb.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+            baRgb.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            baRgb.alphaBlendOp = VK_BLEND_OP_ADD;
+            baRgb.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT;
+            d.customBlends = {baRgb, baRgb};
+            if (!createGraphicsPipeline(d, pipeDecalAlbedoNorm)) return false;
+        }
+        {
+            GraphicsPipeDesc d;
+            d.vertName = "decal.vert";
+            d.fragName = "decal_pbr.frag";
+            d.layout = layoutSet0Set1Push;
+            d.colorFormats = {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R8G8B8A8_UNORM};
+            d.depthTest = false;
+            d.depthWrite = false;
+            d.cullMode = VK_CULL_MODE_FRONT_BIT;
+            d.vertexMode = GraphicsPipeDesc::VertexMode::Mesh3D;
+            // Att 0: gbufAlbedo.a (AO) via MIN; Att 1: gbufNormal.a (Roughness) via MIN; Att 2: gbufMaterial.r/a (Metallic/Coat) via MAX
+            VkPipelineColorBlendAttachmentState baMinA{};
+            baMinA.blendEnable = VK_TRUE;
+            baMinA.srcColorBlendFactor = VK_BLEND_FACTOR_ZERO;
+            baMinA.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+            baMinA.colorBlendOp = VK_BLEND_OP_ADD;
+            baMinA.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            baMinA.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            baMinA.alphaBlendOp = VK_BLEND_OP_MIN;
+            baMinA.colorWriteMask = VK_COLOR_COMPONENT_A_BIT;
+
+            VkPipelineColorBlendAttachmentState baMaxRA{};
+            baMaxRA.blendEnable = VK_TRUE;
+            baMaxRA.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+            baMaxRA.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+            baMaxRA.colorBlendOp = VK_BLEND_OP_MAX;
+            baMaxRA.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            baMaxRA.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            baMaxRA.alphaBlendOp = VK_BLEND_OP_MAX;
+            baMaxRA.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_A_BIT;
+
+            d.customBlends = {baMinA, baMinA, baMaxRA};
+            if (!createGraphicsPipeline(d, pipeDecalPbrProps)) return false;
+        }
         // 3. Deferred Lighting
         {
             GraphicsPipeDesc d;
@@ -2484,6 +2586,8 @@ struct VulkanRenderer::Impl {
         killP(pipeTerrainShadow);
         killP(pipeGBuffer);
         killP(pipeTerrainGBuffer);
+        killP(pipeDecalAlbedoNorm);
+        killP(pipeDecalPbrProps);
         killP(pipeDeferredLighting);
         killP(pipeSsr);
         killP(pipeVolumetricSkyFog);
@@ -2842,6 +2946,29 @@ struct VulkanRenderer::Impl {
             std::memcpy(static_cast<GpuTerrainNode*>(frame.terrainNodeSSBO.mapped) + terrainGlobalOffset,
                         cpuTerrainGlobalNodes.data(),
                         terrainGlobalCount * sizeof(GpuTerrainNode));
+        }
+
+        // Gather & distance-cull Static City Decals + Live Dynamic Gameplay Decals (skidmarks, bullets, explosions)
+        cpuDecals.clear();
+        auto ingestDecals = [&](const std::vector<DecalInstance>& src, float maxDistSq) {
+            for (const auto& d : src) {
+                if (cpuDecals.size() >= MAX_DECALS) break;
+                float dx = d.model.m[12] - cam.position.x;
+                float dz = d.model.m[14] - cam.position.z;
+                if (dx * dx + dz * dz > maxDistSq) continue;
+                GpuDecalInstance gd{};
+                gd.model = d.model;
+                gd.invModel = d.invModel;
+                gd.colorAlpha = d.colorAlpha;
+                gd.params = Vec4(static_cast<float>(d.type), d.roughnessOverride, d.normalStrength, d.seed);
+                cpuDecals.push_back(gd);
+            }
+        };
+        ingestDecals(city.staticDecals(), 265.0f * 265.0f);
+        ingestDecals(game.dynamicDecals(), 320.0f * 320.0f);
+        activeDecalCount = static_cast<uint32_t>(cpuDecals.size());
+        if (activeDecalCount > 0) {
+            std::memcpy(frame.decalSSBO.mapped, cpuDecals.data(), activeDecalCount * sizeof(GpuDecalInstance));
         }
 
         // Batch Static & Dynamic RenderInstances by MeshID (with shadow casters first per bucket)
@@ -3314,8 +3441,8 @@ struct VulkanRenderer::Impl {
             hb.addText(px + 12.0f, py + 50.0f, 1.5f, perfBuf, colGreen);
 
             char entBuf[128];
-            std::snprintf(entBuf, sizeof(entBuf), "CSM:4K %.0f-%.0fM | PRB:512 | HM:4K QT:%u | AF:%dX",
-                          sdsmNearSmooth, sdsmFarSmooth, terrainCamCount, static_cast<int>(maxAnisotropy));
+            std::snprintf(entBuf, sizeof(entBuf), "CSM:4K %.0f-%.0fM | QT:%u | DEC:%u | AF:%dX",
+                          sdsmNearSmooth, sdsmFarSmooth, terrainCamCount, activeDecalCount, static_cast<int>(maxAnisotropy));
             hb.addText(px + 12.0f, py + 68.0f, 1.5f, entBuf, colMuted);
 
             // Live 10 AAA graphics toggles
@@ -3778,6 +3905,88 @@ struct VulkanRenderer::Impl {
                         VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                         VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
 
+        // --------------------------------------------------------------------
+        // PASS 3b: Graphics — Deferred G-Buffer Decals (Crosswalks, Manholes, Puddles,
+        //          Cracks, Grime + Live Drift Skidmarks, Bullet Holes & Blast Craters!)
+        // --------------------------------------------------------------------
+        const uint32_t decalCubeIdx = static_cast<uint32_t>(MeshID::DecalCube);
+        if (activeDecalCount > 0 && meshSlices[decalCubeIdx].indexCount > 0) {
+            auto syncGbufColorAttach = [&]() {
+                VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+                mb.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+                mb.srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+                mb.dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+                mb.dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+                VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+                dep.memoryBarrierCount = 1;
+                dep.pMemoryBarriers = &mb;
+                vkCmdPipelineBarrier2(cmd, &dep);
+            };
+            syncGbufColorAttach();
+
+            // Sub-pass 3b-1: Blend Albedo RGB + World Normal RGB into gbufAlbedo & gbufNormal
+            VkRenderingAttachmentInfo decAtts1[2]{};
+            decAtts1[0].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+            decAtts1[0].imageView = gbufAlbedo.view;
+            decAtts1[0].imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            decAtts1[0].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+            decAtts1[0].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+
+            decAtts1[1].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+            decAtts1[1].imageView = gbufNormal.view;
+            decAtts1[1].imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            decAtts1[1].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+            decAtts1[1].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+
+            VkRenderingInfo dri1{VK_STRUCTURE_TYPE_RENDERING_INFO};
+            dri1.renderArea = {{0, 0}, {W, H}};
+            dri1.layerCount = 1;
+            dri1.colorAttachmentCount = 2;
+            dri1.pColorAttachments = decAtts1;
+            vkCmdBeginRendering(cmd, &dri1);
+
+            setViewportScissor(cmd, W, H);
+            VkDescriptorSet decSets[2] = {frame.set0, set1Decal};
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeDecalAlbedoNorm);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layoutSet0Set1Push, 0, 2, decSets, 0, nullptr);
+            vkCmdBindVertexBuffers(cmd, 0, 1, &vertexBuffer.buffer, &vbOffset);
+            vkCmdBindIndexBuffer(cmd, indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
+            PushDraw decPc{};
+            vkCmdPushConstants(cmd, layoutSet0Set1Push, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &decPc);
+            vkCmdDrawIndexed(cmd, meshSlices[decalCubeIdx].indexCount, activeDecalCount,
+                             meshSlices[decalCubeIdx].firstIndex, meshSlices[decalCubeIdx].vertexOffset, 0);
+            vkCmdEndRendering(cmd);
+
+            syncGbufColorAttach();
+
+            // Sub-pass 3b-2: Blend AO (MIN), Roughness (MIN), Metallic & Clearcoat (MAX)
+            VkRenderingAttachmentInfo decAtts2[3]{};
+            decAtts2[0] = decAtts1[0];
+            decAtts2[1] = decAtts1[1];
+            decAtts2[2].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+            decAtts2[2].imageView = gbufMaterial.view;
+            decAtts2[2].imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            decAtts2[2].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+            decAtts2[2].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+
+            VkRenderingInfo dri2{VK_STRUCTURE_TYPE_RENDERING_INFO};
+            dri2.renderArea = {{0, 0}, {W, H}};
+            dri2.layerCount = 1;
+            dri2.colorAttachmentCount = 3;
+            dri2.pColorAttachments = decAtts2;
+            vkCmdBeginRendering(cmd, &dri2);
+
+            setViewportScissor(cmd, W, H);
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeDecalPbrProps);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layoutSet0Set1Push, 0, 2, decSets, 0, nullptr);
+            vkCmdBindVertexBuffers(cmd, 0, 1, &vertexBuffer.buffer, &vbOffset);
+            vkCmdBindIndexBuffer(cmd, indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
+            vkCmdPushConstants(cmd, layoutSet0Set1Push, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &decPc);
+            vkCmdDrawIndexed(cmd, meshSlices[decalCubeIdx].indexCount, activeDecalCount,
+                             meshSlices[decalCubeIdx].firstIndex, meshSlices[decalCubeIdx].vertexOffset, 0);
+            vkCmdEndRendering(cmd);
+        }
+
         // Transition G-Buffer & Depth -> SHADER_READ_ONLY_OPTIMAL
         const VkPipelineStageFlags2 readStages = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
         transitionImage(cmd, gbufAlbedo,   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, readStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
@@ -4172,6 +4381,7 @@ struct VulkanRenderer::Impl {
             destroyBuffer(f.instanceSSBO);
             destroyBuffer(f.lightSSBO);
             destroyBuffer(f.terrainNodeSSBO);
+            destroyBuffer(f.decalSSBO);
             destroyBuffer(f.particleVB);
             destroyBuffer(f.hudVB);
         }

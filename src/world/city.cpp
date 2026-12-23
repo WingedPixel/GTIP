@@ -1365,6 +1365,7 @@ void CityWorld::generate(uint32_t seed) {
     m_pedSpawnPoints.clear();
     m_stores.clear();
     m_trafficSignals.clear();
+    m_staticDecals.clear();
     m_carvedPads.clear();
     m_spatialGrid.assign(size_t(GRID_DIM) * GRID_DIM, {});
 
@@ -2432,6 +2433,155 @@ void CityWorld::generate(uint32_t seed) {
         for (float lz : {256.0f, 288.0f, 320.0f}) {
             m_streetLamps.push_back(StreetLampInfo{{bridgeX - 7.5f, BRIDGE_DECK_Y + 6.5f, lz}, HALF_PI});
             m_streetLamps.push_back(StreetLampInfo{{bridgeX + 7.5f, BRIDGE_DECK_Y + 6.5f, lz}, -HALF_PI});
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // PHASE 9: Procedural Deferred G-Buffer Street, Utility & Weathering Decals
+    //   Crosswalk zebras, stop bars/arrows, cast-iron manholes, storm drains,
+    //   glossy oil/rainwater puddles, asphalt crack patches & contact grime!
+    // ------------------------------------------------------------------------
+    m_staticDecals.reserve(2400);
+    auto pushGroundDecal = [&](DecalType type, float wx, float wz, float sizeX, float sizeZ,
+                               float yaw, Vec4 colorAlpha, float roughOverride, float normStr, float seedVal) {
+        if (m_staticDecals.size() >= 2800u) return;
+        float gy = getGroundHeight(wx, wz);
+        if (gy < 0.45f) return;
+        Vec3 gn = getGroundNormal(wx, wz);
+        Vec3 fwdHint{std::sin(yaw), 0.0f, std::cos(yaw)};
+        Vec3 rightV = normalize(cross(gn, fwdHint));
+        if (rightV.lengthSq() < 1e-4f) rightV = {1.0f, 0.0f, 0.0f};
+        Vec3 fwdV = normalize(cross(rightV, gn));
+
+        // Build exact OBB transform where local +Y = surface normal, +X = right, +Z = forward
+        Mat4 m;
+        m.m[0]  = rightV.x * sizeX; m.m[1]  = rightV.y * sizeX; m.m[2]  = rightV.z * sizeX; m.m[3]  = 0.0f;
+        m.m[4]  = gn.x * 1.15f;     m.m[5]  = gn.y * 1.15f;     m.m[6]  = gn.z * 1.15f;     m.m[7]  = 0.0f;
+        m.m[8]  = fwdV.x * sizeZ;   m.m[9]  = fwdV.y * sizeZ;   m.m[10] = fwdV.z * sizeZ;   m.m[11] = 0.0f;
+        m.m[12] = wx;               m.m[13] = gy + 0.03f;       m.m[14] = wz;               m.m[15] = 1.0f;
+
+        DecalInstance dec;
+        dec.model = m;
+        dec.invModel = m.inverse();
+        dec.colorAlpha = colorAlpha;
+        dec.type = type;
+        dec.roughnessOverride = roughOverride;
+        dec.normalStrength = normStr;
+        dec.seed = seedVal;
+        m_staticDecals.push_back(dec);
+    };
+
+    for (size_t i = 0; i < m_roadNodes.size(); ++i) {
+        const auto& n = m_roadNodes[i];
+        int gx = int(std::round(n.pos.x / BLOCK_SIZE));
+        int gz = int(std::round(n.pos.y / BLOCK_SIZE));
+        bool inUrbanCore = (std::abs(gx) <= 4 && std::abs(gz) <= 4);
+
+        // 1. Crosswalk Zebra Stripes + Stop Bars & Lane Arrows on all connected intersection arms
+        if (inUrbanCore) {
+            constexpr float dirX[4] = { 1.0f, -1.0f, 0.0f,  0.0f };
+            constexpr float dirZ[4] = { 0.0f,  0.0f, 1.0f, -1.0f };
+            constexpr float yawDir[4] = { HALF_PI, -HALF_PI, 0.0f, PI };
+
+            for (int d = 0; d < 4; ++d) {
+                if (n.neighbors[d] < 0) continue;
+                float cxw = n.pos.x + dirX[d] * (ROAD_WIDTH * 0.5f + 2.1f);
+                float czw = n.pos.y + dirZ[d] * (ROAD_WIDTH * 0.5f + 2.1f);
+                pushGroundDecal(
+                    DecalType::CrosswalkZebra, cxw, czw,
+                    ROAD_WIDTH - 2.2f, 3.3f, yawDir[d],
+                    {0.92f, 0.91f, 0.87f, 0.84f}, 0.54f, 0.25f, float(i * 7 + d)
+                );
+
+                // Stop bar + turn/straight arrow on right-hand approach lane
+                float sbx = n.pos.x + dirX[d] * (ROAD_WIDTH * 0.5f + 6.4f);
+                float sbz = n.pos.y + dirZ[d] * (ROAD_WIDTH * 0.5f + 6.4f);
+                // Right-hand lane offset relative to traffic approaching intersection
+                float rx = -dirZ[d] * 3.8f;
+                float rz =  dirX[d] * 3.8f;
+                if (std::abs(gx) <= 3 && std::abs(gz) <= 3) {
+                    pushGroundDecal(
+                        DecalType::StopLineArrow, sbx + rx, sbz + rz,
+                        3.6f, 5.2f, yawDir[d] + PI,
+                        {0.90f, 0.89f, 0.85f, 0.78f}, 0.56f, 0.20f, float(i * 11 + d)
+                    );
+                }
+            }
+        }
+
+        // 2. Cast-iron Manhole Cover near major intersections
+        if (std::abs(gx) <= 5 && std::abs(gz) <= 5 && ((gx + gz * 3) & 1) == 0) {
+            pushGroundDecal(
+                DecalType::ManholeCover,
+                n.pos.x + rng.range(-3.2f, 3.2f), n.pos.y + rng.range(-3.2f, 3.2f),
+                1.35f, 1.35f, rng.range(0.0f, TWO_PI),
+                {0.34f, 0.35f, 0.37f, 0.95f}, 0.38f, 0.95f, rng.range(0.0f, 100.0f)
+            );
+        }
+
+        // 3. Roadside Storm Drains, Glossy Rainwater/Oil Puddles & Asphalt Tar Cracks along road arms
+        for (int dirIdx : {0, 2}) {
+            int nb = n.neighbors[dirIdx];
+            if (nb < 0) continue;
+            const auto& m = m_roadNodes[size_t(nb)];
+            float midX = (n.pos.x + m.pos.x) * 0.5f;
+            float midZ = (n.pos.y + m.pos.y) * 0.5f;
+            float armYaw = (dirIdx == 0) ? HALF_PI : 0.0f;
+            float perpX  = (dirIdx == 0) ? 0.0f : 1.0f;
+            float perpZ  = (dirIdx == 0) ? 1.0f : 0.0f;
+
+            // Cast-iron storm sewer grate tucked neatly along the street curb
+            if (std::abs(gx) <= 4 && std::abs(gz) <= 4) {
+                float side = ((gx + gz + dirIdx) & 1) ? 1.0f : -1.0f;
+                float gDist = ROAD_WIDTH * 0.5f - 0.65f;
+                pushGroundDecal(
+                    DecalType::StormDrain,
+                    midX + perpX * side * gDist + (dirIdx == 0 ? 11.0f : 0.0f),
+                    midZ + perpZ * side * gDist + (dirIdx == 2 ? 11.0f : 0.0f),
+                    1.05f, 1.85f, armYaw,
+                    {0.28f, 0.29f, 0.31f, 0.94f}, 0.42f, 0.98f, rng.range(0.0f, 100.0f)
+                );
+            }
+
+            // Glossy street rainwater puddle / oil slick reflecting skyscrapers & neon lights!
+            if (rng.next01() < 0.62f) {
+                float side = (rng.next01() < 0.5f) ? 1.0f : -1.0f;
+                float offAlong = rng.range(-16.0f, 16.0f);
+                float offLat   = side * rng.range(2.6f, 6.2f);
+                float px = midX + (dirIdx == 0 ? offAlong : offLat);
+                float pz = midZ + (dirIdx == 2 ? offAlong : offLat);
+                float pw = rng.range(3.2f, 6.2f);
+                float pd = rng.range(3.6f, 7.2f);
+                pushGroundDecal(
+                    DecalType::OilPuddle, px, pz, pw, pd, rng.range(0.0f, TWO_PI),
+                    {0.10f, 0.12f, 0.15f, rng.range(0.68f, 0.88f)}, 0.06f, 0.15f, rng.range(0.0f, 100.0f)
+                );
+            }
+
+            // Asphalt crack network & dark tar road repair patches
+            if (rng.next01() < 0.58f) {
+                float offAlong = rng.range(-15.0f, 15.0f);
+                float offLat   = rng.range(-4.2f, 4.2f);
+                float cx = midX + (dirIdx == 0 ? offAlong : offLat);
+                float cz = midZ + (dirIdx == 2 ? offAlong : offLat);
+                pushGroundDecal(
+                    DecalType::AsphaltCrackPatch, cx, cz,
+                    rng.range(3.8f, 6.8f), rng.range(3.8f, 6.8f), rng.range(0.0f, TWO_PI),
+                    {0.12f, 0.12f, 0.13f, rng.range(0.70f, 0.90f)}, 0.26f, 0.72f, rng.range(0.0f, 100.0f)
+                );
+            }
+        }
+    }
+
+    // 4. Subtle Architectural Contact Grime / Dampness Aprons around Downtown & Midtown buildings
+    for (size_t i = 0; i < pendingBuildings.size(); i += 2) {
+        const auto& b = pendingBuildings[i];
+        if (b.dist == DistrictType::Downtown || b.dist == DistrictType::Midtown || b.storeBp != nullptr) {
+            pushGroundDecal(
+                DecalType::BuildingContactGrime, b.cx, b.cz,
+                b.w + 4.4f, b.d + 4.4f, b.yaw,
+                {0.18f, 0.19f, 0.17f, 0.52f}, 0.72f, 0.30f, float(i) * 1.37f
+            );
         }
     }
 }

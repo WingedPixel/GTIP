@@ -597,6 +597,51 @@ Fixed the ground, road, and sidewalk texturing artifacts, enabled 16x Anisotropi
 
 ---
 
+### Prompt #16 — Option 1: Deferred G-Buffer Decal System (Static Urban Detail + Live Gameplay Decals)
+- **Timestamp (Start)**: `2026-12-22T22:23:36-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-22T22:29:03-05:00`
+- **Duration**: `~5m 27s`
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `71 chars` / `14 words` (`~18 est. input tokens`)
+- **Verified Runtime & Validation**: **35/35 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **84.6–88.4 FPS @ 1600×900** on NVIDIA GeForce RTX 3060 (Pass 3b hardware-blended Deferred Decals writing all 6 PBR G-Buffer channels with 0 extra render-target copies)
+- **Exact API Tokens (In / Out / Thinking)**: *(Optional: fill from Antigravity billing/usage panel)*
+
+#### Exact Prompt
+```text
+implement options 1 first, then we can do opton 2 in a follow up change
+```
+
+#### Assistant Response
+```text
+Implemented Option 1 — a complete hardware-blended Deferred G-Buffer Decal System (Pass 3b) supporting both static urban street/building detail and live dynamic gameplay decals — rebuilt GTIP.exe (35/35 SPIR-V shaders, 0 warnings/errors), verified 0 Khronos Vulkan Validation errors on your RTX 3060 (84.6-88.4 FPS @ 1600x900), updated PROMPT.md, and pushed to https://github.com/WingedPixel/GTIP.
+
+1. Zero-Copy Hardware-Blended Pass 3b Deferred Decals (src/renderer/vulkan_renderer.cpp, shaders/decal.vert, shaders/decal_common.glsl, shaders/decal_albedo_norm.frag, shaders/decal_pbr.frag):
+- Added MeshID::DecalCube (centered [-0.5..+0.5]^3 unit OBB in src/world/mesh_generator.cpp), DecalInstance / DecalType in src/core/types.h, and GpuDecalInstance SSBO (MAX_DECALS = 4096, Set 0 binding 13) in src/renderer/gpu_types.h & shaders/common.glsl.
+- Renders OBB back faces (VK_CULL_MODE_FRONT_BIT, depth test off) right after Pass 3a's sceneDepthCopy, reading sceneDepthCopy via hazard-free set1Decal to reconstruct worldPos and geometric surface normals with automatic angle-fade (preventing ground decals from stretching onto vertical walls or car sides) and camera-inside-box support.
+- Split cleanly into two zero-copy hardware-blended sub-passes with Synchronization2 color-attachment barriers so all 6 PBR G-Buffer channels update cleanly before VBAO, Deferred Lighting, and SSR:
+  - Pass 3b-1 (pipeDecalAlbedoNorm): SRC_ALPHA blends gbufAlbedo.rgb (Albedo) and gbufNormal.rgb (World Normal).
+  - Pass 3b-2 (pipeDecalPbrProps): MIN blends gbufAlbedo.a (AO) and gbufNormal.a (Roughness), and MAX blends gbufMaterial.r (Metallic) and gbufMaterial.a (Clearcoat).
+- Distance-culls active decals each frame and displays live DEC:<N> count in the F1 HUD.
+
+2. 7 Procedural Static City Decal Archetypes (src/world/city.cpp, Phase 9):
+- CrosswalkZebra: Weathered 7-bar white thermoplastic pedestrian zebra crossings with tire-wear gaps on all connected Downtown & Midtown intersection arms.
+- StopLineArrow: Stop bars + directional lane arrows on approach lanes before intersections.
+- ManholeCover: Circular cast-iron utility manholes with waffle grip tread, rust patina, metallic rim (metallic=0.82, roughness=0.36), recessed AO, and embossed radial normals.
+- StormDrain: Roadside curb cast-iron slotted sewer grates with deep dark recessed slots (AO=0.14).
+- OilPuddle: Organic street rainwater puddles / rainbow-sheen motor oil slicks (roughness=0.04, coat=0.95) that reflect the 512x512 live GGX cubemap & SSR skyscrapers on the street.
+- AsphaltCrackPatch: Tar-sealed spiderweb cracks (glossy tar roughness=0.24) and dark asphalt repair patches.
+- BuildingContactGrime: Subtle foundation moisture/splash grime aprons around Downtown & Midtown buildings.
+
+3. 3 Live Dynamic Gameplay Decal Archetypes (src/game/game_world.h, src/game/game_world.cpp — 1024-entry ring buffer):
+- TireSkidmark: Ribbed dark rubberized drift tracks laid down continuously from both rear tires during high-slip cornering and handbrake drifts.
+- BulletImpact: Oriented bullet holes (deep dark core, chipped bright spall ring, radial cracks & inward crater normal) stamped onto BOTH vertical building walls and roads/terrain wherever gunshots strike.
+- ExplosionScorch: 5m-6m charred blast craters with radial scorch rays stamped on the ground whenever vehicles explode.
+
+Ready to build Option 2 (Runtime Virtual Texturing with 4096x4096 physical tile caches & page table streaming) whenever you'd like to follow up!
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

@@ -65,6 +65,7 @@ enum class MeshID : uint32_t {
     WeaponRifle,
     WaterGrid,
     TerrainPatch,
+    DecalCube,
     Count
 };
 
@@ -82,6 +83,29 @@ enum class MaterialType : uint32_t {
     ChromeMetal = 9,      // Layer 5 brushed/polished chrome
     EmissiveNeon = 10,    // Self-illuminated signs/lights/traffic bulbs
     TerrainGrass = 11     // Layer 6 grass/park turf
+};
+
+enum class DecalType : uint32_t {
+    CrosswalkZebra = 0,
+    StopLineArrow = 1,
+    ManholeCover = 2,
+    StormDrain = 3,
+    OilPuddle = 4,
+    AsphaltCrackPatch = 5,
+    BuildingContactGrime = 6,
+    TireSkidmark = 7,
+    BulletImpact = 8,
+    ExplosionScorch = 9
+};
+
+struct DecalInstance {
+    Mat4 model;
+    Mat4 invModel;
+    Vec4 colorAlpha{1.0f, 1.0f, 1.0f, 1.0f};
+    DecalType type = DecalType::CrosswalkZebra;
+    float roughnessOverride = 0.55f;
+    float normalStrength = 0.75f;
+    float seed = 0.0f;
 };
 
 struct RenderInstance {
@@ -178,6 +202,7 @@ struct HUDState {
     int activePoliceCount = 0;
     int terrainNodeCount = 0;
     int terrainMaxLod = 6;
+    int activeDecalCount = 0;
     int score = 0;
     int cash = 500;
     bool robbingActive = false;
