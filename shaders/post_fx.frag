@@ -223,15 +223,30 @@ vec4 evalSparseLensDropLayer(vec2 uvA, float time, vec2 gridScale, float baseRad
     float lifeEnv  = spawnEnv * endEnv;
     if (lifeEnv < 0.002) return vec4(0.0);
 
-    // Convert cell-local offset into exact isotropic screen-height units so drops are true round water beads!
-    vec2 relHead = (gv - vec2(xHead, yHead)) / gridScale;
-    // Slight teardrop elongation vertically when actively sliding
-    float isMoving = willSlide ? (smoothstep(0.0, 0.15, slideT) * (1.0 - smoothstep(0.85, 1.0, slideT))) : 0.0;
-    vec2 shapeRel = vec2(relHead.x, relHead.y * mix(0.92, 0.78, isMoving));
-    // Subtle gravity belly sag (wider bottom, slightly narrower upper neck)
-    shapeRel.x *= mix(1.06, 0.93, smoothstep(-baseRad, baseRad, relHead.y));
+    // Distance slid so far drives progressive teardrop stretching & eventual fade-out when stretched too far!
+    float traveled = yHead - yStart;
+    float stretch01 = willSlide ? clamp(slideEase, 0.0, 1.0) : 0.0;
+    // Fade drop head away smoothly as it stretches too far & depletes its water volume into the streak
+    float stretchFade = willSlide ? (1.0 - smoothstep(0.45, 0.96, stretch01)) : 1.0;
+    float headAlpha = lifeEnv * stretchFade;
 
-    float R = baseRad * mix(0.78, 1.25, fract(rA.y * 23.7)) * lifeEnv;
+    // Convert cell-local offset into exact isotropic screen-height units
+    vec2 relHead = (gv - vec2(xHead, yHead)) / gridScale;
+    float R = baseRad * mix(0.80, 1.24, fract(rA.y * 23.7)) * spawnEnv * mix(1.0, 0.80, stretch01);
+
+    // Asymmetric teardrop stretch as drop slides:
+    //   - Bottom leading belly (relHead.y >= 0) stays compact & rounded
+    //   - Upper tail (relHead.y < 0) elongates up to ~3x vertically into a sleek stretched water rivulet
+    //   - Width narrows progressively to conserve volume as it stretches out!
+    float yStretchFactor = (relHead.y < 0.0)
+        ? mix(0.92, 0.28, stretch01)
+        : mix(0.96, 0.72, stretch01);
+    float xThinFactor = mix(1.0, 1.68, stretch01);
+    vec2 shapeRel = vec2(relHead.x * xThinFactor, relHead.y * yStretchFactor);
+    // Natural teardrop taper: fuller bottom belly, slender pinched upper tail
+    float tailTaper = mix(1.08 + 0.42 * stretch01, 0.92, smoothstep(-R * (1.2 + 1.8 * stretch01), R * 0.8, relHead.y));
+    shapeRel.x *= tailTaper;
+
     float dHead = length(shapeRel);
     float rNorm = dHead / max(R, 1e-4);
 
@@ -239,9 +254,9 @@ vec4 evalSparseLensDropLayer(vec2 uvA, float time, vec2 gridScale, float baseRad
     float outEdgeShadow = 0.0;
     float outGlint = 0.0;
 
-    // 1. Large Spherical Refractive Water Drop Head
-    if (rNorm < 1.0) {
-        float domeMask = smoothstep(1.0, 0.82, rNorm);
+    // 1. Refractive Water Drop Head (stretches into an elongated teardrop as it slides, fades when over-stretched)
+    if (rNorm < 1.0 && headAlpha > 0.005) {
+        float domeMask = smoothstep(1.0, 0.80, rNorm) * headAlpha;
         // True hemispherical refraction gradient (strong convex water lens bending the scene behind it!)
         float zDome = sqrt(max(1.0 - rNorm * rNorm, 0.02));
         outNorm = (shapeRel / max(R * (0.45 + 0.55 * zDome), 1e-4)) * domeMask;
@@ -256,12 +271,11 @@ vec4 evalSparseLensDropLayer(vec2 uvA, float time, vec2 gridScale, float baseRad
     }
 
     // 2. Narrow Fading Wet Streak Trailing Behind a Sliding Drop (strictly between yStart and yHead)
-    float traveled = yHead - yStart;
     if (willSlide && traveled > 0.015 && gv.y >= yStart && gv.y < yHead) {
         // How close this pixel is to the head (1.0 right behind head -> 0.0 at origin yStart)
         float posFrac = clamp((gv.y - yStart) / max(traveled, 1e-4), 0.0, 1.0);
-        // Streak also dries & fades smoothly over time once the drop passes and finishes sliding!
-        float postSlideFade = 1.0 - smoothstep(slideEnd, 0.96, age);
+        // Streak fades both behind the head AND as the over-stretched drop finishes fading out!
+        float postSlideFade = 1.0 - smoothstep(mix(slideStart, slideEnd, 0.65), min(slideEnd + 0.16, 0.98), age);
         float trailFade = pow(posFrac, 1.35) * postSlideFade * endEnv;
 
         if (trailFade > 0.01) {
@@ -269,8 +283,8 @@ vec4 evalSparseLensDropLayer(vec2 uvA, float time, vec2 gridScale, float baseRad
             float xTrail = xBase + (sin(gv.y * 13.5 + rA.y * 19.0) * 0.72 + sin(gv.y * 27.0 + rB.x * 11.0) * 0.28) * wiggleAmp * trailEase;
             float dx = (gv.x - xTrail) / gridScale.x;
 
-            // Slender wet track tapering behind the drop head
-            float halfW = R * mix(0.18, 0.44, posFrac) * (0.86 + 0.14 * sin(gv.y * 30.0 + rB.y * 12.0));
+            // Slender wet track tapering behind the stretched drop head
+            float halfW = (R / xThinFactor) * mix(0.18, 0.48, posFrac) * (0.86 + 0.14 * sin(gv.y * 30.0 + rB.y * 12.0));
             float adx = abs(dx);
             if (adx < halfW) {
                 float trackMask = smoothstep(halfW, halfW * 0.25, adx) * trailFade;

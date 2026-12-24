@@ -1076,8 +1076,8 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
         gfx.windSpeedX      = lerpf(gfx.windSpeedX,      tgtWindX,     wRate);
         gfx.windSpeedZ      = lerpf(gfx.windSpeedZ,      tgtWindZ,     wRate);
 
-        // Physical surface wetness accumulation (faster soaking in rain, gradual evaporation when dry)
-        const float wetRate = (tgtWet > gfx.wetness) ? (0.16f + 0.14f * gfx.rainIntensity) : 0.055f;
+        // Physical surface wetness accumulation (~7.5x slower: ~25s steady rain to soak city, ~2m to dry!)
+        const float wetRate = (tgtWet > gfx.wetness) ? (0.020f + 0.020f * gfx.rainIntensity) : 0.008f;
         if (gfx.wetness < tgtWet) {
             gfx.wetness = std::min(tgtWet, gfx.wetness + wetRate * dt);
         } else {

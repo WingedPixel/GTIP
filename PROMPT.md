@@ -1186,6 +1186,36 @@ Fixed the sideways 3D falling rain orientation and replaced the dense multi-laye
 
 ---
 
+### Prompt #34 — Progressive Sliding-Drop Stretch & Over-Stretch Fade-Out + ~7.5× Slower City Wetness Accumulation
+- **Timestamp (Start)**: `2026-12-23T22:13:39-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-23T22:16:05-05:00`
+- **Duration**: `~2m 26s` (teardrop stretch-fade math, wetness rate tuning, full shader/C++ rebuild, 6-scenario headless Vulkan validation, visual verification, commit & push)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `129 chars` / `25 words` (`~32 est. input tokens`)
+
+#### Exact Prompt
+```text
+better but the drops should stretch out as they slide and fade away when they stretch too far, they city gets wet too fast 5-10x slower is better
+```
+
+#### Assistant Response
+```text
+Updated the camera-lens raindrop post-process so sliding drops progressively stretch out into slender teardrops and fade away once over-stretched, slowed city wetness soaking & drying ~7.5x, rebuilt all 47 shaders + Release x64 GTIP.exe (0 warnings/errors), passed all 6 headless Vulkan validation scenarios (ValErrors=0, ValWarnings=0), updated PROMPT.md, and pushed to https://github.com/WingedPixel/GTIP.
+
+1. Progressive Drop Stretching & Over-Stretch Fade-Out (`shaders/post_fx.frag`):
+- Added asymmetric volume-conserving teardrop stretching driven by slide distance (`stretch01`): while the leading bottom belly stays rounded, the upper tail elongates up to ~3x vertically (`yStretchFactor: 0.92 -> 0.28`) and narrows horizontally (`xThinFactor: 1.0 -> 1.68`) with a smooth tapered neck feeding directly into the wet streak behind it.
+- Added over-stretch depletion fade-out (`stretchFade = 1.0 - smoothstep(0.45, 0.96, stretch01)`): as a sliding drop stretches too far and depletes its water volume into its trail, both the elongated drop head and its trailing refractive streak smoothly fade away.
+
+2. ~7.5x Slower City Wetness Accumulation & Drying (`src/game/game_world.cpp`):
+- Lowered `wetRate` from `(0.16 + 0.14 * rainIntensity)` (~3.3s to soak) / `0.055` drying to `(0.020 + 0.020 * rainIntensity)` (~25 seconds of steady rain to reach full saturated puddles, ~7.5x slower) and `0.008` evaporation (~2 minutes to dry back out when the rain stops).
+
+3. Build & Verification:
+- Compiled all 47 shaders + Release x64 `GTIP.exe` (`0` warnings, `0` errors).
+- Visually inspected `rainy_city.png` (105.9 FPS @ 1280×720) and verified all 6 headless validation scenarios in `validate_headless.ps1` PASSED with `ValErrors=0`, `ValWarnings=0`, `ExitCode=0`.
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build
