@@ -13,7 +13,7 @@ namespace gtip {
 namespace {
 
 constexpr float PIER_DECK_Y   = 1.75f;
-constexpr float BRIDGE_DECK_Y = CityWorld::GROUND_LEVEL + 6.8f; // 9.2m -> ~7.5m+ clearance above ocean waves
+constexpr float BRIDGE_DECK_Y = CityWorld::GROUND_LEVEL + 7.6f; // 10.0m -> ~8.3m+ clearance above ocean waves & coastal road
 
 // IEEE-754 float32 -> float16 conversion for RGBA16F GPU heightmap upload
 inline uint16_t floatToHalf(float f) {
@@ -550,20 +550,24 @@ void CityWorld::buildBaseHeightmap(uint32_t seed) {
 
                 float quayFlatten = clampf(std::max(harborMask, std::max(indQuayMask, bridgeMask)), 0.0f, 1.0f);
 
-                float macroFbm   = terrainFbm(wx * 0.0028f, wz * 0.0028f, seed, 5);
-                float detailFbm  = terrainFbm(wx * 0.0085f, wz * 0.0085f, seed + 303u, 3);
-                float ridgedHill = terrainRidgedFbm(wx * 0.0032f, wz * 0.0032f, seed + 709u, 4);
+                float macroFbm     = terrainFbm(wx * 0.0028f, wz * 0.0028f, seed, 5);
+                float urbanHillFbm = terrainFbm(wx * 0.0052f, wz * 0.0052f, seed + 151u, 4);
+                float detailFbm    = terrainFbm(wx * 0.0085f, wz * 0.0085f, seed + 303u, 3);
+                float ridgedHill   = terrainRidgedFbm(wx * 0.0036f, wz * 0.0036f, seed + 709u, 4);
 
-                float northRise = smoothstep(160.0f, -490.0f, wz);
-                float westRise  = smoothstep(-140.0f, -500.0f, wx) * smoothstep(220.0f, -120.0f, wz);
-                float eastRidge = smoothstep(140.0f, 480.0f, wx) * smoothstep(190.0f, -260.0f, wz);
+                float northRise = smoothstep(170.0f, -490.0f, wz);
+                float westRise  = smoothstep(-120.0f, -500.0f, wx) * smoothstep(220.0f, -140.0f, wz);
+                float eastRidge = smoothstep(125.0f, 480.0f, wx) * smoothstep(190.0f, -260.0f, wz);
 
-                float downtownRoll = (macroFbm * 10.5f + detailFbm * 3.0f) * (0.45f + 0.55f * northRise);
-                float hillZone = clampf(smoothstep(-165.0f, -340.0f, wz) + westRise * 0.85f, 0.0f, 1.0f);
-                float hillElevation = hillZone * (14.0f + ridgedHill * 26.0f + macroFbm * 10.0f);
-                float terraceElevation = eastRidge * (8.5f + macroFbm * 11.5f + ridgedHill * 6.0f);
+                // San Francisco / Los Santos style bold rolling hills right through Downtown & Midtown!
+                float urbanRidge   = ridgedHill * 11.5f * smoothstep(175.0f, -80.0f, wz);
+                float downtownRoll = (macroFbm * 15.5f + urbanHillFbm * 14.5f + detailFbm * 3.8f) * (0.58f + 0.42f * northRise)
+                                   + urbanRidge;
+                float hillZone = clampf(smoothstep(-135.0f, -330.0f, wz) + westRise * 0.90f, 0.0f, 1.0f);
+                float hillElevation = hillZone * (22.0f + ridgedHill * 42.0f + macroFbm * 16.0f);
+                float terraceElevation = eastRidge * (15.0f + macroFbm * 18.0f + ridgedHill * 14.0f);
                 float sePeninsula = smoothstep(170.0f, 340.0f, wx) * smoothstep(325.0f, 460.0f, wz);
-                float duneElevation = sePeninsula * (3.0f + macroFbm * 8.5f);
+                float duneElevation = sePeninsula * (6.0f + macroFbm * 14.0f + urbanHillFbm * 6.0f);
 
                 float inlandElev = GROUND_LEVEL + downtownRoll + hillElevation + terraceElevation + duneElevation;
                 inlandElev = lerpf(inlandElev, GROUND_LEVEL + detailFbm * 0.85f, quayFlatten);
@@ -575,7 +579,7 @@ void CityWorld::buildBaseHeightmap(uint32_t seed) {
                               ? lerpf(GROUND_LEVEL - 0.15f, inlandElev, beachBlend)
                               : lerpf(0.04f, inlandElev, beachBlend);
 
-                coarseH[idx] = clampf(h, -18.0f, 58.0f);
+                coarseH[idx] = clampf(h, -18.0f, 96.0f);
 
                 float biome = 0.66f;
                 if (!nearConcreteQuay && (sd < 34.0f || (wx > 175.0f && wz > 335.0f))) {
@@ -1985,7 +1989,7 @@ void CityWorld::generate(uint32_t seed) {
 
             m_staticInstances.push_back(makeStaticInst(
                 MeshID::RoadSegment,
-                Mat4::trs({pm.x, hm, pm.y}, yaw, pitch, 0.0f, {ROAD_WIDTH, 1.0f, len3D}),
+                Mat4::trs({pm.x, hm, pm.y}, yaw, pitch, 0.0f, {ROAD_WIDTH, 1.8f, len3D}),
                 {1.0f, 1.0f, 1.0f}, MaterialType::Asphalt, 0.76f, 0.0f, 0.0f, false
             ));
 
@@ -1994,7 +1998,7 @@ void CityWorld::generate(uint32_t seed) {
                 for (float side : {-1.0f, 1.0f}) {
                     Vec2 sp = pm + perp * (side * swOff);
                     if (evaluateSolidLandSignedDist(sp.x, sp.y) < 3.5f) continue;
-                    float swH = 1.35f;
+                    float swH = 2.8f;
                     float swTop = hm + 0.14f;
                     m_staticInstances.push_back(makeStaticInst(
                         MeshID::SidewalkBlock,
@@ -2299,7 +2303,7 @@ void CityWorld::generate(uint32_t seed) {
         if (b.addPlinth) {
             m_staticInstances.push_back(makeStaticInst(
                 MeshID::GroundQuad,
-                Mat4::trs({b.cx, b.padY + 0.03f, b.cz}, b.yaw, 0.0f, 0.0f, {b.w + 1.4f, 3.5f, b.d + 1.4f}),
+                Mat4::trs({b.cx, b.padY + 0.03f, b.cz}, b.yaw, 0.0f, 0.0f, {b.w + 1.4f, 10.0f, b.d + 1.4f}),
                 {0.78f, 0.77f, 0.75f}, MaterialType::Concrete, 0.86f, 0.0f, 0.0f, false
             ));
         }
@@ -2308,7 +2312,7 @@ void CityWorld::generate(uint32_t seed) {
         float sa = std::abs(std::sin(b.yaw));
         float hw = (ca * b.w + sa * b.d) * b.colliderScale;
         float hd = (sa * b.w + ca * b.d) * b.colliderScale;
-        addCollider(AABB{{b.cx - hw, b.padY - 2.0f, b.cz - hd},
+        addCollider(AABB{{b.cx - hw, b.padY - 8.0f, b.cz - hd},
                          {b.cx + hw, b.padY + b.h,  b.cz + hd}}, b.dist, false);
 
         if (b.storeBp) {
@@ -2473,14 +2477,18 @@ void CityWorld::generate(uint32_t seed) {
     //   drive smoothly across while boats still sail freely underneath!
     // ------------------------------------------------------------------------
     for (float bridgeX : {288.0f, 432.0f}) {
+        // Exact non-overlapping longitudinal seams:
+        //   Main BridgeDeck span: z in [232.0 .. 344.0] (center 288.0, spanLen 112.0)
+        //   North approach ramp : z in [186.0 .. 232.0] (flush butt-joint at z = 232.0, ZERO deck overlap!)
+        //   South approach ramp : z in [344.0 .. 390.0] (flush butt-joint at z = 344.0, ZERO deck overlap!)
         constexpr float spanLen     = 112.0f;
         constexpr float bridgeW     = 20.0f;
         constexpr float bridgeH     = 18.0f;
         constexpr float channelCZ   = 288.0f;
-        constexpr float northStartZ = 188.0f;
-        constexpr float spanMinZ    = 234.0f;
-        constexpr float spanMaxZ    = 342.0f;
-        constexpr float southEndZ   = 388.0f;
+        constexpr float northStartZ = 186.0f;
+        constexpr float spanMinZ    = 232.0f;
+        constexpr float spanMaxZ    = 344.0f;
+        constexpr float southEndZ   = 390.0f;
         constexpr float rampLen     = 46.0f;
 
         float hNorth = std::max(GROUND_LEVEL, getGroundHeight(bridgeX, northStartZ));
@@ -2512,55 +2520,63 @@ void CityWorld::generate(uint32_t seed) {
         float hypN = std::hypot(rampLen, dyN);
         float hypS = std::hypot(rampLen, dyS);
 
-        // Sleek sloped approach ramps (exact hypotenuse fit, +0.03m anti-Z-fight lip, generous overpass clearance)
+        // Flush sloped approach ramps: width 16.6m matches BridgeDeck roadway (x in [-8.3, +8.3]),
+        // thickness 1.15 * 0.92 = 1.06m, exact hypotenuse length -> ZERO overlap into BridgeDeck!
+        constexpr float rampRoadW = 16.6f;
         m_staticInstances.push_back(makeStaticInst(
             MeshID::RoadSegment,
-            Mat4::trs({bridgeX, (hNorth + BRIDGE_DECK_Y) * 0.5f + 0.03f, (northStartZ + spanMinZ) * 0.5f},
-                      0.0f, -rampPitchN, 0.0f, {ROAD_WIDTH + 2.0f, 0.65f, hypN + 0.8f}),
+            Mat4::trs({bridgeX, (hNorth + BRIDGE_DECK_Y) * 0.5f, (northStartZ + spanMinZ) * 0.5f},
+                      0.0f, -rampPitchN, 0.0f, {rampRoadW, 0.92f, hypN}),
             {0.84f, 0.84f, 0.86f}, MaterialType::Asphalt, 0.76f, 0.0f, 0.0f, true
         ));
         m_staticInstances.push_back(makeStaticInst(
             MeshID::RoadSegment,
-            Mat4::trs({bridgeX, (hSouth + BRIDGE_DECK_Y) * 0.5f + 0.03f, (spanMaxZ + southEndZ) * 0.5f},
-                      0.0f, rampPitchS, 0.0f, {ROAD_WIDTH + 2.0f, 0.65f, hypS + 0.8f}),
+            Mat4::trs({bridgeX, (hSouth + BRIDGE_DECK_Y) * 0.5f, (spanMaxZ + southEndZ) * 0.5f},
+                      0.0f, rampPitchS, 0.0f, {rampRoadW, 0.92f, hypS}),
             {0.84f, 0.84f, 0.86f}, MaterialType::Asphalt, 0.76f, 0.0f, 0.0f, true
         ));
 
-        // Visual concrete Jersey-barrier parapets along both edges of both approach ramps (exact 194..234 & 342..382 fit)
-        float nzMid = 0.5f * ((northStartZ + 6.0f) + spanMinZ);
-        float nyMid = lerpf(hNorth, BRIDGE_DECK_Y, (nzMid - northStartZ) / rampLen);
-        float hypParapetN = (spanMinZ - (northStartZ + 6.0f)) / std::max(0.5f, std::cos(rampPitchN));
+        // Concrete ramp curbs/parapets: width 1.70m at x = +/-9.15 (x in [+/-8.30 .. +/-10.00] -> exact match to BridgeDeck curbs!),
+        // height 2.05m from +0.99m top down to -1.06m ramp soffit (ZERO gap and ZERO overlap with BridgeDeck curbs!)
+        float nzStart = northStartZ + 5.0f;
+        float nzEnd   = spanMinZ - 0.04f;
+        float nzMid   = 0.5f * (nzStart + nzEnd);
+        float nyMid   = lerpf(hNorth, BRIDGE_DECK_Y, (nzMid - northStartZ) / rampLen);
+        float hypParapetN = (nzEnd - nzStart) / std::max(0.5f, std::cos(rampPitchN));
 
-        float szMid = 0.5f * (spanMaxZ + (southEndZ - 6.0f));
-        float syMid = lerpf(BRIDGE_DECK_Y, hSouth, (szMid - spanMaxZ) / rampLen);
-        float hypParapetS = ((southEndZ - 6.0f) - spanMaxZ) / std::max(0.5f, std::cos(rampPitchS));
+        float szStart = spanMaxZ + 0.04f;
+        float szEnd   = southEndZ - 5.0f;
+        float szMid   = 0.5f * (szStart + szEnd);
+        float syMid   = lerpf(BRIDGE_DECK_Y, hSouth, (szMid - spanMaxZ) / rampLen);
+        float hypParapetS = (szEnd - szStart) / std::max(0.5f, std::cos(rampPitchS));
 
         for (float sx : {-1.0f, 1.0f}) {
-            float wallX = bridgeX + sx * 8.95f;
+            float wallX = bridgeX + sx * 9.15f;
             m_staticInstances.push_back(makeStaticInst(
                 MeshID::GroundQuad,
-                Mat4::trs({wallX, nyMid + 0.95f, nzMid},
-                          0.0f, -rampPitchN, 0.0f, {0.95f, 1.10f, hypParapetN}),
+                Mat4::trs({wallX, nyMid + 0.99f, nzMid},
+                          0.0f, -rampPitchN, 0.0f, {1.70f, 2.05f, hypParapetN}),
                 {0.78f, 0.77f, 0.75f}, MaterialType::Concrete, 0.84f, 0.0f, 0.0f, true
             ));
             m_staticInstances.push_back(makeStaticInst(
                 MeshID::GroundQuad,
-                Mat4::trs({wallX, syMid + 0.95f, szMid},
-                          0.0f, rampPitchS, 0.0f, {0.95f, 1.10f, hypParapetS}),
+                Mat4::trs({wallX, syMid + 0.99f, szMid},
+                          0.0f, rampPitchS, 0.0f, {1.70f, 2.05f, hypParapetS}),
                 {0.78f, 0.77f, 0.75f}, MaterialType::Concrete, 0.84f, 0.0f, 0.0f, true
             ));
         }
 
-        // Under-deck concrete channel bank abutments (tucked cleanly BELOW the deck so vehicles pass freely
-        // over the top at y=9.2m while boats in the channel at y=0..2.7m collide solidly with the banks!)
-        for (float bankZ : {236.5f, 339.5f}) {
+        // Solid concrete end-abutment piers cleanly OUTSIDE BridgeDeck ([228..232] & [344..348], clear of z=216/360 roads)
+        // supporting the ramp-to-deck soffit at y = BRIDGE_DECK_Y - 1.35m (ZERO overlap with BridgeDeck piers at z=239.8/336.2!)
+        for (float bankZ : {spanMinZ - 2.0f, spanMaxZ + 2.0f}) {
+            float abutTopY = BRIDGE_DECK_Y - 1.35f;
             m_staticInstances.push_back(makeStaticInst(
                 MeshID::GroundQuad,
-                Mat4::trs({bridgeX, BRIDGE_DECK_Y - 0.55f, bankZ}, 0.0f, 0.0f, 0.0f, {bridgeW, BRIDGE_DECK_Y + 4.0f, 5.0f}),
+                Mat4::trs({bridgeX, abutTopY, bankZ}, 0.0f, 0.0f, 0.0f, {bridgeW - 0.10f, abutTopY + 5.0f, 3.92f}),
                 {0.72f, 0.71f, 0.69f}, MaterialType::Concrete, 0.86f, 0.0f, 0.0f, true
             ));
-            addCollider(AABB{{bridgeX - bridgeW * 0.5f, -4.5f, bankZ - 2.5f},
-                             {bridgeX + bridgeW * 0.5f, BRIDGE_DECK_Y - 1.2f, bankZ + 2.5f}}, DistrictType::HarborMarina, false);
+            addCollider(AABB{{bridgeX - bridgeW * 0.5f, -4.5f, bankZ - 2.0f},
+                             {bridgeX + bridgeW * 0.5f, abutTopY, bankZ + 2.0f}}, DistrictType::HarborMarina, false);
         }
 
         // Elevated bridge deck steel guardrails (left & right): keeps vehicles/peds on the 16.7m roadway,

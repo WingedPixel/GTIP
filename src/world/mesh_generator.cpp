@@ -1032,43 +1032,125 @@ MeshData buildBridgeDeck() {
     const Vec3 steelArch{0.78f, 0.28f, 0.22f};
     const Vec3 steelRail{0.60f, 0.63f, 0.68f};
 
-    mb.addBox({-0.50f, -0.14f, -0.50f}, {0.50f, 0.00f, 0.50f}, deckRoad, 1.0f, 4.0f, 0.72f, 0.98f, true);
-    mb.addBox({-0.42f, -0.22f, -0.50f}, {-0.30f, -0.14f, 0.50f}, concreteCol * 0.82f, 0.5f, 4.0f, 0.62f, 0.78f, true);
-    mb.addBox({ 0.30f, -0.22f, -0.50f}, { 0.42f, -0.14f, 0.50f}, concreteCol * 0.82f, 0.5f, 4.0f, 0.62f, 0.78f, true);
+    // BridgeDeck is scaled in world space by {20.0, 18.0, 112.0}:
+    // Every structural member uses world-aspect-compensated dimensions and flush, non-overlapping butt joints
+    // so there is ZERO self-intersection, ZERO coplanar Z-fighting, and ZERO squashed cylinders!
+
+    // 1. Central roadway deck slab (world width = 16.6m -> x in [-0.415, +0.415], thickness = 1.35m -> y in [-0.075, 0.00])
+    mb.addBox({-0.415f, -0.075f, -0.50f}, {0.415f, 0.00f, 0.50f}, deckRoad, 1.0f, 4.0f, 0.74f, 0.98f, true);
+
+    // 2. Twin under-deck longitudinal box girders cleanly BELOW the deck slab (y in [-0.145, -0.075])
+    mb.addBox({-0.36f, -0.145f, -0.50f}, {-0.24f, -0.075f, 0.50f}, concreteCol * 0.80f, 0.5f, 4.0f, 0.62f, 0.78f, true);
+    mb.addBox({ 0.24f, -0.145f, -0.50f}, { 0.36f, -0.075f, 0.50f}, concreteCol * 0.80f, 0.5f, 4.0f, 0.62f, 0.78f, true);
+
+    // 3. Outer raised sidewalk curbs & fascia beams flush outside the deck slab (x in [+/-0.415 .. +/-0.50], ZERO deck overlap!)
+    constexpr int ARCH_SEGS = 16;
+    constexpr float curbTopY = 0.055f;   // 0.99m above deck
+    constexpr float archSpanZ = 0.475f;  // Springs cleanly inside z = +/-0.50
+    constexpr float archRise  = 0.56f;   // Peak at y = 0.615 (~11.1m above deck)
+    constexpr float archHalfX = 0.022f;  // 0.44m half-width -> 0.88m wide steel box rib
+    constexpr float archHalfR = 0.44f;   // 0.44m world half-thickness perpendicular to arch tangent (uniform in Y*18, Z*112!)
+    constexpr float scaleY    = 18.0f;
+    constexpr float scaleZ    = 112.0f;
+
+    auto evalArchY = [&](float t) {
+        return curbTopY + archRise * 4.0f * t * (1.0f - t);
+    };
 
     for (float sx : {-1.0f, 1.0f}) {
-        float xIn = sx * 0.41f, xOut = sx * 0.50f;
-        mb.addBox({std::min(xIn, xOut), 0.00f, -0.50f}, {std::max(xIn, xOut), 0.055f, 0.50f},
-                  concreteCol, 0.3f, 4.0f, 0.85f, 1.0f, false);
-        float rx = sx * 0.475f;
-        mb.addBox({rx - 0.015f, 0.11f, -0.50f}, {rx + 0.015f, 0.14f, 0.50f}, steelRail, 0.2f, 6.0f, 0.88f, 1.0f, true);
-        mb.addBox({rx - 0.012f, 0.065f, -0.50f}, {rx + 0.012f, 0.085f, 0.50f}, steelRail, 0.2f, 6.0f, 0.86f, 0.96f, true);
+        float xIn  = sx * 0.415f;
+        float xOut = sx * 0.500f;
+        mb.addBox({std::min(xIn, xOut), -0.085f, -0.50f}, {std::max(xIn, xOut), curbTopY, 0.50f},
+                  concreteCol, 0.3f, 4.0f, 0.82f, 1.0f, true);
 
-        constexpr int ARCH_SEGS = 14;
+        // Inner steel pedestrian/roadway guardrail cleanly offset INWARD (x = sx * 0.432) from arch & hangers (x = sx * 0.476)
+        float gx = sx * 0.432f;
+        mb.addBox({gx - 0.008f, 0.115f, -0.498f}, {gx + 0.008f, 0.135f, 0.498f}, steelRail, 0.2f, 6.0f, 0.88f, 1.0f, true);
+        mb.addBox({gx - 0.007f, 0.075f, -0.498f}, {gx + 0.007f, 0.092f, 0.498f}, steelRail, 0.2f, 6.0f, 0.86f, 0.96f, true);
+        for (int p = 0; p <= ARCH_SEGS; ++p) {
+            float tp = float(p) / float(ARCH_SEGS);
+            float zp = lerpf(-0.485f, 0.485f, tp);
+            mb.addBox({gx - 0.006f, curbTopY, zp - 0.0016f}, {gx + 0.006f, 0.115f, zp + 0.0016f},
+                      steelRail * 0.92f, 0.1f, 0.4f, 0.84f, 0.96f, false);
+        }
+
+        // Continuous, watertight mitered steel box-girder arch rib springing cleanly from curbTopY (ZERO overlapping segments!)
+        float ax = sx * 0.476f;
+        std::array<Vec3, ARCH_SEGS + 1> topPts{};
+        std::array<Vec3, ARCH_SEGS + 1> botPts{};
+        for (int i = 0; i <= ARCH_SEGS; ++i) {
+            float t = float(i) / float(ARCH_SEGS);
+            float z = lerpf(-archSpanZ, archSpanZ, t);
+            float y = evalArchY(t);
+            // Compute true world-space tangent (dz*112, dy*18) -> perpendicular normal -> convert back to local (Y, Z)
+            float dyDt = archRise * 4.0f * (1.0f - 2.0f * t);
+            float dzDt = 2.0f * archSpanZ;
+            float wy = dyDt * scaleY;
+            float wz = dzDt * scaleZ;
+            float wLen = std::max(1e-4f, std::hypot(wy, wz));
+            // Outward/upward normal in world (Y, Z) is (+wz/wLen, -wy/wLen)
+            float nyWorld =  wz / wLen;
+            float nzWorld = -wy / wLen;
+            float offY = (nyWorld * archHalfR) / scaleY;
+            float offZ = (nzWorld * archHalfR) / scaleZ;
+            // Clamp base springings flush to curbTopY so the arch feet sit cleanly ON the concrete curb
+            if (i == 0 || i == ARCH_SEGS) {
+                topPts[size_t(i)] = {ax, curbTopY + (2.0f * archHalfR) / scaleY, z};
+                botPts[size_t(i)] = {ax, curbTopY, z};
+            } else {
+                topPts[size_t(i)] = {ax, y + offY, z + offZ};
+                botPts[size_t(i)] = {ax, std::max(curbTopY + 0.01f, y - offY), z - offZ};
+            }
+        }
+
         for (int i = 0; i < ARCH_SEGS; ++i) {
-            float t0 = float(i) / float(ARCH_SEGS);
-            float t1 = float(i + 1) / float(ARCH_SEGS);
-            float z0 = lerpf(-0.46f, 0.46f, t0);
-            float z1 = lerpf(-0.46f, 0.46f, t1);
-            float y0 = 0.62f * 4.0f * t0 * (1.0f - t0);
-            float y1 = 0.62f * 4.0f * t1 * (1.0f - t1);
-            mb.addCylinder({rx, y0, z0}, {rx, y1, z1}, 0.026f, 0.026f, 10, steelArch, true, true, 0.88f, 1.0f);
-            if (i > 0) {
-                mb.addCylinder({rx, 0.04f, z0}, {rx, y0, z0}, 0.009f, 0.009f, 6, steelRail, false, false, 0.84f, 0.98f);
+            const Vec3& t0 = topPts[size_t(i)];
+            const Vec3& t1 = topPts[size_t(i + 1)];
+            const Vec3& b0 = botPts[size_t(i)];
+            const Vec3& b1 = botPts[size_t(i + 1)];
+            Vec3 xOff{archHalfX, 0.0f, 0.0f};
+            // Top face
+            mb.addQuad(t0 - xOff, t0 + xOff, t1 + xOff, t1 - xOff,
+                       {0, 0}, {1, 0}, {1, 1}, {0, 1}, steelArch * 1.04f, 0.94f, 0.94f, 0.94f, 0.94f);
+            // Bottom face
+            mb.addQuad(b0 + xOff, b0 - xOff, b1 - xOff, b1 + xOff,
+                       {0, 0}, {1, 0}, {1, 1}, {0, 1}, steelArch * 0.78f, 0.80f, 0.80f, 0.80f, 0.80f);
+            // +X side face
+            mb.addQuad(b0 + xOff, b1 + xOff, t1 + xOff, t0 + xOff,
+                       {0, 0}, {1, 0}, {1, 1}, {0, 1}, steelArch, 0.88f, 0.88f, 0.98f, 0.98f, {1, 0, 0});
+            // -X side face
+            mb.addQuad(b1 - xOff, b0 - xOff, t0 - xOff, t1 - xOff,
+                       {0, 0}, {1, 0}, {1, 1}, {0, 1}, steelArch, 0.88f, 0.88f, 0.98f, 0.98f, {-1, 0, 0});
+        }
+
+        // Crisp world-square steel hanger columns strictly from curbTopY up to arch soffit (ZERO protrusion or rail clash!)
+        for (int i = 1; i < ARCH_SEGS; ++i) {
+            float z = botPts[size_t(i)].z;
+            float yTop = botPts[size_t(i)].y;
+            if (yTop > curbTopY + 0.03f) {
+                mb.addBox({ax - 0.011f, curbTopY, z - 0.0022f}, {ax + 0.011f, yTop, z + 0.0022f},
+                          steelRail, 0.2f, 1.0f, 0.84f, 0.98f, false);
             }
         }
     }
 
-    for (float tz : {0.28f, 0.42f, 0.58f, 0.72f}) {
-        float z = lerpf(-0.46f, 0.46f, tz);
-        float y = 0.62f * 4.0f * tz * (1.0f - tz);
-        mb.addCylinder({-0.475f, y, z}, {0.475f, y, z}, 0.018f, 0.018f, 8, steelArch * 0.92f, true, true, 0.92f, 1.0f);
+    // 4. Overhead portal steel cross-bracing beams spanning strictly BETWEEN inner arch faces (x in [-0.454, +0.454])
+    for (int idx : {4, 6, 8, 10, 12}) {
+        float t = float(idx) / float(ARCH_SEGS);
+        float z = lerpf(-archSpanZ, archSpanZ, t);
+        float y = evalArchY(t);
+        mb.addBox({-0.454f, y - 0.016f, z - 0.0030f}, {0.454f, y + 0.016f, z + 0.0030f},
+                  steelArch * 0.92f, 2.0f, 0.3f, 0.86f, 0.98f, true);
     }
 
+    // 5. River pier bent caps (y in [-0.235, -0.145], cleanly below girders) + twin river piers (y in [-1.00, -0.235])
     for (float pz : {-0.43f, 0.43f}) {
-        mb.addBox({-0.46f, -1.00f, pz - 0.055f}, {-0.26f, -0.14f, pz + 0.055f}, concreteCol * 0.86f, 0.5f, 1.5f, 0.58f, 0.86f, false);
-        mb.addBox({ 0.26f, -1.00f, pz - 0.055f}, { 0.46f, -0.14f, pz + 0.055f}, concreteCol * 0.86f, 0.5f, 1.5f, 0.58f, 0.86f, false);
-        mb.addBox({-0.46f, -0.32f, pz - 0.045f}, { 0.46f, -0.14f, pz + 0.045f}, concreteCol * 0.82f, 1.0f, 0.4f, 0.68f, 0.84f, true);
+        mb.addBox({-0.46f, -0.235f, pz - 0.022f}, {0.46f, -0.145f, pz + 0.022f},
+                  concreteCol * 0.82f, 1.0f, 0.4f, 0.68f, 0.84f, true);
+        mb.addBox({-0.42f, -1.00f, pz - 0.020f}, {-0.26f, -0.235f, pz + 0.020f},
+                  concreteCol * 0.86f, 0.5f, 1.5f, 0.58f, 0.84f, false);
+        mb.addBox({ 0.26f, -1.00f, pz - 0.020f}, { 0.42f, -0.235f, pz + 0.020f},
+                  concreteCol * 0.86f, 0.5f, 1.5f, 0.58f, 0.84f, false);
     }
     return std::move(mb.data);
 }

@@ -1397,6 +1397,47 @@ Restored glass facades with parallax cubemap interiors on the ground-floor lobby
 
 ---
 
+### Prompt #40 — Fix Bridge Self-Intersecting Geometry (`bug_20261224_174140`) & Make City Terrain Hillier
+- **Timestamp (Start)**: `2026-12-24T17:42:07-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-24T17:48:30-05:00`
+- **Duration**: `~6m 23s` (bug report inspection, complete non-overlapping `buildBridgeDeck()` rebuild + flush ramp/parapet/abutment alignment, San Francisco-style hillier terrain topography + deeper retaining plinths/sidewalks/GI volume, Release x64 build, exact bridge & hills visual verification, 6-scenario headless Vulkan validation, commit & push)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `80 chars` / `14 words` (`~20 est. input tokens`)
+
+#### Exact Prompt
+```text
+added a bug report the bridge geometry is self intersecting
+also make the city hillier
+```
+
+#### Assistant Response
+```text
+Inspected `bug_reports/bug_20261224_174140`, eliminated every bridge self-intersection in both the bridge mesh and its ramp/abutment assembly, and significantly increased the city's hilliness across Downtown, Midtown, and the surrounding ridges. Rebuilt Release x64 `GTIP.exe` (`0` warnings, `0` errors), verified the exact bug-report bridge viewpoint and city hills visually, passed all 6 headless Vulkan validation scenarios (`ValErrors=0`, `ValWarnings=0`), updated `PROMPT.md`, and pushed to `origin main`.
+
+### 1. Bridge Self-Intersection Fixes (`bug_20261224_174140`)
+Inspection of `bug_20261224_174140/screenshot.png` (`BridgeDeck` instance `12135` at `(432, 9.2, 288)`) uncovered multiple overlapping & squashed structural parts, all fixed cleanly:
+- **Rebuilt `buildBridgeDeck()` (`src/world/mesh_generator.cpp`)**:
+  - Replaced the 14 overlapping, non-uniformly-scaled (`{20, 18, 112}`) arch cylinders with a single **continuous mitered steel box-girder arch rib** using world-aspect-compensated cross-sections springing cleanly from the top of the concrete sidewalk curb (`y = 0.055`).
+  - Replaced the squashed 1m-wide hanger slabs with crisp world-square steel hanger columns running strictly from the curb top to the arch soffit (zero protrusion above the arch).
+  - Offset the inner steel guardrails & posts inward (`x = ±0.432`) so they never intersect the arch feet or hangers (`x = ±0.476`), and bounded overhead portal cross-bracing beams strictly between the inner arch faces (`x ∈ [-0.454, +0.454]`).
+  - Separated the roadway deck slab (`x ∈ [-0.415, +0.415]`), outer sidewalk fascia curbs (`x ∈ [±0.415, ±0.500]`), twin under-deck box girders (`y ∈ [-0.145, -0.075]`), pier bent caps (`y ∈ [-0.235, -0.145]`), and twin river piers (`y ∈ [-1.00, -0.235]`) with flush, non-overlapping butt joints.
+- **Aligned Bridge Ramps, Parapets & End Abutments (`src/world/city.cpp`)**:
+  - Matched `spanMinZ = 232.0` / `spanMaxZ = 344.0` exactly to `BridgeDeck`'s `112m` span (`288 ± 56`), removed the `+0.8m` ramp overrun and `+0.03m` Z-fight bump, and matched ramp roadway width (`16.6m`) and concrete parapet width/height (`x ∈ [±8.30, ±10.00]`, top `+0.99m` down to ramp soffit `-1.06m`) flush to the bridge curbs.
+  - Moved the solid concrete end-abutment walls cleanly outside `BridgeDeck` (`z ∈ [228..232]` & `[344..348]`, supporting the ramp-to-deck soffit at `BRIDGE_DECK_Y - 1.35m`) so they no longer stab through the bridge's built-in channel piers (`z = 239.8 / 336.2`), and raised `BRIDGE_DECK_Y` to `10.0m` for generous underpass & boat clearance.
+
+### 2. Hillier City Topography (`src/world/city.cpp`, `src/renderer/vulkan_renderer.cpp`)
+- Added multi-scale San Francisco-style rolling urban hills (`urbanHillFbm` + `urbanRidge` + amplified `macroFbm` / `ridgedHill`) right through Downtown and Midtown, and raised surrounding Residential Hills, East Ridge, and Southeast Peninsula elevations up to `96m` (up from `58m`) while keeping harbor quays and bridge approaches smoothly graded.
+- Deepened building retaining concrete plinths (`3.5m -> 10.0m` + collider base `padY - 8.0m`), sidewalk retaining curbs (`1.35m -> 2.8m`), and sloped road skirts (`1.0m -> 1.8m`) so steeper urban grades stay completely gap-free with zero road-terrain clipping.
+- Expanded the 3D Dynamic GI probe volume ceiling (`giGridMax.y`: `120m -> 155m`) in `src/renderer/vulkan_renderer.cpp` to cover hilltop skyscrapers cleanly.
+
+### 3. Build & Verification
+- Rebuilt all 47 shaders + Release x64 `GTIP.exe` via `build.ps1 -Config Release` (`0` warnings, `0` errors).
+- Visually verified the exact `bug_20261224_174140` bridge camera in both night and daylight captures (zero self-intersections, flush ramp/curb/pier seams) and verified the sweeping San Francisco-style downtown avenues and hillside villas in north/south overview captures.
+- Ran all 6 scenarios in `validate_headless.ps1` (`city_clear`, `ocean_waves`, `rainy_city`, `wire_overlay`, `rvt_pages`, `debug_dropdown`): **6/6 PASS**, `ValErrors=0`, `ValWarnings=0`, `ExitCode=0`.
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

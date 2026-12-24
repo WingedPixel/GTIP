@@ -3394,8 +3394,8 @@ struct VulkanRenderer::Impl {
         ubo.prevJitterNearFar = Vec4(prevJitterNDC.x, prevJitterNDC.y, cam.nearZ, cam.farZ);
         ubo.giGridMin = Vec4(-CityWorld::CITY_HALF_EXTENT, 0.0f, -CityWorld::CITY_HALF_EXTENT,
                              (CityWorld::CITY_HALF_EXTENT * 2.0f) / float(GI_GRID_X));
-        ubo.giGridMax = Vec4(CityWorld::CITY_HALF_EXTENT, 120.0f, CityWorld::CITY_HALF_EXTENT,
-                             120.0f / float(GI_GRID_Y));
+        ubo.giGridMax = Vec4(CityWorld::CITY_HALF_EXTENT, 155.0f, CityWorld::CITY_HALF_EXTENT,
+                             155.0f / float(GI_GRID_Y));
         ubo.featureFlags0 = Vec4(
             settings.enableDynamicGI ? 1.0f : 0.0f,
             settings.enableCSM ? 1.0f : 0.0f,
