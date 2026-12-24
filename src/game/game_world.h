@@ -119,6 +119,18 @@ public:
     const std::vector<GpuOceanInteractor>& oceanInteractors() const { return m_oceanInteractors; }
     Vec4 boatWakeData() const { return m_boatWakeData; }
     float simTime() const { return m_simTime; }
+    Vec3 playerPos() const { return m_playerPos; }
+    float playerYaw() const { return m_playerYaw; }
+    int activeVehicleIdx() const { return m_activeVehicleIdx; }
+    const Vehicle* activeVehicle() const {
+        return (m_activeVehicleIdx >= 0 && static_cast<size_t>(m_activeVehicleIdx) < m_vehicles.size())
+            ? &m_vehicles[static_cast<size_t>(m_activeVehicleIdx)]
+            : nullptr;
+    }
+    void showNotificationBanner(const std::string& text, float durationSec = 4.0f) {
+        m_hud.statusBanner = text;
+        m_bannerTimer = durationSec;
+    }
 
 private:
     const CityWorld* m_city = nullptr;

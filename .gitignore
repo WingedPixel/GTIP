@@ -20,6 +20,7 @@ Release/
 *.VC.db
 *.VC.opendb
 
-# Runtime logs
+# Runtime logs & local Antigravity bug reports
 gtip_runtime.log
 *.log
+bug_reports/

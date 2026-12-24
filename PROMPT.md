@@ -1249,6 +1249,48 @@ Identified and fixed all three root causes of buildings flickering between inter
 
 ---
 
+### Prompt #36 — In-Game Antigravity Bug Reporter (`[B]` / `[PrintScreen]`: 2-Frame Screenshot Capture, Flicker Diff, Game State & Headless Replay)
+- **Timestamp (Start)**: `2026-12-24T15:01:35-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-24T15:07:00-05:00`
+- **Duration**: `~5m 25s` (windowed Vulkan swapchain screenshot readback, BGRA->RGBA swizzle, 2-frame bug-report state machine with raycast target & nearby buildings, `--cam-pos`/`--cam-angles`/`--bug-report` CLI replay flags, end-to-end verification, full 6-scenario headless validation, commit & push)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `149 chars` / `28 words` (`~34 est. input tokens`)
+
+#### Exact Prompt
+```text
+this is still happening, add a feature that lets me log bugs that sends the current basic game state such as position and viewpoint and screenshot so they can be evaluated by anitgravity
+```
+
+#### Assistant Response
+```text
+Added a one-key in-game Antigravity Bug Reporter (`[B]` or `[PrintScreen]`) with live windowed Vulkan swapchain screenshot capture, 2-frame flicker comparison, crosshair building raycast, full camera/player/weather/graphics state export, and exact headless CLI replay support (`--cam-pos` / `--cam-angles`), rebuilt Release x64 GTIP.exe (`0` warnings/errors), verified the full capture + replay flow end-to-end, passed all 6 headless Vulkan validation scenarios (`ValErrors=0`, `ValWarnings=0`), updated PROMPT.md, and pushed to https://github.com/WingedPixel/GTIP.
+
+1. Windowed & Headless Vulkan Screenshot Readback (`src/renderer/vulkan_renderer.cpp`):
+- Enabled `VK_IMAGE_USAGE_TRANSFER_SRC_BIT` on windowed Win32 swapchain images when supported and allocated a host-visible readback staging buffer alongside the swapchain (cleaned up cleanly on resize/shutdown).
+- Extended `renderFrame()` and `captureLastFrameRGBA()` to support on-demand windowed swapchain readback with automatic `BGRA -> RGBA` channel swizzling so live in-game screenshots save with exact true colors and 0 Vulkan validation errors.
+
+2. One-Key 2-Frame Antigravity Bug Reporter (`src/main.cpp`, `src/game/game_world.h`, `src/game/game_world.cpp`, `.gitignore`):
+- Press `[B]` or `[PrintScreen]` anytime in-game (also shown in the HUD banner `[B] LOG BUG`) to capture a complete diagnostic bundle into `c:\Projects\GTIP\bug_reports\bug_YYYYMMDD_HHMMSS\` (and refresh `bug_reports\latest.json` + `bug_reports\LATEST_BUG.md`):
+  - `screenshot.png` (Frame N) + `screenshot_next.png` (Frame N+1, 1 frame later — captures inter-frame flickering/strobing directly!)
+  - Automatic inter-frame pixel diff stats (`maxChannelDiff`, `changedPixels`, `changedPercent`, `diffBBoxPx`)
+  - Exact camera state (`position`, `forward`, `right`, `up`, `yaw`, `pitch`, `fovY`, `firstPerson`) and player/vehicle state
+  - Crosshair center-raycast hit against static buildings (`MeshID`, `MaterialType`, `instanceIndex`, `origin`, `scale`, `hitPoint`, `distance`) + the 12 closest buildings within 120 m
+  - Full graphics, weather, time-of-day, wireframe, debug-view, GPU, resolution, and FPS snapshot
+  - Copy-pasteable exact headless replay CLI command using the new `--cam-pos X,Y,Z` and `--cam-angles YAW,PITCH` flags (plus `--bug-report` for headless testing)
+- Displays an on-screen confirmation banner (`BUG REPORT SAVED -> bug_reports/bug_... (2 FRAMES + STATE)`) and ignores `bug_reports/` in `.gitignore` so local captures stay out of git commits.
+
+3. How to Use It Right Now:
+- Launch `GTIP.exe`, look directly at the flickering building, and press `[B]` (or `[PrintScreen]`).
+- Then tell me "check the latest bug report" — I'll read `bug_reports/LATEST_BUG.md`, inspect both consecutive screenshots, pinpoint the exact static building instance & pixels that flickered, and replay your exact camera angle headlessly to verify the fix!
+
+4. Build & Verification:
+- Compiled all 47 shaders + Release x64 `GTIP.exe` (`0` warnings, `0` errors).
+- Verified `--bug-report` end-to-end (`ExitCode=0`, `ValErrors=0`): confirmed valid `screenshot.png`, `screenshot_next.png`, `bug_report.json`, `bug_report.md`, `latest.json`, `LATEST_BUG.md`, crosshair raycast hit (`SkyscraperTower`), nearby buildings, and verified the generated `--cam-pos` / `--cam-angles` replay command (`ReplayExit=0`).
+- Ran full 6-scenario `validate_headless.ps1` suite: all 6 PASSED with `ValErrors=0`, `ValWarnings=0`, `ExitCode=0`.
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

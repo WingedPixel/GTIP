@@ -487,9 +487,10 @@ struct VulkanRenderer::Impl {
     std::vector<VkImageView> swapchainImageViews;
     std::vector<VkImageLayout> swapchainLayouts;
     std::vector<VkSemaphore> swapchainRenderFinished;
-    // Headless offscreen targets & host-visible RGBA readback staging buffer
+    // Headless & windowed screenshot readback staging buffer
     std::vector<GpuImage> offscreenTargets;
     GpuBuffer offscreenReadbackBuf;
+    bool swapchainSupportsTransferSrc = false;
     bool captureNextFrame = false;
     bool hasCapturedFrame = false;
 
@@ -2222,7 +2223,9 @@ struct VulkanRenderer::Impl {
         sci.imageColorSpace = chosenFmt.colorSpace;
         sci.imageExtent = swapchainExtent;
         sci.imageArrayLayers = 1;
-        sci.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        swapchainSupportsTransferSrc = (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
+        sci.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                         (swapchainSupportsTransferSrc ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0u);
         uint32_t qFamilies[2] = {graphicsQueueFamily, presentQueueFamily};
         if (graphicsQueueFamily != presentQueueFamily) {
             sci.imageSharingMode = VK_SHARING_MODE_CONCURRENT;
@@ -2262,12 +2265,23 @@ struct VulkanRenderer::Impl {
                 return false;
             }
         }
+        // Allocate host-visible readback staging buffer for instant windowed bug-report screenshots!
+        if (swapchainSupportsTransferSrc) {
+            const VkDeviceSize readbackBytes = VkDeviceSize(width) * VkDeviceSize(height) * 4u;
+            if (!createBuffer(readbackBytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                              VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                              offscreenReadbackBuf, true)) {
+                logMsg("WARNING: Failed to allocate windowed screenshot readback buffer; in-game screenshot capture disabled.");
+            }
+        }
+        hasCapturedFrame = false;
         return true;
     }
 
     void destroySwapchainOnly() {
+        destroyBuffer(offscreenReadbackBuf);
+        hasCapturedFrame = false;
         if (headless) {
-            destroyBuffer(offscreenReadbackBuf);
             for (auto& img : offscreenTargets) {
                 destroyImage(img);
             }
@@ -2276,7 +2290,6 @@ struct VulkanRenderer::Impl {
             swapchainImages.clear();
             swapchainLayouts.clear();
             swapchainRenderFinished.clear();
-            hasCapturedFrame = false;
             return;
         }
         for (auto s : swapchainRenderFinished) {
@@ -5662,12 +5675,38 @@ struct VulkanRenderer::Impl {
                 captureNextFrame = false;
             }
         } else {
-            // Transition Swapchain Image -> PRESENT_SRC_KHR
-            transitionImageRaw(cmd, swapchainImages[imageIndex], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                               VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-                               VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                               VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, 0,
-                               VK_IMAGE_ASPECT_COLOR_BIT);
+            const bool doWindowReadback = captureNextFrame && swapchainSupportsTransferSrc &&
+                                          offscreenReadbackBuf.buffer && offscreenReadbackBuf.mapped;
+            if (doWindowReadback) {
+                transitionImageRaw(cmd, swapchainImages[imageIndex], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                   VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                   VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                                   VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
+                                   VK_IMAGE_ASPECT_COLOR_BIT);
+
+                VkBufferImageCopy region{};
+                region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
+                region.imageExtent = {W, H, 1u};
+                vkCmdCopyImageToBuffer(cmd, swapchainImages[imageIndex], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                       offscreenReadbackBuf.buffer, 1, &region);
+
+                bufferBarrier(cmd, offscreenReadbackBuf.buffer, offscreenReadbackBuf.size,
+                              VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                              VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
+
+                transitionImageRaw(cmd, swapchainImages[imageIndex], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                   VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+                                   VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
+                                   VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, 0,
+                                   VK_IMAGE_ASPECT_COLOR_BIT);
+            } else {
+                // Transition Swapchain Image -> PRESENT_SRC_KHR
+                transitionImageRaw(cmd, swapchainImages[imageIndex], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                   VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+                                   VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                                   VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, 0,
+                                   VK_IMAGE_ASPECT_COLOR_BIT);
+            }
             swapchainLayouts[imageIndex] = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
 
             if (!vkCheck(vkEndCommandBuffer(cmd), "vkEndCommandBuffer")) return false;
@@ -5683,6 +5722,12 @@ struct VulkanRenderer::Impl {
             submit.signalSemaphoreCount = 1;
             submit.pSignalSemaphores = &swapchainRenderFinished[imageIndex];
             if (!vkCheck(vkQueueSubmit(graphicsQueue, 1, &submit, frame.inFlightFence), "vkQueueSubmit")) return false;
+
+            if (doWindowReadback) {
+                vkWaitForFences(device, 1, &frame.inFlightFence, VK_TRUE, UINT64_MAX);
+                hasCapturedFrame = true;
+                captureNextFrame = false;
+            }
 
             VkPresentInfoKHR present{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
             present.waitSemaphoreCount = 1;
@@ -5999,14 +6044,27 @@ void VulkanRenderer::requestCaptureNextFrame() {
 }
 
 bool VulkanRenderer::captureLastFrameRGBA(std::vector<uint8_t>& outRgba, uint32_t& outW, uint32_t& outH) const {
-    if (!m_impl || !m_impl->headless || !m_impl->hasCapturedFrame || !m_impl->offscreenReadbackBuf.mapped) {
+    if (!m_impl || !m_impl->hasCapturedFrame || !m_impl->offscreenReadbackBuf.mapped) {
         return false;
     }
     outW = m_impl->swapchainExtent.width;
     outH = m_impl->swapchainExtent.height;
-    const size_t bytes = size_t(outW) * size_t(outH) * 4u;
+    const size_t pxCount = size_t(outW) * size_t(outH);
+    const size_t bytes = pxCount * 4u;
     outRgba.resize(bytes);
-    std::memcpy(outRgba.data(), m_impl->offscreenReadbackBuf.mapped, bytes);
+    const auto* src = static_cast<const uint8_t*>(m_impl->offscreenReadbackBuf.mapped);
+    const bool isBgra = (m_impl->swapchainFormat == VK_FORMAT_B8G8R8A8_UNORM ||
+                         m_impl->swapchainFormat == VK_FORMAT_B8G8R8A8_SRGB);
+    if (isBgra) {
+        for (size_t p = 0; p < pxCount; ++p) {
+            outRgba[p * 4u + 0u] = src[p * 4u + 2u];
+            outRgba[p * 4u + 1u] = src[p * 4u + 1u];
+            outRgba[p * 4u + 2u] = src[p * 4u + 0u];
+            outRgba[p * 4u + 3u] = 255u;
+        }
+    } else {
+        std::memcpy(outRgba.data(), src, bytes);
+    }
     return true;
 }
 

@@ -27,8 +27,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <cwchar>
+#include <filesystem>
 #include <fstream>
+#include <iomanip>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -410,17 +414,523 @@ struct CliOptions {
     bool smokeTest = false;
     bool validate = false;
     bool hideHud = false;
+    bool triggerBugReport = false;
     uint32_t frames = 30;
     uint32_t width = 1600;
     uint32_t height = 900;
     std::string capturePath;
     std::string cameraPreset = "default";
+    bool hasCustomCamPos = false;
+    gtip::Vec3 customCamPos{0.0f, 10.0f, 0.0f};
+    bool hasCustomCamAngles = false;
+    float customCamYaw = 0.0f;
+    float customCamPitch = 0.0f;
     std::string weatherPreset;
     std::string wireframePreset;
     int debugViewMode = -1;
     bool debugMenuOpen = false;
     float timeOfDay = -1.0f;
 };
+
+// ============================================================================
+// Antigravity In-Game Bug Report Logger ([B] / [PrintScreen] / --bug-report)
+//   Captures 2 consecutive full-res PNG frames + inter-frame flicker diff +
+//   camera/player/weather/graphics state + crosshair raycast target + nearby
+//   buildings + exact headless replay CLI command into bug_reports/!
+// ============================================================================
+const char* meshIdToString(gtip::MeshID id) {
+    using gtip::MeshID;
+    switch (id) {
+        case MeshID::GroundQuad:        return "GroundQuad";
+        case MeshID::RoadSegment:       return "RoadSegment";
+        case MeshID::SidewalkBlock:     return "SidewalkBlock";
+        case MeshID::SkyscraperTower:   return "SkyscraperTower";
+        case MeshID::SkyscraperGlass:   return "SkyscraperGlass";
+        case MeshID::MidriseBuilding:   return "MidriseBuilding";
+        case MeshID::VillaBuilding:     return "VillaBuilding";
+        case MeshID::WarehouseBuilding: return "WarehouseBuilding";
+        case MeshID::BankBuilding:      return "BankBuilding";
+        case MeshID::JewelryStore:      return "JewelryStore";
+        case MeshID::CornerStore:       return "CornerStore";
+        case MeshID::BridgeDeck:        return "BridgeDeck";
+        case MeshID::PierWood:          return "PierWood";
+        case MeshID::StreetLamp:        return "StreetLamp";
+        case MeshID::TrafficLight:      return "TrafficLight";
+        case MeshID::TrafficSignalBulb: return "TrafficSignalBulb";
+        case MeshID::TreeTrunk:         return "TreeTrunk";
+        case MeshID::TreeCanopy:        return "TreeCanopy";
+        case MeshID::PalmTrunk:         return "PalmTrunk";
+        case MeshID::PalmFronds:        return "PalmFronds";
+        case MeshID::BushCluster:       return "BushCluster";
+        case MeshID::FireHydrant:       return "FireHydrant";
+        case MeshID::Mailbox:           return "Mailbox";
+        case MeshID::BusStop:           return "BusStop";
+        case MeshID::BenchProp:         return "BenchProp";
+        case MeshID::TrashBin:          return "TrashBin";
+        case MeshID::CrateProp:         return "CrateProp";
+        case MeshID::SportsCarBody:     return "SportsCarBody";
+        case MeshID::SedanBody:         return "SedanBody";
+        case MeshID::MuscleCarBody:     return "MuscleCarBody";
+        case MeshID::SUVBody:           return "SUVBody";
+        case MeshID::PickupTruckBody:   return "PickupTruckBody";
+        case MeshID::SemiBoxTruckBody:  return "SemiBoxTruckBody";
+        case MeshID::PoliceCarBody:     return "PoliceCarBody";
+        case MeshID::CarWheel:          return "CarWheel";
+        case MeshID::TruckWheel:        return "TruckWheel";
+        case MeshID::SpeedBoatHull:     return "SpeedBoatHull";
+        case MeshID::PatrolBoatHull:    return "PatrolBoatHull";
+        case MeshID::WaterGrid:         return "WaterGrid";
+        case MeshID::TerrainPatch:      return "TerrainPatch";
+        case MeshID::DecalCube:         return "DecalCube";
+        default:                        return "OtherMesh";
+    }
+}
+
+std::string materialTypeToString(int matType) {
+    if (matType >= 16) return "ImportedGLB_Layer" + std::to_string(matType - 16);
+    switch (matType) {
+        case 0:  return "Asphalt";
+        case 1:  return "Concrete";
+        case 2:  return "GlassFacade";
+        case 3:  return "BrickFacade";
+        case 4:  return "MarbleStorefront";
+        case 5:  return "WoodMetal";
+        case 6:  return "Foliage";
+        case 7:  return "FabricSkin";
+        case 8:  return "CarPaint";
+        case 9:  return "ChromeMetal";
+        case 10: return "EmissiveNeon";
+        case 11: return "TerrainGrass";
+        default: return "Mat_" + std::to_string(matType);
+    }
+}
+
+const char* weatherToCliName(gtip::WeatherType w) {
+    switch (w) {
+        case gtip::WeatherType::Clear:        return "clear";
+        case gtip::WeatherType::PartlyCloudy: return "cloudy";
+        case gtip::WeatherType::Foggy:        return "foggy";
+        case gtip::WeatherType::Rainy:        return "rainy";
+        default:                              return "cloudy";
+    }
+}
+
+const char* wireframeToCliName(gtip::WireframeMode m) {
+    switch (m) {
+        case gtip::WireframeMode::Wireframe:      return "wire";
+        case gtip::WireframeMode::MagentaOverlay: return "overlay";
+        default:                                  return "off";
+    }
+}
+
+bool isBuildingMesh(gtip::MeshID id) {
+    using gtip::MeshID;
+    switch (id) {
+        case MeshID::SkyscraperTower:
+        case MeshID::SkyscraperGlass:
+        case MeshID::MidriseBuilding:
+        case MeshID::VillaBuilding:
+        case MeshID::WarehouseBuilding:
+        case MeshID::BankBuilding:
+        case MeshID::JewelryStore:
+        case MeshID::CornerStore:
+            return true;
+        default:
+            return false;
+    }
+}
+
+std::filesystem::path resolveBugReportsRoot() {
+    char exeBuf[MAX_PATH] = {};
+    DWORD len = GetModuleFileNameA(nullptr, exeBuf, MAX_PATH);
+    std::filesystem::path exeDir = (len > 0 && len < MAX_PATH)
+        ? std::filesystem::path(exeBuf).parent_path()
+        : std::filesystem::current_path();
+
+    const std::vector<std::filesystem::path> roots = {
+        std::filesystem::current_path(),
+        std::filesystem::current_path().parent_path(),
+        exeDir,
+        exeDir.parent_path(),
+        exeDir.parent_path().parent_path(),
+        exeDir.parent_path().parent_path().parent_path()
+    };
+    for (const auto& r : roots) {
+        std::error_code ec;
+        if (!r.empty() && std::filesystem::exists(r / "GTIP.vcxproj", ec)) {
+            return r / "bug_reports";
+        }
+    }
+    return std::filesystem::current_path() / "bug_reports";
+}
+
+struct BugInstanceInfo {
+    size_t instanceIndex = 0;
+    gtip::MeshID mesh = gtip::MeshID::GroundQuad;
+    int matType = 0;
+    gtip::Vec3 origin{0.0f, 0.0f, 0.0f};
+    gtip::Vec3 scale{1.0f, 1.0f, 1.0f};
+    float distance = 0.0f;
+    gtip::Vec3 hitPoint{0.0f, 0.0f, 0.0f};
+};
+
+bool intersectLocalUnitBox(const gtip::Vec3& ro, const gtip::Vec3& rd,
+                           const gtip::Vec3& bMin, const gtip::Vec3& bMax, float& outT) {
+    float tMin = 0.01f;
+    float tMax = 1e30f;
+    const float o[3] = {ro.x, ro.y, ro.z};
+    const float d[3] = {rd.x, rd.y, rd.z};
+    const float mn[3] = {bMin.x, bMin.y, bMin.z};
+    const float mx[3] = {bMax.x, bMax.y, bMax.z};
+    for (int a = 0; a < 3; ++a) {
+        if (std::abs(d[a]) < 1e-7f) {
+            if (o[a] < mn[a] || o[a] > mx[a]) return false;
+        } else {
+            float invD = 1.0f / d[a];
+            float t0 = (mn[a] - o[a]) * invD;
+            float t1 = (mx[a] - o[a]) * invD;
+            if (t0 > t1) std::swap(t0, t1);
+            tMin = std::max(tMin, t0);
+            tMax = std::min(tMax, t1);
+            if (tMax < tMin) return false;
+        }
+    }
+    outT = tMin;
+    return true;
+}
+
+gtip::Vec3 extractMatScale(const gtip::Mat4& m) {
+    gtip::Vec3 c0{m.m[0], m.m[1], m.m[2]};
+    gtip::Vec3 c1{m.m[4], m.m[5], m.m[6]};
+    gtip::Vec3 c2{m.m[8], m.m[9], m.m[10]};
+    return {c0.length(), c1.length(), c2.length()};
+}
+
+bool raycastCenterCrosshair(const gtip::CityWorld& city, const gtip::Vec3& camPos,
+                            const gtip::Vec3& camFwd, BugInstanceInfo& outHit) {
+    const auto& insts = city.staticInstances();
+    float bestDist = 600.0f;
+    bool found = false;
+
+    for (size_t i = 0; i < insts.size(); ++i) {
+        const auto& inst = insts[i];
+        if (!isBuildingMesh(inst.mesh) && inst.mesh != gtip::MeshID::BridgeDeck) continue;
+
+        const gtip::Vec3 origin{inst.model.m[12], inst.model.m[13], inst.model.m[14]};
+        const gtip::Vec3 sc = extractMatScale(inst.model);
+        const float boundR = 0.75f * std::max({sc.x, sc.y, sc.z}) + 4.0f;
+        const gtip::Vec3 toCenter = (origin + gtip::Vec3{0.0f, sc.y * 0.5f, 0.0f}) - camPos;
+        const float proj = gtip::dot(toCenter, camFwd);
+        if (proj < -boundR || proj - boundR > bestDist) continue;
+
+        const gtip::Mat4 invM = inst.model.inverse();
+        const gtip::Vec3 ro = invM.transformPoint(camPos);
+        const gtip::Vec4 rd4 = invM * gtip::Vec4(camFwd, 0.0f);
+        const gtip::Vec3 rd = rd4.xyz();
+
+        float tLocal = 0.0f;
+        const gtip::Vec3 bMin{-0.52f, 0.0f, -0.52f};
+        const gtip::Vec3 bMax{ 0.52f, 1.02f, 0.52f};
+        if (intersectLocalUnitBox(ro, rd, bMin, bMax, tLocal)) {
+            const gtip::Vec3 hitWorld = camPos + camFwd * tLocal;
+            const float worldDist = (hitWorld - camPos).length();
+            if (worldDist < bestDist && worldDist > 0.25f) {
+                bestDist = worldDist;
+                outHit.instanceIndex = i;
+                outHit.mesh = inst.mesh;
+                outHit.matType = static_cast<int>(inst.pbrParams.w + 0.5f);
+                outHit.origin = origin;
+                outHit.scale = sc;
+                outHit.distance = worldDist;
+                outHit.hitPoint = hitWorld;
+                found = true;
+            }
+        }
+    }
+    return found;
+}
+
+std::vector<BugInstanceInfo> gatherNearbyBuildings(const gtip::CityWorld& city, const gtip::Vec3& camPos,
+                                                   float maxDist, size_t maxCount) {
+    std::vector<BugInstanceInfo> out;
+    const auto& insts = city.staticInstances();
+    for (size_t i = 0; i < insts.size(); ++i) {
+        const auto& inst = insts[i];
+        if (!isBuildingMesh(inst.mesh)) continue;
+        const gtip::Vec3 origin{inst.model.m[12], inst.model.m[13], inst.model.m[14]};
+        const float dist = gtip::distanceXZ(origin, camPos);
+        if (dist <= maxDist) {
+            BugInstanceInfo bi{};
+            bi.instanceIndex = i;
+            bi.mesh = inst.mesh;
+            bi.matType = static_cast<int>(inst.pbrParams.w + 0.5f);
+            bi.origin = origin;
+            bi.scale = extractMatScale(inst.model);
+            bi.distance = dist;
+            out.push_back(bi);
+        }
+    }
+    std::sort(out.begin(), out.end(), [](const BugInstanceInfo& a, const BugInstanceInfo& b) {
+        return a.distance < b.distance;
+    });
+    if (out.size() > maxCount) out.resize(maxCount);
+    return out;
+}
+
+struct BugReportCaptureSession {
+    int stage = 0; // 0=idle, 1=waiting frame0 capture, 2=waiting frame1 capture
+    std::string stamp;
+    std::filesystem::path reportDir;
+    gtip::CameraState cam{};
+    gtip::Vec3 playerPos{};
+    float playerYaw = 0.0f;
+    bool inVehicle = false;
+    bool inBoat = false;
+    std::string vehicleMeshName = "None";
+    float speedKmh = 0.0f;
+    int wantedLevel = 0;
+    gtip::GraphicsSettings settings{};
+    std::string gpuName;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    double approxFps = 0.0;
+    uint32_t frameIndex = 0;
+    bool hasLookAtHit = false;
+    BugInstanceInfo lookAtHit{};
+    std::vector<BugInstanceInfo> nearbyBuildings;
+    std::vector<uint8_t> frame0Rgba;
+    uint32_t frame0W = 0;
+    uint32_t frame0H = 0;
+};
+
+std::string makeTimestampId() {
+    std::time_t now = std::time(nullptr);
+    std::tm tmBuf{};
+    localtime_s(&tmBuf, &now);
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%04d%02d%02d_%02d%02d%02d",
+                  tmBuf.tm_year + 1900, tmBuf.tm_mon + 1, tmBuf.tm_mday,
+                  tmBuf.tm_hour, tmBuf.tm_min, tmBuf.tm_sec);
+    return std::string(buf);
+}
+
+std::string jsonEscape(const std::string& s) {
+    std::string out;
+    out.reserve(s.size() + 8);
+    for (char c : s) {
+        if (c == '\\') out += "\\\\";
+        else if (c == '"') out += "\\\"";
+        else if (c == '\n') out += "\\n";
+        else if (c == '\r') out += "\\r";
+        else out.push_back(c);
+    }
+    return out;
+}
+
+bool finalizeBugReport(const BugReportCaptureSession& s,
+                       const std::vector<uint8_t>& frame1Rgba, uint32_t f1W, uint32_t f1H,
+                       std::string& outRelPath) {
+    std::error_code ec;
+    std::filesystem::create_directories(s.reportDir, ec);
+
+    const std::filesystem::path png0 = s.reportDir / "screenshot.png";
+    const std::filesystem::path png1 = s.reportDir / "screenshot_next.png";
+    const bool wrote0 = (!s.frame0Rgba.empty() && s.frame0W > 0 && s.frame0H > 0) &&
+                        writePngRGBA(png0.string(), s.frame0Rgba.data(), s.frame0W, s.frame0H);
+    const bool wrote1 = (!frame1Rgba.empty() && f1W > 0 && f1H > 0) &&
+                        writePngRGBA(png1.string(), frame1Rgba.data(), f1W, f1H);
+
+    // Compute inter-frame flicker diff stats between Frame N and Frame N+1 (great for catching strobing buildings!)
+    uint32_t maxChanDiff = 0;
+    size_t changedPx = 0;
+    double changedPct = 0.0;
+    uint32_t diffMinX = UINT32_MAX, diffMinY = UINT32_MAX, diffMaxX = 0, diffMaxY = 0;
+    if (wrote0 && wrote1 && s.frame0W == f1W && s.frame0H == f1H) {
+        const size_t pxCount = size_t(f1W) * size_t(f1H);
+        for (uint32_t y = 0; y < f1H; ++y) {
+            for (uint32_t x = 0; x < f1W; ++x) {
+                const size_t idx = (size_t(y) * f1W + x) * 4u;
+                uint32_t dr = static_cast<uint32_t>(std::abs(int(s.frame0Rgba[idx + 0]) - int(frame1Rgba[idx + 0])));
+                uint32_t dg = static_cast<uint32_t>(std::abs(int(s.frame0Rgba[idx + 1]) - int(frame1Rgba[idx + 1])));
+                uint32_t db = static_cast<uint32_t>(std::abs(int(s.frame0Rgba[idx + 2]) - int(frame1Rgba[idx + 2])));
+                uint32_t dm = std::max({dr, dg, db});
+                if (dm > maxChanDiff) maxChanDiff = dm;
+                if (dm >= 14u) {
+                    ++changedPx;
+                    diffMinX = std::min(diffMinX, x);
+                    diffMinY = std::min(diffMinY, y);
+                    diffMaxX = std::max(diffMaxX, x);
+                    diffMaxY = std::max(diffMaxY, y);
+                }
+            }
+        }
+        changedPct = (100.0 * static_cast<double>(changedPx)) / std::max<double>(1.0, static_cast<double>(pxCount));
+    }
+    if (diffMinX == UINT32_MAX) { diffMinX = diffMinY = 0; }
+
+    char replayBuf[1024];
+    std::snprintf(replayBuf, sizeof(replayBuf),
+                  "build\\bin\\Release\\GTIP.exe --headless --validate --frames 30 --width %u --height %u "
+                  "--cam-pos %.3f,%.3f,%.3f --cam-angles %.5f,%.5f --weather %s --time %.2f --wireframe %s --debug-view %d "
+                  "--capture build\\validation\\repro_%s.png",
+                  std::max(640u, s.width), std::max(360u, s.height),
+                  s.cam.position.x, s.cam.position.y, s.cam.position.z,
+                  s.cam.yaw, s.cam.pitch,
+                  weatherToCliName(s.settings.weather),
+                  s.settings.timeOfDay,
+                  wireframeToCliName(s.settings.wireframeMode),
+                  s.settings.debugViewMode,
+                  s.stamp.c_str());
+    const std::string replayCmd(replayBuf);
+
+    // Build structured JSON for Antigravity
+    std::ostringstream js;
+    js << std::fixed << std::setprecision(4);
+    js << "{\n";
+    js << "  \"bugId\": \"bug_" << s.stamp << "\",\n";
+    js << "  \"reportDir\": \"" << jsonEscape(s.reportDir.string()) << "\",\n";
+    js << "  \"screenshots\": {\n";
+    js << "    \"frame0\": \"" << jsonEscape(wrote0 ? png0.string() : "") << "\",\n";
+    js << "    \"frame1\": \"" << jsonEscape(wrote1 ? png1.string() : "") << "\"\n";
+    js << "  },\n";
+    js << "  \"interFrameDiff\": {\n";
+    js << "    \"maxChannelDiff\": " << maxChanDiff << ",\n";
+    js << "    \"changedPixels\": " << changedPx << ",\n";
+    js << "    \"changedPercent\": " << changedPct << ",\n";
+    js << "    \"diffBBoxPx\": [" << diffMinX << ", " << diffMinY << ", " << diffMaxX << ", " << diffMaxY << "]\n";
+    js << "  },\n";
+    js << "  \"camera\": {\n";
+    js << "    \"position\": [" << s.cam.position.x << ", " << s.cam.position.y << ", " << s.cam.position.z << "],\n";
+    js << "    \"forward\": [" << s.cam.forward.x << ", " << s.cam.forward.y << ", " << s.cam.forward.z << "],\n";
+    js << "    \"right\": [" << s.cam.right.x << ", " << s.cam.right.y << ", " << s.cam.right.z << "],\n";
+    js << "    \"up\": [" << s.cam.up.x << ", " << s.cam.up.y << ", " << s.cam.up.z << "],\n";
+    js << "    \"yawRad\": " << s.cam.yaw << ",\n";
+    js << "    \"pitchRad\": " << s.cam.pitch << ",\n";
+    js << "    \"yawDeg\": " << (s.cam.yaw * gtip::RAD2DEG) << ",\n";
+    js << "    \"pitchDeg\": " << (s.cam.pitch * gtip::RAD2DEG) << ",\n";
+    js << "    \"fovYDeg\": " << (s.cam.fovY * gtip::RAD2DEG) << ",\n";
+    js << "    \"firstPerson\": " << (s.cam.firstPerson ? "true" : "false") << "\n";
+    js << "  },\n";
+    js << "  \"player\": {\n";
+    js << "    \"position\": [" << s.playerPos.x << ", " << s.playerPos.y << ", " << s.playerPos.z << "],\n";
+    js << "    \"yawRad\": " << s.playerYaw << ",\n";
+    js << "    \"inVehicle\": " << (s.inVehicle ? "true" : "false") << ",\n";
+    js << "    \"inBoat\": " << (s.inBoat ? "true" : "false") << ",\n";
+    js << "    \"vehicleMesh\": \"" << jsonEscape(s.vehicleMeshName) << "\",\n";
+    js << "    \"speedKmh\": " << s.speedKmh << ",\n";
+    js << "    \"wantedLevel\": " << s.wantedLevel << "\n";
+    js << "  },\n";
+    js << "  \"lookAtTarget\": ";
+    if (s.hasLookAtHit) {
+        js << "{\n";
+        js << "    \"instanceIndex\": " << s.lookAtHit.instanceIndex << ",\n";
+        js << "    \"mesh\": \"" << meshIdToString(s.lookAtHit.mesh) << "\",\n";
+        js << "    \"material\": \"" << materialTypeToString(s.lookAtHit.matType) << "\",\n";
+        js << "    \"origin\": [" << s.lookAtHit.origin.x << ", " << s.lookAtHit.origin.y << ", " << s.lookAtHit.origin.z << "],\n";
+        js << "    \"scale\": [" << s.lookAtHit.scale.x << ", " << s.lookAtHit.scale.y << ", " << s.lookAtHit.scale.z << "],\n";
+        js << "    \"hitPoint\": [" << s.lookAtHit.hitPoint.x << ", " << s.lookAtHit.hitPoint.y << ", " << s.lookAtHit.hitPoint.z << "],\n";
+        js << "    \"distance\": " << s.lookAtHit.distance << "\n";
+        js << "  },\n";
+    } else {
+        js << "null,\n";
+    }
+    js << "  \"nearbyBuildings\": [\n";
+    for (size_t i = 0; i < s.nearbyBuildings.size(); ++i) {
+        const auto& b = s.nearbyBuildings[i];
+        js << "    {\"instanceIndex\": " << b.instanceIndex
+           << ", \"mesh\": \"" << meshIdToString(b.mesh)
+           << "\", \"material\": \"" << materialTypeToString(b.matType)
+           << "\", \"origin\": [" << b.origin.x << ", " << b.origin.y << ", " << b.origin.z
+           << "], \"scale\": [" << b.scale.x << ", " << b.scale.y << ", " << b.scale.z
+           << "], \"distXZ\": " << b.distance << "}"
+           << ((i + 1 < s.nearbyBuildings.size()) ? ",\n" : "\n");
+    }
+    js << "  ],\n";
+    js << "  \"graphics\": {\n";
+    js << "    \"gpu\": \"" << jsonEscape(s.gpuName) << "\",\n";
+    js << "    \"resolution\": [" << s.width << ", " << s.height << "],\n";
+    js << "    \"fps\": " << s.approxFps << ",\n";
+    js << "    \"frameIndex\": " << s.frameIndex << ",\n";
+    js << "    \"weather\": \"" << weatherToCliName(s.settings.weather) << "\",\n";
+    js << "    \"timeOfDay\": " << s.settings.timeOfDay << ",\n";
+    js << "    \"rainIntensity\": " << s.settings.rainIntensity << ",\n";
+    js << "    \"wetness\": " << s.settings.wetness << ",\n";
+    js << "    \"wireframeMode\": \"" << wireframeToCliName(s.settings.wireframeMode) << "\",\n";
+    js << "    \"debugViewMode\": " << s.settings.debugViewMode << ",\n";
+    js << "    \"flags\": {\n";
+    js << "      \"dynamicGI\": " << (s.settings.enableDynamicGI ? "true" : "false") << ",\n";
+    js << "      \"csm\": " << (s.settings.enableCSM ? "true" : "false") << ",\n";
+    js << "      \"ssao\": " << (s.settings.enableSSAO ? "true" : "false") << ",\n";
+    js << "      \"ssr\": " << (s.settings.enableSSR ? "true" : "false") << ",\n";
+    js << "      \"taa\": " << (s.settings.enableTAA ? "true" : "false") << ",\n";
+    js << "      \"volClouds\": " << (s.settings.enableVolumetricClouds ? "true" : "false") << ",\n";
+    js << "      \"volFog\": " << (s.settings.enableVolumetricFog ? "true" : "false") << ",\n";
+    js << "      \"water\": " << (s.settings.enableWater ? "true" : "false") << ",\n";
+    js << "      \"lensFlare\": " << (s.settings.enableLensFlare ? "true" : "false") << ",\n";
+    js << "      \"autoExposure\": " << (s.settings.enableAutoExposure ? "true" : "false") << "\n";
+    js << "    }\n";
+    js << "  },\n";
+    js << "  \"replayCommand\": \"" << jsonEscape(replayCmd) << "\"\n";
+    js << "}\n";
+
+    // Build clean Markdown report for Antigravity
+    std::ostringstream md;
+    md << std::fixed << std::setprecision(3);
+    md << "# GTIP Bug Report (`bug_" << s.stamp << "`)\n\n";
+    md << "## Screenshots (2 Consecutive Frames for Flicker Detection)\n";
+    md << "- **Frame 0**: `" << (wrote0 ? png0.string() : "unavailable") << "`\n";
+    md << "- **Frame 1 (+1 frame)**: `" << (wrote1 ? png1.string() : "unavailable") << "`\n";
+    md << "- **Inter-Frame Diff**: `maxChannelDiff=" << maxChanDiff
+       << "`, `changedPixels=" << changedPx << "` (`" << changedPct << "%`), `diffBBoxPx=["
+       << diffMinX << ", " << diffMinY << ", " << diffMaxX << ", " << diffMaxY << "]`\n\n";
+    md << "## Exact Headless Replay Command\n```powershell\n" << replayCmd << "\n```\n\n";
+    md << "## Camera & Player Viewpoint\n";
+    md << "- **Camera Pos**: `(" << s.cam.position.x << ", " << s.cam.position.y << ", " << s.cam.position.z << ")`\n";
+    md << "- **Camera Forward**: `(" << s.cam.forward.x << ", " << s.cam.forward.y << ", " << s.cam.forward.z << ")`\n";
+    md << "- **Yaw / Pitch**: `" << s.cam.yaw << " rad` (`" << (s.cam.yaw * gtip::RAD2DEG) << " deg`) / `"
+       << s.cam.pitch << " rad` (`" << (s.cam.pitch * gtip::RAD2DEG) << " deg`)\n";
+    md << "- **Player Pos**: `(" << s.playerPos.x << ", " << s.playerPos.y << ", " << s.playerPos.z
+       << ")` | InVehicle=" << (s.inVehicle ? "true" : "false") << " (`" << s.vehicleMeshName << "`)\n\n";
+    md << "## Crosshair Look-At Target\n";
+    if (s.hasLookAtHit) {
+        md << "- **Mesh**: `" << meshIdToString(s.lookAtHit.mesh) << "` | **Material**: `"
+           << materialTypeToString(s.lookAtHit.matType) << "` | **Static Index**: `" << s.lookAtHit.instanceIndex << "`\n";
+        md << "- **Origin**: `(" << s.lookAtHit.origin.x << ", " << s.lookAtHit.origin.y << ", " << s.lookAtHit.origin.z
+           << ")` | **Scale**: `(" << s.lookAtHit.scale.x << ", " << s.lookAtHit.scale.y << ", " << s.lookAtHit.scale.z << ")`\n";
+        md << "- **Hit Point**: `(" << s.lookAtHit.hitPoint.x << ", " << s.lookAtHit.hitPoint.y << ", " << s.lookAtHit.hitPoint.z
+           << ")` | **Distance**: `" << s.lookAtHit.distance << " m`\n\n";
+    } else {
+        md << "- *(No building hit along center crosshair ray)*\n\n";
+    }
+    md << "## Nearby Buildings (" << s.nearbyBuildings.size() << " closest within 120 m)\n";
+    md << "| Static Idx | Mesh | Material | Origin (X, Y, Z) | Scale (W, H, D) | Dist XZ |\n";
+    md << "| ---: | --- | --- | --- | --- | ---: |\n";
+    for (const auto& b : s.nearbyBuildings) {
+        md << "| " << b.instanceIndex << " | `" << meshIdToString(b.mesh) << "` | `"
+           << materialTypeToString(b.matType) << "` | (" << b.origin.x << ", " << b.origin.y << ", " << b.origin.z
+           << ") | (" << b.scale.x << ", " << b.scale.y << ", " << b.scale.z << ") | " << b.distance << " m |\n";
+    }
+    md << "\n## Graphics & Weather State\n";
+    md << "- **GPU**: `" << s.gpuName << "` | **Res**: `" << s.width << "x" << s.height << "` | **FPS**: `" << s.approxFps << "`\n";
+    md << "- **Weather**: `" << weatherToCliName(s.settings.weather) << "` | **Time**: `" << s.settings.timeOfDay
+       << "` | **Rain**: `" << s.settings.rainIntensity << "` | **Wetness**: `" << s.settings.wetness << "`\n";
+    md << "- **Wireframe**: `" << wireframeToCliName(s.settings.wireframeMode)
+       << "` | **DebugView**: `" << s.settings.debugViewMode << "`\n";
+
+    auto writeText = [](const std::filesystem::path& p, const std::string& content) {
+        std::ofstream ofs(p, std::ios::trunc);
+        if (ofs.is_open()) ofs << content;
+    };
+    const std::string jsonStr = js.str();
+    const std::string mdStr = md.str();
+    writeText(s.reportDir / "bug_report.json", jsonStr);
+    writeText(s.reportDir / "bug_report.md", mdStr);
+    writeText(s.reportDir.parent_path() / "latest.json", jsonStr);
+    writeText(s.reportDir.parent_path() / "LATEST_BUG.md", mdStr);
+
+    outRelPath = "bug_reports/bug_" + s.stamp;
+    return true;
+}
 
 std::vector<std::string> tokenizeCommandLine(const wchar_t* cmdLine) {
     std::vector<std::string> args;
@@ -471,6 +981,27 @@ CliOptions parseCli(const wchar_t* fullCmdLine) {
             opt.capturePath = nextVal();
         } else if (a == "--camera") {
             opt.cameraPreset = nextVal();
+        } else if (a == "--cam-pos") {
+            const std::string v = nextVal();
+            std::istringstream iss(v);
+            float x = 0.0f, y = 0.0f, z = 0.0f;
+            char c1 = 0, c2 = 0;
+            if ((iss >> x >> c1 >> y >> c2 >> z) && c1 == ',' && c2 == ',') {
+                opt.hasCustomCamPos = true;
+                opt.customCamPos = {x, y, z};
+            }
+        } else if (a == "--cam-angles") {
+            const std::string v = nextVal();
+            std::istringstream iss(v);
+            float yaw = 0.0f, pitch = 0.0f;
+            char c1 = 0;
+            if ((iss >> yaw >> c1 >> pitch) && c1 == ',') {
+                opt.hasCustomCamAngles = true;
+                opt.customCamYaw = yaw;
+                opt.customCamPitch = pitch;
+            }
+        } else if (a == "--bug-report") {
+            opt.triggerBugReport = true;
         } else if (a == "--weather") {
             opt.weatherPreset = nextVal();
         } else if (a == "--wireframe") {
@@ -617,7 +1148,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR /*lp
 
     gtip::GameWorld game;
     game.init(&city, audioOk ? &audio : nullptr);
-    if (cli.cameraPreset == "city") {
+    if (cli.hasCustomCamPos) {
+        game.setValidationCamera(cli.customCamPos,
+                                 cli.hasCustomCamAngles ? cli.customCamYaw : 0.0f,
+                                 cli.hasCustomCamAngles ? cli.customCamPitch : 0.0f);
+    } else if (cli.cameraPreset == "city") {
         game.setValidationCamera({-95.0f, 42.0f, -130.0f}, 0.62f, -0.22f);
     } else if (cli.cameraPreset == "ocean") {
         game.setValidationCamera({360.0f, 14.0f, 240.0f}, 0.78f, -0.14f);
@@ -667,6 +1202,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR /*lp
     uint32_t renderedFrames = 0;
     double totalFrameTimeSec = 0.0;
     int exitCode = 0;
+    BugReportCaptureSession bugSession{};
 
     while (appState.running) {
         input.beginFrame();
@@ -717,6 +1253,39 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR /*lp
             appState.applyCursorLock(!settings.debugMenuOpen);
         }
 
+        // Trigger 2-frame Antigravity Bug Report Capture on [B] / [PrintScreen] (or headless --bug-report)
+        const bool userPressedBug = !headless && appState.active &&
+                                    (input.wasPressed('B') || input.wasPressed(VK_SNAPSHOT));
+        const bool headlessBugTrigger = headless && cli.triggerBugReport && targetFrames >= 2u &&
+                                        (renderedFrames + 2u == targetFrames);
+        if (bugSession.stage == 0 && (userPressedBug || headlessBugTrigger)) {
+            bugSession = BugReportCaptureSession{};
+            bugSession.stage = 1;
+            bugSession.stamp = makeTimestampId();
+            bugSession.reportDir = resolveBugReportsRoot() / ("bug_" + bugSession.stamp);
+            bugSession.cam = game.camera();
+            bugSession.playerPos = game.playerPos();
+            bugSession.playerYaw = game.playerYaw();
+            if (const gtip::Vehicle* veh = game.activeVehicle()) {
+                bugSession.inVehicle = true;
+                bugSession.inBoat = veh->isBoat;
+                bugSession.vehicleMeshName = meshIdToString(veh->bodyMesh);
+                bugSession.speedKmh = std::abs(veh->speed) * 3.6f;
+            }
+            bugSession.wantedLevel = game.hud().wantedLevel;
+            bugSession.settings = settings;
+            bugSession.gpuName = renderer.gpuName();
+            bugSession.width = appState.clientWidth;
+            bugSession.height = appState.clientHeight;
+            bugSession.approxFps = (rawDt > 1e-5) ? (1.0 / rawDt) : 60.0;
+            bugSession.frameIndex = renderedFrames;
+            bugSession.hasLookAtHit = raycastCenterCrosshair(city, bugSession.cam.position, bugSession.cam.forward, bugSession.lookAtHit);
+            bugSession.nearbyBuildings = gatherNearbyBuildings(city, bugSession.cam.position, 120.0f, 12u);
+            renderer.requestCaptureNextFrame();
+        } else if (bugSession.stage == 2) {
+            renderer.requestCaptureNextFrame();
+        }
+
         // Request GPU->CPU offscreen frame readback on the final headless frame for pixel sanity + optional PNG export
         if (headless && (renderedFrames + 1u == targetFrames)) {
             renderer.requestCaptureNextFrame();
@@ -727,6 +1296,23 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR /*lp
             logApp("ERROR: VulkanRenderer::renderFrame returned false; exiting.");
             exitCode = 3;
             break;
+        }
+
+        // Advance 2-frame Bug Report capture immediately after GPU fence completes
+        if (bugSession.stage == 1) {
+            renderer.captureLastFrameRGBA(bugSession.frame0Rgba, bugSession.frame0W, bugSession.frame0H);
+            bugSession.stage = 2;
+        } else if (bugSession.stage == 2) {
+            std::vector<uint8_t> frame1Rgba;
+            uint32_t f1W = 0, f1H = 0;
+            renderer.captureLastFrameRGBA(frame1Rgba, f1W, f1H);
+            std::string relPath;
+            if (finalizeBugReport(bugSession, frame1Rgba, f1W, f1H, relPath)) {
+                logApp("ANTIGRAVITY BUG REPORT SAVED -> " + bugSession.reportDir.string() +
+                       " (screenshot.png + screenshot_next.png + bug_report.json + bug_report.md)");
+                game.showNotificationBanner("BUG REPORT SAVED -> " + relPath + "  (2 FRAMES + STATE)", 4.5f);
+            }
+            bugSession = BugReportCaptureSession{};
         }
 
         renderedFrames++;

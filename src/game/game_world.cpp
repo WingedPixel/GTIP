@@ -529,7 +529,7 @@ void GameWorld::init(const CityWorld* city, AudioEngine* audio) {
     m_hud.weapon = m_weapon;
     m_hud.ammoInMag = m_magAmmo[static_cast<int>(m_weapon)];
     m_hud.ammoReserve = m_reserveAmmo[static_cast<int>(m_weapon)];
-    m_hud.statusBanner = "WELCOME TO GRAND THEFT IP  |  [F] DRIVE / BOAT  |  [E] ROB STORES  |  [1-3] WEAPONS";
+    m_hud.statusBanner = "GRAND THEFT IP  |  [F] DRIVE  |  [E] ROB  |  [F12] DEBUG  |  [B] LOG BUG";
 
     // Clear & reserve containers for massive living city scale
     m_vehicles.clear();
