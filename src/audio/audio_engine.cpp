@@ -36,7 +36,11 @@ enum class SoundKind : uint8_t {
     Shotgun = 2,
     Impact = 3,
     Explosion = 4,
-    Thunder = 5
+    Thunder = 5,
+    RocketLaunch = 6,
+    TankCannon = 7,
+    MissileLaunch = 8,
+    BuildingCollapse = 9
 };
 
 struct SoundEvent {
@@ -91,6 +95,7 @@ struct AudioEngine::Impl {
     std::atomic<float> engineRpm{0.0f};
     std::atomic<bool> engineIsBoat{false};
     std::atomic<float> engineSpeed{0.0f};
+    std::atomic<int> engineMode{0};
 
     std::atomic<bool> sirenActive{false};
     std::atomic<float> sirenProximity{0.0f};
@@ -215,6 +220,19 @@ struct AudioEngine::Impl {
                 v.duration = 2.85f;
                 v.pan = nextWhiteNoise(rng) * 0.30f;
                 break;
+            case SoundKind::RocketLaunch:
+                v.duration = 0.95f;
+                break;
+            case SoundKind::TankCannon:
+                v.duration = 1.45f;
+                break;
+            case SoundKind::MissileLaunch:
+                v.duration = 0.72f;
+                break;
+            case SoundKind::BuildingCollapse:
+                v.duration = 2.90f;
+                v.pan = nextWhiteNoise(rng) * 0.12f;
+                break;
         }
     }
 
@@ -332,6 +350,50 @@ struct AudioEngine::Impl {
                 s = softClip((sub + v.lpState * rumbleEnv * 1.95f) * 0.95f) * 0.56f;
                 break;
             }
+            case SoundKind::RocketLaunch: {
+                // RPG ignition thump + pressurized rocket whoosh tail
+                const float thump = std::sin(t * 95.0f * kTwoPi) * std::exp(-t * 18.0f) * 0.95f;
+                const float cutoff = clampfAudio(0.08f + 0.28f * std::exp(-t * 2.2f), 0.04f, 0.38f);
+                v.lpState += cutoff * (n - v.lpState);
+                const float whoosh = (v.lpState * 1.5f + n * 0.28f) * clampfAudio(t * 18.0f, 0.0f, 1.0f) * std::exp(-t * 2.6f);
+                s = softClip((thump + whoosh) * 1.35f) * 0.68f;
+                break;
+            }
+            case SoundKind::TankCannon: {
+                // Massive 120mm smoothbore concussive boom + metallic breech ring
+                const float fSub = 28.0f + 110.0f * std::exp(-t * 9.5f);
+                v.phaseA += fSub * kInvSampleRate;
+                if (v.phaseA >= 1.0f) v.phaseA -= 1.0f;
+                const float boom = std::sin(v.phaseA * kTwoPi) * std::exp(-t * 3.4f) * 1.55f;
+                const float crack = n * std::exp(-t * 52.0f) * 1.35f;
+                v.lpState += (0.28f * std::exp(-t * 3.2f) + 0.03f) * (n - v.lpState);
+                const float blast = v.lpState * std::exp(-t * 2.4f) * 1.55f;
+                s = softClip((boom + crack + blast) * 1.45f) * 0.88f;
+                break;
+            }
+            case SoundKind::MissileLaunch: {
+                // Sharp rail-launch hiss + high-velocity rocket ignition whoosh
+                const float fWhine = 920.0f + 680.0f * std::exp(-t * 6.0f);
+                v.phaseA += fWhine * kInvSampleRate;
+                if (v.phaseA >= 1.0f) v.phaseA -= 1.0f;
+                const float whine = std::sin(v.phaseA * kTwoPi) * std::exp(-t * 9.0f) * 0.24f;
+                v.lpState += 0.26f * (n - v.lpState);
+                const float hiss = (n * 0.55f + v.lpState * 1.25f) * std::exp(-t * 3.6f);
+                s = softClip((whine + hiss) * 1.30f) * 0.62f;
+                break;
+            }
+            case SoundKind::BuildingCollapse: {
+                // Massive seismic concrete demolition roar + cascading rubble crashes
+                const float env = clampfAudio(t * 4.0f, 0.0f, 1.0f) * std::exp(-t * 0.82f);
+                v.phaseA += (22.0f + 16.0f * std::sin(t * 5.0f)) * kInvSampleRate;
+                if (v.phaseA >= 1.0f) v.phaseA -= 1.0f;
+                const float rumble = std::sin(v.phaseA * kTwoPi) * env * 1.15f;
+                v.lpState += 0.055f * (n - v.lpState);
+                const float roar = v.lpState * env * 2.25f;
+                float crash = (std::abs(n) > 0.94f) ? (n * env * 0.95f) : 0.0f;
+                s = softClip((rumble + roar + crash) * 1.25f) * 0.85f;
+                break;
+            }
         }
 
         s *= v.intensity;
@@ -346,9 +408,10 @@ struct AudioEngine::Impl {
 
         // Snapshot atomics once per block
         const float targetEngAmp = engineActive.load(std::memory_order_relaxed) ? 1.0f : 0.0f;
-        const float targetRpm = clampfAudio(engineRpm.load(std::memory_order_relaxed), 0.0f, 1.2f);
+        const float targetRpm = clampfAudio(engineRpm.load(std::memory_order_relaxed), 0.0f, 1.25f);
         const float targetBoat = engineIsBoat.load(std::memory_order_relaxed) ? 1.0f : 0.0f;
         const float targetSpeed = clampfAudio(engineSpeed.load(std::memory_order_relaxed), 0.0f, 1.5f);
+        const int curEngMode = engineMode.load(std::memory_order_relaxed);
 
         const float targetSiren = sirenActive.load(std::memory_order_relaxed)
             ? clampfAudio(sirenProximity.load(std::memory_order_relaxed), 0.0f, 1.0f)
@@ -428,7 +491,24 @@ struct AudioEngine::Impl {
                 const float boatSpray = engSprayLp * (0.06f + 0.28f * smEngineSpeed);
                 const float boatSig = boatMotor + boatSpray;
 
-                const float engTotal = (carSig * (1.0f - smBoatMix) + boatSig * smBoatMix) * smEngineAmp;
+                float engTotal = 0.0f;
+                if (curEngMode == 3) {
+                    // Supersonic Fighter Jet turbine whine + roaring afterburner jetwash!
+                    const float turbFreq = 420.0f + smEngineRpm * 980.0f;
+                    engPhase += static_cast<double>(turbFreq) * static_cast<double>(kInvSampleRate);
+                    if (engPhase >= 1.0) engPhase -= 1.0;
+                    const float whine = std::sin(static_cast<float>(engPhase) * kTwoPi) * (0.08f + 0.10f * smEngineRpm);
+                    engWindLp += (0.07f + 0.18f * smEngineRpm) * (wNoise - engWindLp);
+                    const float jetRoar = softClip(engWindLp * (1.8f + smEngineRpm * 2.4f) + wNoise * 0.18f * smEngineRpm) * 0.34f;
+                    engTotal = (whine + jetRoar) * smEngineAmp;
+                } else if (curEngMode == 2) {
+                    // Heavy Main Battle Tank turbine-diesel rumble + armored track clatter!
+                    const float tankBase = std::sin(ps * 0.65f) * 0.58f + std::sin(p * 0.72f) * 0.36f;
+                    const float trackClack = (std::sin(p * 3.5f) > 0.75f ? 0.14f : 0.0f) * clampfAudio(smEngineSpeed * 2.0f, 0.0f, 1.0f);
+                    engTotal = (softClip((tankBase + engNoiseLp * 0.42f) * 1.55f) * 0.28f + trackClack) * smEngineAmp;
+                } else {
+                    engTotal = (carSig * (1.0f - smBoatMix) + boatSig * smBoatMix) * smEngineAmp;
+                }
                 // Subtle stereo width
                 outL += engTotal * 0.96f + engNoiseLp * 0.015f * smEngineAmp;
                 outR += engTotal * 1.04f - engNoiseLp * 0.015f * smEngineAmp;
@@ -673,12 +753,13 @@ void AudioEngine::shutdown() {
     m_impl->deviceOpen = false;
 }
 
-void AudioEngine::setEngineState(bool active, float rpmNorm, bool isBoat, float speedNorm) {
+void AudioEngine::setEngineState(bool active, float rpmNorm, bool isBoat, float speedNorm, int engineMode) {
     if (!m_impl) return;
     m_impl->engineActive.store(active, std::memory_order_relaxed);
-    m_impl->engineRpm.store(clampfAudio(rpmNorm, 0.0f, 1.2f), std::memory_order_relaxed);
+    m_impl->engineRpm.store(clampfAudio(rpmNorm, 0.0f, 1.25f), std::memory_order_relaxed);
     m_impl->engineIsBoat.store(isBoat, std::memory_order_relaxed);
     m_impl->engineSpeed.store(clampfAudio(speedNorm, 0.0f, 1.5f), std::memory_order_relaxed);
+    m_impl->engineMode.store(engineMode, std::memory_order_relaxed);
 }
 
 void AudioEngine::setSirenState(bool active, float proximity01) {
@@ -702,6 +783,9 @@ void AudioEngine::playGunshot(int weaponType) {
     SoundKind kind = SoundKind::Rifle;
     if (weaponType == 0) kind = SoundKind::Pistol;
     else if (weaponType == 2) kind = SoundKind::Shotgun;
+    else if (weaponType == 3) kind = SoundKind::RocketLaunch;
+    else if (weaponType == 4) kind = SoundKind::TankCannon;
+    else if (weaponType == 5) kind = SoundKind::MissileLaunch;
     m_impl->pushEvent(kind, 1.0f);
 }
 
@@ -713,6 +797,11 @@ void AudioEngine::playImpact(float intensity) {
 void AudioEngine::playExplosion() {
     if (!m_impl || !m_impl->deviceOpen) return;
     m_impl->pushEvent(SoundKind::Explosion, 1.15f);
+}
+
+void AudioEngine::playBuildingCollapse() {
+    if (!m_impl || !m_impl->deviceOpen) return;
+    m_impl->pushEvent(SoundKind::BuildingCollapse, 1.25f);
 }
 
 void AudioEngine::playTireScreech(float intensity) {

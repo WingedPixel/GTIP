@@ -1256,9 +1256,33 @@ bool CityWorld::isTrafficGreenX(int nodeIdx, float simTime) const {
 // ============================================================================
 // Spatial Grid, Circle Collision & Raycasting
 // ============================================================================
+void CityWorld::disableCollider(int32_t idx) {
+    if (idx >= 0 && static_cast<size_t>(idx) < m_colliders.size()) {
+        m_colliders[static_cast<size_t>(idx)].disabled = true;
+    }
+}
+
+void CityWorld::lowerColliderToRubble(int32_t idx, float rubbleTopY) {
+    if (idx >= 0 && static_cast<size_t>(idx) < m_colliders.size()) {
+        auto& c = m_colliders[static_cast<size_t>(idx)];
+        c.box.max.y = std::min(c.box.max.y, rubbleTopY);
+        c.disabled = true; // Allow tanks/cars/jets to drive/fly freely over demolished rubble!
+    }
+}
+
+void CityWorld::disableTrafficSignal(int32_t baseSignalIdx) {
+    if (baseSignalIdx < 0) return;
+    for (int k = 0; k < 2; ++k) {
+        size_t si = static_cast<size_t>(baseSignalIdx + k);
+        if (si < m_trafficSignalDisabled.size()) {
+            m_trafficSignalDisabled[si] = true;
+        }
+    }
+}
+
 void CityWorld::addCollider(const AABB& box, DistrictType dist, bool isPier) {
     uint32_t id = static_cast<uint32_t>(m_colliders.size());
-    m_colliders.push_back(BuildingCollider{box, dist, isPier});
+    m_colliders.push_back(BuildingCollider{box, dist, isPier, false});
 
     int x0 = std::clamp(int(std::floor((box.min.x - GRID_MIN) / GRID_CELL)), 0, GRID_DIM - 1);
     int x1 = std::clamp(int(std::floor((box.max.x - GRID_MIN) / GRID_CELL)), 0, GRID_DIM - 1);
@@ -1297,6 +1321,7 @@ bool CityWorld::resolveCircleCollision(Vec2& posXZ, float radius, float entityY,
                 if (visitedCount < visited.size()) visited[visitedCount++] = id;
 
                 const auto& col = m_colliders[id];
+                if (col.disabled) continue;
                 if (col.isPier && entityY >= col.box.max.y - 0.55f) continue;
                 if (entityY + entityHeight <= col.box.min.y || entityY >= col.box.max.y) continue;
 
@@ -1405,14 +1430,14 @@ bool CityWorld::raycastBuildings(const Vec3& origin, const Vec3& dir, float maxD
             if (cell == lastCell) continue;
             lastCell = cell;
             for (uint32_t id : m_spatialGrid[static_cast<size_t>(cell)]) {
-                testBox(m_colliders[id].box);
+                if (!m_colliders[id].disabled) testBox(m_colliders[id].box);
             }
         }
     } else {
         for (int gz = gz0; gz <= gz1; ++gz) {
             for (int gx = gx0; gx <= gx1; ++gx) {
                 for (uint32_t id : m_spatialGrid[static_cast<size_t>(gridIndex(gx, gz))]) {
-                    testBox(m_colliders[id].box);
+                    if (!m_colliders[id].disabled) testBox(m_colliders[id].box);
                 }
             }
         }
@@ -1438,6 +1463,9 @@ void CityWorld::generate(uint32_t seed) {
     m_pedSpawnPoints.clear();
     m_stores.clear();
     m_trafficSignals.clear();
+    m_trafficSignalDisabled.clear();
+    m_destructibleBuildings.clear();
+    m_destructibleProps.clear();
     m_staticDecals.clear();
     m_carvedPads.clear();
     m_bridges.clear();
@@ -1944,6 +1972,8 @@ void CityWorld::generate(uint32_t seed) {
     auto placeTrafficGantry = [&](int nodeIdx, float px, float pz, float yaw, bool controlsXAxis) {
         float gy = getGroundHeight(px, pz) + 0.06f;
         Mat4 m = Mat4::trs({px, gy, pz}, yaw, 0.0f, 0.0f, Vec3(1.0f));
+        uint32_t instIdx = static_cast<uint32_t>(m_staticInstances.size());
+        int32_t baseSigIdx = static_cast<int32_t>(m_trafficSignals.size());
         m_staticInstances.push_back(makeStaticInst(
             MeshID::TrafficLight, m,
             {0.92f, 0.94f, 0.96f}, MaterialType::WoodMetal, 0.36f, 0.78f, 0.0f, true
@@ -1957,6 +1987,19 @@ void CityWorld::generate(uint32_t seed) {
             mount.greenBulbPos  = m.transformPoint({0.0f, 5.28f, sz});
             m_trafficSignals.push_back(mount);
         }
+        DestructibleProp dp;
+        dp.staticInstanceIdx = instIdx;
+        dp.trafficSignalIdx  = baseSigIdx;
+        dp.worldPos          = {px, gy, pz};
+        dp.baseModel         = m;
+        dp.baseTint          = m_staticInstances[instIdx].albedoTint;
+        dp.pbrParams         = m_staticInstances[instIdx].pbrParams;
+        dp.mesh              = MeshID::TrafficLight;
+        dp.radius            = 0.85f;
+        dp.height            = 6.4f;
+        dp.health            = 38.0f;
+        dp.pointValue        = 250;
+        m_destructibleProps.push_back(dp);
     };
 
     // High-density 12-strip Hermite road arm (~4.65m per strip) matching recessed roadbed to <1cm!
@@ -2294,13 +2337,16 @@ void CityWorld::generate(uint32_t seed) {
 
     for (const auto& b : pendingBuildings) {
         Vec3 bPos{b.cx, b.padY, b.cz};
+        uint32_t bInstIdx = static_cast<uint32_t>(m_staticInstances.size());
         m_staticInstances.push_back(makeStaticInst(
             b.mesh,
             Mat4::trs(bPos, b.yaw, 0.0f, 0.0f, {b.w, b.h, b.d}),
             b.tint, b.mat, b.rough, b.metal, b.emissive, true
         ));
 
+        int32_t plinthIdx = -1;
         if (b.addPlinth) {
+            plinthIdx = static_cast<int32_t>(m_staticInstances.size());
             m_staticInstances.push_back(makeStaticInst(
                 MeshID::GroundQuad,
                 Mat4::trs({b.cx, b.padY + 0.03f, b.cz}, b.yaw, 0.0f, 0.0f, {b.w + 1.4f, 10.0f, b.d + 1.4f}),
@@ -2312,8 +2358,32 @@ void CityWorld::generate(uint32_t seed) {
         float sa = std::abs(std::sin(b.yaw));
         float hw = (ca * b.w + sa * b.d) * b.colliderScale;
         float hd = (sa * b.w + ca * b.d) * b.colliderScale;
+        int32_t colIdx = static_cast<int32_t>(m_colliders.size());
         addCollider(AABB{{b.cx - hw, b.padY - 8.0f, b.cz - hd},
                          {b.cx + hw, b.padY + b.h,  b.cz + hd}}, b.dist, false);
+
+        DestructibleBuilding db;
+        db.staticInstanceIdx = bInstIdx;
+        db.plinthInstanceIdx = plinthIdx;
+        db.colliderIdx       = colIdx;
+        db.center            = bPos;
+        db.scale             = {b.w, b.h, b.d};
+        db.yaw               = b.yaw;
+        db.mesh              = b.mesh;
+        db.baseTint          = m_staticInstances[bInstIdx].albedoTint;
+        db.material          = b.mat;
+        if (b.mesh == MeshID::SkyscraperTower || b.mesh == MeshID::SkyscraperGlass) {
+            db.maxHealth  = 360.0f;
+            db.pointValue = 5000;
+        } else if (b.mesh == MeshID::MidriseBuilding || b.mesh == MeshID::WarehouseBuilding) {
+            db.maxHealth  = 240.0f;
+            db.pointValue = 2000;
+        } else {
+            db.maxHealth  = 160.0f;
+            db.pointValue = 1000;
+        }
+        db.health = db.maxHealth;
+        m_destructibleBuildings.push_back(db);
 
         if (b.storeBp) {
             const StoreBlueprint* bp = b.storeBp;
@@ -2765,6 +2835,68 @@ void CityWorld::generate(uint32_t seed) {
                 {0.18f, 0.19f, 0.17f, 0.52f}, 0.72f, 0.30f, float(i) * 1.37f
             );
         }
+    }
+
+    // ------------------------------------------------------------------------
+    // PHASE 10: Index All Knock-Over / Smashable Street Props & Signal States
+    // ------------------------------------------------------------------------
+    m_trafficSignalDisabled.assign(m_trafficSignals.size(), false);
+    for (size_t i = 0; i < m_staticInstances.size(); ++i) {
+        const auto& inst = m_staticInstances[i];
+        DestructibleProp dp;
+        dp.staticInstanceIdx = static_cast<uint32_t>(i);
+        dp.worldPos          = {inst.model.m[12], inst.model.m[13], inst.model.m[14]};
+        dp.baseModel         = inst.model;
+        dp.baseTint          = inst.albedoTint;
+        dp.pbrParams         = inst.pbrParams;
+        dp.mesh              = inst.mesh;
+
+        switch (inst.mesh) {
+            case MeshID::StreetLamp:
+                dp.radius = 0.65f; dp.height = 7.2f; dp.health = 32.0f; dp.pointValue = 150;
+                break;
+            case MeshID::FireHydrant:
+                dp.radius = 0.55f; dp.height = 1.2f; dp.health = 18.0f; dp.pointValue = 100;
+                break;
+            case MeshID::Mailbox:
+                dp.radius = 0.55f; dp.height = 1.5f; dp.health = 15.0f; dp.pointValue = 50;
+                break;
+            case MeshID::BusStop:
+                dp.radius = 1.45f; dp.height = 2.8f; dp.health = 45.0f; dp.pointValue = 150;
+                break;
+            case MeshID::BenchProp:
+                dp.radius = 0.90f; dp.height = 1.1f; dp.health = 20.0f; dp.pointValue = 50;
+                break;
+            case MeshID::TrashBin:
+                dp.radius = 0.55f; dp.height = 1.2f; dp.health = 12.0f; dp.pointValue = 50;
+                break;
+            case MeshID::CrateProp:
+                dp.radius = 1.95f; dp.height = 2.9f; dp.health = 65.0f; dp.pointValue = 100;
+                break;
+            case MeshID::TreeTrunk:
+                dp.radius = 0.75f; dp.height = 5.5f; dp.health = 55.0f; dp.pointValue = 150;
+                if (i + 1 < m_staticInstances.size() && m_staticInstances[i + 1].mesh == MeshID::TreeCanopy) {
+                    dp.secondaryInstanceIdx = static_cast<int32_t>(i + 1);
+                    dp.secondaryBaseModel   = m_staticInstances[i + 1].model;
+                    dp.secondaryTint        = m_staticInstances[i + 1].albedoTint;
+                    dp.secondaryPbrParams   = m_staticInstances[i + 1].pbrParams;
+                    dp.secondaryMesh        = MeshID::TreeCanopy;
+                }
+                break;
+            case MeshID::PalmTrunk:
+                dp.radius = 0.70f; dp.height = 7.0f; dp.health = 50.0f; dp.pointValue = 150;
+                if (i + 1 < m_staticInstances.size() && m_staticInstances[i + 1].mesh == MeshID::PalmFronds) {
+                    dp.secondaryInstanceIdx = static_cast<int32_t>(i + 1);
+                    dp.secondaryBaseModel   = m_staticInstances[i + 1].model;
+                    dp.secondaryTint        = m_staticInstances[i + 1].albedoTint;
+                    dp.secondaryPbrParams   = m_staticInstances[i + 1].pbrParams;
+                    dp.secondaryMesh        = MeshID::PalmFronds;
+                }
+                break;
+            default:
+                continue;
+        }
+        m_destructibleProps.push_back(dp);
     }
 }
 

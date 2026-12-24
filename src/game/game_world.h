@@ -28,10 +28,21 @@ struct Vehicle {
     bool isPolice = false;
     bool isBoat = false;
     bool isTruck = false;
+    bool isTank = false;
+    bool isJet = false;
     bool sirenOn = false;
     bool playerControlled = false;
     bool occupiedByAI = true;
     bool wrecked = false;
+
+    // Tank turret & Jet flight / weapons state
+    float turretYaw = 0.0f;
+    float prevTurretYaw = 0.0f;
+    float turretPitch = 0.0f;
+    float recoilOffset = 0.0f;
+    float throttleLevel = 0.0f;
+    float cannonCooldown = 0.0f;
+    int   missileSide = 0;
 
     // Traffic AI path state
     int currentNode = -1;
@@ -89,7 +100,43 @@ struct Projectile {
     Vec3 vel;
     float life = 0.0f;
     float damage = 25.0f;
+    float blastRadius = 0.0f;
+    float yaw = 0.0f;
+    float pitch = 0.0f;
+    uint8_t kind = 0; // 0=bullet, 1=RPG rocket, 2=120mm tank shell, 3=jet AGM missile
     bool fromPlayer = true;
+};
+
+struct FallingProp {
+    Vec3 pos;
+    Vec3 prevPos;
+    Vec3 vel;
+    Vec3 scale{1.0f, 1.0f, 1.0f};
+    float yaw = 0.0f;
+    float pitch = 0.0f;
+    float roll = 0.0f;
+    float prevYaw = 0.0f;
+    float prevPitch = 0.0f;
+    float prevRoll = 0.0f;
+    float angVelYaw = 0.0f;
+    float angVelPitch = 0.0f;
+    float angVelRoll = 0.0f;
+    MeshID mesh = MeshID::RubbleChunk;
+    MeshID secondaryMesh = MeshID::TreeCanopy;
+    bool hasSecondary = false;
+    Vec4 albedoTint{1.0f, 1.0f, 1.0f, 1.0f};
+    Vec4 secondaryTint{1.0f, 1.0f, 1.0f, 1.0f};
+    Vec4 pbrParams{0.7f, 0.1f, 0.0f, 1.0f};
+    Vec4 secondaryPbrParams{0.7f, 0.0f, 0.0f, 6.0f};
+    float life = 0.0f;
+    float maxLife = 35.0f;
+    bool resting = false;
+    bool isPermanentRubble = false;
+};
+
+struct WaterGeyser {
+    Vec3 pos;
+    float timer = 0.0f;
 };
 
 struct Particle {
@@ -104,7 +151,7 @@ struct Particle {
 
 class GameWorld {
 public:
-    void init(const CityWorld* city, AudioEngine* audio);
+    void init(CityWorld* city, AudioEngine* audio);
     void update(float dt, const InputState& input, GraphicsSettings& gfx);
     void setValidationCamera(const Vec3& pos, float yaw, float pitch);
     void clearValidationCamera();
@@ -133,7 +180,7 @@ public:
     }
 
 private:
-    const CityWorld* m_city = nullptr;
+    CityWorld* m_city = nullptr;
     AudioEngine* m_audio = nullptr;
 
     float m_simTime = 0.0f;
@@ -164,8 +211,8 @@ private:
 
     // Weapons
     WeaponType m_weapon = WeaponType::AssaultRifle;
-    int m_magAmmo[3] = {15, 30, 8};
-    int m_reserveAmmo[3] = {120, 240, 48};
+    int m_magAmmo[4] = {15, 30, 8, 1};
+    int m_reserveAmmo[4] = {120, 240, 48, 24};
     float m_fireTimer = 0.0f;
     float m_reloadTimer = 0.0f;
     float m_recoilPitch = 0.0f;
@@ -184,6 +231,10 @@ private:
     std::vector<Pedestrian> m_peds;
     std::vector<Projectile> m_projectiles;
     std::vector<Particle> m_particles;
+    std::vector<FallingProp> m_fallingProps;
+    std::vector<WaterGeyser> m_waterGeysers;
+    int m_buildingsDestroyed = 0;
+    int m_propsDestroyed = 0;
 
     // Per-frame render outputs
     std::vector<RenderInstance> m_dynamicInstances;
@@ -203,7 +254,13 @@ private:
     void updatePlayerOnFoot(float dt, const InputState& input);
     void updateStoreRobberies(float dt, const InputState& input);
     void updateVehiclePhysics(Vehicle& v, float dt, float throttle, float steer, bool handbrake, bool boost);
+    void updateTankPhysics(Vehicle& t, float dt, float throttle, float steer, const InputState& input);
+    void updateJetPhysics(Vehicle& j, float dt, const InputState& input);
     void updateBoatPhysics(Vehicle& b, float dt, float throttle, float steer);
+    void updateDestructibles(float dt);
+    void damageEnvironmentAt(const Vec3& pos, float radius, float maxDamage, bool fromPlayer);
+    void smashPropsAlongMotion(const Vec3& pos, const Vec3& vel, float radius, bool heavyVehicle, bool awardScore);
+    void spawnBuildingRubble(const Vec3& center, const Vec3& bScale, int count, bool permanentMound);
     void updateTrafficAI(float dt);
     void updatePedestrians(float dt);
     void updatePoliceSystem(float dt);
@@ -214,7 +271,7 @@ private:
     void fireWeapon(bool fromPlayer, const Vec3& origin, const Vec3& dir, WeaponType type);
     void addWantedHeat(float amount, const char* reason);
     void spawnParticle(const Vec3& pos, const Vec3& vel, const Vec4& color, float size, float life, float type);
-    void spawnExplosion(const Vec3& pos);
+    void spawnExplosion(const Vec3& pos, float scale = 1.0f, bool fromPlayer = true);
     void appendCharacterInstances(
         const Vec3& pos, const Vec3& prevPos, float yaw, float prevYaw,
         float walkPhase, float strideAmp, float aimPitch, float heightScale,

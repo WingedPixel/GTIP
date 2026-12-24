@@ -4070,14 +4070,22 @@ struct VulkanRenderer::Impl {
             std::snprintf(scoreBuf, sizeof(scoreBuf), "SCORE %07d", hud.score);
             hb.addText(px + 14.0f, py + 71.0f, 1.6f, scoreBuf, colGold);
 
-            // Weapon & Ammo readout
+            // Weapon & Ammo readout (adapts for Tank 120mm Cannon & Fighter Jet AGM Missiles!)
             const char* wName = "PISTOL";
-            if (hud.weapon == WeaponType::AssaultRifle) wName = "ASSAULT RIFLE";
+            if (hud.inTank) wName = "120MM TANK CANNON";
+            else if (hud.inJet) wName = "AGM MISSILES + 20MM";
+            else if (hud.weapon == WeaponType::AssaultRifle) wName = "ASSAULT RIFLE";
             else if (hud.weapon == WeaponType::Shotgun) wName = "SHOTGUN";
-            hb.addText(px + 14.0f, py + 92.0f, 1.6f, wName, colMuted);
+            else if (hud.weapon == WeaponType::RocketLauncher) wName = "ROCKET LAUNCHER";
+            hb.addText(px + 14.0f, py + 92.0f, 1.55f, wName, (hud.inTank || hud.inJet) ? colCyan : colMuted);
 
             char ammoBuf[64];
-            if (hud.reloading) {
+            if (hud.inTank || hud.inJet) {
+                const bool ready = (hud.vehicleWeaponReady >= 0.99f);
+                std::snprintf(ammoBuf, sizeof(ammoBuf), ready ? "WEAPON READY [LMB]" : "LOADING %d%%",
+                              static_cast<int>(hud.vehicleWeaponReady * 100.0f));
+                hb.addText(px + 14.0f, py + 111.0f, 1.65f, ammoBuf, ready ? colGreen : colGold);
+            } else if (hud.reloading) {
                 std::snprintf(ammoBuf, sizeof(ammoBuf), "RELOADING...");
                 hb.addText(px + 14.0f, py + 111.0f, 1.8f, ammoBuf, colGold);
             } else {
@@ -4167,8 +4175,8 @@ struct VulkanRenderer::Impl {
                 const float dist = rp.length();
                 const float maxR = radarR - 7.0f;
                 if (dist > maxR) {
-                    if (b.kind == 5 || b.kind == 6) {
-                        // Clamp major heist targets (Banks & Jewelry Stores) to radar rim
+                    if (b.kind == 5 || b.kind == 6 || b.kind == 8 || b.kind == 9) {
+                        // Clamp Banks, Jewelry Stores, Tanks & Fighter Jets to radar rim so player always sees direction!
                         rp = rp * (maxR / dist);
                     } else {
                         continue;
@@ -4192,6 +4200,16 @@ struct VulkanRenderer::Impl {
                     hb.addRect(bx - 4.8f, by - 4.8f, 9.6f, 9.6f, Vec4{0.08f, 0.05f, 0.02f, 0.90f});
                     hb.addRect(bx - 3.6f, by - 3.6f, 7.2f, 7.2f, colAmber);
                     hb.addRect(bx - 1.4f, by - 1.4f, 2.8f, 2.8f, Vec4{1.0f, 0.90f, 0.62f, 0.96f});
+                } else if (b.kind == 8) {
+                    // Drivable Main Battle Tank: military olive-lime square + T glyph
+                    hb.addRect(bx - 6.2f, by - 6.2f, 12.4f, 12.4f, Vec4{0.04f, 0.08f, 0.03f, 0.94f});
+                    hb.addRect(bx - 5.0f, by - 5.0f, 10.0f, 10.0f, Vec4{0.48f, 0.84f, 0.28f, 0.98f});
+                    hb.addText(bx - 2.8f, by - 3.6f, 1.05f, "T", Vec4{0.04f, 0.08f, 0.03f, 1.0f}, false);
+                } else if (b.kind == 9) {
+                    // Pilotable Fighter Jet: bright cyan-violet diamond + J glyph
+                    hb.addDiamond(bx, by, 8.6f, Vec4{0.06f, 0.02f, 0.12f, 0.94f});
+                    hb.addDiamond(bx, by, 7.0f, Vec4{0.35f, 0.92f, 1.00f, 0.98f});
+                    hb.addText(bx - 2.6f, by - 3.6f, 1.05f, "J", Vec4{0.04f, 0.06f, 0.12f, 1.0f}, false);
                 }
             }
 
@@ -4225,29 +4243,36 @@ struct VulkanRenderer::Impl {
             hb.addRectOutline(barX, armY, barW, 11.0f, 1.2f, Vec4{0.6f, 0.8f, 1.0f, 0.45f});
         }
 
-        // 4. Bottom-Right: Speedometer & Time-of-Day Clock
+        // 4. Bottom-Right: Speedometer / Flight Altimeter & Time-of-Day Clock
         {
-            const float panelW = 220.0f;
-            const float panelH = (hud.inVehicle || hud.inBoat) ? 92.0f : 42.0f;
+            const float panelW = 228.0f;
+            const float panelH = hud.inJet ? 116.0f : ((hud.inVehicle || hud.inBoat) ? 92.0f : 42.0f);
             const float px = W - panelW - 22.0f;
             const float py = H - panelH - 22.0f;
             hb.addRect(px, py, panelW, panelH, colBgDark);
-            hb.addRect(px, py, panelW, 2.5f, hud.inBoat ? colCyan : colGold);
+            hb.addRect(px, py, panelW, 2.5f, (hud.inBoat || hud.inJet) ? colCyan : (hud.inTank ? colGreen : colGold));
 
             float yCur = py + 12.0f;
             if (hud.inVehicle || hud.inBoat) {
-                const float spdVal = hud.inBoat ? (hud.speedKmh * 0.539957f) : hud.speedKmh;
-                const char* unit = hud.inBoat ? "KTS" : "KM/H";
+                const bool useKnots = hud.inBoat || hud.inJet;
+                const float spdVal = useKnots ? (hud.speedKmh * 0.539957f) : hud.speedKmh;
+                const char* unit = useKnots ? "KTS" : "KM/H";
                 char spdBuf[64];
                 std::snprintf(spdBuf, sizeof(spdBuf), "%03d %s", static_cast<int>(std::round(std::abs(spdVal))), unit);
-                hb.addText(px + 14.0f, yCur, 2.8f, spdBuf, hud.inBoat ? colCyan : colWhite);
+                hb.addText(px + 14.0f, yCur, 2.8f, spdBuf, useKnots ? colCyan : colWhite);
 
-                const float maxSpd = hud.inBoat ? 65.0f : 220.0f;
+                const float maxSpd = hud.inJet ? 260.0f : (hud.inBoat ? 65.0f : (hud.inTank ? 85.0f : 220.0f));
                 const float ratio = clampf(std::abs(spdVal) / maxSpd, 0.0f, 1.0f);
                 hb.addRect(px + 14.0f, yCur + 28.0f, panelW - 28.0f, 8.0f, Vec4{0.15f, 0.18f, 0.24f, 0.85f});
                 hb.addRect(px + 14.0f, yCur + 28.0f, (panelW - 28.0f) * ratio, 8.0f,
-                           ratio > 0.82f ? colRed : (hud.inBoat ? colCyan : colGold));
+                           ratio > 0.82f ? colRed : (useKnots ? colCyan : colGold));
                 yCur += 46.0f;
+                if (hud.inJet) {
+                    char altBuf[64];
+                    std::snprintf(altBuf, sizeof(altBuf), "ALT %03d M  |  AGM", static_cast<int>(std::round(hud.altitudeM)));
+                    hb.addText(px + 14.0f, yCur, 1.75f, altBuf, colGreen);
+                    yCur += 24.0f;
+                }
             }
 
             float tod = std::fmod(settings.timeOfDay, 24.0f);
@@ -4279,6 +4304,26 @@ struct VulkanRenderer::Impl {
                 hb.addRect(cx - th * 0.5f, cy - gap - len, th, len, chCol);
                 hb.addRect(cx - th * 0.5f, cy + gap,       th, len, chCol);
                 hb.addRect(cx - 1.5f, cy - 1.5f, 3.0f, 3.0f, chCol);
+            } else if (hud.inTank) {
+                // Military M1A2 Tank 120mm gunnery reticle + bottom reload gauge
+                const Vec4 tCol = (hud.vehicleWeaponReady >= 0.99f) ? colGreen : colGold;
+                hb.addRing(cx, cy, 18.0f, 20.0f, 24, tCol);
+                hb.addRect(cx - 34.0f, cy - 1.2f, 14.0f, 2.4f, tCol);
+                hb.addRect(cx + 20.0f, cy - 1.2f, 14.0f, 2.4f, tCol);
+                hb.addRect(cx - 1.2f, cy - 30.0f, 2.4f, 10.0f, tCol);
+                hb.addRect(cx - 1.2f, cy + 20.0f, 2.4f, 10.0f, tCol);
+                hb.addRect(cx - 2.0f, cy - 2.0f, 4.0f, 4.0f, colRed);
+            } else if (hud.inJet) {
+                // Supersonic Fighter Jet HUD missile targeting pipper & flight brackets
+                const Vec4 jCol{0.18f, 1.00f, 0.42f, 0.92f};
+                hb.addDiamond(cx, cy, 15.0f, Vec4{0.18f, 1.00f, 0.42f, 0.12f});
+                hb.addLine({cx - 15.0f, cy}, {cx, cy - 15.0f}, 2.0f, jCol);
+                hb.addLine({cx, cy - 15.0f}, {cx + 15.0f, cy}, 2.0f, jCol);
+                hb.addLine({cx + 15.0f, cy}, {cx, cy + 15.0f}, 2.0f, jCol);
+                hb.addLine({cx, cy + 15.0f}, {cx - 15.0f, cy}, 2.0f, jCol);
+                hb.addRect(cx - 2.0f, cy - 2.0f, 4.0f, 4.0f, colCyan);
+                hb.addLine({cx - 56.0f, cy - 26.0f}, {cx - 56.0f, cy + 26.0f}, 2.0f, jCol);
+                hb.addLine({cx + 56.0f, cy - 26.0f}, {cx + 56.0f, cy + 26.0f}, 2.0f, jCol);
             }
 
             if (hud.hitMarkerTimer > 0.01f) {

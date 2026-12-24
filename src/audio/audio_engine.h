@@ -13,15 +13,17 @@ public:
     void shutdown();
 
     // Real-time continuous synthesis parameters
-    void setEngineState(bool active, float rpmNorm, bool isBoat, float speedNorm);
+    // engineMode: 0=car V8, 1=boat outboard, 2=heavy tank diesel, 3=fighter jet turbine/afterburner
+    void setEngineState(bool active, float rpmNorm, bool isBoat, float speedNorm, int engineMode = 0);
     void setSirenState(bool active, float proximity01);
     void setOceanState(float proximity01);
     void setWeatherState(float rainIntensity01);
 
     // One-shot sound triggers
-    void playGunshot(int weaponType); // 0=pistol, 1=rifle, 2=shotgun
+    void playGunshot(int weaponType); // 0=pistol, 1=rifle, 2=shotgun, 3=rocket launcher, 4=tank cannon, 5=jet missile
     void playImpact(float intensity = 1.0f);
     void playExplosion();
+    void playBuildingCollapse();
     void playTireScreech(float intensity);
     void playThunder(float intensity = 1.0f);
 

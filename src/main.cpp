@@ -477,9 +477,15 @@ const char* meshIdToString(gtip::MeshID id) {
         case MeshID::PoliceCarBody:     return "PoliceCarBody";
         case MeshID::CarWheel:          return "CarWheel";
         case MeshID::TruckWheel:        return "TruckWheel";
-        case MeshID::SpeedBoatHull:     return "SpeedBoatHull";
-        case MeshID::PatrolBoatHull:    return "PatrolBoatHull";
-        case MeshID::WaterGrid:         return "WaterGrid";
+        case MeshID::SpeedBoatHull:        return "SpeedBoatHull";
+        case MeshID::PatrolBoatHull:       return "PatrolBoatHull";
+        case MeshID::WeaponRocketLauncher: return "WeaponRocketLauncher";
+        case MeshID::TankHull:             return "TankHull";
+        case MeshID::TankTurret:           return "TankTurret";
+        case MeshID::FighterJet:           return "FighterJet";
+        case MeshID::Missile:              return "Missile";
+        case MeshID::RubbleChunk:          return "RubbleChunk";
+        case MeshID::WaterGrid:            return "WaterGrid";
         case MeshID::TerrainPatch:      return "TerrainPatch";
         case MeshID::DecalCube:         return "DecalCube";
         default:                        return "OtherMesh";

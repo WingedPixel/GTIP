@@ -3240,6 +3240,229 @@ MeshData buildTerrainPatch() {
 }
 
 // ============================================================================
+// 11b. Military & Destruction Meshes:
+//      WeaponRocketLauncher, TankHull, TankTurret, FighterJet, Missile, RubbleChunk
+// ============================================================================
+MeshData buildWeaponRocketLauncher() {
+    MeshBuilder mb;
+    const Vec3 oliveTube{0.28f, 0.34f, 0.22f};
+    const Vec3 darkSteel{0.16f, 0.17f, 0.19f};
+    const Vec3 warheadOlive{0.34f, 0.39f, 0.24f};
+    const Vec3 brassBand{0.82f, 0.66f, 0.22f};
+
+    // Main cylindrical launch tube along +Z
+    mb.addCylinder({0.0f, 0.04f, -0.54f}, {0.0f, 0.04f, 0.56f}, 0.056f, 0.056f, 14, oliveTube, false, false, 0.80f, 0.96f);
+    // Flared rear exhaust venturi cone
+    mb.addCylinder({0.0f, 0.04f, -0.68f}, {0.0f, 0.04f, -0.54f}, 0.088f, 0.056f, 14, darkSteel, true, false, 0.72f, 0.90f);
+    // Front reinforced muzzle collar + yellow hazard band
+    mb.addCylinder({0.0f, 0.04f, 0.50f}, {0.0f, 0.04f, 0.59f}, 0.066f, 0.066f, 14, darkSteel, true, true, 0.82f, 0.96f);
+    mb.addCylinder({0.0f, 0.04f, 0.36f}, {0.0f, 0.04f, 0.44f}, 0.059f, 0.059f, 14, brassBand, false, false, 0.90f, 1.0f);
+    // Protruding RPG/AT warhead nosecone
+    mb.addCylinder({0.0f, 0.04f, 0.59f}, {0.0f, 0.04f, 0.68f}, 0.052f, 0.072f, 12, warheadOlive, false, false, 0.86f, 0.98f);
+    mb.addCylinder({0.0f, 0.04f, 0.68f}, {0.0f, 0.04f, 0.82f}, 0.072f, 0.012f, 12, warheadOlive * 0.92f, false, true, 0.88f, 1.0f);
+    // Pistol grip, trigger guard, shoulder rest & side optical sight
+    mb.addBox({-0.022f, -0.10f, 0.04f}, {0.022f, -0.01f, 0.11f}, darkSteel, 0.5f, 0.5f, 0.72f, 0.92f, true);
+    mb.addBox({-0.020f, -0.09f, 0.24f}, {0.020f, -0.01f, 0.30f}, darkSteel, 0.5f, 0.5f, 0.72f, 0.92f, true);
+    mb.addBox({-0.038f, -0.03f, -0.22f}, {0.038f, 0.00f, -0.04f}, darkSteel, 0.4f, 0.4f, 0.72f, 0.90f, true);
+    mb.addBox({0.055f, 0.055f, 0.06f}, {0.105f, 0.115f, 0.24f}, darkSteel * 1.15f, 0.4f, 0.4f, 0.82f, 0.96f, true);
+    return std::move(mb.data);
+}
+
+MeshData buildTankHull() {
+    MeshBuilder mb;
+    const Vec3 armorOlive{0.34f, 0.38f, 0.28f};
+    const Vec3 armorDark{0.25f, 0.28f, 0.21f};
+    const Vec3 trackDark{0.11f, 0.12f, 0.13f};
+    const Vec3 wheelSteel{0.24f, 0.26f, 0.22f};
+    const Vec3 headlightCol{0.95f, 0.94f, 0.82f};
+
+    // Main central armored hull tub (y = 0.42..1.56, x = -1.22..+1.22, z = -3.35..+2.85)
+    mb.addBox({-1.22f, 0.42f, -3.35f}, {1.22f, 1.56f, 2.75f}, armorOlive, 1.2f, 1.0f, 0.72f, 0.98f, true);
+
+    // Sloped composite front glacis wedge (+Z nose from z=2.75 to z=3.75)
+    Vec3 fbl{-1.22f, 0.48f, 3.68f}, fbr{1.22f, 0.48f, 3.68f};
+    Vec3 ftl{-1.22f, 0.92f, 3.76f}, ftr{1.22f, 0.92f, 3.76f};
+    Vec3 btl{-1.22f, 1.56f, 2.75f}, btr{1.22f, 1.56f, 2.75f};
+    Vec3 bbl{-1.22f, 0.42f, 2.75f}, bbr{1.22f, 0.42f, 2.75f};
+    mb.addQuad(ftl, ftr, btr, btl, {0,0}, {1,0}, {1,1}, {0,1}, armorOlive * 1.05f, 0.88f, 0.88f, 0.98f, 0.98f);
+    mb.addQuad(fbl, fbr, ftr, ftl, {0,0}, {1,0}, {1,0.5f}, {0,0.5f}, armorDark, 0.74f, 0.74f, 0.86f, 0.86f, {0,0,1});
+    mb.addQuad(bbl, bbr, fbr, fbl, {0,0}, {1,0}, {1,1}, {0,1}, armorDark * 0.85f, 0.65f, 0.65f, 0.70f, 0.70f, {0,-1,0});
+    mb.addQuad(bbl, fbl, ftl, btl, {0,0}, {1,0}, {1,1}, {0,1}, armorOlive * 0.92f, 0.74f, 0.74f, 0.92f, 0.92f, {-1,0,0});
+    mb.addQuad(fbr, bbr, btr, ftr, {0,0}, {1,0}, {1,1}, {0,1}, armorOlive * 0.92f, 0.74f, 0.74f, 0.92f, 0.92f, {1,0,0});
+
+    // Twin armored track sponsons, reactive side skirts & 7 road wheels per side (grounded at y = 0.0!)
+    for (float sx : {-1.0f, 1.0f}) {
+        float xIn  = sx * 1.22f;
+        float xMid = sx * 1.54f;
+        float xOut = sx * 1.86f;
+        // Upper armored reactive side-skirt panel
+        mb.addBox({std::min(xIn, xOut), 0.72f, -3.55f}, {std::max(xIn, xOut), 1.48f, 3.45f},
+                  armorDark, 0.6f, 2.0f, 0.76f, 0.96f, true);
+        // Track belt run (bottom & top treads + angled front/rear runs)
+        mb.addBox({xMid - 0.28f, 0.00f, -3.15f}, {xMid + 0.28f, 0.14f, 3.15f}, trackDark, 0.4f, 4.0f, 0.56f, 0.72f, true);
+        mb.addBox({xMid - 0.28f, 0.72f, -3.35f}, {xMid + 0.28f, 0.84f, 3.35f}, trackDark, 0.4f, 4.0f, 0.68f, 0.80f, true);
+        mb.addBox({xMid - 0.28f, 0.14f, -3.45f}, {xMid + 0.28f, 0.78f, -3.05f}, trackDark, 0.4f, 0.5f, 0.60f, 0.76f, true);
+        mb.addBox({xMid - 0.28f, 0.14f,  3.05f}, {xMid + 0.28f, 0.78f,  3.45f}, trackDark, 0.4f, 0.5f, 0.60f, 0.76f, true);
+        // 7 armored road wheels + sprockets along X
+        for (int w = 0; w < 7; ++w) {
+            float wz = lerpf(-2.75f, 2.75f, float(w) / 6.0f);
+            mb.addCylinder({xMid - 0.29f, 0.42f, wz}, {xMid + 0.29f, 0.42f, wz}, 0.34f, 0.34f, 12, wheelSteel, true, true, 0.68f, 0.88f);
+            mb.addCylinder({xMid - 0.31f, 0.42f, wz}, {xMid + 0.31f, 0.42f, wz}, 0.14f, 0.14f, 10, trackDark * 1.4f, true, true, 0.78f, 0.94f);
+        }
+        // Armored front headlight pods
+        mb.addBox({sx * 1.32f - 0.16f, 1.32f, 3.32f}, {sx * 1.32f + 0.16f, 1.56f, 3.54f}, armorDark, 0.2f, 0.2f, 0.82f, 0.96f, true);
+        mb.addBox({sx * 1.32f - 0.11f, 1.38f, 3.53f}, {sx * 1.32f + 0.11f, 1.51f, 3.58f}, headlightCol, 0.2f, 0.2f, 0.95f, 1.0f, true);
+    }
+
+    // Rear engine louvers & exhaust grille + central turret ring collar (y = 1.56..1.66)
+    mb.addBox({-1.08f, 1.56f, -3.22f}, {1.08f, 1.66f, -1.65f}, trackDark * 1.5f, 1.2f, 0.8f, 0.76f, 0.92f, false);
+    mb.addBox({-1.15f, 0.72f, -3.45f}, {1.15f, 1.42f, -3.33f}, trackDark * 1.3f, 1.2f, 0.5f, 0.66f, 0.84f, false);
+    mb.addCylinder({0.0f, 1.54f, 0.10f}, {0.0f, 1.68f, 0.10f}, 1.15f, 1.12f, 16, armorDark, false, true, 0.80f, 0.96f);
+    return std::move(mb.data);
+}
+
+MeshData buildTankTurret() {
+    MeshBuilder mb;
+    const Vec3 armorOlive{0.36f, 0.40f, 0.30f};
+    const Vec3 armorDark{0.26f, 0.29f, 0.22f};
+    const Vec3 barrelSteel{0.22f, 0.25f, 0.20f};
+    const Vec3 darkMetal{0.14f, 0.15f, 0.16f};
+
+    // Pivot (0,0,0) sits cleanly atop TankHull turret ring (y = 1.65m in world space)
+    // Main angular composite turret body (z = -2.35 .. +1.55)
+    mb.addFrustum(0.0f, -0.35f, 0.00f, 0.86f, 1.48f, 1.95f, 1.22f, 1.65f, armorOlive, 1.0f, 0.6f, 0.82f, 0.98f, true, true);
+    // Forward sloped wedge armor cheeks (+Z)
+    mb.addFrustum(0.0f, 1.35f, 0.02f, 0.82f, 1.34f, 0.48f, 1.06f, 0.36f, armorOlive * 1.04f, 0.8f, 0.5f, 0.84f, 0.98f, true, true);
+    // Rear turret bustle storage rack
+    mb.addBox({-1.18f, 0.22f, -2.75f}, {1.18f, 0.78f, -2.18f}, armorDark, 0.8f, 0.4f, 0.78f, 0.96f, true);
+
+    // Heavy armored gun mantlet + 120mm smoothbore main cannon barrel (z = +1.45 -> +6.05)
+    mb.addBox({-0.42f, 0.16f, 1.42f}, {0.42f, 0.72f, 2.02f}, armorDark, 0.4f, 0.4f, 0.80f, 0.96f, true);
+    mb.addCylinder({0.0f, 0.44f, 1.85f}, {0.0f, 0.44f, 6.05f}, 0.145f, 0.115f, 14, barrelSteel, false, true, 0.86f, 1.0f);
+    // Mid-barrel cylindrical bore evacuator (fume extractor) + muzzle reference collar
+    mb.addCylinder({0.0f, 0.44f, 3.15f}, {0.0f, 0.44f, 4.05f}, 0.205f, 0.195f, 14, armorOlive * 0.95f, true, true, 0.88f, 1.0f);
+    mb.addCylinder({0.0f, 0.44f, 5.88f}, {0.0f, 0.44f, 6.08f}, 0.145f, 0.145f, 14, darkMetal, true, true, 0.84f, 0.98f);
+
+    // Commander cupola, roof optic, pintle MG & twin smoke dischargers
+    mb.addCylinder({0.58f, 0.84f, -0.35f}, {0.58f, 1.12f, -0.35f}, 0.42f, 0.38f, 12, armorDark, false, true, 0.86f, 0.98f);
+    mb.addCylinder({-0.55f, 0.84f, -0.25f}, {-0.55f, 1.02f, -0.25f}, 0.34f, 0.32f, 12, armorDark, false, true, 0.86f, 0.98f);
+    mb.addBox({0.46f, 1.12f, -0.45f}, {0.68f, 1.32f, 0.38f}, darkMetal, 0.3f, 0.3f, 0.82f, 0.98f, true);
+    mb.addCylinder({0.57f, 1.24f, 0.38f}, {0.57f, 1.24f, 1.15f}, 0.032f, 0.025f, 8, darkMetal, false, true, 0.86f, 0.98f);
+    for (float sx : {-1.0f, 1.0f}) {
+        mb.addBox({sx * 1.28f - 0.10f, 0.42f, 0.72f}, {sx * 1.28f + 0.10f, 0.68f, 1.12f}, darkMetal, 0.2f, 0.2f, 0.80f, 0.96f, true);
+        // Whip radio antennas
+        mb.addCylinder({sx * 0.95f, 0.84f, -1.75f}, {sx * 1.02f, 2.75f, -1.85f}, 0.018f, 0.008f, 6, darkMetal, false, true, 0.88f, 1.0f);
+    }
+    return std::move(mb.data);
+}
+
+MeshData buildFighterJet() {
+    MeshBuilder mb;
+    const Vec3 stealthGrey{0.46f, 0.49f, 0.54f};
+    const Vec3 stealthDark{0.28f, 0.31f, 0.36f};
+    const Vec3 canopyGlass{0.10f, 0.18f, 0.26f};
+    const Vec3 nozzleMetal{0.18f, 0.19f, 0.22f};
+    const Vec3 missileWhite{0.88f, 0.90f, 0.92f};
+    const Vec3 missileRed{0.82f, 0.18f, 0.14f};
+    const Vec3 tireBlack{0.10f, 0.10f, 0.11f};
+
+    // Jet faces +Z, total length ~16.4m, wingspan ~12.6m, tricycle gear grounded at y = 0.0!
+    // 1. Sleek central fuselage spine & chined radome nosecone
+    mb.addBox({-1.15f, 1.10f, -5.80f}, {1.15f, 2.10f, 2.40f}, stealthGrey, 1.0f, 2.0f, 0.78f, 0.98f, true);
+    // Tapered stealth forward fuselage (z = 2.40 -> 5.60) & sharp nosecone (z = 5.60 -> 8.35)
+    mb.addCylinder({0.0f, 1.56f, 2.40f}, {0.0f, 1.52f, 5.70f}, 1.02f, 0.56f, 12, stealthGrey * 1.03f, false, false, 0.84f, 0.98f);
+    mb.addCylinder({0.0f, 1.52f, 5.70f}, {0.0f, 1.48f, 8.35f}, 0.56f, 0.03f, 12, stealthDark, false, true, 0.86f, 1.0f);
+
+    // 2. Glossy teardrop bubble cockpit canopy
+    mb.addCylinder({0.0f, 2.04f, 1.25f}, {0.0f, 2.20f, 3.25f}, 0.64f, 0.54f, 12, canopyGlass, true, false, 0.90f, 1.0f);
+    mb.addCylinder({0.0f, 2.20f, 3.25f}, {0.0f, 1.88f, 4.95f}, 0.54f, 0.12f, 12, canopyGlass, false, true, 0.90f, 1.0f);
+
+    // 3. Twin rectangular side air intakes + engine nacelles + twin exhaust nozzles
+    for (float sx : {-1.0f, 1.0f}) {
+        float ix = sx * 1.26f;
+        mb.addBox({ix - 0.36f, 1.15f, -5.60f}, {ix + 0.36f, 1.98f, 2.35f}, stealthDark * 1.15f, 0.6f, 1.6f, 0.74f, 0.96f, true);
+        // Afterburner exhaust nozzle cones (z = -5.75 -> -7.15)
+        mb.addCylinder({sx * 0.66f, 1.56f, -5.75f}, {sx * 0.66f, 1.56f, -7.15f}, 0.56f, 0.42f, 14, nozzleMetal, false, true, 0.76f, 0.92f);
+
+        // 4. Swept trapezoidal stealth delta main wings (x = +/-1.45 -> +/-6.35)
+        Vec3 rLE{sx * 1.45f, 1.54f,  1.40f};
+        Vec3 rTE{sx * 1.45f, 1.52f, -3.55f};
+        Vec3 tLE{sx * 6.35f, 1.42f, -2.10f};
+        Vec3 tTE{sx * 6.35f, 1.42f, -3.75f};
+        Vec3 th{0.0f, 0.14f, 0.0f};
+        // Top & bottom wing skins + leading/trailing/tip edges
+        mb.addQuad(rLE + th, tLE + th, tTE + th, rTE + th, {0,0}, {1,0}, {1,1}, {0,1}, stealthGrey, 0.92f, 0.96f, 0.96f, 0.92f, {0,1,0});
+        mb.addQuad(rTE - th, tTE - th, tLE - th, rLE - th, {0,0}, {1,0}, {1,1}, {0,1}, stealthDark, 0.74f, 0.78f, 0.78f, 0.74f, {0,-1,0});
+        mb.addQuad(rLE - th, tLE - th, tLE + th, rLE + th, {0,0}, {1,0}, {1,0.2f}, {0,0.2f}, stealthDark * 1.1f, 0.80f, 0.84f, 0.92f, 0.90f);
+        mb.addQuad(tTE - th, rTE - th, rTE + th, tTE + th, {0,0}, {1,0}, {1,0.2f}, {0,0.2f}, stealthDark, 0.78f, 0.78f, 0.88f, 0.88f);
+        mb.addQuad(tLE - th, tTE - th, tTE + th, tLE + th, {0,0}, {1,0}, {1,0.2f}, {0,0.2f}, stealthGrey * 0.9f, 0.84f, 0.84f, 0.92f, 0.92f, {sx, 0, 0});
+
+        // 5. Twin underwing missile pylons + visible slung AGM missiles (2 per wing!)
+        for (float mx : {2.95f, 4.45f}) {
+            float wx = sx * mx;
+            float mz = (mx < 3.5f) ? -1.25f : -2.15f;
+            mb.addBox({wx - 0.06f, 1.08f, mz - 0.75f}, {wx + 0.06f, 1.42f, mz + 0.65f}, stealthDark, 0.2f, 0.5f, 0.78f, 0.92f, true);
+            mb.addCylinder({wx, 0.98f, mz - 1.05f}, {wx, 0.98f, mz + 0.95f}, 0.085f, 0.085f, 8, missileWhite, true, false, 0.84f, 0.98f);
+            mb.addCylinder({wx, 0.98f, mz + 0.95f}, {wx, 0.98f, mz + 1.32f}, 0.085f, 0.012f, 8, missileRed, false, true, 0.88f, 1.0f);
+        }
+
+        // 6. Canted twin stealth vertical tail fins
+        Vec3 vBaseF{sx * 1.12f, 1.98f, -3.55f};
+        Vec3 vBaseR{sx * 1.12f, 1.96f, -6.15f};
+        Vec3 vTopF {sx * 2.02f, 4.05f, -5.05f};
+        Vec3 vTopR {sx * 2.02f, 3.98f, -6.45f};
+        Vec3 vTh{sx * 0.08f, 0.0f, 0.0f};
+        mb.addQuad(vBaseF + vTh, vBaseR + vTh, vTopR + vTh, vTopF + vTh, {0,0}, {1,0}, {1,1}, {0,1}, stealthGrey * 0.96f, 0.86f, 0.86f, 0.98f, 0.98f);
+        mb.addQuad(vBaseR - vTh, vBaseF - vTh, vTopF - vTh, vTopR - vTh, {0,0}, {1,0}, {1,1}, {0,1}, stealthGrey * 0.92f, 0.86f, 0.86f, 0.98f, 0.98f);
+
+        // 7. Swept rear horizontal stabilators
+        Vec3 hRF{sx * 1.25f, 1.50f, -4.35f};
+        Vec3 hRR{sx * 1.25f, 1.50f, -6.55f};
+        Vec3 hTF{sx * 3.65f, 1.44f, -5.55f};
+        Vec3 hTR{sx * 3.65f, 1.44f, -6.75f};
+        Vec3 hTh{0.0f, 0.07f, 0.0f};
+        mb.addQuad(hRF + hTh, hTF + hTh, hTR + hTh, hRR + hTh, {0,0}, {1,0}, {1,1}, {0,1}, stealthGrey * 0.94f, 0.90f, 0.94f, 0.94f, 0.90f, {0,1,0});
+        mb.addQuad(hRR - hTh, hTR - hTh, hTF - hTh, hRF - hTh, {0,0}, {1,0}, {1,1}, {0,1}, stealthDark, 0.74f, 0.78f, 0.78f, 0.74f, {0,-1,0});
+
+        // 8. Rear landing gear strut & wheel touching y = 0.0
+        mb.addCylinder({sx * 1.38f, 0.36f, -1.65f}, {sx * 1.38f, 1.18f, -1.65f}, 0.07f, 0.08f, 8, stealthDark, false, false, 0.72f, 0.88f);
+        mb.addCylinder({sx * 1.38f - 0.14f, 0.34f, -1.65f}, {sx * 1.38f + 0.14f, 0.34f, -1.65f}, 0.34f, 0.34f, 12, tireBlack, true, true, 0.65f, 0.85f);
+    }
+
+    // Front nose landing gear strut & wheel touching y = 0.0
+    mb.addCylinder({0.0f, 0.28f, 4.35f}, {0.0f, 1.14f, 4.35f}, 0.065f, 0.075f, 8, stealthDark, false, false, 0.72f, 0.88f);
+    mb.addCylinder({-0.12f, 0.28f, 4.35f}, {0.12f, 0.28f, 4.35f}, 0.28f, 0.28f, 12, tireBlack, true, true, 0.65f, 0.85f);
+    return std::move(mb.data);
+}
+
+MeshData buildMissile() {
+    MeshBuilder mb;
+    const Vec3 bodyWhite{0.90f, 0.91f, 0.93f};
+    const Vec3 noseDark{0.20f, 0.22f, 0.26f};
+    const Vec3 finRed{0.86f, 0.18f, 0.12f};
+    const Vec3 tailGlow{1.00f, 0.78f, 0.22f};
+
+    mb.addCylinder({0.0f, 0.0f, -0.95f}, {0.0f, 0.0f, 0.65f}, 0.11f, 0.11f, 10, bodyWhite, false, false, 0.86f, 1.0f);
+    mb.addCylinder({0.0f, 0.0f,  0.65f}, {0.0f, 0.0f, 1.15f}, 0.11f, 0.015f, 10, noseDark, false, true, 0.88f, 1.0f);
+    mb.addCylinder({0.0f, 0.0f, -1.08f}, {0.0f, 0.0f, -0.95f}, 0.08f, 0.11f, 10, tailGlow, true, false, 1.0f, 1.0f);
+    // Cruciform stabilizing tail fins
+    mb.addBox({-0.34f, -0.018f, -0.92f}, {0.34f, 0.018f, -0.52f}, finRed, 0.4f, 0.4f, 0.86f, 0.98f, true);
+    mb.addBox({-0.018f, -0.34f, -0.92f}, {0.018f, 0.34f, -0.52f}, finRed, 0.4f, 0.4f, 0.86f, 0.98f, true);
+    return std::move(mb.data);
+}
+
+MeshData buildRubbleChunk() {
+    MeshBuilder mb;
+    const Vec3 concLight{0.58f, 0.56f, 0.53f};
+    const Vec3 concDark{0.34f, 0.33f, 0.31f};
+    // Irregular multi-faceted fractured concrete demolition boulder
+    mb.addFrustum(0.0f, 0.0f, -0.45f, 0.48f, 0.82f, 0.68f, 0.56f, 0.44f, concLight, 1.0f, 0.8f, 0.62f, 0.94f, true, true);
+    mb.addFrustum(0.24f, -0.14f, -0.36f, 0.36f, 0.54f, 0.62f, 0.32f, 0.38f, concDark, 0.8f, 0.6f, 0.58f, 0.88f, true, true);
+    mb.addBox({-0.68f, -0.30f, -0.48f}, {0.26f, 0.24f, 0.54f}, concDark * 1.15f, 0.8f, 0.6f, 0.60f, 0.86f, true);
+    return std::move(mb.data);
+}
+
+// ============================================================================
 // 12. Centered Unit Cube [-0.5..+0.5]^3 for Deferred OBB Decal Projection
 // ============================================================================
 MeshData buildDecalCube() {
@@ -3300,6 +3523,12 @@ std::vector<MeshData> MeshGenerator::generateAllMeshes() {
     meshes[size_t(MeshID::CharTorsoJacket)]   = buildCharTorsoJacket();
     meshes[size_t(MeshID::CharLegsPants)]     = buildCharLegsPants();
     meshes[size_t(MeshID::WeaponRifle)]       = buildWeaponRifle();
+    meshes[size_t(MeshID::WeaponRocketLauncher)] = buildWeaponRocketLauncher();
+    meshes[size_t(MeshID::TankHull)]          = buildTankHull();
+    meshes[size_t(MeshID::TankTurret)]        = buildTankTurret();
+    meshes[size_t(MeshID::FighterJet)]        = buildFighterJet();
+    meshes[size_t(MeshID::Missile)]           = buildMissile();
+    meshes[size_t(MeshID::RubbleChunk)]       = buildRubbleChunk();
     meshes[size_t(MeshID::WaterGrid)]         = buildWaterGrid();
     meshes[size_t(MeshID::TerrainPatch)]      = buildTerrainPatch();
     meshes[size_t(MeshID::DecalCube)]         = buildDecalCube();

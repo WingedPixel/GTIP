@@ -1438,6 +1438,57 @@ Inspection of `bug_20261224_174140/screenshot.png` (`BridgeDeck` instance `12135
 
 ---
 
+### Prompt #41 — Destructible Buildings & Street Props, Rocket Launcher, Drivable Battle Tank & Pilotable Strike Jet
+- **Timestamp (Start)**: `2026-12-24T17:44:51-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-24T18:08:30-05:00`
+- **Duration**: `~23m 39s` (6 new procedural PBR meshes, destructible building seismic collapse + rubble + knock-over rigid-body street props & scoring, AT-4 Rocket Launcher, drivable M1A2 Battle Tank with independent mouse-aimed 120mm turret, pilotable F-22 Strike Jet with twin underwing AGM missiles & 20mm autocannon, custom audio synthesis, HUD reticles & minimap blips, Release x64 build, Tank/Jet visual verification, 6-scenario headless Vulkan validation, commit & push)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `173 chars` / `32 words` (`~44 est. input tokens`)
+
+#### Exact Prompt
+```text
+Next lets add:
+- Destructable environment so we can blow up buildings, knock over traffic lights, etc.  these should give points
+- Add a rocket launcher
+- Add a drivable tank
+- Add a pilotable jet that shoots missiles
+```
+
+#### Assistant Response
+```text
+Added a full destructible city environment (collapsible buildings + knock-over street props with score rewards), a shoulder-fired AT-4 Rocket Launcher, a drivable M1A2 Battle Tank with an independent mouse-aimed 120mm turret, and a pilotable F-22 Strike Jet armed with alternating underwing AGM missiles and a 20mm nose autocannon. Rebuilt Release x64 `GTIP.exe` (`0` warnings, `0` errors), visually verified both the Tank and Fighter Jet in headless captures, passed all 6 headless Vulkan validation scenarios (`ValErrors=0`, `ValWarnings=0`), updated `PROMPT.md`, and pushed to `origin main`.
+
+### 1. Destructible Environment & Score Rewards (`src/world/city.h`, `src/world/city.cpp`, `src/game/game_world.cpp`)
+- **Blowable-Up / Collapsible Buildings**:
+  - Every building across Downtown, Midtown, Residential Hills, and the Docks is now indexed as a `DestructibleBuilding` with scaled structural HP (`160` for villas/stores/banks, `240` for midrises/warehouses, `360` for skyscrapers).
+  - Explosive hits soot-darken damaged facades, eject concrete chunks, and display live structural damage %.
+  - Reducing a building to `0 HP` triggers a **2.65-second seismic collapse sequence** (violent shaking, tilt, sinking into billowing dust plumes & floor-by-floor fireballs, 18+ flying `RubbleChunk` physics boulders, and seismic collapse audio), disables the tall building collider so you can drive or fly straight over the ruins, leaves a permanent smoking concrete rubble mound + scorch crater decal, and awards **`+1,000` to `+5,000 PTS`**.
+- **Knock-Over Street Props**:
+  - Indexed every `TrafficLight`, `StreetLamp`, `FireHydrant`, `Mailbox`, `BusStop`, `BenchProp`, `TrashBin`, `CrateProp`, `Tree`, and `Palm` as a `DestructibleProp`.
+  - Ramming them with cars/tanks, shooting them, or catching them in explosions launches live tumbling 3D rigid-body `FallingProp` physics objects with sparks/splinters and awards **`+50` to `+250 PTS`**.
+  - Smashed **Traffic Lights** shut off their glowing signal bulbs with blue electric sparks; smashed **Fire Hydrants** erupt into pressurized white **water geysers**.
+
+### 2. AT-4 Rocket Launcher (`src/core/types.h`, `src/world/mesh_generator.cpp`, `src/game/game_world.cpp`)
+- Press **`[4]`** (or scroll wheel) to equip the **AT-4 Rocket Launcher** (`WeaponRocketLauncher` mesh rendered in both 1st and 3rd person, `1` round mag / `24` reserve rockets).
+- Fires visible 3D `Missile` projectiles (`92 m/s`, `220` dmg, `16m` blast radius) with backblast plumes, continuous glowing motor flame + billowing smoke trails, dynamic orange point lights, and massive explosive impact detonations.
+
+### 3. Drivable M1A2 Battle Tank (`TankHull` + `TankTurret`)
+- Spawned **2 drivable tanks** (marked with olive-green **`T`** blips on the minimap — one right down the downtown avenue from player spawn, one at the Industrial Docks); enter/exit with **`[F]`**.
+- Neutral-steer heavy track driving (`[W/A/S/D]`), unstoppable uphill torque, **independent mouse-aimed rotating turret** with barrel recoil, **`[LMB]` 120mm High-Explosive Cannon** (`155 m/s`, `265` dmg, `18m` blast radius), crushes civilian/police cars and flattens all street props on contact, `1,200 HP` armor, military gunnery HUD reticle, and heavy turbine-diesel + cannon audio.
+
+### 4. Pilotable F-22 Strike Jet (`FighterJet` + `Missile`)
+- Spawned **2 pilotable stealth fighter jets** (marked with bright cyan **`J`** diamonds on the minimap — one on Harbor Boulevard just south of spawn, one on East Downtown Avenue); enter/exit with **`[F]`** (with safe mid-air pilot ejection).
+- Controls: **`[W]` / `[Shift]`** throttle & glowing blue-orange afterburner (auto-lift-off above `34 m/s`), **`[S]`** airbrake/landing, **`[A/D]`** banked turning, **`[Space]` / `[Ctrl]`** (or mouse look) pitch climb/dive, **`[LMB]`** rapid alternating underwing **AGM Missiles** (`245` dmg, `18.5m` blast radius), **`[RMB]`** rapid **20mm nose autocannon**.
+- Added dedicated fighter jet HUD targeting pipper, `KTS` airspeed + `ALT XXX M` altimeter, and procedural jet turbine/afterburner + missile-launch audio synthesis.
+
+### 5. Build & Verification
+- Rebuilt all 47 shaders + Release x64 `GTIP.exe` via `build.ps1 -Config Release` (`0` warnings, `0` errors).
+- Visually verified both the M1A2 Battle Tank (`tank_verify2.png`) and F-22 Strike Jet (`jet_verify.png`) along with the new `T` / `J` minimap blips and updated HUD banners.
+- Ran all 6 scenarios in `validate_headless.ps1` (`city_clear`, `ocean_waves`, `rainy_city`, `wire_overlay`, `rvt_pages`, `debug_dropdown`): **6/6 PASS**, `ValErrors=0`, `ValWarnings=0`, `ExitCode=0`.
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

@@ -63,6 +63,12 @@ enum class MeshID : uint32_t {
     CharTorsoJacket,
     CharLegsPants,
     WeaponRifle,
+    WeaponRocketLauncher,
+    TankHull,
+    TankTurret,
+    FighterJet,
+    Missile,
+    RubbleChunk,
     WaterGrid,
     TerrainPatch,
     DecalCube,
@@ -260,13 +266,14 @@ struct DebugDropdownLayout {
 enum class WeaponType : uint32_t {
     Pistol = 0,
     AssaultRifle = 1,
-    Shotgun = 2
+    Shotgun = 2,
+    RocketLauncher = 3
 };
 
 struct MinimapBlip {
     float worldX = 0.0f;
     float worldZ = 0.0f;
-    uint32_t kind = 0; // 0=civilian car, 1=police car, 2=boat, 3=police boat, 4=pedestrian, 5=Bank, 6=Jewelry Store, 7=Store
+    uint32_t kind = 0; // 0=civilian car, 1=police car, 2=boat, 3=police boat, 4=pedestrian, 5=Bank, 6=Jewelry Store, 7=Store, 8=Tank, 9=Fighter Jet
 };
 
 struct HUDState {
@@ -278,7 +285,13 @@ struct HUDState {
     bool evadingPolice = false;
     bool inVehicle = false;
     bool inBoat = false;
+    bool inTank = false;
+    bool inJet = false;
     float speedKmh = 0.0f;
+    float altitudeM = 0.0f;
+    float vehicleWeaponReady = 1.0f; // 0..1 reload bar for tank cannon / jet missiles
+    int buildingsDestroyed = 0;
+    int propsDestroyed = 0;
     WeaponType weapon = WeaponType::AssaultRifle;
     int ammoInMag = 30;
     int ammoReserve = 240;

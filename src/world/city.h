@@ -48,6 +48,47 @@ struct BuildingCollider {
     AABB box;
     DistrictType district = DistrictType::Downtown;
     bool isPier = false;
+    bool disabled = false;
+};
+
+struct DestructibleBuilding {
+    uint32_t staticInstanceIdx = 0;
+    int32_t  plinthInstanceIdx = -1;
+    int32_t  colliderIdx = -1;
+    Vec3     center{};
+    Vec3     scale{20.0f, 30.0f, 20.0f};
+    float    yaw = 0.0f;
+    MeshID   mesh = MeshID::MidriseBuilding;
+    Vec4     baseTint{1.0f, 1.0f, 1.0f, 1.0f};
+    MaterialType material = MaterialType::GlassFacade;
+    float    health = 250.0f;
+    float    maxHealth = 250.0f;
+    int      pointValue = 2000;
+    uint8_t  state = 0; // 0=intact, 1=collapsing, 2=destroyed
+    float    collapseProgress = 0.0f;
+    float    collapseTiltYaw = 0.0f;
+    float    damageFlash = 0.0f;
+    float    smokeTimer = 0.0f;
+};
+
+struct DestructibleProp {
+    uint32_t staticInstanceIdx = 0;
+    int32_t  secondaryInstanceIdx = -1; // e.g., TreeCanopy / PalmFronds paired with trunk
+    int32_t  trafficSignalIdx = -1;     // base index into m_trafficSignals (2 consecutive mounts per gantry)
+    Vec3     worldPos{};
+    Mat4     baseModel;
+    Mat4     secondaryBaseModel;
+    Vec4     baseTint{1.0f, 1.0f, 1.0f, 1.0f};
+    Vec4     secondaryTint{1.0f, 1.0f, 1.0f, 1.0f};
+    Vec4     pbrParams{0.5f, 0.0f, 0.0f, 0.0f};
+    Vec4     secondaryPbrParams{0.5f, 0.0f, 0.0f, 0.0f};
+    MeshID   mesh = MeshID::TrafficLight;
+    MeshID   secondaryMesh = MeshID::TreeCanopy;
+    float    radius = 0.65f;
+    float    height = 3.0f;
+    float    health = 35.0f;
+    int      pointValue = 100;
+    bool     destroyed = false;
 };
 
 struct RoadNode {
@@ -133,7 +174,18 @@ public:
     bool isTrafficGreenX(int nodeIdx, float simTime) const;
 
     const std::vector<RenderInstance>& staticInstances() const { return m_staticInstances; }
+    std::vector<RenderInstance>& mutableStaticInstances() { return m_staticInstances; }
     const std::vector<BuildingCollider>& colliders() const { return m_colliders; }
+    const std::vector<DestructibleBuilding>& destructibleBuildings() const { return m_destructibleBuildings; }
+    std::vector<DestructibleBuilding>& destructibleBuildings() { return m_destructibleBuildings; }
+    const std::vector<DestructibleProp>& destructibleProps() const { return m_destructibleProps; }
+    std::vector<DestructibleProp>& destructibleProps() { return m_destructibleProps; }
+    void disableCollider(int32_t idx);
+    void lowerColliderToRubble(int32_t idx, float rubbleTopY);
+    void disableTrafficSignal(int32_t baseSignalIdx);
+    bool isTrafficSignalDisabled(size_t signalIdx) const {
+        return signalIdx < m_trafficSignalDisabled.size() && m_trafficSignalDisabled[signalIdx];
+    }
     const std::vector<RoadNode>& roadNodes() const { return m_roadNodes; }
     const std::vector<StreetLampInfo>& streetLamps() const { return m_streetLamps; }
     const std::vector<DockSpawn>& dockSpawns() const { return m_dockSpawns; }
@@ -153,6 +205,9 @@ private:
     std::vector<Vec3> m_pedSpawnPoints;
     std::vector<StoreLocation> m_stores;
     std::vector<TrafficSignalMount> m_trafficSignals;
+    std::vector<bool> m_trafficSignalDisabled;
+    std::vector<DestructibleBuilding> m_destructibleBuildings;
+    std::vector<DestructibleProp> m_destructibleProps;
     std::vector<DecalInstance> m_staticDecals;
 
     struct BridgeSpec {
