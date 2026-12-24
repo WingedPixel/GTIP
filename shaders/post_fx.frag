@@ -173,124 +173,145 @@ vec2 lensHash22(vec2 p) {
 }
 
 // ============================================================================
-// Subtle Physically Modelled Camera Lens Water Streaks & Fine Mist Drops
-//   - 3 sleek gravity-driven running water-streak layers (slender teardrop heads + long glistening rivulets!)
-//   - 1 understated fine static micro-droplet layer (toned down, zero giant blobby circles!)
-//   Returns: xy = gentle refractive normal offset, z = wet mask, w = delicate specular glint
+// Simple, Sparse Refractive Camera-Lens Raindrops with Random Sliding & Fading Streaks
+//   - Only a few larger, crystal-clear refractive water drops across the lens (2 sparse layers)
+//   - Each drop spawns randomly, gathers briefly, then randomly breaks free & slides straight down (+Y)
+//   - Sliding drops leave a narrow refractive wet streak (+ 1-2 micro-beads) that smoothly fades away
+//   Returns: xy = optical dome refraction normal, z = edge/meniscus shadow mask, w = crisp Fresnel glint
 // ============================================================================
-vec4 evalLensRunningStreak(vec2 uvAspect, float time, vec2 gridScale, float speedScale, float seedOff, float density) {
-    vec2 st = uvAspect * gridScale;
-    // Smooth downward gravity flow (+Y is down in Vulkan screen UV)
-    st.y -= time * (0.28 * speedScale);
-
+vec4 evalSparseLensDropLayer(vec2 uvA, float time, vec2 gridScale, float baseRad, float occupancy, float seedOff) {
+    vec2 st = uvA * gridScale;
     vec2 id = floor(st);
-    vec2 gv = fract(st) - 0.5;
+    vec2 gv = fract(st) - 0.5; // Cell-local [-0.5 .. +0.5] (+Y is DOWN in Vulkan UV)
 
-    vec2 rnd = lensHash22(id + vec2(seedOff, seedOff * 1.73));
-    if (rnd.x > density) return vec4(0.0);
+    // Independent per-cell cycle so each cell periodically spawns a brand-new drop at a new random spot
+    vec2 cellSeed = lensHash22(id + vec2(seedOff, seedOff * 1.618));
+    float cycleDur = mix(5.5, 9.5, cellSeed.y);
+    float rawCycle = time / cycleDur + cellSeed.x * 7.13;
+    float cycleIdx = floor(rawCycle);
+    float age      = fract(rawCycle);
 
-    float t = fract(time * (0.26 + 0.22 * rnd.y) * speedScale + rnd.x * 6.2831);
-    float movePhase = clamp((t - 0.10) / 0.90, 0.0, 1.0);
-    float dropY = mix(-0.42, 0.44, movePhase * movePhase * (3.0 - 2.0 * movePhase));
-    // Gentle organic vertical rivulet wander
-    float wiggle = sin(uvAspect.y * 14.0 + rnd.x * 23.0) * 0.075 + sin(uvAspect.y * 29.0 + rnd.y * 13.0) * 0.032;
-    float dropX = (rnd.x - 0.5) * 0.56 + wiggle * (0.35 + 0.65 * movePhase);
+    vec2 rA = lensHash22(id + vec2(cycleIdx * 13.37 + seedOff, cycleIdx * 5.71));
+    vec2 rB = lensHash22(id + vec2(cycleIdx * 29.11 + seedOff * 2.1, cycleIdx * 11.93));
 
-    // Sleek narrow teardrop head at leading edge of the streak
-    vec2 p = gv - vec2(dropX, dropY);
-    vec2 pHead = vec2(p.x * 1.65, p.y * 0.52);
-    float dHead = length(pHead);
-    float headR = mix(0.068, 0.105, rnd.y) * smoothstep(0.0, 0.06, t) * (1.0 - smoothstep(0.88, 1.0, t));
-    float headMask = smoothstep(headR, headR * 0.42, dHead);
-    vec2 headNorm = (headMask > 0.001) ? (pHead / max(headR, 1e-4)) * headMask : vec2(0.0);
+    // Sparse occupancy so only a handful of drops exist on the lens at once
+    if (rA.x > occupancy) return vec4(0.0);
 
-    // Long continuous glistening water streak + subtle micro-beads trailing above the head (gv.y < dropY)
-    float streakMask = 0.0;
-    vec2 streakNorm = vec2(0.0);
-    float streakGlint = 0.0;
-    if (gv.y < dropY && gv.y > -0.48) {
-        float trailFrac = smoothstep(-0.48, dropY, gv.y);
-        float lifeFade = (1.0 - smoothstep(0.84, 1.0, t));
-        float dx = gv.x - dropX;
-        // Continuous slender wet rivulet line tapering gracefully up the glass
-        float lineHalfW = mix(0.012, 0.034, trailFrac) * (0.78 + 0.22 * sin(gv.y * 28.0 + rnd.y * 9.0));
-        float lineMask = smoothstep(lineHalfW, lineHalfW * 0.25, abs(dx)) * trailFrac * lifeFade;
+    // Random spawn position inside upper portion of cell (with generous margin from edges)
+    float xBase  = (rA.y - 0.5) * 0.52;
+    float yStart = mix(-0.36, -0.04, rB.x);
 
-        // Subtle beaded micro-droplets caught along the streak
-        float subY = fract(gv.y * 9.5 + rnd.y * 5.0) - 0.5;
-        vec2 pBead = vec2(dx * 2.1, subY * 0.22);
-        float beadR = 0.052 * trailFrac;
-        float beadMask = smoothstep(beadR, beadR * 0.35, length(pBead)) * trailFrac * lifeFade * 0.72;
+    // ~75% of drops randomly break surface tension and slide downward; others dwell and evaporate
+    bool willSlide  = (rB.y > 0.25);
+    float slideStart = mix(0.14, 0.44, fract(rA.x * 17.3));
+    float slideDur   = mix(0.24, 0.38, fract(rB.x * 13.7));
+    float slideEnd   = min(slideStart + slideDur, 0.86);
+    float slideDist  = willSlide ? mix(0.32, 0.66, fract(rB.y * 19.1)) : 0.0;
 
-        streakMask = clamp(lineMask * 0.68 + beadMask, 0.0, 1.0);
-        if (streakMask > 0.001) {
-            streakNorm = vec2(dx / max(lineHalfW, 1e-3), 0.15) * (streakMask * 0.55);
-            streakGlint = smoothstep(lineHalfW * 0.9, 0.0, abs(dx + lineHalfW * 0.25)) * trailFrac * lifeFade * 0.42;
+    float slideT = clamp((age - slideStart) / max(slideEnd - slideStart, 0.05), 0.0, 1.0);
+    // Gravity acceleration curve: slow breakaway -> brisk slide -> gentle deceleration
+    float slideEase = slideT * slideT * (2.4 - 1.4 * slideT);
+    float yHead = yStart + slideDist * slideEase;
+
+    // Gentle organic horizontal meander as the drop runs vertically down the glass
+    float wiggleAmp = willSlide ? 0.048 : 0.0;
+    float xHead = xBase + (sin(yHead * 13.5 + rA.y * 19.0) * 0.72 + sin(yHead * 27.0 + rB.x * 11.0) * 0.28) * wiggleAmp * slideEase;
+
+    // Smooth spawn-in and end-of-life evaporation
+    float spawnEnv = smoothstep(0.0, 0.08, age);
+    float endEnv   = 1.0 - smoothstep(0.84, 0.99, age);
+    float lifeEnv  = spawnEnv * endEnv;
+    if (lifeEnv < 0.002) return vec4(0.0);
+
+    // Convert cell-local offset into exact isotropic screen-height units so drops are true round water beads!
+    vec2 relHead = (gv - vec2(xHead, yHead)) / gridScale;
+    // Slight teardrop elongation vertically when actively sliding
+    float isMoving = willSlide ? (smoothstep(0.0, 0.15, slideT) * (1.0 - smoothstep(0.85, 1.0, slideT))) : 0.0;
+    vec2 shapeRel = vec2(relHead.x, relHead.y * mix(0.92, 0.78, isMoving));
+    // Subtle gravity belly sag (wider bottom, slightly narrower upper neck)
+    shapeRel.x *= mix(1.06, 0.93, smoothstep(-baseRad, baseRad, relHead.y));
+
+    float R = baseRad * mix(0.78, 1.25, fract(rA.y * 23.7)) * lifeEnv;
+    float dHead = length(shapeRel);
+    float rNorm = dHead / max(R, 1e-4);
+
+    vec2 outNorm = vec2(0.0);
+    float outEdgeShadow = 0.0;
+    float outGlint = 0.0;
+
+    // 1. Large Spherical Refractive Water Drop Head
+    if (rNorm < 1.0) {
+        float domeMask = smoothstep(1.0, 0.82, rNorm);
+        // True hemispherical refraction gradient (strong convex water lens bending the scene behind it!)
+        float zDome = sqrt(max(1.0 - rNorm * rNorm, 0.02));
+        outNorm = (shapeRel / max(R * (0.45 + 0.55 * zDome), 1e-4)) * domeMask;
+
+        // Crisp dark total-internal-reflection meniscus right around the outer rim of the drop
+        outEdgeShadow = smoothstep(0.68, 0.94, rNorm) * domeMask * 0.22;
+
+        // Clean single top-left sky Fresnel crescent catchlight (subtle, transparent on dark glass)
+        float specTop = smoothstep(0.46, 0.08, length((shapeRel / max(R, 1e-4)) + vec2(0.34, 0.36)));
+        float rimArc  = smoothstep(0.65, 0.94, rNorm) * clamp(-shapeRel.y / max(R, 1e-4), 0.0, 1.0) * 0.32;
+        outGlint = (specTop * 0.72 + rimArc) * domeMask;
+    }
+
+    // 2. Narrow Fading Wet Streak Trailing Behind a Sliding Drop (strictly between yStart and yHead)
+    float traveled = yHead - yStart;
+    if (willSlide && traveled > 0.015 && gv.y >= yStart && gv.y < yHead) {
+        // How close this pixel is to the head (1.0 right behind head -> 0.0 at origin yStart)
+        float posFrac = clamp((gv.y - yStart) / max(traveled, 1e-4), 0.0, 1.0);
+        // Streak also dries & fades smoothly over time once the drop passes and finishes sliding!
+        float postSlideFade = 1.0 - smoothstep(slideEnd, 0.96, age);
+        float trailFade = pow(posFrac, 1.35) * postSlideFade * endEnv;
+
+        if (trailFade > 0.01) {
+            float trailEase = clamp((gv.y - yStart) / max(slideDist, 1e-4), 0.0, 1.0);
+            float xTrail = xBase + (sin(gv.y * 13.5 + rA.y * 19.0) * 0.72 + sin(gv.y * 27.0 + rB.x * 11.0) * 0.28) * wiggleAmp * trailEase;
+            float dx = (gv.x - xTrail) / gridScale.x;
+
+            // Slender wet track tapering behind the drop head
+            float halfW = R * mix(0.18, 0.44, posFrac) * (0.86 + 0.14 * sin(gv.y * 30.0 + rB.y * 12.0));
+            float adx = abs(dx);
+            if (adx < halfW) {
+                float trackMask = smoothstep(halfW, halfW * 0.25, adx) * trailFade;
+                // Cylindrical horizontal refraction across the wet streak (fades smoothly as trail dries)
+                vec2 trackNorm = vec2((dx / max(halfW, 1e-4)) * 0.65, 0.10) * trackMask;
+                outNorm += trackNorm * (1.0 - clamp(length(outNorm), 0.0, 1.0));
+                outEdgeShadow = max(outEdgeShadow, smoothstep(halfW * 0.45, halfW * 0.92, adx) * trackMask * 0.08);
+                outGlint = max(outGlint, smoothstep(halfW * 0.65, 0.0, abs(dx + halfW * 0.26)) * trackMask * 0.16);
+            }
         }
     }
 
-    float headGlint = smoothstep(headR * 0.85, headR * 0.18, length(pHead + vec2(headR * 0.28, headR * 0.25))) * headMask;
-    return vec4(headNorm + streakNorm, clamp(headMask + streakMask, 0.0, 1.0), headGlint + streakGlint);
-}
-
-vec4 evalLensFineDrops(vec2 uvAspect, float time, float gridN, float seedOff, float density) {
-    vec2 st = uvAspect * gridN;
-    vec2 id = floor(st);
-    vec2 gv = fract(st) - 0.5;
-
-    vec2 rnd = lensHash22(id + vec2(seedOff, seedOff * 2.17));
-    if (rnd.x > density) return vec4(0.0);
-
-    float speed = 0.32 + 0.28 * rnd.y;
-    float cycle = floor(time * speed + rnd.x * 13.7);
-    float age   = fract(time * speed + rnd.x * 13.7);
-    vec2 cRnd = lensHash22(id + vec2(cycle * 7.13 + seedOff, cycle * 3.91));
-    vec2 pos = (cRnd - 0.5) * 0.60;
-    vec2 rel = gv - pos;
-    // Slight vertical gravity sag
-    rel.y *= 0.85;
-    float dist = length(rel);
-
-    float baseR = mix(0.036, 0.068, cRnd.y);
-    float lifeEnv = smoothstep(0.0, 0.05, age) * (1.0 - smoothstep(0.65, 1.0, age));
-    float rad = baseR * lifeEnv;
-    float dropMask = smoothstep(rad, rad * 0.42, dist) * lifeEnv;
-    vec2 norm = (dropMask > 0.001) ? (rel / max(rad, 1e-4)) * dropMask : vec2(0.0);
-    float glint = smoothstep(rad * 0.85, rad * 0.15, length(rel + vec2(rad * 0.28, rad * 0.28))) * dropMask * 0.65;
-    return vec4(norm, dropMask, glint);
+    return vec4(outNorm, outEdgeShadow, outGlint);
 }
 
 vec4 evalScreenRaindrops(vec2 uv, float aspect) {
     float rain = clamp(scene.weatherParams.x, 0.0, 1.0);
-    if (rain < 0.03) return vec4(0.0);
+    if (rain < 0.04) return vec4(0.0);
 
     float time = scene.cameraPosTime.w;
-    vec3 camFwd = -vec3(scene.view[0][2], scene.view[1][2], scene.view[2][2]);
-    float pitchBoost = clamp(0.85 + camFwd.y * 0.55, 0.60, 1.25);
-    float effRain = clamp(rain * pitchBoost, 0.0, 1.0);
-
     vec2 uvA = vec2(uv.x * aspect, uv.y);
 
-    // 3 layered slender streaming water streaks + 1 subtle fine mist droplet layer
-    vec4 streakA = evalLensRunningStreak(uvA, time, vec2(5.6, 1.8), 1.15, 11.3, effRain * 0.78);
-    vec4 streakB = evalLensRunningStreak(uvA, time, vec2(9.2, 2.7), 0.92, 37.9, effRain * 0.76);
-    vec4 streakC = evalLensRunningStreak(uvA, time, vec2(13.8, 3.8), 1.35, 67.1, effRain * 0.68);
-    vec4 fineDot = evalLensFineDrops(uvA, time, 11.0, 119.7, effRain * 0.32);
+    // Just 2 sparse layers -> ~6-9 larger refractive drops on screen at once, clean & uncluttered!
+    vec4 heroDrops = evalSparseLensDropLayer(uvA, time, vec2(3.4, 1.35), 0.022, rain * 0.42, 13.7);
+    vec4 midDrops  = evalSparseLensDropLayer(uvA, time, vec2(4.9, 1.85), 0.014, rain * 0.30, 57.3);
 
-    vec2 totalNorm = streakA.xy * 0.90 + streakB.xy * 0.72 + streakC.xy * 0.52 + fineDot.xy * 0.45;
-    float totalMask = clamp(streakA.z * 0.85 + streakB.z * 0.72 + streakC.z * 0.55 + fineDot.z * 0.48, 0.0, 1.0);
-    float totalGlint = clamp(streakA.w * 0.85 + streakB.w * 0.70 + streakC.w * 0.55 + fineDot.w * 0.45, 0.0, 1.0);
-    return vec4(totalNorm * rain, totalMask * rain, totalGlint * rain);
+    vec2 totalNorm   = heroDrops.xy + midDrops.xy * 0.78;
+    float totalEdge  = clamp(heroDrops.z + midDrops.z * 0.75, 0.0, 0.35);
+    float totalGlint = clamp(heroDrops.w + midDrops.w * 0.80, 0.0, 1.0);
+    return vec4(totalNorm * rain, totalEdge * rain, totalGlint * rain);
 }
 
 vec3 computeFinalSrgb(vec2 uv, float aspect, out vec3 outBloom, out vec3 outGlareFlare) {
-    // Subtle refractive camera-lens water streaks & fine drops during rainy weather
+    // Clean refractive camera-lens water drops & fading vertical streaks during rainy weather
     vec4 lensDrop = evalScreenRaindrops(uv, aspect);
-    vec2 sampleUV = clamp(uv - lensDrop.xy * vec2(0.015 / max(aspect, 0.5), 0.015), vec2(0.001), vec2(0.999));
+    vec2 refractShift = lensDrop.xy * vec2(0.042 / max(aspect, 0.5), 0.042);
+    vec2 sampleUV = clamp(uv - refractShift, vec2(0.001), vec2(0.999));
 
     vec2 centered = sampleUV - 0.5;
     float r2 = dot(centered, centered);
-    vec2 caOffset = centered * (r2 * 0.0028) + lensDrop.xy * 0.0012;
+    vec2 caOffset = centered * (r2 * 0.0028) + lensDrop.xy * 0.0022;
 
     vec3 hdr;
     hdr.r = texture(uTaaHistoryTex, clamp(sampleUV + caOffset, vec2(0.001), vec2(0.999))).r;
@@ -298,17 +319,10 @@ vec3 computeFinalSrgb(vec2 uv, float aspect, out vec3 outBloom, out vec3 outGlar
     hdr.b = texture(uTaaHistoryTex, clamp(sampleUV - caOffset, vec2(0.001), vec2(0.999))).b;
     hdr = max(hdr, vec3(0.0));
 
-    // Delicate wet-glass softening & glistening highlight inside rain streaks
-    if (lensDrop.z > 0.01) {
-        vec2 blurStep = vec2(0.0018 / max(aspect, 0.5), 0.0018) * (0.4 + 0.6 * lensDrop.z);
-        vec3 wetBlur = 0.25 * (
-            texture(uTaaHistoryTex, clamp(sampleUV + vec2( blurStep.x,  blurStep.y), 0.001, 0.999)).rgb +
-            texture(uTaaHistoryTex, clamp(sampleUV + vec2(-blurStep.x,  blurStep.y), 0.001, 0.999)).rgb +
-            texture(uTaaHistoryTex, clamp(sampleUV + vec2( blurStep.x, -blurStep.y), 0.001, 0.999)).rgb +
-            texture(uTaaHistoryTex, clamp(sampleUV + vec2(-blurStep.x, -blurStep.y), 0.001, 0.999)).rgb
-        );
-        hdr = mix(hdr, max(wetBlur, vec3(0.0)) * 1.05, clamp(lensDrop.z * 0.24, 0.0, 0.28));
-        vec3 dropHighlight = (scene.skyHorizonColor.rgb * 0.50 + vec3(0.32, 0.40, 0.54) + vec3(0.75, 0.85, 1.0) * scene.weatherParams.w) * (lensDrop.w * 0.24);
+    // Crisp optical meniscus rim shading & subtle Fresnel catchlight on refractive drops (zero muddy blur!)
+    if (lensDrop.z > 0.002 || lensDrop.w > 0.002) {
+        hdr *= (1.0 - lensDrop.z);
+        vec3 dropHighlight = (scene.skyHorizonColor.rgb * 0.45 + vec3(0.28, 0.35, 0.46) + vec3(0.75, 0.85, 1.05) * scene.weatherParams.w) * (lensDrop.w * 0.20);
         hdr += dropHighlight;
     }
 

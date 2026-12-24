@@ -29,22 +29,25 @@ void main() {
     vec3 camRight = vec3(scene.view[0][0], scene.view[1][0], scene.view[2][0]);
     vec3 camUp    = vec3(scene.view[0][1], scene.view[1][1], scene.view[2][1]);
 
-    // Type 3: Thicker, crisp world-space slanted falling rain streaks (distance-compensated width!)
-    // Type 4: Small bouncing micro-droplet splash burst right above wet asphalt/water!
+    // Type 3: Crisp near-vertical falling 3D rain streaks aligned exactly to true velocity vector
+    // Type 4: Small bouncing micro-droplet splash burst right above wet asphalt/water
     vec3 worldPos;
+    vec4 outCol = inColor;
     if (inType > 3.5) {
         // Upright camera-facing micro-droplet splash cluster (small & realistic, never a giant flat circle!)
         worldPos = inPos + (camRight * corner.x + camUp * (corner.y * 0.85)) * inSize;
     } else if (inType > 2.5) {
-        vec3 rainAxis = normalize(vec3(scene.weatherWind.x * 0.08, -1.0, scene.weatherWind.y * 0.08));
+        // Match exact world fall velocity: {windX * 0.08, -25.0, windZ * 0.08} (~4 deg gentle natural breeze!)
+        vec3 rainAxis = normalize(vec3(scene.weatherWind.x * 0.08, -25.0, scene.weatherWind.y * 0.08));
         vec3 toCamVec = scene.cameraPosTime.xyz - inPos;
         float camDist = max(length(toCamVec), 0.5);
         vec3 toCam = toCamVec / camDist;
         vec3 sideAxis = normalize(cross(toCam, rainAxis) + vec3(1e-4, 0.0, 0.0));
-        // Thick enough to survive TAA & read clearly across the whole street (min angular thickness at distance!)
-        float halfW = max(inSize * 0.115, camDist * 0.0034);
-        float halfH = inSize * 1.95;
+        // Clean distance-compensated width; softly fade ultra-near drops so none clip huge across the lens
+        float halfW = clamp(max(inSize * 0.048, camDist * 0.0018), 0.008, 0.036);
+        float halfH = inSize * 1.42;
         worldPos = inPos + sideAxis * (corner.x * halfW) + rainAxis * (corner.y * halfH);
+        outCol.a *= smoothstep(1.2, 3.2, camDist);
     } else {
         // Slightly stretch horizontal halo for siren/neon flares (type == 2)
         vec2 scale = (inType > 1.5) ? vec2(1.45, 1.0) : vec2(1.0);
@@ -52,7 +55,7 @@ void main() {
     }
 
     vLocalUV = corner;
-    vColor = inColor;
+    vColor = outCol;
     vType = inType;
 
     gl_Position = scene.viewProj * vec4(worldPos, 1.0);

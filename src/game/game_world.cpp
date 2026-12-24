@@ -1114,10 +1114,10 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
             s_rainAccum += dt * (540.0f * gfx.rainIntensity);
             int spawnCount = std::min(static_cast<int>(s_rainAccum), 36);
             s_rainAccum -= static_cast<float>(spawnCount);
-            const Vec3 rainVel{gfx.windSpeedX * 0.22f, -24.0f, gfx.windSpeedZ * 0.22f};
+            const Vec3 rainVel{gfx.windSpeedX * 0.08f, -25.0f, gfx.windSpeedZ * 0.08f};
             for (int r = 0; r < spawnCount; ++r) {
                 float ang = randRange(0.0f, TWO_PI);
-                float rad = std::sqrt(rand01()) * 27.0f + 1.0f;
+                float rad = std::sqrt(rand01()) * 27.0f + 1.8f;
                 Vec3 rp{
                     m_camera.position.x + std::cos(ang) * rad + m_camera.forward.x * 7.5f,
                     m_camera.position.y + randRange(3.5f, 18.5f),
@@ -1126,10 +1126,10 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
                 spawnParticle(
                     rp,
                     rainVel,
-                    {0.84f, 0.91f, 1.00f, randRange(0.46f, 0.76f) * gfx.rainIntensity},
-                    randRange(0.55f, 0.92f),
+                    {0.84f, 0.91f, 1.00f, randRange(0.36f, 0.62f) * gfx.rainIntensity},
+                    randRange(0.50f, 0.85f),
                     randRange(0.55f, 0.95f),
-                    3.0f // Type 3: Thicker motion-stretched 3D rain streak!
+                    3.0f // Type 3: Crisp near-vertical 3D falling rain streak
                 );
             }
 

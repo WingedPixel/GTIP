@@ -1151,6 +1151,41 @@ Implemented a zero-dependency C++20 glTF 2.0 Binary (`.glb`) mesh & embedded PBR
 
 ---
 
+### Prompt #33 — Fix Sideways 3D Raindrops & Simplify Screen-Space Rain Post-Process to Sparse Sliding Refractive Drops
+- **Timestamp (Start)**: `2026-12-23T22:04:58-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-23T22:10:40-05:00`
+- **Duration**: `~5m 42s` (root-cause fix for 60° sideways rain axis, sparse sliding refractive drop post-FX redesign, rebuild, visual frame inspection & full 6-scenario headless Vulkan validation, commit & push)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `144 chars` / `26 words` (`~34 est. input tokens`)
+
+#### Exact Prompt
+```text
+raindrops look like they fall side ways, make the rain drop post process simpler with only a few larger refractive drops that will randomly slide down and cause streaks that fade
+```
+
+#### Assistant Response
+```text
+Fixed the sideways 3D falling rain orientation and replaced the dense multi-layer screen-space rain post-process with a simpler, sparse refractive water-drop shader, rebuilt all 47 shaders + Release x64 GTIP.exe (0 warnings/errors), visually verified the updated rainy frame captures, passed all 6 headless Vulkan validation scenarios (ValErrors=0, ValWarnings=0), updated PROMPT.md, and pushed to https://github.com/WingedPixel/GTIP.
+
+1. Fixed Sideways 3D Falling Raindrops (`shaders/particles.vert`, `shaders/particles.frag`, `src/game/game_world.cpp`):
+- Root cause: During Rainy weather, `scene.weatherWind` is in m/s (`19.0, -11.5`), and `particles.vert` computed `rainAxis = normalize(vec3(wind.x * 0.08, -1.0, wind.y * 0.08))` without the `-25.0` vertical fall speed — tilting every 3D rain streak ~60° sideways across the screen even though the particles were falling vertically.
+- Matched `rainAxis` in `particles.vert` directly to the true 3D fall velocity `normalize(vec3(wind.x * 0.08, -25.0, wind.y * 0.08))` and tuned `rainVel` in `game_world.cpp` to `{windX * 0.08f, -25.0f, windZ * 0.08f}` (~4° subtle natural breeze).
+- Refined rain streak width (`clamp(max(inSize * 0.048, camDist * 0.0018), 0.008, 0.036)`), fixed the leading bottom-tip highlight (`vLocalUV.y > 0`), and smoothly faded streaks passing within 1.2–3.2 m of the camera lens so no oversized bars cross the view.
+
+2. Simpler Sparse Refractive Lens-Drop Post-Process (`shaders/post_fx.frag`):
+- Replaced the 4 dense scrolling rain/mist layers with 2 sparse stationary-cell layers (`3.4×1.35` hero drops + `4.9×1.85` medium drops, yielding ~6–8 larger isotropic round/teardrop water beads across the lens at once).
+- Each drop spawns at a random spot on an independent 5.5–9.5 s cycle, dwells briefly while gathering, then ~75% randomly break surface tension and accelerate downward under gravity (`+Y` in Vulkan UV) with subtle organic meander.
+- True 3D hemispherical dome refraction (`refractShift = 0.042` screen height) visibly bends buildings, street lines, and lights behind each drop with a crisp dark meniscus edge and a single subtle top-left Fresnel catchlight (removing muddy blur and twin-dot artifacts on dark buildings).
+- Sliding drops leave a slender cylindrical refractive wet streak strictly along their traveled path that smoothly tapers and fades away as it dries.
+
+3. Build & Verification:
+- Compiled all 47 shaders + Release x64 `GTIP.exe` (`0` warnings, `0` errors).
+- Visually verified `rainy_city.png` (98.2 FPS @ 1280×720) confirming straight near-vertical 3D rain and clean sparse refractive drops with fading trails.
+- All 6 scenarios in `validate_headless.ps1` (`city_clear`, `ocean_waves`, `rainy_city`, `wire_overlay`, `rvt_pages`, `debug_dropdown`) PASSED with `ValErrors=0`, `ValWarnings=0`, `ExitCode=0`.
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

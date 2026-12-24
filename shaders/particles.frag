@@ -39,18 +39,17 @@ void main() {
     }
 
     if (vType > 2.5) {
-        // Type 3: Thicker, luminous motion-stretched raindrop streak with bright center core & specular tip
-        float coreX = exp(-vLocalUV.x * vLocalUV.x * 3.2);
-        float glintCore = exp(-vLocalUV.x * vLocalUV.x * 12.0) * 0.55;
-        float yFade = smoothstep(1.0, 0.12, abs(vLocalUV.y));
-        // Slightly brighter leading drop tip at bottom (vLocalUV.y < 0)
-        float tipBoost = 1.0 + smoothstep(0.2, -0.75, vLocalUV.y) * 0.55;
+        // Type 3: Crisp near-vertical falling raindrop filament with subtle luminous leading bottom tip (+Y along rainAxis)
+        float coreX = exp(-vLocalUV.x * vLocalUV.x * 4.5);
+        float glintCore = exp(-vLocalUV.x * vLocalUV.x * 16.0) * 0.45;
+        float yFade = smoothstep(1.0, 0.15, abs(vLocalUV.y));
+        float tipBoost = 1.0 + smoothstep(-0.2, 0.78, vLocalUV.y) * 0.48;
         float streak = (coreX + glintCore) * yFade;
-        vec3 rainLit = max(scene.skyHorizonColor.rgb * 1.25 + vec3(0.55, 0.64, 0.78) + vec3(1.1, 1.25, 1.55) * scene.weatherParams.w, vec3(0.50));
+        vec3 rainLit = max(scene.skyHorizonColor.rgb * 1.15 + vec3(0.48, 0.56, 0.68) + vec3(0.95, 1.10, 1.35) * scene.weatherParams.w, vec3(0.42));
         rgb *= rainLit * tipBoost;
-        alpha *= streak;
+        alpha *= streak * 0.85;
         if (alpha < 0.005) discard;
-        outColor = vec4(max(rgb, vec3(0.0)), clamp(alpha, 0.0, 0.92));
+        outColor = vec4(max(rgb, vec3(0.0)), clamp(alpha, 0.0, 0.82));
         return;
     }
 
