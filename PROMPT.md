@@ -1339,6 +1339,64 @@ Using the bug report's exact headless replay viewpoint (`--cam-pos -0.094,16.253
 
 ---
 
+### Prompt #38 — Question: Why Office Building Ground Floors Are Solid Concrete Instead of Glass Interiors
+- **Timestamp (Start)**: `2026-12-24T17:36:34-05:00`
+- **Timestamp (Completed)**: `2026-12-24T17:37:15-05:00`
+- **Duration**: `~41s` (code & commit inspection)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `86 chars` / `16 words` (`~22 est. input tokens`)
+
+#### Exact Prompt
+```text
+why are the bottom floors of the office buildings concrete now and not glass with interiors?
+```
+
+#### Assistant Response
+```text
+That was an unintended side effect of commit `2c7e5b6` (Prompt #35), when `solidTrimBone()` was added to stop pilasters, cornices, mullions, mechanical bands, and roofs from projecting parallax windows.
+
+The ground-floor lobby podium tiers of all three office/city building meshes in `src/world/mesh_generator.cpp` were also tagged with `solidTrimBone()`:
+- `buildSkyscraperTower()` (`y = 0.00..0.078`, line 680)
+- `buildSkyscraperGlass()` (`y = 0.00..0.088`, line 726)
+- `buildMidriseBuilding()` (`y = 0.00..0.158`, line 776)
+
+In `shaders/gbuffer.frag` (lines 398-440), any vertex with `solidTrimBone()` (`vAnimParams.x > 0.5`) forces `winMask = 0.0` and replaces the window facade with a flat matte stone/concrete material — turning those entire bottom lobby floors into blank concrete/steel blocks instead of glass lobbies with interiors.
+
+Would you like me to remove `solidTrimBone()` from those ground-floor lobby tiers (while keeping cornices, pilasters, mullions, mechanical floors, and roofs solid) so the bottom floors have glass windows and parallax interiors again?
+```
+
+---
+
+### Prompt #39 — Restore Glass-Curtain Lobby Interiors on Office & Midrise Ground Floors
+- **Timestamp (Start)**: `2026-12-24T17:37:25-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-24T17:39:15-05:00`
+- **Duration**: `~1m 50s` (mesh updates in `mesh_generator.cpp`, Release x64 rebuild, 6-scenario headless Vulkan validation, street-level visual verification, commit & push)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `3 chars` / `1 word` (`~1 est. input token`)
+
+#### Exact Prompt
+```text
+yes
+```
+
+#### Assistant Response
+```text
+Restored glass facades with parallax cubemap interiors on the ground-floor lobby tiers of all office and midrise building meshes, rebuilt Release x64 `GTIP.exe` (`0` warnings, `0` errors), verified the street-level lobbies visually in headless captures, passed all 6 headless Vulkan validation scenarios (`ValErrors=0`, `ValWarnings=0`), updated `PROMPT.md`, and pushed to `origin main`.
+
+### Changes Made (`src/world/mesh_generator.cpp`)
+- `buildSkyscraperTower()`: Removed `solidTrimBone()` from the ground-floor lobby podium (`y = 0.00..0.078`), restored full neutral tint (`facadeMain`), and matched its horizontal bay count (`3x1`) to the lower tower shaft so lobby windows align cleanly with the facade above.
+- `buildSkyscraperGlass()`: Removed `solidTrimBone()` from the ground-floor octagonal lobby (`y = 0.00..0.088`) and restored `glassTint` (`2x1` bays); its podium roof cap remains solid trim.
+- `buildMidriseBuilding()`: Removed `solidTrimBone()` from the street-level base floor (`y = 0.00..0.158`) and restored `bodyCol` (`2x1` bays) for glass storefront/lobby interiors.
+- Kept all narrow cornice ledges, corner pilasters, tapered structural mullions, recessed mechanical bands, and roof caps tagged as `solidTrimBone()` so trim geometry stays clean and never bleeds window interiors.
+
+### Build & Verification
+- Rebuilt all 47 shaders + Release x64 `GTIP.exe` via `build.ps1 -Config Release` (`0` warnings, `0` errors).
+- Visually confirmed restored ground-floor glass lobby interiors on `SkyscraperTower`, `SkyscraperGlass`, and `MidriseBuilding` in both `build/validation/city_clear.png` and a street-level dusk capture (`ExitCode=0`).
+- Ran all 6 scenarios in `validate_headless.ps1` (`city_clear`, `ocean_waves`, `rainy_city`, `wire_overlay`, `rvt_pages`, `debug_dropdown`): **6/6 PASS**, `ValErrors=0`, `ValWarnings=0`, `ExitCode=0`.
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

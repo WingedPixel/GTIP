@@ -676,8 +676,8 @@ MeshData buildSkyscraperTower() {
     const Vec3 darkMetal{0.26f, 0.30f, 0.36f};
     const Vec4 trim = solidTrimBone();
 
-    // Grand lobby podium + overhanging stone cornice ledge (solid trim, zero window bleed!)
-    mb.addArchitecturalBox({-0.50f, 0.00f, -0.50f}, {0.50f, 0.078f, 0.50f}, stoneTrim, 2.0f, 2.0f, 1.0f, 0.64f, 0.92f, false, trim);
+    // Grand glass-curtain lobby podium (3x1 window bays -> parallax interiors!) + overhanging stone cornice ledge
+    mb.addArchitecturalBox({-0.50f, 0.00f, -0.50f}, {0.50f, 0.078f, 0.50f}, facadeMain, 3.0f, 3.0f, 1.0f, 0.72f, 0.94f, false);
     mb.addBox({-0.525f, 0.080f, -0.525f}, {0.525f, 0.100f, 0.525f}, stoneTrim * 0.96f, 2.0f, 0.2f, 0.86f, 1.0f, true, trim);
 
     // Lower tower shaft with crisp integer 3x5 window-bay UVs
@@ -723,7 +723,8 @@ MeshData buildSkyscraperGlass() {
     const Vec3 trimSteel{0.52f, 0.58f, 0.66f};
     const Vec4 trim = solidTrimBone();
 
-    mb.addOctagonShaft(0.0f, 0.0f, 0.0f, 0.088f, 0.50f, 0.50f, 0.48f, 0.48f, 0.22f, trimSteel, 2.0f, 1.0f, 0.66f, 0.92f, true, false, trim);
+    // Grand glass-curtain lobby podium (2x1 window bays -> parallax interiors!; roof cap stays solid trim)
+    mb.addOctagonShaft(0.0f, 0.0f, 0.0f, 0.088f, 0.50f, 0.50f, 0.48f, 0.48f, 0.22f, glassTint, 2.0f, 1.0f, 0.74f, 0.94f, true, false);
     mb.addOctagonShaft(0.0f, 0.0f, 0.090f, 0.498f, 0.465f, 0.465f, 0.44f, 0.44f, 0.25f, glassTint, 2.0f, 5.0f, 0.80f, 0.96f, true, false);
     mb.addOctagonShaft(0.0f, 0.0f, 0.500f, 0.533f, 0.415f, 0.415f, 0.415f, 0.415f, 0.25f, trimSteel * 0.70f, 2.0f, 0.5f, 0.72f, 0.86f, false, false, trim);
     // Upper cantilevered glass tier overhangs recessed mechanical band -> capBottom=true for solid underside!
@@ -773,7 +774,8 @@ MeshData buildMidriseBuilding() {
     const Vec3 darkRoof{0.34f, 0.36f, 0.40f};
     const Vec4 trim = solidTrimBone();
 
-    mb.addArchitecturalBox({-0.49f, 0.00f, -0.49f}, {0.49f, 0.158f, 0.49f}, {0.72f, 0.71f, 0.70f}, 2.0f, 2.0f, 1.0f, 0.62f, 0.88f, false, trim);
+    // Street-level glass storefront/lobby base (2x1 window bays -> parallax interiors!) + stone cornice belt
+    mb.addArchitecturalBox({-0.49f, 0.00f, -0.49f}, {0.49f, 0.158f, 0.49f}, bodyCol, 2.0f, 2.0f, 1.0f, 0.70f, 0.92f, false);
     mb.addBox({-0.52f, 0.160f, -0.52f}, {0.52f, 0.190f, 0.52f}, trimCol, 2.0f, 0.2f, 0.82f, 0.96f, true, trim);
 
     // Main multi-story masonry/glass shaft (2x3 integer window bays, cleanly separated from cornices)
