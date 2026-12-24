@@ -1,0 +1,12 @@
+# Optional per-vehicle override config for GTIP .glb models.
+# Copy this file to "vehicles.cfg" in assets/vehicles/ to customize orientation,
+# scale, ride height, or whether GTIP should still render procedural wheels.
+#
+# Columns:
+#   filename   yaw_deg   scale   y_offset   keep_wheels (0=GLB has wheels, 1=use GTIP spinning wheels)
+#
+# Examples:
+# sports_car.glb    180.0   1.00   0.00   0
+# sedan.glb           0.0   1.02   0.00   0
+# police_car.glb    -90.0   1.00   0.00   0
+# pickup_truck.glb    0.0   1.00   0.25   1

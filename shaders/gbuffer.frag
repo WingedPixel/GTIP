@@ -467,6 +467,32 @@ void main() {
         coat = 0.0;
         texNormal.xy += evalMicroNormalDetail(vWorldPos, 3.8, 0.009 * microFade);
         normalStrength = 0.75;
+    } else if (matType >= 16) {
+        // Imported glTF 2.0 (.glb) 3D Vehicle/Asset with Embedded 1024x1024 PBR Albedo (RGB sRGB) + Roughness (A)!
+        float assetLayer = float(matType - 16);
+        vec4 rawAsset = texture(uAssetAlbedoArray, vec3(vUV, assetLayer));
+        vec3 assetLin = pow(max(rawAsset.rgb, vec3(0.0)), vec3(2.2));
+        albedo = assetLin * vVertColor.rgb * vAlbedoTint.rgb;
+        ao = clamp(vVertColor.a, 0.20, 1.0);
+
+        // Combine per-texel glTF metallicRoughnessTexture (alpha) with per-primitive glTF material scalars
+        float primRough = (vAnimParams.x > 0.01) ? vAnimParams.x : vPbrParams.x;
+        float texRough  = rawAsset.a;
+        roughness = clamp(mix(primRough, texRough, 0.85), 0.06, 0.96);
+        metallic  = clamp((vAnimParams.y > 0.001) ? vAnimParams.y : vPbrParams.y, 0.0, 0.95);
+        emissive  = max(vPbrParams.z, vAnimParams.z);
+
+        // Glossy painted body & glass get automotive clearcoat; matte tires/grilles stay rough & non-coated
+        float glossMask = smoothstep(0.62, 0.18, roughness);
+        float baseCoat  = (vAnimParams.w > 0.001) ? vAnimParams.w : 0.85;
+        coat = clamp(baseCoat * glossMask, 0.0, 0.95);
+
+        // Subtle metallic flake micro-normal only on glossy clearcoated surfaces
+        vec3 flakeCoord = vWorldPos * 235.0;
+        float flakeX = hash21(floor(flakeCoord.xz + flakeCoord.y * 1.37)) - 0.5;
+        float flakeY = hash21(floor(flakeCoord.xy * 1.19 - flakeCoord.z * 0.93)) - 0.5;
+        texNormal = normalize(vec3(flakeX * 0.08, flakeY * 0.08, 1.0));
+        normalStrength = 0.22 * glossMask * mix(0.35, 1.0, microFade);
     }
 
     vec3 localN = normalize(vec3(texNormal.xy * normalStrength, max(texNormal.z, 0.1)));
@@ -475,8 +501,11 @@ void main() {
         N = -N;
     }
 
+    // Map imported .glb vehicles (matType >= 16) to CarPaint (8) for rain wetness & deferred lighting compatibility
+    int gbufMatType = (matType >= 16) ? 8 : matType;
+
     // Apply World-Space Rain Wetness Map, porosity darkening, standing puddles & animated raindrop ripples!
-    applyRainWetnessPBR(vWorldPos, N, albedo, roughness, coat, metallic, matType);
+    applyRainWetnessPBR(vWorldPos, N, albedo, roughness, coat, metallic, gbufMatType);
 
     // Unjittered screen-space motion vector: currUV - prevUV
     vec2 currNDC = vCurrClipUnjittered.xy / (abs(vCurrClipUnjittered.w) > 1e-5 ? vCurrClipUnjittered.w : 1e-5);
@@ -486,6 +515,6 @@ void main() {
 
     outAlbedo      = vec4(clamp(albedo, 0.0, 1.0), ao);
     outNormalRough = vec4(N, roughness);
-    outMaterial    = vec4(metallic, clamp(emissive / 12.0, 0.0, 1.0), clamp(float(matType) / 16.0, 0.0, 1.0), coat);
+    outMaterial    = vec4(metallic, clamp(emissive / 12.0, 0.0, 1.0), clamp(float(gbufMatType) / 16.0, 0.0, 1.0), coat);
     outVelocity    = currUV - prevUV;
 }

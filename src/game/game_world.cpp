@@ -1,5 +1,6 @@
 #include "game/game_world.h"
 #include "renderer/gpu_types.h"
+#include "world/glb_loader.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -4292,13 +4293,28 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
 
         const float distToCam = distanceXZ(v.pos, m_camera.position);
         if (distToCam < 480.0f) {
+            const GlbVehicleOverrideInfo& glbInfo = GlbLoader::getVehicleOverride(v.bodyMesh);
             RenderInstance body{};
             body.mesh = v.bodyMesh;
             body.model = Mat4::trs(v.pos, v.yaw, v.pitch, v.roll, {1.0f, 1.0f, 1.0f});
             body.prevModel = Mat4::trs(v.prevPos, v.prevYaw, v.pitch, v.roll, {1.0f, 1.0f, 1.0f});
             if (v.wrecked) {
                 body.albedoTint = {0.12f, 0.11f, 0.11f, 0.92f};
-                body.pbrParams = {0.92f, 0.15f, 0.0f, static_cast<float>(MaterialType::WoodMetal)};
+                body.pbrParams = {
+                    0.92f, 0.15f, 0.0f,
+                    (glbInfo.loaded && glbInfo.albedoTextureLayer >= 0)
+                        ? static_cast<float>(16 + glbInfo.albedoTextureLayer)
+                        : static_cast<float>(MaterialType::WoodMetal)
+                };
+            } else if (glbInfo.loaded && glbInfo.albedoTextureLayer >= 0) {
+                // Imported textured .glb vehicle: preserve full embedded 1024x1024 PBR texture color!
+                body.albedoTint = {1.0f, 1.0f, 1.0f, -1.0f};
+                body.pbrParams = {
+                    v.isBoat ? 0.24f : 0.22f,
+                    v.isBoat ? 0.20f : 0.45f,
+                    (v.playerControlled && g_aux.playerBraking) ? 0.35f : 0.0f,
+                    static_cast<float>(16 + glbInfo.albedoTextureLayer)
+                };
             } else {
                 const bool matteFinish = (v.bodyMesh == MeshID::SemiBoxTruckBody);
                 body.albedoTint = {v.bodyColor.x, v.bodyColor.y, v.bodyColor.z, -1.0f};
@@ -4314,7 +4330,9 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
             m_dynamicInstances.push_back(body);
 
             // Render 4 (cars/SUV/pickup/police) or 6 (SemiBoxTruck) spinning wheels
-            if (!v.isBoat && distToCam < 240.0f) {
+            // Skip separate procedural wheels if a loaded .glb already has integrated wheels!
+            const bool skipProceduralWheels = glbInfo.loaded && glbInfo.hasIntegratedWheels;
+            if (!v.isBoat && !skipProceduralWheels && distToCam < 240.0f) {
                 const VehicleProfile& prof = getVehicleProfile(v.bodyMesh);
                 const Mat4 carRot = Mat4::rotateY(v.yaw) * Mat4::rotateX(v.pitch) * Mat4::rotateZ(v.roll);
                 const Mat4 prevCarRot = Mat4::rotateY(v.prevYaw) * Mat4::rotateX(v.pitch) * Mat4::rotateZ(v.roll);

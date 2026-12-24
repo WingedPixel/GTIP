@@ -1,0 +1,1565 @@
+#include "glb_loader.h"
+#include "../core/math.h"
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <objbase.h>
+#include <wincodec.h>
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace gtip {
+
+namespace {
+
+// ============================================================================
+// 1. Minimal Zero-Dependency JSON Parser (RFC 8259 compliant for glTF 2.0)
+// ============================================================================
+struct JsonValue {
+    enum class Type { Null, Bool, Number, String, Array, Object };
+    Type type = Type::Null;
+    bool boolVal = false;
+    double numVal = 0.0;
+    std::string strVal;
+    std::vector<JsonValue> arrVal;
+    std::unordered_map<std::string, JsonValue> objVal;
+
+    bool isNull() const { return type == Type::Null; }
+    bool isBool() const { return type == Type::Bool; }
+    bool isNumber() const { return type == Type::Number; }
+    bool isString() const { return type == Type::String; }
+    bool isArray() const { return type == Type::Array; }
+    bool isObject() const { return type == Type::Object; }
+
+    const JsonValue* get(const std::string& key) const {
+        if (type != Type::Object) return nullptr;
+        auto it = objVal.find(key);
+        return (it != objVal.end()) ? &it->second : nullptr;
+    }
+
+    int asInt(int def = 0) const { return isNumber() ? static_cast<int>(numVal) : def; }
+    uint32_t asUInt(uint32_t def = 0) const {
+        return (isNumber() && numVal >= 0.0) ? static_cast<uint32_t>(numVal) : def;
+    }
+    float asFloat(float def = 0.0f) const { return isNumber() ? static_cast<float>(numVal) : def; }
+    bool asBool(bool def = false) const { return isBool() ? boolVal : def; }
+    const std::string& asString() const {
+        static const std::string kEmpty;
+        return isString() ? strVal : kEmpty;
+    }
+};
+
+class JsonParser {
+public:
+    JsonParser(const char* data, size_t len) : m_data(data), m_len(len), m_pos(0) {
+        // Skip optional UTF-8 BOM
+        if (m_len >= 3 &&
+            static_cast<uint8_t>(m_data[0]) == 0xEF &&
+            static_cast<uint8_t>(m_data[1]) == 0xBB &&
+            static_cast<uint8_t>(m_data[2]) == 0xBF) {
+            m_pos = 3;
+        }
+    }
+
+    bool parse(JsonValue& out) {
+        skipWs();
+        if (!parseValue(out, 0)) return false;
+        skipWs();
+        return true;
+    }
+
+private:
+    const char* m_data;
+    size_t m_len;
+    size_t m_pos;
+
+    static constexpr int MAX_DEPTH = 96;
+
+    void skipWs() {
+        while (m_pos < m_len) {
+            char c = m_data[m_pos];
+            if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\0') {
+                ++m_pos;
+            } else {
+                break;
+            }
+        }
+    }
+
+    bool parseValue(JsonValue& out, int depth) {
+        if (depth > MAX_DEPTH) return false;
+        skipWs();
+        if (m_pos >= m_len) return false;
+        char c = m_data[m_pos];
+        if (c == '{') return parseObject(out, depth + 1);
+        if (c == '[') return parseArray(out, depth + 1);
+        if (c == '"') {
+            out.type = JsonValue::Type::String;
+            return parseString(out.strVal);
+        }
+        if (c == 't') return parseLiteral("true", out, true);
+        if (c == 'f') return parseLiteral("false", out, false);
+        if (c == 'n') {
+            if (m_pos + 4 <= m_len && std::memcmp(m_data + m_pos, "null", 4) == 0) {
+                m_pos += 4;
+                out.type = JsonValue::Type::Null;
+                return true;
+            }
+            return false;
+        }
+        if (c == '-' || (c >= '0' && c <= '9')) return parseNumber(out);
+        return false;
+    }
+
+    bool parseLiteral(const char* lit, JsonValue& out, bool val) {
+        size_t n = std::strlen(lit);
+        if (m_pos + n <= m_len && std::memcmp(m_data + m_pos, lit, n) == 0) {
+            m_pos += n;
+            out.type = JsonValue::Type::Bool;
+            out.boolVal = val;
+            return true;
+        }
+        return false;
+    }
+
+    bool parseString(std::string& out) {
+        if (m_pos >= m_len || m_data[m_pos] != '"') return false;
+        ++m_pos;
+        out.clear();
+        while (m_pos < m_len) {
+            char c = m_data[m_pos++];
+            if (c == '"') return true;
+            if (c == '\\') {
+                if (m_pos >= m_len) return false;
+                char esc = m_data[m_pos++];
+                switch (esc) {
+                    case '"':  out.push_back('"'); break;
+                    case '\\': out.push_back('\\'); break;
+                    case '/':  out.push_back('/'); break;
+                    case 'b':  out.push_back('\b'); break;
+                    case 'f':  out.push_back('\f'); break;
+                    case 'n':  out.push_back('\n'); break;
+                    case 'r':  out.push_back('\r'); break;
+                    case 't':  out.push_back('\t'); break;
+                    case 'u': {
+                        if (m_pos + 4 > m_len) return false;
+                        unsigned int code = 0;
+                        for (int k = 0; k < 4; ++k) {
+                            char h = m_data[m_pos++];
+                            code <<= 4;
+                            if (h >= '0' && h <= '9') code |= static_cast<unsigned int>(h - '0');
+                            else if (h >= 'a' && h <= 'f') code |= static_cast<unsigned int>(10 + h - 'a');
+                            else if (h >= 'A' && h <= 'F') code |= static_cast<unsigned int>(10 + h - 'A');
+                            else return false;
+                        }
+                        if (code < 0x80u) {
+                            out.push_back(static_cast<char>(code));
+                        } else if (code < 0x800u) {
+                            out.push_back(static_cast<char>(0xC0u | (code >> 6)));
+                            out.push_back(static_cast<char>(0x80u | (code & 0x3Fu)));
+                        } else {
+                            out.push_back(static_cast<char>(0xE0u | (code >> 12)));
+                            out.push_back(static_cast<char>(0x80u | ((code >> 6) & 0x3Fu)));
+                            out.push_back(static_cast<char>(0x80u | (code & 0x3Fu)));
+                        }
+                        break;
+                    }
+                    default:
+                        out.push_back(esc);
+                        break;
+                }
+            } else {
+                out.push_back(c);
+            }
+        }
+        return false;
+    }
+
+    bool parseNumber(JsonValue& out) {
+        size_t start = m_pos;
+        if (m_pos < m_len && m_data[m_pos] == '-') ++m_pos;
+        if (m_pos >= m_len || !(m_data[m_pos] >= '0' && m_data[m_pos] <= '9')) return false;
+        while (m_pos < m_len && m_data[m_pos] >= '0' && m_data[m_pos] <= '9') ++m_pos;
+        if (m_pos < m_len && m_data[m_pos] == '.') {
+            ++m_pos;
+            while (m_pos < m_len && m_data[m_pos] >= '0' && m_data[m_pos] <= '9') ++m_pos;
+        }
+        if (m_pos < m_len && (m_data[m_pos] == 'e' || m_data[m_pos] == 'E')) {
+            ++m_pos;
+            if (m_pos < m_len && (m_data[m_pos] == '+' || m_data[m_pos] == '-')) ++m_pos;
+            while (m_pos < m_len && m_data[m_pos] >= '0' && m_data[m_pos] <= '9') ++m_pos;
+        }
+        std::string tmp(m_data + start, m_pos - start);
+        char* endPtr = nullptr;
+        out.type = JsonValue::Type::Number;
+        out.numVal = std::strtod(tmp.c_str(), &endPtr);
+        return (endPtr && endPtr != tmp.c_str());
+    }
+
+    bool parseArray(JsonValue& out, int depth) {
+        ++m_pos; // '['
+        out.type = JsonValue::Type::Array;
+        out.arrVal.clear();
+        skipWs();
+        if (m_pos < m_len && m_data[m_pos] == ']') {
+            ++m_pos;
+            return true;
+        }
+        while (m_pos < m_len) {
+            JsonValue elem;
+            if (!parseValue(elem, depth)) return false;
+            out.arrVal.push_back(std::move(elem));
+            skipWs();
+            if (m_pos >= m_len) return false;
+            if (m_data[m_pos] == ',') {
+                ++m_pos;
+            } else if (m_data[m_pos] == ']') {
+                ++m_pos;
+                return true;
+            } else {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    bool parseObject(JsonValue& out, int depth) {
+        ++m_pos; // '{'
+        out.type = JsonValue::Type::Object;
+        out.objVal.clear();
+        skipWs();
+        if (m_pos < m_len && m_data[m_pos] == '}') {
+            ++m_pos;
+            return true;
+        }
+        while (m_pos < m_len) {
+            skipWs();
+            std::string key;
+            if (!parseString(key)) return false;
+            skipWs();
+            if (m_pos >= m_len || m_data[m_pos] != ':') return false;
+            ++m_pos;
+            JsonValue val;
+            if (!parseValue(val, depth)) return false;
+            out.objVal.emplace(std::move(key), std::move(val));
+            skipWs();
+            if (m_pos >= m_len) return false;
+            if (m_data[m_pos] == ',') {
+                ++m_pos;
+            } else if (m_data[m_pos] == '}') {
+                ++m_pos;
+                return true;
+            } else {
+                return false;
+            }
+        }
+        return false;
+    }
+};
+
+// ============================================================================
+// 2. Base64 Decoder (for data:image/...;base64,... embedded URIs)
+// ============================================================================
+bool decodeBase64(const std::string& input, std::vector<uint8_t>& out) {
+    static const auto kTable = []() {
+        std::array<int8_t, 256> t;
+        t.fill(-1);
+        for (int i = 0; i < 26; ++i) t[size_t('A' + i)] = static_cast<int8_t>(i);
+        for (int i = 0; i < 26; ++i) t[size_t('a' + i)] = static_cast<int8_t>(26 + i);
+        for (int i = 0; i < 10; ++i) t[size_t('0' + i)] = static_cast<int8_t>(52 + i);
+        t[size_t('+')] = 62;
+        t[size_t('/')] = 63;
+        return t;
+    }();
+
+    out.clear();
+    out.reserve((input.size() * 3) / 4);
+    uint32_t val = 0;
+    int valb = -8;
+    for (unsigned char c : input) {
+        if (c == '=') break;
+        int8_t d = kTable[c];
+        if (d < 0) continue;
+        val = (val << 6) | static_cast<uint32_t>(d);
+        valb += 6;
+        if (valb >= 0) {
+            out.push_back(static_cast<uint8_t>((val >> valb) & 0xFFu));
+            valb -= 8;
+        }
+    }
+    return !out.empty();
+}
+
+// ============================================================================
+// 3. Windows WIC Embedded Image Decoder (PNG / JPEG / BMP / WebP -> RGBA8)
+// ============================================================================
+bool decodeImageMemoryWIC(const uint8_t* encodedBytes, size_t byteLen,
+                          uint32_t targetW, uint32_t targetH,
+                          std::vector<uint8_t>& outRgba) {
+    if (!encodedBytes || byteLen == 0 || targetW == 0 || targetH == 0) return false;
+
+    HRESULT hrInit = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    const bool needUninit = SUCCEEDED(hrInit);
+    if (FAILED(hrInit) && hrInit != RPC_E_CHANGED_MODE) {
+        return false;
+    }
+
+    bool ok = false;
+    IWICImagingFactory* factory = nullptr;
+    IWICStream* stream = nullptr;
+    IWICBitmapDecoder* decoder = nullptr;
+    IWICBitmapFrameDecode* frame = nullptr;
+    IWICBitmapScaler* scaler = nullptr;
+    IWICFormatConverter* converter = nullptr;
+
+    HRESULT hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                  IID_PPV_ARGS(&factory));
+    if (SUCCEEDED(hr) && factory) {
+        hr = factory->CreateStream(&stream);
+    }
+    if (SUCCEEDED(hr) && stream) {
+        hr = stream->InitializeFromMemory(const_cast<BYTE*>(reinterpret_cast<const BYTE*>(encodedBytes)),
+                                          static_cast<DWORD>(byteLen));
+    }
+    if (SUCCEEDED(hr) && stream) {
+        hr = factory->CreateDecoderFromStream(stream, nullptr, WICDecodeMetadataCacheOnDemand, &decoder);
+    }
+    if (SUCCEEDED(hr) && decoder) {
+        hr = decoder->GetFrame(0, &frame);
+    }
+
+    IWICBitmapSource* source = frame;
+    if (SUCCEEDED(hr) && frame) {
+        UINT srcW = 0, srcH = 0;
+        frame->GetSize(&srcW, &srcH);
+        if (srcW != targetW || srcH != targetH) {
+            hr = factory->CreateBitmapScaler(&scaler);
+            if (SUCCEEDED(hr) && scaler) {
+                hr = scaler->Initialize(frame, targetW, targetH, WICBitmapInterpolationModeHighQualityCubic);
+                if (FAILED(hr)) {
+                    hr = scaler->Initialize(frame, targetW, targetH, WICBitmapInterpolationModeFant);
+                }
+                if (SUCCEEDED(hr)) {
+                    source = scaler;
+                }
+            }
+        }
+    }
+
+    if (SUCCEEDED(hr) && source) {
+        hr = factory->CreateFormatConverter(&converter);
+    }
+    if (SUCCEEDED(hr) && converter) {
+        hr = converter->Initialize(source, GUID_WICPixelFormat32bppRGBA,
+                                   WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom);
+    }
+    if (SUCCEEDED(hr) && converter) {
+        const UINT stride = targetW * 4u;
+        const UINT bufSize = stride * targetH;
+        outRgba.resize(bufSize);
+        hr = converter->CopyPixels(nullptr, stride, bufSize, outRgba.data());
+        ok = SUCCEEDED(hr);
+    }
+
+    if (converter) converter->Release();
+    if (scaler) scaler->Release();
+    if (frame) frame->Release();
+    if (decoder) decoder->Release();
+    if (stream) stream->Release();
+    if (factory) factory->Release();
+    if (needUninit) CoUninitialize();
+    return ok;
+}
+
+// ============================================================================
+// 4. Math & Geometry Helpers for glTF 2.0
+// ============================================================================
+Mat4 mat4FromQuat(float x, float y, float z, float w) {
+    float len = std::sqrt(x * x + y * y + z * z + w * w);
+    if (len > 1e-7f) {
+        float inv = 1.0f / len;
+        x *= inv; y *= inv; z *= inv; w *= inv;
+    } else {
+        x = y = z = 0.0f; w = 1.0f;
+    }
+    const float xx = x * x, yy = y * y, zz = z * z;
+    const float xy = x * y, xz = x * z, yz = y * z;
+    const float wx = w * x, wy = w * y, wz = w * z;
+
+    Mat4 r = Mat4::identity();
+    // Column 0
+    r.m[0] = 1.0f - 2.0f * (yy + zz);
+    r.m[1] = 2.0f * (xy + wz);
+    r.m[2] = 2.0f * (xz - wy);
+    // Column 1
+    r.m[4] = 2.0f * (xy - wz);
+    r.m[5] = 1.0f - 2.0f * (xx + zz);
+    r.m[6] = 2.0f * (yz + wx);
+    // Column 2
+    r.m[8]  = 2.0f * (xz + wy);
+    r.m[9]  = 2.0f * (yz - wx);
+    r.m[10] = 1.0f - 2.0f * (xx + yy);
+    return r;
+}
+
+float det3x3(const Mat4& m) {
+    return m.m[0] * (m.m[5] * m.m[10] - m.m[9] * m.m[6])
+         - m.m[4] * (m.m[1] * m.m[10] - m.m[9] * m.m[2])
+         + m.m[8] * (m.m[1] * m.m[6]  - m.m[5] * m.m[2]);
+}
+
+Vec3 transformNormal(const Mat4& invTranspose, const Vec3& n) {
+    Vec3 out{
+        invTranspose.m[0] * n.x + invTranspose.m[4] * n.y + invTranspose.m[8]  * n.z,
+        invTranspose.m[1] * n.x + invTranspose.m[5] * n.y + invTranspose.m[9]  * n.z,
+        invTranspose.m[2] * n.x + invTranspose.m[6] * n.y + invTranspose.m[10] * n.z
+    };
+    return normalize(out);
+}
+
+Vec3 transformDir(const Mat4& m, const Vec3& d) {
+    return {
+        m.m[0] * d.x + m.m[4] * d.y + m.m[8]  * d.z,
+        m.m[1] * d.x + m.m[5] * d.y + m.m[9]  * d.z,
+        m.m[2] * d.x + m.m[6] * d.y + m.m[10] * d.z
+    };
+}
+
+Mat4 transposeMat4(const Mat4& a) {
+    Mat4 r;
+    for (int col = 0; col < 4; ++col) {
+        for (int row = 0; row < 4; ++row) {
+            r.at(col, row) = a.at(row, col);
+        }
+    }
+    return r;
+}
+
+Vec4 makeOrthoTangent(const Vec3& n, const Vec3& hint, float handedness = 1.0f) {
+    Vec3 t = hint - n * dot(hint, n);
+    if (t.lengthSq() < 1e-6f) {
+        Vec3 fallback = (std::abs(n.y) < 0.9f) ? Vec3{0.0f, 1.0f, 0.0f} : Vec3{1.0f, 0.0f, 0.0f};
+        t = cross(fallback, n);
+    }
+    t = normalize(t);
+    return Vec4{t.x, t.y, t.z, handedness >= 0.0f ? 1.0f : -1.0f};
+}
+
+// ============================================================================
+// 5. glTF 2.0 Accessor Reader
+// ============================================================================
+struct GltfBufferView {
+    size_t byteOffset = 0;
+    size_t byteLength = 0;
+    size_t byteStride = 0;
+};
+
+struct GltfAccessor {
+    int bufferView = -1;
+    size_t byteOffset = 0;
+    uint32_t componentType = 0; // 5120=i8, 5121=u8, 5122=i16, 5123=u16, 5125=u32, 5126=f32
+    uint32_t count = 0;
+    uint32_t numComponents = 0; // 1=SCALAR, 2=VEC2, 3=VEC3, 4=VEC4
+    bool normalized = false;
+};
+
+uint32_t componentByteSize(uint32_t compType) {
+    switch (compType) {
+        case 5120: case 5121: return 1;
+        case 5122: case 5123: return 2;
+        case 5125: case 5126: return 4;
+        default: return 0;
+    }
+}
+
+uint32_t accessorTypeComponents(const std::string& typeStr) {
+    if (typeStr == "SCALAR") return 1;
+    if (typeStr == "VEC2")   return 2;
+    if (typeStr == "VEC3")   return 3;
+    if (typeStr == "VEC4")   return 4;
+    if (typeStr == "MAT2")   return 4;
+    if (typeStr == "MAT3")   return 9;
+    if (typeStr == "MAT4")   return 16;
+    return 0;
+}
+
+float readComponentFloat(const uint8_t* ptr, uint32_t compType, bool normalized) {
+    switch (compType) {
+        case 5126: { // FLOAT
+            float f = 0.0f;
+            std::memcpy(&f, ptr, sizeof(float));
+            return std::isfinite(f) ? f : 0.0f;
+        }
+        case 5121: { // UNSIGNED_BYTE
+            uint8_t v = *ptr;
+            return normalized ? (float(v) / 255.0f) : float(v);
+        }
+        case 5120: { // BYTE
+            int8_t v = static_cast<int8_t>(*ptr);
+            return normalized ? std::max(float(v) / 127.0f, -1.0f) : float(v);
+        }
+        case 5123: { // UNSIGNED_SHORT
+            uint16_t v = 0;
+            std::memcpy(&v, ptr, sizeof(uint16_t));
+            return normalized ? (float(v) / 65535.0f) : float(v);
+        }
+        case 5122: { // SHORT
+            int16_t v = 0;
+            std::memcpy(&v, ptr, sizeof(int16_t));
+            return normalized ? std::max(float(v) / 32767.0f, -1.0f) : float(v);
+        }
+        case 5125: { // UNSIGNED_INT
+            uint32_t v = 0;
+            std::memcpy(&v, ptr, sizeof(uint32_t));
+            return float(v);
+        }
+        default:
+            return 0.0f;
+    }
+}
+
+uint32_t readComponentUInt(const uint8_t* ptr, uint32_t compType) {
+    switch (compType) {
+        case 5121: return static_cast<uint32_t>(*ptr);
+        case 5123: {
+            uint16_t v = 0;
+            std::memcpy(&v, ptr, sizeof(uint16_t));
+            return static_cast<uint32_t>(v);
+        }
+        case 5125: {
+            uint32_t v = 0;
+            std::memcpy(&v, ptr, sizeof(uint32_t));
+            return v;
+        }
+        default: return 0;
+    }
+}
+
+bool readAccessorFloats(const GltfAccessor& acc,
+                        const std::vector<GltfBufferView>& views,
+                        const std::vector<uint8_t>& binData,
+                        uint32_t elemIndex,
+                        float* outVals,
+                        uint32_t maxComps) {
+    if (acc.bufferView < 0 || static_cast<size_t>(acc.bufferView) >= views.size()) return false;
+    if (elemIndex >= acc.count) return false;
+    const auto& bv = views[static_cast<size_t>(acc.bufferView)];
+    const uint32_t cSize = componentByteSize(acc.componentType);
+    if (cSize == 0 || acc.numComponents == 0) return false;
+    const size_t elemSize = size_t(cSize) * size_t(acc.numComponents);
+    const size_t stride = (bv.byteStride != 0) ? bv.byteStride : elemSize;
+    const size_t offset = bv.byteOffset + acc.byteOffset + size_t(elemIndex) * stride;
+    if (offset + elemSize > binData.size()) return false;
+
+    const uint32_t n = std::min(acc.numComponents, maxComps);
+    for (uint32_t c = 0; c < n; ++c) {
+        outVals[c] = readComponentFloat(binData.data() + offset + size_t(c) * cSize,
+                                        acc.componentType, acc.normalized);
+    }
+    return true;
+}
+
+bool readAccessorIndex(const GltfAccessor& acc,
+                       const std::vector<GltfBufferView>& views,
+                       const std::vector<uint8_t>& binData,
+                       uint32_t elemIndex,
+                       uint32_t& outIdx) {
+    if (acc.bufferView < 0 || static_cast<size_t>(acc.bufferView) >= views.size()) return false;
+    if (elemIndex >= acc.count) return false;
+    const auto& bv = views[static_cast<size_t>(acc.bufferView)];
+    const uint32_t cSize = componentByteSize(acc.componentType);
+    if (cSize == 0) return false;
+    const size_t stride = (bv.byteStride != 0) ? bv.byteStride : size_t(cSize);
+    const size_t offset = bv.byteOffset + acc.byteOffset + size_t(elemIndex) * stride;
+    if (offset + cSize > binData.size()) return false;
+    outIdx = readComponentUInt(binData.data() + offset, acc.componentType);
+    return true;
+}
+
+// ============================================================================
+// 6. glTF Parsed Material & Image Metadata
+// ============================================================================
+struct GltfMaterial {
+    Vec4 baseColorFactor{1.0f, 1.0f, 1.0f, 1.0f};
+    float roughnessFactor = 0.45f;
+    float metallicFactor = 0.15f;
+    float emissiveStrength = 0.0f;
+    float clearcoatFactor = -1.0f; // <0 means auto-derive from roughness
+    int baseColorTexIdx = -1;
+    int metallicRoughnessTexIdx = -1;
+    bool doubleSided = false;
+};
+
+struct GltfImageSource {
+    int bufferView = -1;
+    std::string uri;
+};
+
+bool loadImageBytes(const GltfImageSource& img,
+                    const std::vector<GltfBufferView>& views,
+                    const std::vector<uint8_t>& binData,
+                    const std::filesystem::path& glbDir,
+                    std::vector<uint8_t>& outBytes) {
+    outBytes.clear();
+    if (img.bufferView >= 0 && static_cast<size_t>(img.bufferView) < views.size()) {
+        const auto& bv = views[static_cast<size_t>(img.bufferView)];
+        if (bv.byteOffset + bv.byteLength <= binData.size() && bv.byteLength > 0) {
+            outBytes.assign(binData.begin() + static_cast<ptrdiff_t>(bv.byteOffset),
+                            binData.begin() + static_cast<ptrdiff_t>(bv.byteOffset + bv.byteLength));
+            return true;
+        }
+    }
+    if (!img.uri.empty()) {
+        // Check data URI: data:image/png;base64,...
+        const size_t commaPos = img.uri.find("base64,");
+        if (commaPos != std::string::npos) {
+            return decodeBase64(img.uri.substr(commaPos + 7), outBytes);
+        }
+        // Fallback: relative external texture file next to the .glb
+        std::filesystem::path fullPath = glbDir / img.uri;
+        std::ifstream f(fullPath, std::ios::binary | std::ios::ate);
+        if (f.is_open()) {
+            const auto sz = f.tellg();
+            if (sz > 0) {
+                outBytes.resize(static_cast<size_t>(sz));
+                f.seekg(0, std::ios::beg);
+                f.read(reinterpret_cast<char*>(outBytes.data()), sz);
+                return f.good();
+            }
+        }
+    }
+    return false;
+}
+
+// ============================================================================
+// 7. Static Vehicle Override Registry & Asset Directory Discovery
+// ============================================================================
+struct VehicleSlotSpec {
+    MeshID meshId;
+    const char* filename;
+    const char* displayName;
+    float targetLength;
+    float defaultYOffset;
+    bool isBoat;
+};
+
+constexpr std::array<VehicleSlotSpec, 9> kVehicleSlots = {{
+    {MeshID::SportsCarBody,    "sports_car.glb",   "Sports Car",     4.60f,  0.00f, false},
+    {MeshID::SedanBody,        "sedan.glb",        "Sedan",          4.70f,  0.00f, false},
+    {MeshID::MuscleCarBody,    "muscle_car.glb",   "Muscle Car",     4.80f,  0.00f, false},
+    {MeshID::SUVBody,          "suv.glb",          "SUV",            4.85f,  0.00f, false},
+    {MeshID::PickupTruckBody,  "pickup_truck.glb", "Pickup Truck",   5.50f,  0.00f, false},
+    {MeshID::SemiBoxTruckBody, "box_truck.glb",    "Box Truck",      7.40f,  0.00f, false},
+    {MeshID::PoliceCarBody,    "police_car.glb",   "Police Cruiser", 4.75f,  0.00f, false},
+    {MeshID::SpeedBoatHull,    "speedboat.glb",    "Speedboat",      6.60f, -0.35f, true},
+    {MeshID::PatrolBoatHull,   "patrol_boat.glb",  "Patrol Boat",    7.80f, -0.40f, true}
+}};
+
+struct VehicleCfgOverride {
+    bool hasYaw = false;
+    float yawDeg = 0.0f;
+    float scale = 1.0f;
+    float yOffset = 0.0f;
+    bool keepProceduralWheels = false;
+};
+
+struct GlbRegistryState {
+    std::array<GlbVehicleOverrideInfo, static_cast<size_t>(MeshID::Count)> overrides{};
+    std::vector<ProceduralTexture> albedoLayers;
+    bool anyLoaded = false;
+};
+
+GlbRegistryState& registry() {
+    static GlbRegistryState s_reg;
+    return s_reg;
+}
+
+std::string getExecutableDir() {
+    char buf[MAX_PATH] = {};
+    DWORD len = GetModuleFileNameA(nullptr, buf, MAX_PATH);
+    if (len == 0 || len >= MAX_PATH) return ".";
+    std::filesystem::path p(buf);
+    return p.parent_path().string();
+}
+
+std::string findVehiclesAssetDir() {
+    const std::string exeDir = getExecutableDir();
+    const std::vector<std::filesystem::path> candidates = {
+        std::filesystem::path("assets/vehicles"),
+        std::filesystem::path("../assets/vehicles"),
+        std::filesystem::path("../../assets/vehicles"),
+        std::filesystem::path("../../../assets/vehicles"),
+        std::filesystem::path(exeDir) / "assets/vehicles",
+        std::filesystem::path(exeDir) / "../assets/vehicles",
+        std::filesystem::path(exeDir) / "../../assets/vehicles",
+        std::filesystem::path(exeDir) / "../../../assets/vehicles"
+    };
+    for (const auto& c : candidates) {
+        std::error_code ec;
+        if (std::filesystem::exists(c, ec) && std::filesystem::is_directory(c, ec)) {
+            return c.string();
+        }
+    }
+    return {};
+}
+
+std::string toLowerCopy(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+std::unordered_map<std::string, VehicleCfgOverride> parseVehiclesCfg(const std::filesystem::path& cfgPath) {
+    std::unordered_map<std::string, VehicleCfgOverride> map;
+    std::ifstream f(cfgPath);
+    if (!f.is_open()) return map;
+
+    std::string line;
+    while (std::getline(f, line)) {
+        const size_t hashPos = line.find('#');
+        if (hashPos != std::string::npos) line.resize(hashPos);
+        std::istringstream iss(line);
+        std::string filename;
+        if (!(iss >> filename) || filename.empty()) continue;
+
+        VehicleCfgOverride cfg{};
+        float yaw = 0.0f, sc = 1.0f, yOff = 0.0f;
+        int keepW = 0;
+        if (iss >> yaw) {
+            cfg.hasYaw = true;
+            cfg.yawDeg = yaw;
+        }
+        if (iss >> sc) {
+            cfg.scale = clampf(sc, 0.05f, 20.0f);
+        }
+        if (iss >> yOff) {
+            cfg.yOffset = clampf(yOff, -5.0f, 5.0f);
+        }
+        if (iss >> keepW) {
+            cfg.keepProceduralWheels = (keepW != 0);
+        }
+        map[toLowerCopy(filename)] = cfg;
+    }
+    return map;
+}
+
+} // namespace
+
+// ============================================================================
+// Public GlbLoader Implementation
+// ============================================================================
+GlbLoadResult GlbLoader::loadGlbFile(const std::string& filePath,
+                                     float targetLengthMeters,
+                                     float yOffsetMeters,
+                                     bool autoOrientZ,
+                                     float extraYawDeg,
+                                     float extraScale,
+                                     bool hasCustomYaw) {
+    GlbLoadResult res;
+
+    // 1. Read entire .glb binary file
+    std::ifstream f(filePath, std::ios::binary | std::ios::ate);
+    if (!f.is_open()) {
+        res.error = "Cannot open file: " + filePath;
+        return res;
+    }
+    const std::streamoff fileSize = f.tellg();
+    if (fileSize < 20) {
+        res.error = "File too small to be a valid GLB (< 20 bytes).";
+        return res;
+    }
+    std::vector<uint8_t> raw(static_cast<size_t>(fileSize));
+    f.seekg(0, std::ios::beg);
+    if (!f.read(reinterpret_cast<char*>(raw.data()), fileSize)) {
+        res.error = "Failed to read GLB bytes.";
+        return res;
+    }
+
+    // 2. Parse GLB 12-byte header
+    uint32_t magic = 0, version = 0, totalLen = 0;
+    std::memcpy(&magic, raw.data() + 0, 4);
+    std::memcpy(&version, raw.data() + 4, 4);
+    std::memcpy(&totalLen, raw.data() + 8, 4);
+    if (magic != 0x46546C67u) { // "glTF"
+        res.error = "Invalid GLB magic header (expected 0x46546C67 'glTF').";
+        return res;
+    }
+    if (version != 2u) {
+        res.error = "Unsupported glTF version " + std::to_string(version) + " (expected 2).";
+        return res;
+    }
+
+    // 3. Locate JSON chunk (0x4E4F534A) and BIN chunk (0x004E4942)
+    const char* jsonPtr = nullptr;
+    size_t jsonLen = 0;
+    std::vector<uint8_t> binData;
+
+    size_t cursor = 12;
+    const size_t maxBytes = std::min(raw.size(), static_cast<size_t>(totalLen));
+    while (cursor + 8 <= maxBytes) {
+        uint32_t chunkLen = 0, chunkType = 0;
+        std::memcpy(&chunkLen, raw.data() + cursor, 4);
+        std::memcpy(&chunkType, raw.data() + cursor + 4, 4);
+        cursor += 8;
+        if (cursor + chunkLen > maxBytes) break;
+
+        if (chunkType == 0x4E4F534Au && !jsonPtr) {
+            jsonPtr = reinterpret_cast<const char*>(raw.data() + cursor);
+            jsonLen = chunkLen;
+        } else if (chunkType == 0x004E4942u && binData.empty()) {
+            binData.assign(raw.begin() + static_cast<ptrdiff_t>(cursor),
+                           raw.begin() + static_cast<ptrdiff_t>(cursor + chunkLen));
+        }
+        cursor += chunkLen;
+    }
+
+    if (!jsonPtr || jsonLen == 0) {
+        res.error = "GLB missing required JSON chunk.";
+        return res;
+    }
+
+    // 4. Parse JSON document
+    JsonValue root;
+    JsonParser parser(jsonPtr, jsonLen);
+    if (!parser.parse(root) || !root.isObject()) {
+        res.error = "Failed to parse GLB JSON chunk.";
+        return res;
+    }
+
+    // Check for unsupported required extensions (e.g., Draco compression)
+    if (const JsonValue* reqExt = root.get("extensionsRequired"); reqExt && reqExt->isArray()) {
+        for (const auto& e : reqExt->arrVal) {
+            if (e.asString() == "KHR_draco_mesh_compression") {
+                res.error = "GLB requires KHR_draco_mesh_compression (please export uncompressed glTF 2.0 .glb).";
+                return res;
+            }
+        }
+    }
+
+    // 5. Parse bufferViews
+    std::vector<GltfBufferView> bufferViews;
+    if (const JsonValue* bvs = root.get("bufferViews"); bvs && bvs->isArray()) {
+        bufferViews.reserve(bvs->arrVal.size());
+        for (const auto& bvJson : bvs->arrVal) {
+            GltfBufferView bv{};
+            if (const auto* v = bvJson.get("byteOffset")) bv.byteOffset = v->asUInt(0);
+            if (const auto* v = bvJson.get("byteLength")) bv.byteLength = v->asUInt(0);
+            if (const auto* v = bvJson.get("byteStride")) bv.byteStride = v->asUInt(0);
+            bufferViews.push_back(bv);
+        }
+    }
+
+    // 6. Parse accessors
+    std::vector<GltfAccessor> accessors;
+    if (const JsonValue* accs = root.get("accessors"); accs && accs->isArray()) {
+        accessors.reserve(accs->arrVal.size());
+        for (const auto& aJson : accs->arrVal) {
+            GltfAccessor a{};
+            if (const auto* v = aJson.get("bufferView"))    a.bufferView = v->asInt(-1);
+            if (const auto* v = aJson.get("byteOffset"))    a.byteOffset = v->asUInt(0);
+            if (const auto* v = aJson.get("componentType")) a.componentType = v->asUInt(0);
+            if (const auto* v = aJson.get("count"))         a.count = v->asUInt(0);
+            if (const auto* v = aJson.get("type"))          a.numComponents = accessorTypeComponents(v->asString());
+            if (const auto* v = aJson.get("normalized"))    a.normalized = v->asBool(false);
+            accessors.push_back(a);
+        }
+    }
+
+    // 7. Parse images & textures
+    std::vector<GltfImageSource> images;
+    if (const JsonValue* imgs = root.get("images"); imgs && imgs->isArray()) {
+        images.reserve(imgs->arrVal.size());
+        for (const auto& imJson : imgs->arrVal) {
+            GltfImageSource src{};
+            if (const auto* v = imJson.get("bufferView")) src.bufferView = v->asInt(-1);
+            if (const auto* v = imJson.get("uri"))        src.uri = v->asString();
+            images.push_back(std::move(src));
+        }
+    }
+
+    std::vector<int> textureToImage;
+    if (const JsonValue* texs = root.get("textures"); texs && texs->isArray()) {
+        textureToImage.reserve(texs->arrVal.size());
+        for (const auto& tJson : texs->arrVal) {
+            int imgIdx = -1;
+            if (const auto* v = tJson.get("source")) imgIdx = v->asInt(-1);
+            textureToImage.push_back(imgIdx);
+        }
+    }
+
+    // 8. Parse materials
+    std::vector<GltfMaterial> materials;
+    if (const JsonValue* mats = root.get("materials"); mats && mats->isArray()) {
+        materials.reserve(mats->arrVal.size());
+        for (const auto& mJson : mats->arrVal) {
+            GltfMaterial mat{};
+            if (const auto* pbr = mJson.get("pbrMetallicRoughness"); pbr && pbr->isObject()) {
+                if (const auto* bcf = pbr->get("baseColorFactor"); bcf && bcf->isArray() && bcf->arrVal.size() >= 3) {
+                    mat.baseColorFactor.x = clampf(bcf->arrVal[0].asFloat(1.0f), 0.0f, 1.0f);
+                    mat.baseColorFactor.y = clampf(bcf->arrVal[1].asFloat(1.0f), 0.0f, 1.0f);
+                    mat.baseColorFactor.z = clampf(bcf->arrVal[2].asFloat(1.0f), 0.0f, 1.0f);
+                    if (bcf->arrVal.size() >= 4) mat.baseColorFactor.w = clampf(bcf->arrVal[3].asFloat(1.0f), 0.0f, 1.0f);
+                }
+                if (const auto* rf = pbr->get("roughnessFactor")) {
+                    mat.roughnessFactor = clampf(rf->asFloat(0.45f), 0.04f, 1.0f);
+                }
+                if (const auto* mf = pbr->get("metallicFactor")) {
+                    mat.metallicFactor = clampf(mf->asFloat(0.15f), 0.0f, 1.0f);
+                }
+                if (const auto* bct = pbr->get("baseColorTexture"); bct && bct->isObject()) {
+                    if (const auto* idx = bct->get("index")) mat.baseColorTexIdx = idx->asInt(-1);
+                }
+                if (const auto* mrt = pbr->get("metallicRoughnessTexture"); mrt && mrt->isObject()) {
+                    if (const auto* idx = mrt->get("index")) mat.metallicRoughnessTexIdx = idx->asInt(-1);
+                }
+            }
+            if (const auto* ef = mJson.get("emissiveFactor"); ef && ef->isArray() && ef->arrVal.size() >= 3) {
+                float er = ef->arrVal[0].asFloat(0.0f);
+                float eg = ef->arrVal[1].asFloat(0.0f);
+                float eb = ef->arrVal[2].asFloat(0.0f);
+                mat.emissiveStrength = std::max({er, eg, eb}) * 2.5f;
+            }
+            if (const auto* ds = mJson.get("doubleSided")) {
+                mat.doubleSided = ds->asBool(false);
+            }
+            if (const auto* exts = mJson.get("extensions"); exts && exts->isObject()) {
+                if (const auto* cc = exts->get("KHR_materials_clearcoat"); cc && cc->isObject()) {
+                    if (const auto* cf = cc->get("clearcoatFactor")) {
+                        mat.clearcoatFactor = clampf(cf->asFloat(0.0f), 0.0f, 1.0f);
+                    }
+                }
+            }
+            materials.push_back(mat);
+        }
+    }
+    res.materialCount = static_cast<uint32_t>(materials.size());
+
+    // 9. Collect distinct (baseColorImageIdx, metallicRoughnessImageIdx) texture pairs used across materials
+    struct TexPairKey {
+        int baseImg = -1;
+        int mrImg = -1;
+        float roughScale = 0.45f;
+    };
+    std::vector<TexPairKey> uniqueTexPairs;
+    std::vector<int> materialToSlot(materials.size(), -1);
+    bool anyMaterialHasTexture = false;
+    bool anyMaterialUntextured = false;
+
+    for (size_t mi = 0; mi < materials.size(); ++mi) {
+        int baseImg = -1;
+        int mrImg = -1;
+        if (materials[mi].baseColorTexIdx >= 0 &&
+            static_cast<size_t>(materials[mi].baseColorTexIdx) < textureToImage.size()) {
+            baseImg = textureToImage[static_cast<size_t>(materials[mi].baseColorTexIdx)];
+        }
+        if (materials[mi].metallicRoughnessTexIdx >= 0 &&
+            static_cast<size_t>(materials[mi].metallicRoughnessTexIdx) < textureToImage.size()) {
+            mrImg = textureToImage[static_cast<size_t>(materials[mi].metallicRoughnessTexIdx)];
+        }
+        if (baseImg >= 0 && static_cast<size_t>(baseImg) < images.size()) {
+            anyMaterialHasTexture = true;
+            int found = -1;
+            for (size_t k = 0; k < uniqueTexPairs.size(); ++k) {
+                if (uniqueTexPairs[k].baseImg == baseImg && uniqueTexPairs[k].mrImg == mrImg) {
+                    found = static_cast<int>(k);
+                    break;
+                }
+            }
+            if (found < 0) {
+                found = static_cast<int>(uniqueTexPairs.size());
+                uniqueTexPairs.push_back({baseImg, mrImg, materials[mi].roughnessFactor});
+            }
+            materialToSlot[mi] = found;
+        } else {
+            anyMaterialUntextured = true;
+        }
+    }
+
+    // Build 1024x1024 embedded texture layer (single full-res 1024x1024, or 2x2 512x512 atlas if multi-textured)
+    const std::filesystem::path glbDir = std::filesystem::path(filePath).parent_path();
+    bool useAtlas2x2 = false;
+    int whiteSlot = -1;
+    std::array<Vec4, 4> slotUvRect = {{
+        {0.0f, 0.0f, 1.0f, 1.0f},
+        {0.0f, 0.0f, 1.0f, 1.0f},
+        {0.0f, 0.0f, 1.0f, 1.0f},
+        {0.0f, 0.0f, 1.0f, 1.0f}
+    }};
+
+    if (anyMaterialHasTexture) {
+        const size_t texCount = uniqueTexPairs.size();
+        useAtlas2x2 = (texCount > 1) || (texCount == 1 && anyMaterialUntextured);
+        const uint32_t tileSize = useAtlas2x2 ? (ASSET_TEX_SIZE / 2u) : ASSET_TEX_SIZE;
+
+        res.albedoRoughnessTex.width = ASSET_TEX_SIZE;
+        res.albedoRoughnessTex.height = ASSET_TEX_SIZE;
+        res.albedoRoughnessTex.rgba.assign(size_t(ASSET_TEX_SIZE) * ASSET_TEX_SIZE * 4u, 255u);
+        // Default alpha roughness = 0.45 for untextured white fallback region
+        for (size_t i = 3; i < res.albedoRoughnessTex.rgba.size(); i += 4) {
+            res.albedoRoughnessTex.rgba[i] = static_cast<uint8_t>(0.45f * 255.0f);
+        }
+
+        const size_t maxSlots = useAtlas2x2 ? (anyMaterialUntextured ? 3u : 4u) : 1u;
+        if (useAtlas2x2 && anyMaterialUntextured) {
+            whiteSlot = 3; // Bottom-right quadrant stays pure white (255,255,255) for untextured primitives
+        }
+
+        bool anyDecoded = false;
+        const size_t slotsToDecode = std::min(texCount, maxSlots);
+        for (size_t s = 0; s < slotsToDecode; ++s) {
+            std::vector<uint8_t> encodedBase;
+            std::vector<uint8_t> rgbaBase;
+            if (!loadImageBytes(images[static_cast<size_t>(uniqueTexPairs[s].baseImg)],
+                                bufferViews, binData, glbDir, encodedBase)) {
+                continue;
+            }
+            if (!decodeImageMemoryWIC(encodedBase.data(), encodedBase.size(), tileSize, tileSize, rgbaBase)) {
+                continue;
+            }
+
+            // Optional metallicRoughnessTexture (glTF spec: G channel = roughness)
+            std::vector<uint8_t> rgbaMr;
+            bool hasMr = false;
+            if (uniqueTexPairs[s].mrImg >= 0 &&
+                static_cast<size_t>(uniqueTexPairs[s].mrImg) < images.size()) {
+                std::vector<uint8_t> encodedMr;
+                if (loadImageBytes(images[static_cast<size_t>(uniqueTexPairs[s].mrImg)],
+                                   bufferViews, binData, glbDir, encodedMr)) {
+                    hasMr = decodeImageMemoryWIC(encodedMr.data(), encodedMr.size(), tileSize, tileSize, rgbaMr);
+                }
+            }
+
+            const uint32_t ox = useAtlas2x2 ? (static_cast<uint32_t>(s & 1u) * tileSize) : 0u;
+            const uint32_t oy = useAtlas2x2 ? (static_cast<uint32_t>((s >> 1u) & 1u) * tileSize) : 0u;
+            const float roughFactor = uniqueTexPairs[s].roughScale;
+
+            for (uint32_t y = 0; y < tileSize; ++y) {
+                const uint8_t* srcRow = rgbaBase.data() + size_t(y) * tileSize * 4u;
+                const uint8_t* mrRow  = hasMr ? (rgbaMr.data() + size_t(y) * tileSize * 4u) : nullptr;
+                uint8_t* dstRow = res.albedoRoughnessTex.rgba.data() + (size_t(oy + y) * ASSET_TEX_SIZE + ox) * 4u;
+                for (uint32_t x = 0; x < tileSize; ++x) {
+                    dstRow[x * 4 + 0] = srcRow[x * 4 + 0];
+                    dstRow[x * 4 + 1] = srcRow[x * 4 + 1];
+                    dstRow[x * 4 + 2] = srcRow[x * 4 + 2];
+                    float r = roughFactor;
+                    if (mrRow) {
+                        r = clampf((float(mrRow[x * 4 + 1]) / 255.0f) * roughFactor, 0.04f, 1.0f);
+                    }
+                    dstRow[x * 4 + 3] = static_cast<uint8_t>(clampf(r * 255.0f + 0.5f, 10.0f, 255.0f));
+                }
+            }
+            anyDecoded = true;
+        }
+
+        if (useAtlas2x2) {
+            constexpr float pad = 2.0f / float(ASSET_TEX_SIZE);
+            slotUvRect[0] = {0.0f + pad, 0.0f + pad, 0.5f - 2.0f * pad, 0.5f - 2.0f * pad};
+            slotUvRect[1] = {0.5f + pad, 0.0f + pad, 0.5f - 2.0f * pad, 0.5f - 2.0f * pad};
+            slotUvRect[2] = {0.0f + pad, 0.5f + pad, 0.5f - 2.0f * pad, 0.5f - 2.0f * pad};
+            slotUvRect[3] = {0.5f + pad, 0.5f + pad, 0.5f - 2.0f * pad, 0.5f - 2.0f * pad};
+        }
+
+        res.hasEmbeddedTexture = anyDecoded;
+        if (!anyDecoded) {
+            res.albedoRoughnessTex.rgba.clear();
+            res.albedoRoughnessTex.width = 0;
+            res.albedoRoughnessTex.height = 0;
+        }
+    }
+
+    // 10. Helper to append one glTF mesh under a world transform matrix
+    const JsonValue* meshesJson = root.get("meshes");
+    if (!meshesJson || !meshesJson->isArray() || meshesJson->arrVal.empty()) {
+        res.error = "GLB contains no meshes.";
+        return res;
+    }
+
+    MeshData combined;
+    auto appendMesh = [&](int meshIdx, const Mat4& worldMat) {
+        if (meshIdx < 0 || static_cast<size_t>(meshIdx) >= meshesJson->arrVal.size()) return;
+        const JsonValue& meshObj = meshesJson->arrVal[static_cast<size_t>(meshIdx)];
+        const JsonValue* prims = meshObj.get("primitives");
+        if (!prims || !prims->isArray()) return;
+
+        const bool mirrorWinding = (det3x3(worldMat) < 0.0f);
+        const Mat4 normalMat = transposeMat4(worldMat.inverse());
+
+        for (const auto& prim : prims->arrVal) {
+            const int mode = prim.get("mode") ? prim.get("mode")->asInt(4) : 4;
+            if (mode != 4 && mode != 5 && mode != 6) continue; // Only triangle modes (LIST/STRIP/FAN)
+
+            const JsonValue* attrs = prim.get("attributes");
+            if (!attrs || !attrs->isObject()) continue;
+            const JsonValue* posAttr = attrs->get("POSITION");
+            if (!posAttr || !posAttr->isNumber()) continue;
+            const int posAccIdx = posAttr->asInt(-1);
+            if (posAccIdx < 0 || static_cast<size_t>(posAccIdx) >= accessors.size()) continue;
+
+            const auto& posAcc = accessors[static_cast<size_t>(posAccIdx)];
+            if (posAcc.count == 0) continue;
+
+            const int nrmAccIdx = attrs->get("NORMAL")     ? attrs->get("NORMAL")->asInt(-1)     : -1;
+            const int tanAccIdx = attrs->get("TANGENT")    ? attrs->get("TANGENT")->asInt(-1)    : -1;
+            const int uv0AccIdx = attrs->get("TEXCOORD_0") ? attrs->get("TEXCOORD_0")->asInt(-1) : -1;
+            const int colAccIdx = attrs->get("COLOR_0")    ? attrs->get("COLOR_0")->asInt(-1)    : -1;
+            const int idxAccIdx = prim.get("indices")      ? prim.get("indices")->asInt(-1)      : -1;
+            const int matIdx    = prim.get("material")     ? prim.get("material")->asInt(-1)     : -1;
+
+            const bool hasNormals  = (nrmAccIdx >= 0 && static_cast<size_t>(nrmAccIdx) < accessors.size());
+            const bool hasTangents = (tanAccIdx >= 0 && static_cast<size_t>(tanAccIdx) < accessors.size());
+            const bool hasUV0      = (uv0AccIdx >= 0 && static_cast<size_t>(uv0AccIdx) < accessors.size());
+            const bool hasColor0   = (colAccIdx >= 0 && static_cast<size_t>(colAccIdx) < accessors.size());
+
+            GltfMaterial mat{};
+            int texSlot = -1;
+            if (matIdx >= 0 && static_cast<size_t>(matIdx) < materials.size()) {
+                mat = materials[static_cast<size_t>(matIdx)];
+                texSlot = materialToSlot[static_cast<size_t>(matIdx)];
+            }
+            const bool primUsesTex = res.hasEmbeddedTexture && (texSlot >= 0);
+            const int mappedSlot = primUsesTex ? std::min(texSlot, useAtlas2x2 ? (whiteSlot >= 0 ? 2 : 3) : 0) : whiteSlot;
+
+            // Pack per-primitive glTF PBR scalars into Vertex::boneData (unused for rigid vehicles!)
+            // x = roughnessFactor, y = metallicFactor, z = emissiveStrength, w = clearcoatFactor
+            float clearcoat = mat.clearcoatFactor;
+            if (clearcoat < 0.0f) {
+                clearcoat = clampf((1.0f - mat.roughnessFactor) * 0.95f, 0.05f, 0.92f);
+            }
+            const Vec4 primPbrPack{
+                clampf(mat.roughnessFactor, 0.04f, 1.0f),
+                clampf(mat.metallicFactor, 0.0f, 1.0f),
+                clampf(mat.emissiveStrength, 0.0f, 10.0f),
+                clampf(clearcoat, 0.0f, 1.0f)
+            };
+
+            const uint32_t baseVertex = static_cast<uint32_t>(combined.vertices.size());
+            const size_t baseIndexOffset = combined.indices.size();
+            combined.vertices.reserve(combined.vertices.size() + posAcc.count);
+
+            for (uint32_t v = 0; v < posAcc.count; ++v) {
+                float pArr[4] = {0, 0, 0, 1};
+                readAccessorFloats(posAcc, bufferViews, binData, v, pArr, 3);
+                Vec3 pos = worldMat.transformPoint({pArr[0], pArr[1], pArr[2]});
+
+                Vec3 nrm{0.0f, 1.0f, 0.0f};
+                if (hasNormals) {
+                    float nArr[4] = {0, 1, 0, 0};
+                    if (readAccessorFloats(accessors[static_cast<size_t>(nrmAccIdx)], bufferViews, binData, v, nArr, 3)) {
+                        nrm = transformNormal(normalMat, {nArr[0], nArr[1], nArr[2]});
+                    }
+                }
+
+                Vec4 tang{1.0f, 0.0f, 0.0f, 1.0f};
+                if (hasTangents) {
+                    float tArr[4] = {1, 0, 0, 1};
+                    if (readAccessorFloats(accessors[static_cast<size_t>(tanAccIdx)], bufferViews, binData, v, tArr, 4)) {
+                        Vec3 td = transformDir(worldMat, {tArr[0], tArr[1], tArr[2]});
+                        float wSign = (tArr[3] >= 0.0f ? 1.0f : -1.0f) * (mirrorWinding ? -1.0f : 1.0f);
+                        tang = makeOrthoTangent(nrm, td, wSign);
+                    }
+                }
+
+                Vec2 uv{0.5f, 0.5f};
+                if (hasUV0) {
+                    float uvArr[4] = {0.5f, 0.5f, 0, 0};
+                    if (readAccessorFloats(accessors[static_cast<size_t>(uv0AccIdx)], bufferViews, binData, v, uvArr, 2)) {
+                        uv = {uvArr[0], uvArr[1]};
+                    }
+                }
+                if (res.hasEmbeddedTexture && useAtlas2x2) {
+                    if (primUsesTex && mappedSlot >= 0 && mappedSlot < 4) {
+                        const Vec4& r = slotUvRect[static_cast<size_t>(mappedSlot)];
+                        float fu = fractf(uv.x);
+                        float fv = fractf(uv.y);
+                        if (fu == 0.0f && uv.x > 0.5f) fu = 1.0f;
+                        if (fv == 0.0f && uv.y > 0.5f) fv = 1.0f;
+                        uv = {r.x + fu * r.z, r.y + fv * r.w};
+                    } else if (whiteSlot >= 0 && whiteSlot < 4) {
+                        const Vec4& r = slotUvRect[static_cast<size_t>(whiteSlot)];
+                        uv = {r.x + 0.5f * r.z, r.y + 0.5f * r.w};
+                    }
+                }
+
+                Vec4 col = mat.baseColorFactor;
+                if (hasColor0) {
+                    const auto& colAcc = accessors[static_cast<size_t>(colAccIdx)];
+                    float cArr[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+                    if (readAccessorFloats(colAcc, bufferViews, binData, v, cArr, 4)) {
+                        col.x *= clampf(cArr[0], 0.0f, 1.0f);
+                        col.y *= clampf(cArr[1], 0.0f, 1.0f);
+                        col.z *= clampf(cArr[2], 0.0f, 1.0f);
+                    }
+                }
+                col.w = 1.0f; // AO channel = 1.0 (shader multiplies by SSAO + texture AO)
+
+                combined.vertices.push_back(Vertex{pos, nrm, tang, uv, col, primPbrPack});
+            }
+
+            // Read indices (or generate sequential indices for non-indexed primitives)
+            std::vector<uint32_t> rawIdx;
+            if (idxAccIdx >= 0 && static_cast<size_t>(idxAccIdx) < accessors.size()) {
+                const auto& idxAcc = accessors[static_cast<size_t>(idxAccIdx)];
+                rawIdx.resize(idxAcc.count);
+                for (uint32_t i = 0; i < idxAcc.count; ++i) {
+                    uint32_t ix = 0;
+                    readAccessorIndex(idxAcc, bufferViews, binData, i, ix);
+                    rawIdx[i] = (ix < posAcc.count) ? ix : 0u;
+                }
+            } else {
+                rawIdx.resize(posAcc.count);
+                for (uint32_t i = 0; i < posAcc.count; ++i) rawIdx[i] = i;
+            }
+
+            auto emitTri = [&](uint32_t a, uint32_t b, uint32_t c) {
+                if (a == b || b == c || a == c) return;
+                if (mirrorWinding) std::swap(b, c);
+                combined.indices.push_back(baseVertex + a);
+                combined.indices.push_back(baseVertex + b);
+                combined.indices.push_back(baseVertex + c);
+            };
+
+            if (mode == 4) { // TRIANGLES
+                for (size_t i = 0; i + 2 < rawIdx.size(); i += 3) {
+                    emitTri(rawIdx[i], rawIdx[i + 1], rawIdx[i + 2]);
+                }
+            } else if (mode == 5) { // TRIANGLE_STRIP
+                for (size_t i = 0; i + 2 < rawIdx.size(); ++i) {
+                    if ((i & 1u) == 0u) emitTri(rawIdx[i], rawIdx[i + 1], rawIdx[i + 2]);
+                    else                emitTri(rawIdx[i + 1], rawIdx[i], rawIdx[i + 2]);
+                }
+            } else if (mode == 6) { // TRIANGLE_FAN
+                for (size_t i = 1; i + 1 < rawIdx.size(); ++i) {
+                    emitTri(rawIdx[0], rawIdx[i], rawIdx[i + 1]);
+                }
+            }
+
+            // Recompute smooth area-weighted normals / tangents if missing
+            if (!hasNormals || !hasTangents) {
+                const size_t vCount = posAcc.count;
+                std::vector<Vec3> accN(vCount, Vec3{0.0f});
+                std::vector<Vec3> accT(vCount, Vec3{0.0f});
+
+                for (size_t i = baseIndexOffset; i + 2 < combined.indices.size(); i += 3) {
+                    const uint32_t i0 = combined.indices[i + 0];
+                    const uint32_t i1 = combined.indices[i + 1];
+                    const uint32_t i2 = combined.indices[i + 2];
+                    const Vec3& p0 = combined.vertices[i0].pos;
+                    const Vec3& p1 = combined.vertices[i1].pos;
+                    const Vec3& p2 = combined.vertices[i2].pos;
+                    const Vec3 e1 = p1 - p0;
+                    const Vec3 e2 = p2 - p0;
+                    const Vec3 fn = cross(e1, e2);
+
+                    if (!hasNormals) {
+                        accN[i0 - baseVertex] += fn;
+                        accN[i1 - baseVertex] += fn;
+                        accN[i2 - baseVertex] += fn;
+                    }
+                    if (!hasTangents) {
+                        const Vec2 d1 = combined.vertices[i1].uv - combined.vertices[i0].uv;
+                        const Vec2 d2 = combined.vertices[i2].uv - combined.vertices[i0].uv;
+                        const float det = d1.x * d2.y - d2.x * d1.y;
+                        const Vec3 t = (std::abs(det) > 1e-7f) ? (e1 * d2.y - e2 * d1.y) * (1.0f / det) : e1;
+                        accT[i0 - baseVertex] += t;
+                        accT[i1 - baseVertex] += t;
+                        accT[i2 - baseVertex] += t;
+                    }
+                }
+
+                for (uint32_t v = 0; v < vCount; ++v) {
+                    Vertex& vtx = combined.vertices[baseVertex + v];
+                    if (!hasNormals) {
+                        vtx.normal = (accN[v].lengthSq() > 1e-10f) ? normalize(accN[v]) : Vec3{0.0f, 1.0f, 0.0f};
+                    }
+                    if (!hasTangents) {
+                        vtx.tangent = makeOrthoTangent(vtx.normal, accT[v], 1.0f);
+                    }
+                }
+            }
+
+            // Honor glTF 2.0 doubleSided=true materials under backface-culled G-Buffer rendering
+            if (mat.doubleSided) {
+                const uint32_t backBase = static_cast<uint32_t>(combined.vertices.size());
+                const size_t primTriIdxCount = combined.indices.size() - baseIndexOffset;
+                combined.vertices.reserve(combined.vertices.size() + posAcc.count);
+                for (uint32_t v = 0; v < posAcc.count; ++v) {
+                    Vertex bv = combined.vertices[baseVertex + v];
+                    bv.normal = -bv.normal;
+                    bv.tangent.w = -bv.tangent.w;
+                    combined.vertices.push_back(bv);
+                }
+                combined.indices.reserve(combined.indices.size() + primTriIdxCount);
+                for (size_t i = 0; i + 2 < primTriIdxCount; i += 3) {
+                    const uint32_t a = combined.indices[baseIndexOffset + i + 0] - baseVertex;
+                    const uint32_t b = combined.indices[baseIndexOffset + i + 1] - baseVertex;
+                    const uint32_t c = combined.indices[baseIndexOffset + i + 2] - baseVertex;
+                    combined.indices.push_back(backBase + a);
+                    combined.indices.push_back(backBase + c);
+                    combined.indices.push_back(backBase + b);
+                }
+            }
+
+            ++res.primitiveCount;
+        }
+    };
+
+    // 11. Traverse glTF scene node hierarchy
+    const JsonValue* nodesJson = root.get("nodes");
+    auto evalNodeLocalMat = [](const JsonValue& node) -> Mat4 {
+        if (const auto* matArr = node.get("matrix"); matArr && matArr->isArray() && matArr->arrVal.size() == 16) {
+            Mat4 m;
+            for (int i = 0; i < 16; ++i) m.m[i] = matArr->arrVal[static_cast<size_t>(i)].asFloat(m.m[i]);
+            return m;
+        }
+        Vec3 t{0.0f, 0.0f, 0.0f};
+        Vec3 s{1.0f, 1.0f, 1.0f};
+        Mat4 rot = Mat4::identity();
+        if (const auto* tv = node.get("translation"); tv && tv->isArray() && tv->arrVal.size() >= 3) {
+            t = {tv->arrVal[0].asFloat(0.0f), tv->arrVal[1].asFloat(0.0f), tv->arrVal[2].asFloat(0.0f)};
+        }
+        if (const auto* rv = node.get("rotation"); rv && rv->isArray() && rv->arrVal.size() >= 4) {
+            rot = mat4FromQuat(rv->arrVal[0].asFloat(0.0f), rv->arrVal[1].asFloat(0.0f),
+                               rv->arrVal[2].asFloat(0.0f), rv->arrVal[3].asFloat(1.0f));
+        }
+        if (const auto* sv = node.get("scale"); sv && sv->isArray() && sv->arrVal.size() >= 3) {
+            s = {sv->arrVal[0].asFloat(1.0f), sv->arrVal[1].asFloat(1.0f), sv->arrVal[2].asFloat(1.0f)};
+        }
+        return Mat4::translate(t) * rot * Mat4::scale(s);
+    };
+
+    auto traverseNode = [&](auto&& self, int nodeIdx, const Mat4& parentMat, int depth) -> void {
+        if (depth > 64 || !nodesJson || !nodesJson->isArray()) return;
+        if (nodeIdx < 0 || static_cast<size_t>(nodeIdx) >= nodesJson->arrVal.size()) return;
+        const JsonValue& node = nodesJson->arrVal[static_cast<size_t>(nodeIdx)];
+        const Mat4 worldMat = parentMat * evalNodeLocalMat(node);
+
+        if (const auto* mIdx = node.get("mesh"); mIdx && mIdx->isNumber()) {
+            appendMesh(mIdx->asInt(-1), worldMat);
+        }
+        if (const auto* children = node.get("children"); children && children->isArray()) {
+            for (const auto& ch : children->arrVal) {
+                self(self, ch.asInt(-1), worldMat, depth + 1);
+            }
+        }
+    };
+
+    bool traversedScene = false;
+    if (nodesJson && nodesJson->isArray() && !nodesJson->arrVal.empty()) {
+        const JsonValue* scenesJson = root.get("scenes");
+        int sceneIdx = root.get("scene") ? root.get("scene")->asInt(0) : 0;
+        if (scenesJson && scenesJson->isArray() && !scenesJson->arrVal.empty()) {
+            if (sceneIdx < 0 || static_cast<size_t>(sceneIdx) >= scenesJson->arrVal.size()) sceneIdx = 0;
+            const JsonValue& sc = scenesJson->arrVal[static_cast<size_t>(sceneIdx)];
+            if (const auto* rootNodes = sc.get("nodes"); rootNodes && rootNodes->isArray()) {
+                for (const auto& rn : rootNodes->arrVal) {
+                    traverseNode(traverseNode, rn.asInt(-1), Mat4::identity(), 0);
+                }
+                traversedScene = true;
+            }
+        }
+        if (!traversedScene) {
+            // Find unreferenced root nodes
+            std::vector<bool> isChild(nodesJson->arrVal.size(), false);
+            for (const auto& nd : nodesJson->arrVal) {
+                if (const auto* chs = nd.get("children"); chs && chs->isArray()) {
+                    for (const auto& c : chs->arrVal) {
+                        int ci = c.asInt(-1);
+                        if (ci >= 0 && static_cast<size_t>(ci) < isChild.size()) isChild[static_cast<size_t>(ci)] = true;
+                    }
+                }
+            }
+            for (size_t i = 0; i < nodesJson->arrVal.size(); ++i) {
+                if (!isChild[i]) traverseNode(traverseNode, static_cast<int>(i), Mat4::identity(), 0);
+            }
+            traversedScene = true;
+        }
+    }
+    if (!traversedScene || combined.vertices.empty()) {
+        // Fallback: load all meshes directly at identity
+        for (size_t mi = 0; mi < meshesJson->arrVal.size(); ++mi) {
+            appendMesh(static_cast<int>(mi), Mat4::identity());
+        }
+    }
+
+    if (combined.vertices.empty() || combined.indices.empty()) {
+        res.error = "GLB produced 0 triangles after parsing.";
+        return res;
+    }
+
+    // 12. Compute tight AABB, auto-orient along +Z, auto-scale to targetLengthMeters, and ground to yOffsetMeters
+    AABB rawBox;
+    for (const auto& v : combined.vertices) {
+        rawBox.min.x = std::min(rawBox.min.x, v.pos.x);
+        rawBox.min.y = std::min(rawBox.min.y, v.pos.y);
+        rawBox.min.z = std::min(rawBox.min.z, v.pos.z);
+        rawBox.max.x = std::max(rawBox.max.x, v.pos.x);
+        rawBox.max.y = std::max(rawBox.max.y, v.pos.y);
+        rawBox.max.z = std::max(rawBox.max.z, v.pos.z);
+    }
+    res.rawExtent = rawBox.max - rawBox.min;
+
+    float yawDeg = extraYawDeg;
+    if (autoOrientZ && !hasCustomYaw && res.rawExtent.x > res.rawExtent.z * 1.15f) {
+        yawDeg += 90.0f; // Auto-rotate models exported along X axis to face GTIP +Z forward!
+    }
+
+    if (std::abs(yawDeg) > 1e-3f) {
+        const Mat4 rotY = Mat4::rotateY(yawDeg * DEG2RAD);
+        for (auto& v : combined.vertices) {
+            v.pos = rotY.transformPoint(v.pos);
+            v.normal = normalize(transformDir(rotY, v.normal));
+            Vec3 td = normalize(transformDir(rotY, v.tangent.xyz()));
+            v.tangent = Vec4{td.x, td.y, td.z, v.tangent.w};
+        }
+    }
+
+    AABB orientedBox;
+    for (const auto& v : combined.vertices) {
+        orientedBox.min.x = std::min(orientedBox.min.x, v.pos.x);
+        orientedBox.min.y = std::min(orientedBox.min.y, v.pos.y);
+        orientedBox.min.z = std::min(orientedBox.min.z, v.pos.z);
+        orientedBox.max.x = std::max(orientedBox.max.x, v.pos.x);
+        orientedBox.max.y = std::max(orientedBox.max.y, v.pos.y);
+        orientedBox.max.z = std::max(orientedBox.max.z, v.pos.z);
+    }
+
+    const Vec3 ext = orientedBox.max - orientedBox.min;
+    const float currentLen = std::max(ext.z, 1e-4f);
+    const float scale = (targetLengthMeters > 0.0f)
+        ? ((targetLengthMeters / currentLen) * extraScale)
+        : extraScale;
+
+    const float centerX = 0.5f * (orientedBox.min.x + orientedBox.max.x);
+    const float centerZ = 0.5f * (orientedBox.min.z + orientedBox.max.z);
+    const float minY    = orientedBox.min.y;
+
+    for (auto& v : combined.vertices) {
+        v.pos.x = (v.pos.x - centerX) * scale;
+        v.pos.y = (v.pos.y - minY) * scale + yOffsetMeters;
+        v.pos.z = (v.pos.z - centerZ) * scale;
+    }
+
+    res.mesh = std::move(combined);
+    res.success = true;
+    return res;
+}
+
+void GlbLoader::clearRegistry() {
+    auto& reg = registry();
+    reg.overrides = {};
+    reg.albedoLayers.clear();
+    reg.anyLoaded = false;
+}
+
+void GlbLoader::applyVehicleOverrides(std::vector<MeshData>& meshes, std::vector<std::string>* outLogs) {
+    clearRegistry();
+    auto& reg = registry();
+
+    const std::string dirStr = findVehiclesAssetDir();
+    if (dirStr.empty()) {
+        if (outLogs) outLogs->push_back("GLB Asset Loader: no assets/vehicles/ directory found (using procedural vehicles).");
+        return;
+    }
+
+    const std::filesystem::path vehiclesDir(dirStr);
+    const auto cfgMap = parseVehiclesCfg(vehiclesDir / "vehicles.cfg");
+
+    uint32_t loadedCount = 0;
+    for (const auto& slot : kVehicleSlots) {
+        const std::filesystem::path glbPath = vehiclesDir / slot.filename;
+        std::error_code ec;
+        if (!std::filesystem::exists(glbPath, ec) || !std::filesystem::is_regular_file(glbPath, ec)) {
+            continue;
+        }
+
+        VehicleCfgOverride cfg{};
+        auto it = cfgMap.find(toLowerCopy(slot.filename));
+        if (it != cfgMap.end()) cfg = it->second;
+
+        const float yOff = slot.defaultYOffset + cfg.yOffset;
+        GlbLoadResult r = loadGlbFile(glbPath.string(),
+                                      slot.targetLength,
+                                      yOff,
+                                      true,
+                                      cfg.yawDeg,
+                                      cfg.scale,
+                                      cfg.hasYaw);
+        if (!r.success) {
+            if (outLogs) {
+                outLogs->push_back("WARNING: GLB load failed for " + glbPath.string() + " -> " + r.error +
+                                   " (falling back to procedural " + slot.displayName + ").");
+            }
+            continue;
+        }
+
+        const size_t idx = static_cast<size_t>(slot.meshId);
+        if (idx >= meshes.size()) continue;
+
+        meshes[idx] = std::move(r.mesh);
+
+        GlbVehicleOverrideInfo info{};
+        info.loaded = true;
+        info.hasIntegratedWheels = !cfg.keepProceduralWheels;
+        info.vertexCount = static_cast<uint32_t>(meshes[idx].vertices.size());
+        info.triangleCount = static_cast<uint32_t>(meshes[idx].indices.size() / 3u);
+        info.sourcePath = glbPath.string();
+        info.yawDegApplied = cfg.yawDeg;
+        info.scaleApplied = cfg.scale;
+
+        if (r.hasEmbeddedTexture && !r.albedoRoughnessTex.rgba.empty()) {
+            info.albedoTextureLayer = static_cast<int32_t>(reg.albedoLayers.size());
+            reg.albedoLayers.push_back(std::move(r.albedoRoughnessTex));
+        }
+
+        reg.overrides[idx] = info;
+        reg.anyLoaded = true;
+        ++loadedCount;
+
+        if (outLogs) {
+            std::ostringstream oss;
+            oss << "GLB Vehicle Override [" << slot.displayName << "]: loaded " << slot.filename
+                << " (" << info.vertexCount << " verts, " << info.triangleCount << " tris, "
+                << r.materialCount << " mats, "
+                << (info.albedoTextureLayer >= 0
+                        ? ("embedded 1024x1024 PBR tex layer " + std::to_string(info.albedoTextureLayer))
+                        : "vertex/material colors")
+                << ", " << (info.hasIntegratedWheels ? "integrated wheels" : "procedural wheels kept") << ").";
+            outLogs->push_back(oss.str());
+        }
+    }
+
+    if (outLogs && loadedCount == 0) {
+        outLogs->push_back("GLB Asset Loader ready: drop .glb models into " + vehiclesDir.string() +
+                           " (e.g. sports_car.glb, sedan.glb, police_car.glb) to override procedural vehicles.");
+    }
+}
+
+const GlbVehicleOverrideInfo& GlbLoader::getVehicleOverride(MeshID id) {
+    static const GlbVehicleOverrideInfo kEmpty{};
+    const size_t idx = static_cast<size_t>(id);
+    if (idx >= static_cast<size_t>(MeshID::Count)) return kEmpty;
+    return registry().overrides[idx];
+}
+
+const std::vector<ProceduralTexture>& GlbLoader::getAssetAlbedoLayers() {
+    return registry().albedoLayers;
+}
+
+bool GlbLoader::hasAnyVehicleOverrides() {
+    return registry().anyLoaded;
+}
+
+} // namespace gtip

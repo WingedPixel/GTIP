@@ -1075,6 +1075,82 @@ Replaced the linear F12 debug-mode cycling with a full interactive top-center Dr
 
 ---
 
+### Prompt #31 — Discussion: Better Approaches for High-Detail Car Models (glTF/CC0, AI 3D, Blender, vs Procedural SubSurf)
+- **Timestamp (Start)**: `2026-12-23T21:01:01-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-23T21:02:00-05:00`
+- **Duration**: `~59s` (advisory / architectural recommendation)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `101 chars` / `19 words` (`~26 est. input tokens`)
+
+#### Exact Prompt
+```text
+the car models look very boxy, is there a better way to create them? model them in blender? licence free models?
+```
+
+#### Assistant Response
+```text
+Right now every vehicle in `src/world/mesh_generator.cpp` is built in pure C++ from ~9 coarse lofted Z-slices plus `addBox()` trim pieces, with no wheel-well cutouts and a single shared `CarPaint` material per instance (so glass, chrome, lights, and paint aren't separate PBR materials). There are four great ways to fix that, and adding a lightweight glTF 2.0 (`.glb`) multi-material loader unlocks the top three at once:
+
+1. License-Free CC0 `.glb` Models + Native glTF 2.0 Loader (Fastest AAA visual jump):
+   - Pull strictly CC0 / Public Domain `.glb` vehicle models (e.g. Sketchfab CC0, Poly Pizza CC0, BlendSwap CC0, OpenGameArt CC0) into `assets/vehicles/` and load them directly into Vulkan with separate PBR submeshes (clearcoat paint, reflective tinted glass, chrome, emissive headlights/taillights, alloy rims & tires).
+   - Zero license risk if strictly CC0, instant real-world silhouettes, and you can swap any car just by replacing a `.glb` file.
+
+2. AI-Generated 3D `.glb` Models (Best if you want GTIP to stay 100% AI-generated):
+   - Since GTIP is an experiment in AI vibe-coded games, generating vehicle `.glb` meshes via AI 3D tools (Tripo3D, Meshy, Hunyuan3D 2.0, TRELLIS, or Rodin) and loading them through the same `.glb` loader gives sculpted organic car bodies while keeping 100% of the game AI-created.
+
+3. Blender (Manual Sculpting or Scripted `bpy` Subdivision/Boolean -> `.glb`):
+   - Blender isn't currently on PATH on this machine, so it would need to be installed first. Once installed, either modeling/refining vehicles manually or running a `bpy` script with Subdivision Surface + Boolean wheel-well cutouts + Bevel modifiers and exporting `.glb` gives full topology and material control.
+
+4. Pure C++ Upgrade (Catmull-Clark Subdivision + Carved Wheel Wells + Multi-Material Submeshes):
+   - If you want zero external asset files, we can upgrade `mesh_generator.cpp` with Catmull-Clark subdivision surfaces, real wheel-well arches, recessed grilles/headlights, and split each vehicle into multi-material draw parts (clearcoat body, dark reflective glass with visible interior cabin/seats, metallic chrome trim, emissive headlights/taillights, and detailed multi-spoke wheels).
+
+Recommendation:
+- If you want true AAA silhouettes (whether from CC0 packs, Blender, or AI 3D generators), the best first step is adding a minimal, zero-dependency `.glb` (glTF 2.0 binary) multi-material mesh loader to GTIP with automatic fallback to procedural meshes.
+- If you want everything generated purely in code right now with zero external downloads, Option 4 (Catmull-Clark SubSurf + multi-material car submeshes) is a big immediate upgrade.
+```
+
+---
+
+### Prompt #32 — Zero-Dependency glTF 2.0 Binary (`.glb`) Vehicle Loader & Embedded PBR Texture Pipeline
+- **Timestamp (Start)**: `2026-12-23T21:03:10-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-23T21:14:30-05:00`
+- **Duration**: `~11m 20s` (implementation, shader/renderer integration, end-to-end GLB + WIC texture test, full 6-scenario headless Vulkan validation, commit & push)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `42 chars` / `9 words` (`~11 est. input tokens`)
+
+#### Exact Prompt
+```text
+let go with #2 and start with a glb loader
+```
+
+#### Assistant Response
+```text
+Implemented a zero-dependency C++20 glTF 2.0 Binary (`.glb`) mesh & embedded PBR texture loader for GTIP, wired it into the Vulkan 1.4 renderer, G-Buffer/probe shaders, and vehicle spawner, verified end-to-end `.glb` loading + embedded PNG PBR texture rendering with 0 Vulkan validation errors, passed all 6 headless validation scenarios, updated PROMPT.md, and pushed to https://github.com/WingedPixel/GTIP.
+
+1. Zero-Dependency glTF 2.0 Binary (`.glb`) Loader (`src/world/glb_loader.h`, `src/world/glb_loader.cpp`, `GTIP.vcxproj`):
+- Binary `.glb` parser (`0x46546C67` header, `JSON` + `BIN\0` chunks) with an embedded RFC 8259 JSON parser and Base64 data-URI decoder — zero third-party C++ dependencies.
+- Full glTF 2.0 scene/node hierarchy traversal (`matrix` and `T*R*S` quaternion transforms, negative-determinant mirror-winding handling), interleaved accessor decoding (`POSITION`, `NORMAL`, `TANGENT`, `TEXCOORD_0`, `COLOR_0`, `indices` across float/u32/u16/u8/i16/i8 + non-indexed + strip/fan modes), automatic area-weighted smooth normal & orthonormal tangent generation, and `doubleSided: true` material support.
+- Embedded PNG/JPEG/BMP/WebP image decoding via Windows WIC (`wincodec.h`, linked with `windowscodecs.lib` & `ole32.lib`): decodes and resizes `baseColorTexture` (RGB sRGB) + optional `metallicRoughnessTexture` (G channel packed into Alpha) to `1024x1024` RGBA8 (with automatic 2x2 `512x512` atlas packing for multi-texture `.glb` files).
+- Auto-normalizes drop-in vehicle `.glb` meshes: computes exact AABB, auto-rotates `+90°` if exported sideways along X instead of `+Z`, uniformly scales to each GTIP vehicle class length, centers X/Z, and grounds the tires at `y = 0` (with optional `assets/vehicles/vehicles.cfg` overrides for `yaw_deg`, `scale`, `y_offset`, and `keep_wheels`).
+
+2. Vulkan 1.4 & Shader Integration (`shaders/common.glsl`, `shaders/gbuffer.vert`, `shaders/gbuffer.frag`, `shaders/probe_capture.frag`, `src/renderer/vulkan_renderer.cpp`, `src/game/game_world.cpp`):
+- Expanded `Set 0` from 27 to 28 bindings, adding `uAssetAlbedoArray` (`sampler2DArray`, `1024x1024xN`, 11 GPU mip levels, 16x AF, with a 1-layer white fallback when no `.glb` overrides are present) at `Set 0 binding 27`.
+- Rigid `.glb` meshes carry per-primitive glTF PBR scalars (`roughness`, `metallic`, `emissive`, `clearcoat`) through `Vertex::boneData` -> `vAnimParams`, blended with per-texel `uAssetAlbedoArray.a` roughness and sRGB->linear `uAssetAlbedoArray.rgb` albedo in `gbuffer.frag` and `probe_capture.frag` (with full rain wetness, clearcoat, SSR, and CSM shadow compatibility).
+- `GameWorld` queries `GlbLoader::getVehicleOverride(v.bodyMesh)` to automatically bind each loaded vehicle's texture layer and skip separate procedural wheels when the `.glb` already includes integrated wheels.
+
+3. Drop-In Vehicle Slots & Documentation (`assets/vehicles/README.txt`, `assets/vehicles/vehicles.cfg.example`):
+- Drop any AI-generated `.glb` (from Tripo3D, Meshy, Hunyuan3D 2.0, Rodin, TRELLIS, or Blender) into `assets/vehicles/` using:
+  `sports_car.glb`, `sedan.glb`, `muscle_car.glb`, `suv.glb`, `pickup_truck.glb`, `box_truck.glb`, `police_car.glb`, `speedboat.glb`, or `patrol_boat.glb`.
+- Missing files fall back seamlessly to GTIP's procedural vehicles; check `gtip_runtime.log` on launch for loaded triangle counts and texture layers.
+
+4. Build & End-to-End Verification:
+- Compiled all 47 GLSL 460 shaders + Release x64 `GTIP.exe` with Visual Studio 2026 (`0` warnings, `0` errors).
+- Verified end-to-end with a generated binary `sports_car.glb` containing node scale transforms, X-axis auto-orient, `uint16` indices, and dual embedded PNG `baseColorTexture` + `metallicRoughnessTexture`: loaded cleanly (`392 verts, 196 tris, embedded 1024x1024 PBR tex layer 0, integrated wheels`), rendered with crisp livery & shadows in headless capture (`ValErrors=0`, `ValWarnings=0`), then removed the temporary fixture.
+- Ran full 6-scenario `validate_headless.ps1` suite (`city_clear`, `ocean_waves`, `rainy_city`, `wire_overlay`, `rvt_pages`, `debug_dropdown`): all 6 PASSED with `ValErrors=0`, `ValWarnings=0`, `ExitCode=0`.
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

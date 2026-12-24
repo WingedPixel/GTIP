@@ -52,7 +52,7 @@
       <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <AdditionalLibraryDirectories>D:\VulkanSDK\1.4.370.0\Lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>vulkan-1.lib;user32.lib;gdi32.lib;winmm.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>vulkan-1.lib;user32.lib;gdi32.lib;winmm.lib;windowscodecs.lib;ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
@@ -75,7 +75,7 @@
       <OptimizeReferences>true</OptimizeReferences>
       <GenerateDebugInformation>false</GenerateDebugInformation>
       <AdditionalLibraryDirectories>D:\VulkanSDK\1.4.370.0\Lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>vulkan-1.lib;user32.lib;gdi32.lib;winmm.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>vulkan-1.lib;user32.lib;gdi32.lib;winmm.lib;windowscodecs.lib;ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
@@ -86,6 +86,7 @@
     <ClInclude Include="src\renderer\vulkan_renderer.h" />
     <ClInclude Include="src\world\city.h" />
     <ClInclude Include="src\world\mesh_generator.h" />
+    <ClInclude Include="src\world\glb_loader.h" />
     <ClInclude Include="src\world\texture_generator.h" />
     <ClInclude Include="src\game\game_world.h" />
     <ClInclude Include="src\audio\audio_engine.h" />
@@ -95,6 +96,7 @@
     <ClCompile Include="src\core\input.cpp" />
     <ClCompile Include="src\world\city.cpp" />
     <ClCompile Include="src\world\mesh_generator.cpp" />
+    <ClCompile Include="src\world\glb_loader.cpp" />
     <ClCompile Include="src\world\texture_generator.cpp" />
     <ClCompile Include="src\game\game_world.cpp" />
     <ClCompile Include="src\audio\audio_engine.cpp" />

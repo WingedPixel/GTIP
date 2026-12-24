@@ -21,6 +21,7 @@
 #endif
 #include "renderer/gpu_types.h"
 #include "world/mesh_generator.h"
+#include "world/glb_loader.h"
 #include "world/texture_generator.h"
 
 #include <algorithm>
@@ -538,6 +539,7 @@ struct VulkanRenderer::Impl {
     VkImageView oceanNormFoamMip0View = VK_NULL_HANDLE; // Mip-0 storage view for ocean_fft_normals.comp
     GpuImage oceanRipplePrev;     // 256x256   RGBA16F previous-step dynamic height field PDE state
     GpuImage oceanRippleCurr;     // 256x256   RGBA16F current-step dynamic height field + wake foam
+    GpuImage assetAlbedoArray;    // 1024^2xN  RGBA8_UNORM imported .glb embedded Albedo(sRGB)+Roughness(A)
     GpuImage dummyWhiteTex;
     GpuImage dummyBlackTex;
 
@@ -1620,9 +1622,10 @@ struct VulkanRenderer::Impl {
 
     bool createDescriptorLayoutsAndPool() {
         // Set 0: 0..1 UBO, 2..5 SSBO, 6..11 Samplers, 12..13 SSBO, 14..16 RVT Samplers, 17..18 RVT SSBOs,
-        //        19..22 Cloud/Wetness Samplers, 23..25 Ocean FFT/Ripple Samplers, 26 OceanInteractor SSBO
-        std::array<VkDescriptorSetLayoutBinding, 27> b0{};
-        for (uint32_t i = 0; i < 27; ++i) {
+        //        19..22 Cloud/Wetness Samplers, 23..25 Ocean FFT/Ripple Samplers, 26 OceanInteractor SSBO,
+        //        27 Imported GLB Asset Albedo/Roughness 2DArray Sampler
+        std::array<VkDescriptorSetLayoutBinding, 28> b0{};
+        for (uint32_t i = 0; i < 28; ++i) {
             b0[i].binding = i;
             b0[i].descriptorCount = 1;
             b0[i].stageFlags = VK_SHADER_STAGE_ALL;
@@ -1689,7 +1692,7 @@ struct VulkanRenderer::Impl {
         std::array<VkDescriptorPoolSize, 4> poolSizes = {{
             {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 16},
             {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 48},
-            {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 576},
+            {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 608},
             {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 96}
         }};
         VkDescriptorPoolCreateInfo dpci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
@@ -1715,8 +1718,13 @@ struct VulkanRenderer::Impl {
     // Static Procedural Assets (Meshes, PBR Textures, Persistent SSBOs)
     // ========================================================================
     bool createStaticResources(const CityWorld& city) {
-        // 1. Unified Vertex + Index Buffer from MeshGenerator
+        // 1. Unified Vertex + Index Buffer from MeshGenerator + Drop-In glTF 2.0 (.glb) Vehicle Overrides
         auto meshes = MeshGenerator::generateAllMeshes();
+        {
+            std::vector<std::string> glbLogs;
+            GlbLoader::applyVehicleOverrides(meshes, &glbLogs);
+            for (const auto& msg : glbLogs) logMsg(msg);
+        }
         std::vector<Vertex> allVerts;
         std::vector<uint32_t> allIndices;
         const size_t meshCount = std::min(meshes.size(), static_cast<size_t>(MeshID::Count));
@@ -1757,6 +1765,31 @@ struct VulkanRenderer::Impl {
         const uint8_t blackPx[4] = {0, 0, 0, 0};
         if (!uploadTexture2D(1, 1, whitePx, VK_FORMAT_R8G8B8A8_UNORM, dummyWhiteTex)) return false;
         if (!uploadTexture2D(1, 1, blackPx, VK_FORMAT_R8G8B8A8_UNORM, dummyBlackTex)) return false;
+
+        // 2a. Upload Embedded glTF 2.0 (.glb) Asset Albedo/Roughness 2DArray (1024^2xN w/ GPU mips + 16x AF)
+        const auto& glbLayers = GlbLoader::getAssetAlbedoLayers();
+        if (!glbLayers.empty()) {
+            if (!uploadLayeredTextureWithMips(glbLayers.data(), static_cast<uint32_t>(glbLayers.size()),
+                                              VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_VIEW_TYPE_2D_ARRAY, 0,
+                                              assetAlbedoArray)) return false;
+            logMsg("Uploaded GLB Asset PBR Texture2DArray (" + std::to_string(assetAlbedoArray.width) + "x" +
+                   std::to_string(assetAlbedoArray.height) + "x" + std::to_string(assetAlbedoArray.layers) + ", " +
+                   std::to_string(assetAlbedoArray.mipLevels) + " mips, " +
+                   std::to_string(static_cast<int>(maxAnisotropy)) + "x AF).");
+        } else {
+            ProceduralTexture fallbackLayer{};
+            fallbackLayer.width = 4;
+            fallbackLayer.height = 4;
+            fallbackLayer.rgba.resize(4u * 4u * 4u);
+            for (size_t i = 0; i < fallbackLayer.rgba.size(); i += 4) {
+                fallbackLayer.rgba[i + 0] = 255;
+                fallbackLayer.rgba[i + 1] = 255;
+                fallbackLayer.rgba[i + 2] = 255;
+                fallbackLayer.rgba[i + 3] = 115; // ~0.45 default roughness
+            }
+            if (!uploadLayeredTextureWithMips(&fallbackLayer, 1u, VK_FORMAT_R8G8B8A8_UNORM,
+                                              VK_IMAGE_VIEW_TYPE_2D_ARRAY, 0, assetAlbedoArray)) return false;
+        }
 
         // 2b. Upload 1024x1024 RGBA16F Carved Heightmap Terrain Texture (R=height, G=nx, B=nz, A=biome)
         const auto& hmGpu = city.terrainHeightmapRgba16f();
@@ -1972,7 +2005,7 @@ struct VulkanRenderer::Impl {
                 {f.rvtBakeJobsSSBO.buffer, 0, sizeof(GpuRvtBakeJob) * RVT_MAX_BAKES_PER_FRAME},  // binding 18
                 {f.oceanInteractorSSBO.buffer, 0, sizeof(GpuOceanInteractorBuffer)}              // binding 26
             };
-            VkDescriptorImageInfo ii[16] = {
+            VkDescriptorImageInfo ii[17] = {
                 {samplerLinearRepeat,   albedoArray.view,         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 6
                 {samplerLinearRepeat,   normalArray.view,         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 7
                 {samplerLinearRepeat,   ormArray.view,            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 8
@@ -1988,10 +2021,11 @@ struct VulkanRenderer::Impl {
                 {samplerAnisoClamp,     wetnessMapTex.view,       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 22
                 {samplerLinearRepeat3D, oceanDispArray.view,      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 23
                 {samplerLinearRepeat3D, oceanNormFoamArray.view,  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 24
-                {samplerLinearClamp,    oceanRippleCurr.view,     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}  // binding 25
+                {samplerLinearClamp,    oceanRippleCurr.view,     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 25
+                {samplerLinearRepeat,   assetAlbedoArray.view,    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}  // binding 27 (16x AF!)
             };
 
-            std::array<VkWriteDescriptorSet, 27> writes{};
+            std::array<VkWriteDescriptorSet, 28> writes{};
             for (uint32_t b = 0; b < 6; ++b) {
                 writes[b].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
                 writes[b].dstSet = f.set0;
@@ -2046,6 +2080,12 @@ struct VulkanRenderer::Impl {
             writes[26].descriptorCount = 1;
             writes[26].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
             writes[26].pBufferInfo = &bi[10];
+            writes[27].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            writes[27].dstSet = f.set0;
+            writes[27].dstBinding = 27;
+            writes[27].descriptorCount = 1;
+            writes[27].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            writes[27].pImageInfo = &ii[16];
             vkUpdateDescriptorSets(device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
         }
 
@@ -5858,6 +5898,7 @@ struct VulkanRenderer::Impl {
         destroyImage(oceanNormFoamArray);
         destroyImage(oceanRipplePrev);
         destroyImage(oceanRippleCurr);
+        destroyImage(assetAlbedoArray);
         destroyImage(dummyWhiteTex);
         destroyImage(dummyBlackTex);
 

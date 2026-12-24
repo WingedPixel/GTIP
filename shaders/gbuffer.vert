@@ -67,7 +67,8 @@ void main() {
     vPrevClipUnjittered = scene.prevViewProj * prevWorldPos;
     vAlbedoTint = inst.albedoTint;
     vPbrParams = inst.pbrParams;
-    vAnimParams = inst.animParams;
+    // Rigid imported .glb meshes carry per-primitive glTF PBR scalars (rough, metal, emissive, coat) in inBoneData
+    vAnimParams = (inst.animParams.w < 0.5 && inst.pbrParams.w >= 15.5) ? inBoneData : inst.animParams;
     vModelOrigin = inst.model[3].xyz;
 
     gl_Position = scene.viewProj * worldPos;

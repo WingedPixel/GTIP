@@ -40,7 +40,10 @@ void main() {
     vec4 texOrm = texture(uOrmArray,    vec3(vUV, layer));
 
     vec3 albedo = texAlb * vVertColor.rgb * vAlbedoTint.rgb;
-    if (matType == 7 || matType == 8 || matType == 10) {
+    if (matType >= 16) {
+        vec3 assetTex = pow(max(texture(uAssetAlbedoArray, vec3(vUV, float(matType - 16))).rgb, vec3(0.0)), vec3(2.2));
+        albedo = assetTex * vVertColor.rgb * vAlbedoTint.rgb;
+    } else if (matType == 7 || matType == 8 || matType == 10) {
         albedo = vVertColor.rgb * vAlbedoTint.rgb;
     }
 
