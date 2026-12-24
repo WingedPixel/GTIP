@@ -14,9 +14,9 @@ layout(location = 0) out vec3 vWorldPos;
 layout(location = 1) out vec3 vWorldNormal;
 layout(location = 2) out vec2 vUV;
 layout(location = 3) out vec4 vVertColor;
-layout(location = 4) out vec4 vAlbedoTint;
-layout(location = 5) out vec4 vPbrParams;
-layout(location = 6) out vec3 vModelOrigin;
+layout(location = 4) flat out vec4 vAlbedoTint;
+layout(location = 5) flat out vec4 vPbrParams;
+layout(location = 6) flat out vec3 vModelOrigin;
 
 void main() {
     uint instIdx = uint(gl_InstanceIndex) + pc.instanceOffset;

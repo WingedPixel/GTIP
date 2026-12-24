@@ -166,31 +166,64 @@ void main() {
         }
         color = sky;
     } else if (scene.featureFlags1.x > 0.5) {
-        // 2. Composite Screen-Space Reflections (SSR) onto reflective & rain-wet opaque surfaces
-        vec4 ssr = texture(uSsrTex, vUV);
-        if (ssr.a > 0.005) {
-            vec4 gNormR = texture(uGBufNormal, vUV);
-            vec4 gMat   = texture(uGBufMaterial, vUV);
-            vec3 gAlb   = texture(uGBufAlbedo, vUV).rgb;
+        // 2. Depth/Normal-Aware 5-Tap Bilateral Filtered SSR Composite (energy-conserving Fresnel, ZERO flicker!)
+        vec4 gNormR = texture(uGBufNormal, vUV);
+        vec4 gMat   = texture(uGBufMaterial, vUV);
+        vec3 N = normalize(gNormR.xyz);
+        float roughness = clamp(gNormR.a, 0.04, 0.98);
+        float metallic  = gMat.r;
+        float coat      = gMat.a;
+        int matType     = int(round(gMat.b * 16.0));
+        float effRough  = mix(roughness, min(roughness, 0.12), coat * 0.85);
 
-            vec3 N = normalize(gNormR.xyz);
-            float roughness = clamp(gNormR.a, 0.04, 0.98);
-            float metallic  = gMat.r;
-            float coat      = gMat.a;
+        if (effRough < 0.62) {
+            vec2 texel = 1.0 / max(scene.jitterResolution.zw, vec2(1.0));
+            float centerLinZ = linearizeDepth(depth);
+            vec4 ssrCenter = texture(uSsrTex, vUV);
+            vec3 ssrSum = ssrCenter.rgb * ssrCenter.a * 2.0;
+            float wSum  = 2.0;
+            float confSum = ssrCenter.a * 2.0;
 
-            vec3 V = -rayDir;
-            float NdotV = max(dot(N, V), 0.001);
-            vec3 F0 = mix(vec3(0.04), gAlb, metallic);
-            vec3 F = F0 + (max(vec3(1.0 - roughness), F0) - F0) * pow(1.0 - NdotV, 5.0);
-            float coatF = (0.04 + 0.96 * pow(1.0 - NdotV, 5.0)) * coat;
+            const vec2 offs[4] = vec2[4](
+                vec2( 1.5,  1.5),
+                vec2(-1.5,  1.5),
+                vec2( 1.5, -1.5),
+                vec2(-1.5, -1.5)
+            );
+            for (int k = 0; k < 4; ++k) {
+                vec2 sUV = clamp(vUV + offs[k] * texel, vec2(0.001), vec2(0.999));
+                float sLinZ = linearizeDepth(texture(uDepthTex, sUV).r);
+                vec3 sN = normalize(texture(uGBufNormal, sUV).xyz);
+                float dWeight = exp(-abs(sLinZ - centerLinZ) / max(centerLinZ * 0.03, 0.15));
+                float nWeight = pow(max(dot(N, sN), 0.0), 8.0);
+                float w = dWeight * nWeight;
+                vec4 s = texture(uSsrTex, sUV);
+                ssrSum  += s.rgb * s.a * w;
+                confSum += s.a * w;
+                wSum    += w;
+            }
+            float ssrConf = confSum / max(wSum, 1e-4);
+            if (ssrConf > 0.01) {
+                vec3 ssrColor = ssrSum / max(confSum, 1e-4);
+                vec3 gAlb = texture(uGBufAlbedo, vUV).rgb;
+                vec3 V = -rayDir;
+                float NdotV = max(dot(N, V), 0.001);
+                vec3 F0 = mix(vec3(0.04), gAlb, metallic);
+                vec3 F_base = F0 + (max(vec3(1.0 - roughness), F0) - F0) * pow(1.0 - NdotV, 5.0);
+                float coatF = (0.04 + 0.96 * pow(1.0 - NdotV, 5.0)) * coat;
 
-            // Replace parallax-corrected GGX probe reflection smoothly with SSR reflection (energy-balanced delta)
-            vec3 R = reflect(-V, N);
-            vec3 R_parallax = parallaxCorrectCubeDir(rayTarget, R);
-            float maxEnvMip = max(scene.probeBoxMin.w, 5.0);
-            vec3 probeRefl = textureLod(uEnvProbeCube, R_parallax, roughness * maxEnvMip).rgb;
-            vec3 reflWeight = clamp(F * (1.0 - roughness) + vec3(coatF), vec3(0.0), vec3(0.95));
-            color = max(color + (ssr.rgb - probeRefl) * reflWeight * ssr.a, vec3(0.0));
+                // Energy-conserving reflection weight (NEVER double-count F + coatF on architectural glass!)
+                bool isWindowGlass = (matType == 2 || matType == 3 || matType == 4) && (metallic < 0.25) && (roughness < 0.16);
+                vec3 reflWeight = isWindowGlass
+                    ? vec3(clamp(coatF, 0.04, 0.88))
+                    : clamp(mix(F_base * (1.0 - roughness), vec3(1.0), coatF * 0.75), vec3(0.0), vec3(0.90));
+
+                vec3 R = reflect(-V, N);
+                vec3 R_parallax = parallaxCorrectCubeDir(rayTarget, R);
+                float maxEnvMip = max(scene.probeBoxMin.w, 5.0);
+                vec3 probeRefl = textureLod(uEnvProbeCube, R_parallax, effRough * maxEnvMip).rgb;
+                color = max(color + (ssrColor - probeRefl) * reflWeight * ssrConf, vec3(0.0));
+            }
         }
     }
 

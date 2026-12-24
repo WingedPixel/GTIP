@@ -1291,6 +1291,54 @@ Added a one-key in-game Antigravity Bug Reporter (`[B]` or `[PrintScreen]`) with
 
 ---
 
+### Prompt #37 — Diagnose & Fix Skyscraper Interior/Exterior Z-Fighting & Flicker from Bug Report (`bug_20261224_151026`)
+- **Timestamp (Start)**: `2026-12-24T15:10:47-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-24T15:23:00-05:00`
+- **Duration**: `~12m 13s` (2-frame bug-report pixel diff & zoomed inspection, headless G-Buffer pass isolation at exact camera coordinates, fixing both `vModelOrigin` interpolation/rounding discontinuity and stochastic SSR reflection popping, full 47-shader rebuild, exact bug-viewpoint verification, 6-scenario headless Vulkan validation, commit & push)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `37 chars` / `7 words` (`~10 est. input tokens`)
+
+#### Exact Prompt
+```text
+check latest bug report for z fighting
+```
+
+#### Assistant Response
+```text
+Found and fixed both root causes of the building window Z-fighting / flickering captured in `bug_reports/bug_20261224_151026` (`SkyscraperGlass`, static instance `10671` at `(-23.5, 7.981, -180.0)`), verified zero window flicker at the exact bug-report viewpoint, passed all 6 headless Vulkan validation scenarios (`ValErrors=0`, `ValWarnings=0`), updated `PROMPT.md`, and pushed to `origin main`.
+
+### Root Causes Found from `bug_20261224_151026`
+Using the bug report's exact headless replay viewpoint (`--cam-pos -0.094,16.253,-197.042 --cam-angles -1.22639,0.11680`) and isolating individual render passes (`--debug-view 1/2/3/8/9`) uncovered **two separate bugs** combining to create the flickering between interior and exterior views:
+
+1. **Non-`flat` `vModelOrigin` + `floor()` Integer Boundary Discontinuity (Primary "Z-Fighting" Bug)**
+   - In `shaders/gbuffer.vert` & `shaders/gbuffer.frag` (and identically in `shaders/probe_capture.vert` & `shaders/probe_capture.frag`), `vModelOrigin` was passed as a perspective-interpolated attribute instead of `flat`, then hashed via `vec2 bldgSeed = floor(modelOrigin.xz * 0.1)`.
+   - Because city blocks are laid out on 60 m centers, skyscrapers like instance `10671` sit at exact multiples of 10 m (`z = -180.0`, so `z * 0.1 = -18.0`).
+   - Hardware barycentric interpolation introduced ±1 ULP floating-point drift across triangle pixels (`-17.999998` vs `-18.000002`), causing `floor()` to flip randomly between `-18.0` and `-19.0` in curved Z-fighting-like bands across the window panes — and changing every frame under TAA Halton subpixel jitter.
+   - Whenever `bldgSeed` flipped, every per-room hash (`rLit`, `rTheme`, `rRot`, `rTemp`, `rBlind`) switched between a lit office interior and a dark unlit glass window on adjacent pixels.
+
+2. **Per-Frame Stochastic SSR Reflection Popping & Double-Counted Glass Fresnel**
+   - In `shaders/ssr.frag`, per-frame `scene.frameIndex` blue-noise jitter on a 32-step raymarch caused bright exterior tree/sky reflection patches to pop in and out over glass windows from frame to frame.
+   - In `shaders/volumetric_sky_fog.frag`, glass clearcoat Fresnel was double-counted on top of base specular Fresnel (`F + coatF`), exaggerating exterior reflection flashes over interior rooms.
+
+### Fixes Applied
+- `shaders/gbuffer.vert`, `shaders/gbuffer.frag`, `shaders/probe_capture.vert`, `shaders/probe_capture.frag`:
+  - Marked per-instance attributes `vModelOrigin`, `vAlbedoTint`, and `vPbrParams` as `flat` so they never undergo barycentric interpolation.
+  - Replaced `floor(modelOrigin.xz * 0.1)` with `floor(modelOrigin.xz * 0.1 + 0.5)` so buildings on 10 m coordinates sit safely in the middle of a rounding bin instead of on a discontinuity.
+- `shaders/ssr.frag`, `shaders/volumetric_sky_fog.frag`:
+  - Removed per-frame `scene.frameIndex` stochastic jitter, increased SSR raymarch quality (`32 -> 56` steps) with adaptive hit thickness, smooth edge fade, self-hit rejection, and tighter firefly clamping.
+  - Added a 5-tap depth/normal-aware bilateral filter when compositing SSR and fixed glass Fresnel weighting so clearcoat does not double-count base reflectance.
+
+### Verification Results
+- **Exact Bug Viewpoint Replay (`1600x900`, `--cam-pos -0.094,16.253,-197.042 --cam-angles -1.22639,0.11680`)**:
+  - Skyscraper interior window `maxChannelDiff` dropped from **`223` -> `25`** (only normal subpixel mullion AA; zero interior/exterior flipping or speckling in 4x zoomed Frame N vs Frame N+1 comparisons of both G-Buffer Albedo and Final Lit output).
+  - Full-frame hot pixels (`diff > 16`, including moving traffic, swaying palm fronds, drifting clouds, and HUD) dropped from **`41,103` -> `15,287`** (`4.274%` -> `2.376%`).
+- **Build & Validation**:
+  - Compiled all 47 SPIR-V shaders cleanly (`build_shaders.ps1`, 0 errors).
+  - Ran all 6 scenarios in `validate_headless.ps1` (`city_clear`, `ocean_waves`, `rainy_city`, `wire_overlay`, `rvt_pages`, `debug_dropdown`): **6/6 PASS**, `ValErrors=0`, `ValWarnings=0`, `ExitCode=0`.
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

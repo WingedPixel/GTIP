@@ -16,10 +16,10 @@ layout(location = 3) out vec2 vUV;
 layout(location = 4) out vec4 vVertColor;
 layout(location = 5) out vec4 vCurrClipUnjittered;
 layout(location = 6) out vec4 vPrevClipUnjittered;
-layout(location = 7) out vec4 vAlbedoTint;
-layout(location = 8) out vec4 vPbrParams;
+layout(location = 7) flat out vec4 vAlbedoTint;
+layout(location = 8) flat out vec4 vPbrParams;
 layout(location = 9) out vec4 vAnimParams;
-layout(location = 10) out vec3 vModelOrigin;
+layout(location = 10) flat out vec3 vModelOrigin;
 
 void main() {
     uint instIdx = uint(gl_InstanceIndex) + pc.instanceOffset;

@@ -9,10 +9,10 @@ layout(location = 3) in vec2 vUV;
 layout(location = 4) in vec4 vVertColor;
 layout(location = 5) in vec4 vCurrClipUnjittered;
 layout(location = 6) in vec4 vPrevClipUnjittered;
-layout(location = 7) in vec4 vAlbedoTint;
-layout(location = 8) in vec4 vPbrParams;
+layout(location = 7) flat in vec4 vAlbedoTint;
+layout(location = 8) flat in vec4 vPbrParams;
 layout(location = 9) in vec4 vAnimParams;
-layout(location = 10) in vec3 vModelOrigin;
+layout(location = 10) flat in vec3 vModelOrigin;
 
 layout(location = 0) out vec4 outAlbedo;      // RGBA8: RGB=albedo, A=AO
 layout(location = 1) out vec4 outNormalRough; // RGBA16F: RGB=worldNormal, A=roughness
@@ -126,7 +126,9 @@ vec3 evalParallaxInterior(
     float detailWeight  = 1.0 - smoothstep(0.11, 0.38, roomFootprint);
 
     // Deterministic per-room + per-building hash seeds (4 cubemap variations x 4 rotations x mirror = 32 layouts!)
-    vec2 bldgSeed = floor(modelOrigin.xz * 0.1);
+    // Round with +0.5 on flat vModelOrigin so buildings aligned to 10m block centers (e.g. z = -180.0 -> -18.0)
+    // NEVER straddle a floor() integer discontinuity or flip room IDs across pixels/TAA subpixel samples!
+    vec2 bldgSeed = floor(modelOrigin.xz * 0.1 + 0.5);
     float rDepth = hash21(roomCellID + bldgSeed * 19.37 + vec2(3.1, 7.7));
     float rFlip  = hash21(roomCellID * 1.73 + bldgSeed * 31.17 + vec2(11.3, 5.9));
     float rRot   = hash21(roomCellID * 4.13 - bldgSeed * 21.83 + vec2(61.7, 37.2));

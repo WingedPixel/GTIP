@@ -53,25 +53,29 @@ void main() {
         return;
     }
 
-    // Blue-noise spatiotemporal jitter along raymarch
-    vec2 bnUV = (gl_FragCoord.xy + vec2(float(scene.frameIndex % 64u) * 19.0, float(scene.frameIndex % 64u) * 37.0)) / vec2(textureSize(uBlueNoise, 0));
+    // Static spatially-dithered blue noise (ZERO frame-index randomization -> 100% temporally stable, ZERO flickering!)
+    vec2 bnUV = gl_FragCoord.xy / vec2(textureSize(uBlueNoise, 0));
     float jitter = texture(uBlueNoise, bnUV).r;
 
-    float maxRayDist = mix(28.0, 90.0, clamp(viewDist / 90.0, 0.0, 1.0));
-    vec3 rayOrigin = worldPos + N * (0.045 + viewDist * 0.0025);
+    float maxRayDist = mix(18.0, 56.0, clamp(viewDist / 75.0, 0.0, 1.0));
+    // Safe normal + ray-forward offset prevents grazing self-intersection speckles on glass, cars & wet asphalt
+    vec3 rayOrigin = worldPos + N * (0.08 + viewDist * 0.004) + R * (0.14 + viewDist * 0.005);
 
-    const int COARSE_STEPS = 32;
+    const int COARSE_STEPS = 56;
     const int BINARY_STEPS = 5;
 
     bool hit = false;
     float prevT = 0.0;
     float hitT = 0.0;
+    float hitThickFade = 1.0;
     vec2 hitUV = vUV;
+    vec2 invRes = 1.0 / max(scene.jitterResolution.zw, vec2(1.0));
 
     for (int i = 1; i <= COARSE_STEPS; ++i) {
-        float frac = (float(i) - 0.5 + jitter * 0.85) / float(COARSE_STEPS);
-        // Quadratic distribution: high precision near surface, wide reach further out
-        float t = maxRayDist * (0.12 * frac + 0.88 * frac * frac);
+        float frac = (float(i) - 0.5 + jitter * 0.45) / float(COARSE_STEPS);
+        // Smooth quadratic march: tight precision near surface, continuous coverage out to maxRayDist
+        float t = maxRayDist * (0.18 * frac + 0.82 * frac * frac);
+        float stepLen = max(t - prevT, 0.15);
         vec3 sampleWorld = rayOrigin + R * t;
 
         vec4 clipP = scene.viewProj * vec4(sampleWorld, 1.0);
@@ -86,6 +90,13 @@ void main() {
             break;
         }
 
+        // Reject immediate self-hits within 2.5 screen pixels of origin
+        vec2 pxDelta = (sampleUV - vUV) / invRes;
+        if (dot(pxDelta, pxDelta) < 6.25) {
+            prevT = t;
+            continue;
+        }
+
         float sceneDepth = texture(uDepthTex, sampleUV).r;
         if (sceneDepth >= 0.9999) {
             prevT = t;
@@ -95,12 +106,14 @@ void main() {
         float rayLinZ = linearizeDepth(ndcP.z);
         float sceneLinZ = linearizeDepth(sceneDepth);
         float deltaZ = rayLinZ - sceneLinZ;
-        float thickness = mix(0.35, 3.2, clamp(t / maxRayDist, 0.0, 1.0)) + sceneLinZ * 0.015;
+        // Adaptive thickness always exceeds stepLen so rays never tunnel through buildings/trees and pop frame-to-frame!
+        float thickness = max(stepLen * 1.45, 0.28 + sceneLinZ * 0.015);
 
-        if (deltaZ > 0.04 && deltaZ < thickness) {
+        if (deltaZ > 0.05 && deltaZ < thickness) {
             // Binary search refinement between prevT and t
             float lo = prevT;
             float hi = t;
+            float bestDeltaZ = deltaZ;
             for (int b = 0; b < BINARY_STEPS; ++b) {
                 float mid = 0.5 * (lo + hi);
                 vec3 midW = rayOrigin + R * mid;
@@ -110,15 +123,19 @@ void main() {
                 vec2 midUV = midNDC.xy * 0.5 + 0.5;
                 float midSceneZ = linearizeDepth(texture(uDepthTex, midUV).r);
                 float midRayZ = linearizeDepth(midNDC.z);
-                if (midRayZ > midSceneZ) {
+                float midDelta = midRayZ - midSceneZ;
+                if (midDelta > 0.0) {
                     hi = mid;
                     hitUV = midUV;
+                    bestDeltaZ = midDelta;
                 } else {
                     lo = mid;
                 }
             }
             hitT = hi;
-            hit = true;
+            // Smoothly fade near thickness ceiling so reflections never hard-pop on/off!
+            hitThickFade = 1.0 - smoothstep(thickness * 0.55, thickness, bestDeltaZ);
+            hit = (hitThickFade > 0.02);
             break;
         }
         prevT = t;
@@ -131,19 +148,19 @@ void main() {
 
     // Backface rejection at hit point
     vec3 hitNormal = normalize(texture(uGBufNormal, hitUV).xyz);
-    float backface = smoothstep(0.55, -0.05, dot(hitNormal, R));
+    float backface = smoothstep(0.45, -0.10, dot(hitNormal, R));
 
-    // Smooth edge fade, ray-distance fade, roughness fade, and camera-facing fade
-    vec2 edge = smoothstep(vec2(0.0), vec2(0.11), hitUV) * smoothstep(vec2(0.0), vec2(0.11), 1.0 - hitUV);
+    // Smooth edge fade, ray-distance fade, roughness fade, thickness fade & camera-facing fade
+    vec2 edge = smoothstep(vec2(0.0), vec2(0.12), hitUV) * smoothstep(vec2(0.0), vec2(0.12), 1.0 - hitUV);
     float edgeFade = edge.x * edge.y;
-    float distFade = 1.0 - smoothstep(0.62, 1.0, hitT / maxRayDist);
-    float roughFade = 1.0 - smoothstep(0.18, 0.62, effRough);
-    float camFade = 1.0 - smoothstep(0.35, 0.82, towardCam);
+    float distFade = 1.0 - smoothstep(0.55, 1.0, hitT / maxRayDist);
+    float roughFade = 1.0 - smoothstep(0.16, 0.55, effRough);
+    float camFade = 1.0 - smoothstep(0.32, 0.78, towardCam);
 
-    float confidence = clamp(edgeFade * distFade * roughFade * camFade * backface, 0.0, 1.0);
+    float confidence = clamp(edgeFade * distFade * roughFade * camFade * backface * hitThickFade, 0.0, 1.0);
     vec3 reflectedHDR = texture(uHdrSceneTex, hitUV).rgb;
-    // Clamp extreme highlight fireflies to keep SSR temporally clean
-    reflectedHDR = min(reflectedHDR, vec3(12.0));
+    // Clamp extreme specular fireflies to keep glass & car reflections temporally clean
+    reflectedHDR = min(reflectedHDR, vec3(5.0));
 
     outSSR = vec4(reflectedHDR, confidence);
 }

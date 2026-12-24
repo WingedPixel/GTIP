@@ -8,9 +8,9 @@ layout(location = 0) in vec3 vWorldPos;
 layout(location = 1) in vec3 vWorldNormal;
 layout(location = 2) in vec2 vUV;
 layout(location = 3) in vec4 vVertColor;
-layout(location = 4) in vec4 vAlbedoTint;
-layout(location = 5) in vec4 vPbrParams;
-layout(location = 6) in vec3 vModelOrigin;
+layout(location = 4) flat in vec4 vAlbedoTint;
+layout(location = 5) flat in vec4 vPbrParams;
+layout(location = 6) flat in vec3 vModelOrigin;
 
 layout(location = 0) out vec4 outColor;
 
@@ -66,7 +66,7 @@ void main() {
     if ((matType == 2 || matType == 3 || matType == 4) && texOrm.a > 0.45 && abs(N.y) < 0.62) {
         vec2 grid = (matType == 2) ? vec2(4.0) : ((matType == 3) ? vec2(2.0) : vec2(1.0));
         vec2 cell = floor(vUV * grid);
-        vec2 bSeed = floor(vModelOrigin.xz * 0.1);
+        vec2 bSeed = floor(vModelOrigin.xz * 0.1 + 0.5);
         float rLit = hash21(cell * 2.41 - bSeed * 13.71 + vec2(23.7, 17.1));
         float rTmp = hash21(cell * 3.17 + bSeed * 7.53 + vec2(41.2, 29.8));
         float prob = (matType == 4) ? 1.0 : mix(0.28, 0.50, nightFactor);
