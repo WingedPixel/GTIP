@@ -3463,6 +3463,295 @@ MeshData buildRubbleChunk() {
 }
 
 // ============================================================================
+// 11c. Attack Helicopter, Aerial Bomb, Enterable Hall, Pine Forest, Zoo Fence & 6 Animals
+// ============================================================================
+MeshData buildHelicopterBody() {
+    MeshBuilder mb;
+    const Vec3 heliOlive{0.26f, 0.30f, 0.24f};
+    const Vec3 heliDark{0.16f, 0.18f, 0.19f};
+    const Vec3 canopyGlass{0.10f, 0.18f, 0.25f};
+    const Vec3 stripeGold{0.85f, 0.66f, 0.18f};
+    const Vec3 bombCol{0.30f, 0.34f, 0.24f};
+
+    // Twin tubular landing skids grounded cleanly at y = 0.0
+    for (float sx : {-1.0f, 1.0f}) {
+        float x = sx * 1.18f;
+        mb.addCylinder({x, 0.09f, -2.15f}, {x, 0.09f, 2.45f}, 0.08f, 0.08f, 8, heliDark, true, true, 0.72f, 0.92f);
+        mb.addCylinder({x, 0.09f, 2.45f}, {x, 0.35f, 2.82f}, 0.075f, 0.065f, 8, heliDark, false, true, 0.78f, 0.96f);
+        mb.addCylinder({x, 0.09f, -1.15f}, {sx * 0.72f, 0.85f, -0.95f}, 0.065f, 0.065f, 8, heliDark, false, false, 0.72f, 0.88f);
+        mb.addCylinder({x, 0.09f,  1.25f}, {sx * 0.72f, 0.85f,  1.05f}, 0.065f, 0.065f, 8, heliDark, false, false, 0.72f, 0.88f);
+    }
+
+    // Main armored fuselage cabin (y = 0.82..2.58, z = -2.45..+2.25)
+    mb.addBox({-0.96f, 0.82f, -2.35f}, {0.96f, 2.38f, 1.95f}, heliOlive, 1.0f, 1.4f, 0.76f, 0.98f, true);
+    // Sloped tandem cockpit canopy & nose sensor turret (+Z)
+    mb.addFrustum(0.0f, 2.45f, 0.92f, 2.28f, 0.88f, 1.15f, 0.62f, 0.72f, canopyGlass, 1.0f, 0.6f, 0.84f, 1.0f, true, true);
+    mb.addCylinder({0.0f, 1.38f, 3.05f}, {0.0f, 1.28f, 4.35f}, 0.68f, 0.24f, 10, heliOlive, false, true, 0.82f, 0.98f);
+    // Chin targeting FLIR pod + twin 20mm chin cannon
+    mb.addCylinder({0.0f, 0.72f, 3.15f}, {0.0f, 1.02f, 3.15f}, 0.26f, 0.26f, 10, heliDark, true, false, 0.76f, 0.92f);
+    mb.addCylinder({0.0f, 0.78f, 3.35f}, {0.0f, 0.78f, 4.75f}, 0.048f, 0.042f, 8, heliDark, false, true, 0.82f, 0.98f);
+
+    // Twin overhead turbine pods + central main rotor mast (top at y = 3.25)
+    for (float sx : {-1.0f, 1.0f}) {
+        mb.addCylinder({sx * 0.72f, 2.42f, -1.85f}, {sx * 0.72f, 2.42f, 0.95f}, 0.34f, 0.30f, 10, heliDark * 1.25f, true, true, 0.80f, 0.96f);
+        // Stub weapon wings with underwing aerial bomb racks & slung bombs!
+        mb.addBox({sx * 0.95f, 1.48f, -0.45f}, {sx * 2.85f, 1.66f, 0.72f}, heliOlive * 0.94f, 0.8f, 0.5f, 0.82f, 0.96f, true);
+        mb.addCylinder({sx * 2.15f, 1.26f, -0.45f}, {sx * 2.15f, 1.26f, 0.65f}, 0.16f, 0.16f, 8, bombCol, true, false, 0.80f, 0.94f);
+        mb.addCylinder({sx * 2.15f, 1.26f,  0.65f}, {sx * 2.15f, 1.26f, 0.96f}, 0.16f, 0.02f, 8, stripeGold, false, true, 0.86f, 1.0f);
+    }
+    mb.addCylinder({0.0f, 2.38f, 0.25f}, {0.0f, 3.28f, 0.25f}, 0.22f, 0.16f, 10, heliDark, false, true, 0.82f, 0.98f);
+
+    // Tapered tail boom (z = -2.35 -> -7.85), horizontal stabilizer & vertical tail fin + tail rotor
+    mb.addCylinder({0.0f, 1.82f, -2.25f}, {0.0f, 2.02f, -7.85f}, 0.54f, 0.20f, 10, heliOlive, false, true, 0.78f, 0.96f);
+    mb.addBox({-1.45f, 1.98f, -6.55f}, {1.45f, 2.10f, -5.85f}, heliOlive * 0.95f, 0.8f, 0.4f, 0.84f, 0.98f, true);
+    mb.addQuad({0.10f, 1.92f, -6.95f}, {0.10f, 1.92f, -7.95f}, {0.10f, 3.55f, -8.35f}, {0.10f, 3.55f, -7.55f},
+               {0,0}, {1,0}, {1,1}, {0,1}, heliOlive, 0.84f, 0.84f, 0.98f, 0.98f, {1,0,0});
+    mb.addQuad({-0.10f, 1.92f, -7.95f}, {-0.10f, 1.92f, -6.95f}, {-0.10f, 3.55f, -7.55f}, {-0.10f, 3.55f, -8.35f},
+               {0,0}, {1,0}, {1,1}, {0,1}, heliOlive, 0.84f, 0.84f, 0.98f, 0.98f, {-1,0,0});
+    mb.addBox({-0.10f, 3.45f, -8.35f}, {0.10f, 3.60f, -7.55f}, stripeGold, 0.2f, 0.4f, 0.90f, 1.0f, true);
+    // Tail rotor hub + blades
+    mb.addCylinder({0.10f, 2.95f, -7.85f}, {0.34f, 2.95f, -7.85f}, 0.14f, 0.12f, 8, heliDark, false, true, 0.82f, 0.98f);
+    mb.addBox({0.24f, 2.15f, -7.93f}, {0.32f, 3.75f, -7.77f}, heliDark * 1.4f, 0.2f, 1.0f, 0.86f, 0.98f, true);
+    return std::move(mb.data);
+}
+
+MeshData buildHelicopterRotor() {
+    MeshBuilder mb;
+    const Vec3 hubDark{0.16f, 0.17f, 0.19f};
+    const Vec3 bladeCol{0.20f, 0.22f, 0.24f};
+    const Vec3 tipYellow{0.92f, 0.78f, 0.18f};
+    // Central rotor hub + 4 long swept blades (radius 5.6m)
+    mb.addCylinder({0.0f, -0.10f, 0.0f}, {0.0f, 0.16f, 0.0f}, 0.34f, 0.26f, 12, hubDark, true, true, 0.80f, 0.98f);
+    // X-axis pair
+    mb.addBox({-5.15f, 0.01f, -0.18f}, {5.15f, 0.07f, 0.18f}, bladeCol, 4.0f, 0.2f, 0.86f, 0.98f, true);
+    mb.addBox({-5.65f, 0.01f, -0.18f}, {-5.15f, 0.07f, 0.18f}, tipYellow, 0.4f, 0.2f, 0.92f, 1.0f, true);
+    mb.addBox({ 5.15f, 0.01f, -0.18f}, { 5.65f, 0.07f, 0.18f}, tipYellow, 0.4f, 0.2f, 0.92f, 1.0f, true);
+    // Z-axis pair
+    mb.addBox({-0.18f, 0.02f, -5.15f}, {0.18f, 0.08f, 5.15f}, bladeCol, 0.2f, 4.0f, 0.86f, 0.98f, true);
+    mb.addBox({-0.18f, 0.02f, -5.65f}, {0.18f, 0.08f, -5.15f}, tipYellow, 0.2f, 0.4f, 0.92f, 1.0f, true);
+    mb.addBox({-0.18f, 0.02f,  5.15f}, {0.18f, 0.08f,  5.65f}, tipYellow, 0.2f, 0.4f, 0.92f, 1.0f, true);
+    return std::move(mb.data);
+}
+
+MeshData buildBomb() {
+    MeshBuilder mb;
+    const Vec3 oliveBody{0.26f, 0.31f, 0.22f};
+    const Vec3 yellowBand{0.92f, 0.78f, 0.16f};
+    const Vec3 darkFin{0.16f, 0.18f, 0.20f};
+    // Nose points -Y when dropped (or +Z along flight velocity)
+    mb.addCylinder({0.0f, 0.0f, -0.75f}, {0.0f, 0.0f, 0.42f}, 0.22f, 0.26f, 12, oliveBody, true, false, 0.80f, 0.96f);
+    mb.addCylinder({0.0f, 0.0f,  0.42f}, {0.0f, 0.0f, 0.56f}, 0.26f, 0.22f, 12, yellowBand, false, false, 0.90f, 1.0f);
+    mb.addCylinder({0.0f, 0.0f,  0.56f}, {0.0f, 0.0f, 0.92f}, 0.22f, 0.03f, 12, oliveBody, false, true, 0.84f, 0.98f);
+    mb.addBox({-0.44f, -0.025f, -0.92f}, {0.44f, 0.025f, -0.52f}, darkFin, 0.4f, 0.4f, 0.82f, 0.96f, true);
+    mb.addBox({-0.025f, -0.44f, -0.92f}, {0.025f, 0.44f, -0.52f}, darkFin, 0.4f, 0.4f, 0.82f, 0.96f, true);
+    return std::move(mb.data);
+}
+
+MeshData buildEnterableHall() {
+    MeshBuilder mb;
+    const Vec3 extMarble{0.92f, 0.90f, 0.86f};
+    const Vec3 intWall{0.84f, 0.80f, 0.72f};
+    const Vec3 floorTile{0.72f, 0.70f, 0.66f};
+    const Vec3 goldTrim{0.86f, 0.70f, 0.28f};
+    const Vec3 vaultSteel{0.34f, 0.38f, 0.42f};
+    const Vec3 counterWood{0.44f, 0.28f, 0.18f};
+    const Vec4 trim = solidTrimBone();
+
+    // Unit-normalized [-0.5..+0.5] XZ, [0..1] Y, scaled to ~22m x 10m x 22m -> OPEN 6.2m front doorway on +Z!
+    // 1. Interior tiled floor slab & solid roof deck (both solidTrimBone -> crisp stone/marble!)
+    mb.addBox({-0.49f, 0.00f, -0.49f}, {0.49f, 0.022f, 0.49f}, floorTile, 4.0f, 4.0f, 0.82f, 0.96f, false, trim);
+    mb.addBox({-0.52f, 0.90f, -0.52f}, {0.52f, 1.00f,  0.52f}, extMarble * 0.94f, 2.0f, 0.4f, 0.82f, 1.0f, true, trim);
+
+    // 2. Left, Right & Back solid walls (thick enough to cleanly separate interior/exterior!)
+    mb.addBox({-0.50f, 0.022f, -0.50f}, {-0.43f, 0.90f,  0.50f}, extMarble, 1.5f, 1.5f, 0.76f, 0.96f, false, trim);
+    mb.addBox({ 0.43f, 0.022f, -0.50f}, { 0.50f, 0.90f,  0.50f}, extMarble, 1.5f, 1.5f, 0.76f, 0.96f, false, trim);
+    mb.addBox({-0.43f, 0.022f, -0.50f}, { 0.43f, 0.90f, -0.43f}, intWall,   1.5f, 1.5f, 0.76f, 0.96f, false, trim);
+
+    // 3. Front +Z wall with WIDE OPEN WALK-IN DOORWAY (x in [-0.15 .. +0.15], y in [0.022 .. 0.48])!
+    mb.addBox({-0.43f, 0.022f, 0.43f}, {-0.15f, 0.90f, 0.50f}, extMarble, 1.0f, 1.5f, 0.76f, 0.96f, false, trim);
+    mb.addBox({ 0.15f, 0.022f, 0.43f}, { 0.43f, 0.90f, 0.50f}, extMarble, 1.0f, 1.5f, 0.76f, 0.96f, false, trim);
+    mb.addBox({-0.15f, 0.480f, 0.43f}, { 0.15f, 0.90f, 0.50f}, extMarble, 1.0f, 0.8f, 0.82f, 0.98f, true, trim);
+    // Grand golden doorway architrave & classical front portico columns flanking entrance
+    mb.addBox({-0.17f, 0.465f, 0.42f}, {0.17f, 0.515f, 0.525f}, goldTrim, 1.0f, 0.2f, 0.90f, 1.0f, true, trim);
+    for (float cx : {-0.38f, -0.20f, 0.20f, 0.38f}) {
+        mb.addCylinder({cx, 0.022f, 0.525f}, {cx, 0.90f, 0.525f}, 0.032f, 0.028f, 12, extMarble, false, false, 0.80f, 0.98f, 1.0f, trim, trim);
+    }
+
+    // 4. Furnished Interior: Teller/Security Counter, Display Pedestals, Interior Columns & Giant Round Bank Vault Door!
+    mb.addBox({-0.30f, 0.022f, -0.18f}, {0.30f, 0.145f, -0.11f}, counterWood, 2.0f, 0.4f, 0.76f, 0.94f, false, trim);
+    mb.addBox({-0.31f, 0.145f, -0.19f}, {0.31f, 0.165f, -0.10f}, extMarble,   2.0f, 0.2f, 0.86f, 1.0f,  true,  trim);
+    // Giant brushed-steel & gold circular Bank Vault Door on back interior wall (z = -0.43)!
+    mb.addBox({-0.16f, 0.022f, -0.43f}, {0.16f, 0.38f, -0.39f}, vaultSteel, 0.8f, 0.8f, 0.78f, 0.96f, false, trim);
+    mb.addCylinder({0.0f, 0.21f, -0.39f}, {0.0f, 0.21f, -0.365f}, 0.12f, 0.12f, 16, goldTrim, false, true, 0.88f, 1.0f, 1.0f, trim, trim);
+    // 4 Interior Marble Columns
+    for (float ix : {-0.26f, 0.26f}) {
+        for (float iz : {-0.02f, 0.24f}) {
+            mb.addCylinder({ix, 0.022f, iz}, {ix, 0.90f, iz}, 0.026f, 0.024f, 10, extMarble * 0.95f, false, false, 0.78f, 0.96f, 1.0f, trim, trim);
+        }
+    }
+    return std::move(mb.data);
+}
+
+MeshData buildPineTrunk() {
+    MeshBuilder mb;
+    const Vec3 pineBark{0.42f, 0.28f, 0.18f};
+    mb.addCylinder({0.0f, 0.0f, 0.0f}, {0.0f, 4.2f, 0.0f}, 0.36f, 0.22f, 10, pineBark, false, false, 0.62f, 0.88f, 2.0f);
+    mb.addCylinder({0.0f, 4.2f, 0.0f}, {0.0f, 9.6f, 0.0f}, 0.22f, 0.06f, 8,  pineBark * 0.92f, false, true, 0.76f, 0.94f, 2.0f);
+    return std::move(mb.data);
+}
+
+MeshData buildPineCanopy() {
+    MeshBuilder mb;
+    const Vec3 needleDark{0.16f, 0.34f, 0.18f};
+    const Vec3 needleMid{0.20f, 0.42f, 0.22f};
+    const Vec3 needleTip{0.25f, 0.48f, 0.26f};
+    // 4 overlapping tiered evergreen conifer boughs (height 2.4m -> 11.4m!)
+    mb.addCylinder({0.0f, 2.3f, 0.0f}, {0.0f, 5.5f, 0.0f}, 2.85f, 0.35f, 10, needleDark, true, false, 0.65f, 0.92f);
+    mb.addCylinder({0.0f, 4.4f, 0.0f}, {0.0f, 7.6f, 0.0f}, 2.35f, 0.28f, 10, needleMid,  true, false, 0.72f, 0.96f);
+    mb.addCylinder({0.0f, 6.4f, 0.0f}, {0.0f, 9.5f, 0.0f}, 1.75f, 0.20f, 10, needleMid * 1.05f, true, false, 0.78f, 0.98f);
+    mb.addCylinder({0.0f, 8.2f, 0.0f}, {0.0f, 11.4f, 0.0f}, 1.15f, 0.04f, 9, needleTip,  true, true,  0.84f, 1.00f);
+    return std::move(mb.data);
+}
+
+MeshData buildZooFence() {
+    MeshBuilder mb;
+    const Vec3 cedarWood{0.58f, 0.42f, 0.26f};
+    const Vec3 steelMesh{0.24f, 0.28f, 0.30f};
+    // Unit width X in [-0.5..+0.5], height 1.65m timber & rail zoo viewing fence
+    mb.addBox({-0.50f, 0.0f, -0.07f}, {-0.40f, 1.65f, 0.07f}, cedarWood, 0.2f, 1.0f, 0.74f, 0.96f, false);
+    mb.addBox({ 0.40f, 0.0f, -0.07f}, { 0.50f, 1.65f, 0.07f}, cedarWood, 0.2f, 1.0f, 0.74f, 0.96f, false);
+    for (float ry : {0.42f, 0.92f, 1.44f}) {
+        mb.addBox({-0.44f, ry, -0.045f}, {0.44f, ry + 0.11f, 0.045f}, cedarWood * 1.06f, 1.0f, 0.2f, 0.80f, 0.98f, true);
+    }
+    mb.addBox({-0.42f, 0.18f, -0.015f}, {0.42f, 1.38f, 0.015f}, steelMesh, 2.0f, 1.0f, 0.72f, 0.90f, false);
+    return std::move(mb.data);
+}
+
+MeshData buildAnimalElephant() {
+    MeshBuilder mb;
+    const Vec3 hideGrey{0.48f, 0.47f, 0.46f};
+    const Vec3 hideDark{0.38f, 0.37f, 0.36f};
+    const Vec3 ivory{0.96f, 0.94f, 0.86f};
+    // Massive body, 4 pillar legs, big head, sweeping ears, curved trunk & ivory tusks (+Z forward!)
+    mb.addBox({-0.95f, 1.35f, -1.45f}, {0.95f, 2.95f, 1.25f}, hideGrey, 1.2f, 1.0f, 0.74f, 0.98f, true);
+    for (float lx : {-0.62f, 0.62f}) {
+        for (float lz : {-1.05f, 0.88f}) {
+            mb.addCylinder({lx, 0.0f, lz}, {lx, 1.48f, lz}, 0.28f, 0.32f, 10, hideDark, true, false, 0.65f, 0.88f);
+        }
+    }
+    mb.addBox({-0.68f, 1.75f, 1.15f}, {0.68f, 2.98f, 2.25f}, hideGrey * 1.03f, 0.8f, 0.8f, 0.82f, 0.98f, true);
+    // Floppy fanned ears
+    mb.addBox({-1.35f, 1.78f, 1.28f}, {-0.66f, 2.82f, 1.44f}, hideDark * 1.08f, 0.5f, 0.5f, 0.82f, 0.96f, true);
+    mb.addBox({ 0.66f, 1.78f, 1.28f}, { 1.35f, 2.82f, 1.44f}, hideDark * 1.08f, 0.5f, 0.5f, 0.82f, 0.96f, true);
+    // Curved trunk & twin curved ivory tusks
+    mb.addCylinder({0.0f, 2.15f, 2.15f}, {0.0f, 1.30f, 2.68f}, 0.24f, 0.17f, 10, hideGrey, false, false, 0.80f, 0.96f);
+    mb.addCylinder({0.0f, 1.30f, 2.68f}, {0.0f, 0.68f, 2.48f}, 0.17f, 0.11f, 10, hideDark, false, true,  0.78f, 0.94f);
+    for (float sx : {-0.34f, 0.34f}) {
+        mb.addCylinder({sx, 1.92f, 2.18f}, {sx * 1.18f, 1.62f, 3.05f}, 0.075f, 0.018f, 8, ivory, false, true, 0.92f, 1.0f);
+    }
+    mb.addCylinder({0.0f, 2.15f, -1.45f}, {0.0f, 1.25f, -1.78f}, 0.06f, 0.04f, 6, hideDark, false, true, 0.78f, 0.92f);
+    return std::move(mb.data);
+}
+
+MeshData buildAnimalGiraffe() {
+    MeshBuilder mb;
+    const Vec3 coatGold{0.92f, 0.72f, 0.34f};
+    const Vec3 spotBrown{0.46f, 0.26f, 0.12f};
+    // Tall slender legs, sloped torso, towering neck & head with ossicones!
+    mb.addBox({-0.44f, 1.78f, -0.95f}, {0.44f, 2.55f, 0.85f}, coatGold, 1.0f, 0.8f, 0.78f, 0.98f, true);
+    mb.addBox({-0.46f, 2.05f, -0.45f}, {0.46f, 2.42f, 0.22f}, spotBrown, 0.6f, 0.4f, 0.82f, 0.96f, true);
+    for (float lx : {-0.28f, 0.28f}) {
+        for (float lz : {-0.75f, 0.65f}) {
+            mb.addCylinder({lx, 0.0f, lz}, {lx, 1.88f, lz}, 0.085f, 0.11f, 8, coatGold * 0.94f, true, false, 0.68f, 0.92f);
+        }
+    }
+    // Long elegant angled neck (y = 2.35 -> 4.65!)
+    mb.addCylinder({0.0f, 2.35f, 0.65f}, {0.0f, 4.65f, 1.25f}, 0.24f, 0.14f, 10, coatGold, false, false, 0.84f, 0.98f);
+    mb.addBox({-0.16f, 4.55f, 1.12f}, {0.16f, 4.88f, 1.78f}, coatGold * 1.04f, 0.4f, 0.4f, 0.88f, 1.0f, true);
+    for (float ox : {-0.08f, 0.08f}) {
+        mb.addCylinder({ox, 4.86f, 1.24f}, {ox, 5.14f, 1.20f}, 0.03f, 0.025f, 6, spotBrown, false, true, 0.90f, 1.0f);
+    }
+    return std::move(mb.data);
+}
+
+MeshData buildAnimalLion() {
+    MeshBuilder mb;
+    const Vec3 tawny{0.82f, 0.64f, 0.34f};
+    const Vec3 maneCol{0.44f, 0.24f, 0.10f};
+    // Muscular feline body + thick shaggy mane + tufted tail
+    mb.addBox({-0.36f, 0.62f, -0.82f}, {0.36f, 1.24f, 0.68f}, tawny, 0.8f, 0.8f, 0.78f, 0.98f, true);
+    for (float lx : {-0.24f, 0.24f}) {
+        for (float lz : {-0.62f, 0.48f}) {
+            mb.addCylinder({lx, 0.0f, lz}, {lx, 0.68f, lz}, 0.095f, 0.115f, 8, tawny * 0.92f, true, false, 0.68f, 0.90f);
+        }
+    }
+    // Thick shaggy mane collar & feline head
+    mb.addCylinder({0.0f, 1.02f, 0.58f}, {0.0f, 1.08f, 1.02f}, 0.44f, 0.38f, 10, maneCol, true, true, 0.82f, 0.98f);
+    mb.addBox({-0.22f, 0.88f, 0.92f}, {0.22f, 1.26f, 1.38f}, tawny * 1.04f, 0.4f, 0.4f, 0.86f, 1.0f, true);
+    mb.addCylinder({0.0f, 1.05f, -0.82f}, {0.0f, 0.68f, -1.48f}, 0.045f, 0.035f, 6, tawny, false, false, 0.80f, 0.94f);
+    mb.addCylinder({0.0f, 0.68f, -1.48f}, {0.0f, 0.56f, -1.64f}, 0.08f, 0.03f, 6, maneCol, true, true, 0.84f, 0.96f);
+    return std::move(mb.data);
+}
+
+MeshData buildAnimalBear() {
+    MeshBuilder mb;
+    const Vec3 furBrown{0.34f, 0.21f, 0.12f};
+    const Vec3 snoutTan{0.48f, 0.34f, 0.22f};
+    // Bulky grizzly bear torso, humped shoulders, 4 sturdy legs & rounded head
+    mb.addBox({-0.54f, 0.62f, -0.98f}, {0.54f, 1.56f, 0.86f}, furBrown, 1.0f, 0.8f, 0.74f, 0.96f, true);
+    mb.addBox({-0.46f, 1.38f, 0.15f}, {0.46f, 1.72f, 0.78f}, furBrown * 1.05f, 0.6f, 0.6f, 0.82f, 0.98f, true);
+    for (float lx : {-0.34f, 0.34f}) {
+        for (float lz : {-0.72f, 0.58f}) {
+            mb.addCylinder({lx, 0.0f, lz}, {lx, 0.72f, lz}, 0.15f, 0.18f, 8, furBrown * 0.88f, true, false, 0.64f, 0.88f);
+        }
+    }
+    mb.addBox({-0.32f, 0.98f, 0.82f}, {0.32f, 1.56f, 1.42f}, furBrown, 0.5f, 0.5f, 0.82f, 0.98f, true);
+    mb.addBox({-0.16f, 1.00f, 1.40f}, {0.16f, 1.28f, 1.68f}, snoutTan, 0.3f, 0.3f, 0.84f, 0.98f, true);
+    for (float ex : {-0.22f, 0.22f}) {
+        mb.addCylinder({ex, 1.54f, 1.02f}, {ex, 1.68f, 1.02f}, 0.08f, 0.06f, 6, furBrown * 1.1f, false, true, 0.86f, 1.0f);
+    }
+    return std::move(mb.data);
+}
+
+MeshData buildAnimalZebra() {
+    MeshBuilder mb;
+    const Vec3 whiteCoat{0.94f, 0.94f, 0.92f};
+    const Vec3 blackStripe{0.12f, 0.12f, 0.14f};
+    // Equine body with crisp alternating dark/light zebra bands (also looks great tinted brown as Forest Deer!)
+    mb.addBox({-0.34f, 0.95f, -0.88f}, {0.34f, 1.58f, 0.76f}, whiteCoat, 1.0f, 0.8f, 0.80f, 0.98f, true);
+    for (float sz : {-0.62f, -0.22f, 0.18f, 0.52f}) {
+        mb.addBox({-0.355f, 0.98f, sz - 0.08f}, {0.355f, 1.59f, sz + 0.08f}, blackStripe, 0.4f, 0.4f, 0.80f, 0.96f, true);
+    }
+    for (float lx : {-0.22f, 0.22f}) {
+        for (float lz : {-0.68f, 0.58f}) {
+            mb.addCylinder({lx, 0.0f, lz}, {lx, 1.02f, lz}, 0.065f, 0.085f, 8, whiteCoat * 0.94f, true, false, 0.70f, 0.92f);
+        }
+    }
+    // Arched neck, head & upright ears
+    mb.addCylinder({0.0f, 1.40f, 0.62f}, {0.0f, 2.02f, 1.05f}, 0.20f, 0.14f, 8, whiteCoat, false, false, 0.84f, 0.98f);
+    mb.addBox({-0.14f, 1.88f, 0.95f}, {0.14f, 2.18f, 1.54f}, whiteCoat * 0.96f, 0.4f, 0.4f, 0.86f, 1.0f, true);
+    mb.addBox({-0.05f, 1.55f, 0.52f}, {0.05f, 2.18f, 0.96f}, blackStripe, 0.2f, 0.4f, 0.86f, 0.98f, true);
+    return std::move(mb.data);
+}
+
+MeshData buildAnimalPenguin() {
+    MeshBuilder mb;
+    const Vec3 tuxBlack{0.10f, 0.12f, 0.15f};
+    const Vec3 bellyWhite{0.96f, 0.97f, 0.98f};
+    const Vec3 orangeBeak{0.96f, 0.52f, 0.10f};
+    // Upright tuxedo penguin with white belly, flippers, orange feet & beak
+    mb.addCylinder({0.0f, 0.12f, 0.0f}, {0.0f, 0.82f, 0.0f}, 0.24f, 0.18f, 10, tuxBlack, true, true, 0.78f, 0.98f);
+    mb.addCylinder({0.0f, 0.16f, 0.08f}, {0.0f, 0.72f, 0.08f}, 0.19f, 0.14f, 10, bellyWhite, true, true, 0.88f, 1.0f);
+    mb.addCylinder({0.0f, 0.80f, 0.02f}, {0.0f, 1.08f, 0.02f}, 0.17f, 0.13f, 10, tuxBlack, false, true, 0.86f, 1.0f);
+    mb.addCylinder({0.0f, 0.92f, 0.14f}, {0.0f, 0.88f, 0.34f}, 0.045f, 0.01f, 6, orangeBeak, false, true, 0.92f, 1.0f);
+    for (float sx : {-1.0f, 1.0f}) {
+        mb.addBox({sx * 0.20f - 0.03f, 0.28f, -0.06f}, {sx * 0.28f + 0.03f, 0.72f, 0.08f}, tuxBlack, 0.2f, 0.4f, 0.82f, 0.96f, true);
+        mb.addBox({sx * 0.10f - 0.06f, 0.00f, -0.04f}, {sx * 0.10f + 0.06f, 0.10f, 0.18f}, orangeBeak, 0.2f, 0.2f, 0.84f, 0.96f, true);
+    }
+    return std::move(mb.data);
+}
+
+// ============================================================================
 // 12. Centered Unit Cube [-0.5..+0.5]^3 for Deferred OBB Decal Projection
 // ============================================================================
 MeshData buildDecalCube() {
@@ -3527,8 +3816,21 @@ std::vector<MeshData> MeshGenerator::generateAllMeshes() {
     meshes[size_t(MeshID::TankHull)]          = buildTankHull();
     meshes[size_t(MeshID::TankTurret)]        = buildTankTurret();
     meshes[size_t(MeshID::FighterJet)]        = buildFighterJet();
+    meshes[size_t(MeshID::HelicopterBody)]    = buildHelicopterBody();
+    meshes[size_t(MeshID::HelicopterRotor)]   = buildHelicopterRotor();
+    meshes[size_t(MeshID::Bomb)]              = buildBomb();
     meshes[size_t(MeshID::Missile)]           = buildMissile();
     meshes[size_t(MeshID::RubbleChunk)]       = buildRubbleChunk();
+    meshes[size_t(MeshID::EnterableHall)]     = buildEnterableHall();
+    meshes[size_t(MeshID::PineTrunk)]         = buildPineTrunk();
+    meshes[size_t(MeshID::PineCanopy)]        = buildPineCanopy();
+    meshes[size_t(MeshID::ZooFence)]          = buildZooFence();
+    meshes[size_t(MeshID::AnimalElephant)]    = buildAnimalElephant();
+    meshes[size_t(MeshID::AnimalGiraffe)]     = buildAnimalGiraffe();
+    meshes[size_t(MeshID::AnimalLion)]        = buildAnimalLion();
+    meshes[size_t(MeshID::AnimalBear)]        = buildAnimalBear();
+    meshes[size_t(MeshID::AnimalZebra)]       = buildAnimalZebra();
+    meshes[size_t(MeshID::AnimalPenguin)]     = buildAnimalPenguin();
     meshes[size_t(MeshID::WaterGrid)]         = buildWaterGrid();
     meshes[size_t(MeshID::TerrainPatch)]      = buildTerrainPatch();
     meshes[size_t(MeshID::DecalCube)]         = buildDecalCube();

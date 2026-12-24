@@ -174,9 +174,9 @@ inline float evaluateSolidLandSignedDist(float x, float z) {
     float coastWave = std::sin(x * 0.011f) * 14.0f + std::cos(z * 0.013f) * 14.0f
                     + std::sin((x + z) * 0.007f) * 10.0f;
 
-    float halfX = 582.0f + coastWave * 0.55f;
-    float minZ  = -582.0f - coastWave * 0.55f;
-    float maxZ  = 536.0f + coastWave * 0.45f;
+    float halfX = 720.0f + coastWave * 0.60f;
+    float minZ  = -740.0f - coastWave * 0.60f;
+    float maxZ  = 640.0f + coastWave * 0.50f;
 
     float dWest  = x + halfX;
     float dEast  = halfX - x;
@@ -264,7 +264,7 @@ struct StoreBlueprint {
 
 constexpr std::array<StoreBlueprint, 12> kStoreBlueprints = {{
     {  1,  0, "FEDERAL IP RESERVE BANK", StoreType::Bank,         -11.0f,  0.0f, -HALF_PI, 28.0f, 17.0f, 22.0f, 30000, 4, {0.96f, 0.94f, 0.90f}, {1.00f, 0.80f, 0.28f} },
-    { -2, -1, "METRO TRUST BANK",        StoreType::Bank,           0.0f, 11.0f,  0.0f,    28.0f, 16.5f, 22.0f, 26000, 4, {0.94f, 0.93f, 0.90f}, {1.00f, 0.78f, 0.25f} },
+    { -3,  1, "METRO TRUST BANK",        StoreType::Bank,           0.0f, 11.0f,  0.0f,    28.0f, 16.5f, 22.0f, 26000, 4, {0.94f, 0.93f, 0.90f}, {1.00f, 0.78f, 0.25f} },
     {  2,  1, "HARBOR CAPITAL BANK",     StoreType::Bank,           0.0f, 11.0f,  0.0f,    28.0f, 17.5f, 22.0f, 32000, 4, {0.95f, 0.94f, 0.92f}, {0.96f, 0.82f, 0.34f} },
     { -1,  1, "VANDERBILT DIAMONDS",     StoreType::JewelryStore,   0.0f,-13.0f,  PI,      22.0f, 11.5f, 18.0f, 20000, 3, {0.98f, 0.96f, 0.94f}, {0.35f, 0.86f, 1.00f} },
     {  0, -2, "CROWN JEWELERS",          StoreType::JewelryStore,   0.0f, 13.0f,  0.0f,    22.0f, 11.5f, 18.0f, 18000, 3, {0.96f, 0.94f, 0.92f}, {1.00f, 0.72f, 0.32f} },
@@ -314,13 +314,26 @@ struct PendingPark {
 };
 
 struct PendingProp {
-    enum class Kind : uint8_t { Tree, Palm, Bush, Bench, TrashBin };
+    enum class Kind : uint8_t { Tree, Palm, Pine, Bush, Bench, TrashBin, Boulder };
     Kind kind = Kind::Tree;
     float x = 0.0f;
     float z = 0.0f;
     float scale = 1.0f;
     float yaw = 0.0f;
     float gVar = 1.0f;
+};
+
+struct PendingEnterable {
+    const char* name = "VAULT HALL";
+    float cx = 0.0f;
+    float cz = 0.0f;
+    float padY = CityWorld::GROUND_LEVEL;
+    float w = 24.0f;
+    float h = 10.5f;
+    float d = 24.0f;
+    int guardCount = 4;
+    Vec3 tint{0.92f, 0.90f, 0.86f};
+    Vec3 neonColor{1.00f, 0.78f, 0.22f};
 };
 
 struct FrustumPlanes {
@@ -496,8 +509,11 @@ float CityWorld::getWaterDepth(float x, float z) const {
 
 DistrictType CityWorld::getDistrict(float x, float z) const {
     if (isWater(x, z)) return DistrictType::Ocean;
+    if (x >= -216.0f && x <= -72.0f && z >= -144.0f && z <= 0.0f) return DistrictType::CentralPark;
+    if (x >= 144.0f && x <= 360.0f && z >= -288.0f && z <= -72.0f) return DistrictType::Zoo;
     if (x > 175.0f && z > 335.0f) return DistrictType::BeachCoast;
-    if (x < -525.0f || x > 525.0f || z < -525.0f || z > 492.0f) return DistrictType::BeachCoast;
+    if (x < -645.0f || x > 645.0f || z < -665.0f || z > 580.0f) return DistrictType::BeachCoast;
+    if (z < -360.0f || (x < -360.0f && z < 144.0f)) return DistrictType::PineForest;
     if (x >= -128.0f && x <= 252.0f && z >= 136.0f && z <= 242.0f) return DistrictType::HarborMarina;
     if (x < -108.0f && z >= 136.0f) return DistrictType::IndustrialDocks;
     if (x >= -216.0f && x <= 216.0f && z >= -216.0f && z < 136.0f) return DistrictType::Downtown;
@@ -582,11 +598,14 @@ void CityWorld::buildBaseHeightmap(uint32_t seed) {
                 coarseH[idx] = clampf(h, -18.0f, 96.0f);
 
                 float biome = 0.66f;
+                bool inParkOrZoo = (wx >= -220.0f && wx <= -68.0f && wz >= -148.0f && wz <= 4.0f) ||
+                                   (wx >= 140.0f && wx <= 364.0f && wz >= -292.0f && wz <= -68.0f);
+                bool inPineForest = (wz < -355.0f) || (wx < -355.0f && wz < 145.0f);
                 if (!nearConcreteQuay && (sd < 34.0f || (wx > 175.0f && wz > 335.0f))) {
                     biome = 0.33f;
-                } else if (hillZone > 0.28f || wz < -240.0f || (wx < -270.0f && wz < 130.0f) || eastRidge > 0.55f) {
+                } else if (inParkOrZoo || inPineForest || hillZone > 0.28f || wz < -240.0f || (wx < -270.0f && wz < 130.0f) || eastRidge > 0.55f) {
                     biome = 1.0f;
-                } else if (wx < -515.0f || wx > 515.0f || wz < -515.0f || wz > 485.0f) {
+                } else if (wx < -640.0f || wx > 640.0f || wz < -660.0f || wz > 575.0f) {
                     biome = 0.33f;
                 }
                 coarseBiome[idx] = biome;
@@ -1206,7 +1225,10 @@ bool CityWorld::isOnRoad(float x, float z) const {
     float dummyY = 0.0f;
     if (sampleBridgeSurface(x, z, dummyY)) return true;
     if (evaluateSolidLandSignedDist(x, z) < 2.0f) return false;
-    if (std::abs(x) > 516.0f || std::abs(z) > 516.0f) return false;
+    if (std::abs(x) > 660.0f || std::abs(z) > 660.0f) return false;
+    // Unified Central Park & Grand Theft City Zoo campuses have no bisecting highways
+    if (x > -204.0f && x < -84.0f && z > -132.0f && z < -12.0f) return false;
+    if (x > 156.0f && x < 348.0f && z > -276.0f && z < -84.0f) return false;
 
     float gx = std::round(x / BLOCK_SIZE) * BLOCK_SIZE;
     float gz = std::round(z / BLOCK_SIZE) * BLOCK_SIZE;
@@ -1214,14 +1236,16 @@ bool CityWorld::isOnRoad(float x, float z) const {
     float dz = std::abs(z - gz);
     float halfR = ROAD_WIDTH * 0.5f;
 
-    bool nearRoadX = (dx <= halfR) && (std::abs(gx) <= 504.0f);
-    bool nearRoadZ = (dz <= halfR) && (std::abs(gz) <= 504.0f);
+    bool nearRoadX = (dx <= halfR) && (std::abs(gx) <= 648.0f);
+    bool nearRoadZ = (dz <= halfR) && (std::abs(gz) <= 648.0f);
     return nearRoadX || nearRoadZ;
 }
 
 bool CityWorld::isOnSidewalk(float x, float z) const {
     if (evaluateSolidLandSignedDist(x, z) < 2.0f) return false;
-    if (std::abs(x) > 520.0f || std::abs(z) > 520.0f) return false;
+    if (std::abs(x) > 664.0f || std::abs(z) > 664.0f) return false;
+    if (x > -204.0f && x < -84.0f && z > -132.0f && z < -12.0f) return false;
+    if (x > 156.0f && x < 348.0f && z > -276.0f && z < -84.0f) return false;
     if (isOnRoad(x, z)) return false;
 
     float gx = std::round(x / BLOCK_SIZE) * BLOCK_SIZE;
@@ -1230,8 +1254,8 @@ bool CityWorld::isOnSidewalk(float x, float z) const {
     float dz = std::abs(z - gz);
     float outerSW = ROAD_WIDTH * 0.5f + SIDEWALK_WIDTH;
 
-    return (dx <= outerSW && std::abs(gx) <= 504.0f) ||
-           (dz <= outerSW && std::abs(gz) <= 504.0f);
+    return (dx <= outerSW && std::abs(gx) <= 648.0f) ||
+           (dz <= outerSW && std::abs(gz) <= 648.0f);
 }
 
 // ============================================================================
@@ -1469,21 +1493,23 @@ void CityWorld::generate(uint32_t seed) {
     m_staticDecals.clear();
     m_carvedPads.clear();
     m_bridges.clear();
+    m_enterableBuildings.clear();
+    m_animalSpawns.clear();
     m_spatialGrid.assign(size_t(GRID_DIM) * GRID_DIM, {});
 
-    m_staticInstances.reserve(18000);
-    m_colliders.reserve(1800);
-    m_pedSpawnPoints.reserve(380);
-    m_trafficSignals.reserve(240);
-    m_carvedPads.reserve(700);
+    m_staticInstances.reserve(28000);
+    m_colliders.reserve(3200);
+    m_pedSpawnPoints.reserve(900);
+    m_trafficSignals.reserve(320);
+    m_carvedPads.reserve(1100);
 
     Rng rng(seed);
 
     // ------------------------------------------------------------------------
-    // PHASE 1: Road Intersection Graph (m_roadNodes on 72m grid, [-7..+7])
+    // PHASE 1: Road Intersection Graph (m_roadNodes on 72m grid, [-9..+9])
     // ------------------------------------------------------------------------
-    constexpr int GMIN = -7;
-    constexpr int GMAX =  7;
+    constexpr int GMIN = -9;
+    constexpr int GMAX =  9;
     constexpr int GSPAN = GMAX - GMIN + 1;
     std::array<int, GSPAN * GSPAN> nodeGrid{};
     nodeGrid.fill(-1);
@@ -1494,12 +1520,15 @@ void CityWorld::generate(uint32_t seed) {
 
     for (int gz = GMIN; gz <= GMAX; ++gz) {
         for (int gx = GMIN; gx <= GMAX; ++gx) {
+            // Leave Central Park interior & Grand Theft City Zoo interior road-free!
+            if (gx == -2 && gz == -1) continue;
+            if (gx >= 3 && gx <= 4 && gz >= -3 && gz <= -2) continue;
             float wx = float(gx) * BLOCK_SIZE;
             float wz = float(gz) * BLOCK_SIZE;
             if (evaluateSolidLandSignedDist(wx, wz) > 10.0f) {
                 RoadNode node;
                 node.pos = Vec2(wx, wz);
-                node.hasTrafficLight = (std::abs(gx) <= 4 && std::abs(gz) <= 3);
+                node.hasTrafficLight = (std::abs(gx) <= 5 && std::abs(gz) <= 4);
                 node.lightPhaseOffset = float(((gx * 3 + gz * 5) & 7)) * 1.5f;
                 int id = static_cast<int>(m_roadNodes.size());
                 m_roadNodes.push_back(node);
@@ -1569,12 +1598,14 @@ void CityWorld::generate(uint32_t seed) {
     }};
 
     std::vector<PendingBuilding> pendingBuildings;
+    std::vector<PendingEnterable> pendingEnterables;
     std::vector<PendingCrateStack> pendingCrates;
     std::vector<PendingPark> pendingParks;
     std::vector<PendingProp> pendingProps;
-    pendingBuildings.reserve(640);
-    pendingCrates.reserve(120);
-    pendingProps.reserve(1600);
+    pendingBuildings.reserve(960);
+    pendingEnterables.reserve(8);
+    pendingCrates.reserve(160);
+    pendingProps.reserve(3200);
 
     auto queueTree = [&](float tx, float tz, float scale) {
         if (evaluateSolidLandSignedDist(tx, tz) < 4.0f) return;
@@ -1583,6 +1614,14 @@ void CityWorld::generate(uint32_t seed) {
     auto queuePalm = [&](float tx, float tz, float scale, float yaw) {
         if (evaluateSolidLandSignedDist(tx, tz) < 2.5f) return;
         pendingProps.push_back({PendingProp::Kind::Palm, tx, tz, scale, yaw, rng.range(0.90f, 1.12f)});
+    };
+    auto queuePine = [&](float tx, float tz, float scale) {
+        if (evaluateSolidLandSignedDist(tx, tz) < 4.0f) return;
+        pendingProps.push_back({PendingProp::Kind::Pine, tx, tz, scale, rng.range(0.0f, TWO_PI), rng.range(0.84f, 1.16f)});
+    };
+    auto queueBoulder = [&](float tx, float tz, float scale) {
+        if (evaluateSolidLandSignedDist(tx, tz) < 4.0f) return;
+        pendingProps.push_back({PendingProp::Kind::Boulder, tx, tz, scale, rng.range(0.0f, TWO_PI), rng.range(0.85f, 1.15f)});
     };
     auto queueBush = [&](float tx, float tz, float scale) {
         if (evaluateSolidLandSignedDist(tx, tz) < 3.0f) return;
@@ -1596,6 +1635,11 @@ void CityWorld::generate(uint32_t seed) {
         if (evaluateSolidLandSignedDist(tx, tz) < 3.0f) return;
         pendingProps.push_back({PendingProp::Kind::TrashBin, tx, tz, 1.0f, 0.0f, 1.0f});
     };
+
+    bool centralParkBuilt = false;
+    bool zooBuilt = false;
+    float centralParkY = GROUND_LEVEL + 4.0f;
+    float zooCampusY   = GROUND_LEVEL + 8.0f;
 
     auto registerBuildingWithPad = [&](PendingBuilding b, float skirtMargin = 5.0f) {
         float baseH = std::max(GROUND_LEVEL + 0.15f, sampleHeightGridBilinear(m_heightmap, b.cx, b.cz));
@@ -1623,8 +1667,8 @@ void CityWorld::generate(uint32_t seed) {
     struct PromenadeSpec { float px, pz, pw, pd; };
     std::vector<PromenadeSpec> promenades;
 
-    for (int bz = -8; bz <= 7; ++bz) {
-        for (int bx = -8; bx <= 7; ++bx) {
+    for (int bz = -10; bz <= 9; ++bz) {
+        for (int bx = -10; bx <= 9; ++bx) {
             float cx = (float(bx) + 0.5f) * BLOCK_SIZE;
             float cz = (float(bz) + 0.5f) * BLOCK_SIZE;
 
@@ -1664,7 +1708,7 @@ void CityWorld::generate(uint32_t seed) {
             if (evaluateSolidLandSignedDist(slabCX, slabCZ) < 2.0f) continue;
 
             DistrictType dist = getDistrict(slabCX, slabCZ);
-            bool insideRoadGrid = (bx >= -7 && bx <= 6 && bz >= -7 && bz <= 6);
+            bool insideRoadGrid = (bx >= -9 && bx <= 8 && bz >= -9 && bz <= 8);
             if (!insideRoadGrid) {
                 if (evaluateSolidLandSignedDist(slabCX, slabCZ) > 12.0f) {
                     if (dist == DistrictType::BeachCoast) {
@@ -1674,11 +1718,90 @@ void CityWorld::generate(uint32_t seed) {
                             queuePalm(slabCX + rng.range(-16.0f, 16.0f), slabCZ + rng.range(-16.0f, 16.0f),
                                       rng.range(0.85f, 1.20f), rng.range(0.0f, TWO_PI));
                         }
+                    } else if (dist == DistrictType::PineForest) {
+                        for (int k = 0; k < 5; ++k) {
+                            queuePine(slabCX + rng.range(-26.0f, 26.0f), slabCZ + rng.range(-26.0f, 26.0f), rng.range(1.00f, 1.68f));
+                        }
+                        queueBoulder(slabCX + rng.range(-18.0f, 18.0f), slabCZ + rng.range(-18.0f, 18.0f), rng.range(1.3f, 2.5f));
                     } else if (rng.next01() < 0.78f) {
                         queueTree(slabCX + rng.range(-12.0f, 12.0f), slabCZ + rng.range(-12.0f, 12.0f), rng.range(0.95f, 1.45f));
                         if (rng.next01() < 0.55f) {
                             queueTree(slabCX + rng.range(-18.0f, 18.0f), slabCZ + rng.range(-18.0f, 18.0f), rng.range(0.85f, 1.35f));
                         }
+                    }
+                }
+                continue;
+            }
+
+            // =================================================================
+            // EMERALD CENTRAL PARK (2x2 unified parkland: bx in {-3,-2}, bz in {-2,-1})
+            // =================================================================
+            if (bx >= -3 && bx <= -2 && bz >= -2 && bz <= -1) {
+                if (!centralParkBuilt) {
+                    centralParkBuilt = true;
+                    float pcx = -144.0f, pcz = -72.0f;
+                    centralParkY = std::max(GROUND_LEVEL + 0.5f, sampleHeightGridBilinear(m_heightmap, pcx, pcz));
+                    m_carvedPads.push_back(BuildingPad{pcx, pcz, 58.0f, 58.0f, 0.0f, centralParkY, 18.0f, 1.0f});
+                    // Concrete Central Park Helipad terrace in SE corner of Central Park (-108, -28)
+                    m_carvedPads.push_back(BuildingPad{-108.0f, -28.0f, 11.5f, 11.5f, 0.0f, centralParkY, 3.0f, 0.66f});
+                    m_centralParkCenter = {pcx, centralParkY, pcz};
+
+                    // Scatter 42 lush deciduous & pine park trees avoiding helipad (-108,-28) & pond (-166,-92)
+                    for (int t = 0; t < 44; ++t) {
+                        float tx = pcx + rng.range(-54.0f, 54.0f);
+                        float tz = pcz + rng.range(-54.0f, 54.0f);
+                        // Keep central cross paths, pond basin, and helipad clear
+                        if (std::abs(tx - pcx) < 7.5f || std::abs(tz - pcz) < 7.5f) continue;
+                        if (tx > -126.0f && tz > -46.0f) continue; // Helipad clearing
+                        if (tx < -144.0f && tx > -188.0f && tz < -74.0f && tz > -110.0f) continue; // Pond clearing
+                        if ((t % 3) == 0) queuePine(tx, tz, rng.range(0.95f, 1.40f));
+                        else              queueTree(tx, tz, rng.range(1.05f, 1.45f));
+                        if (rng.next01() < 0.60f) {
+                            queueBush(tx + rng.range(-3.5f, 3.5f), tz + rng.range(-3.5f, 3.5f), rng.range(0.90f, 1.35f));
+                        }
+                    }
+                    // Park benches along the central paved walkways
+                    for (float off : {-34.0f, -18.0f, 18.0f, 34.0f}) {
+                        queueBench(pcx + off, pcz - 6.2f, 0.0f);
+                        queueBench(pcx + off, pcz + 6.2f, PI);
+                        queueBench(pcx - 6.2f, pcz + off, HALF_PI);
+                        queueBench(pcx + 6.2f, pcz + off, -HALF_PI);
+                    }
+                }
+                continue;
+            }
+
+            // =================================================================
+            // GRAND THEFT CITY ZOO (3x3 unified campus: bx in {2,3,4}, bz in {-4,-3,-2})
+            // =================================================================
+            if (bx >= 2 && bx <= 4 && bz >= -4 && bz <= -2) {
+                if (!zooBuilt) {
+                    zooBuilt = true;
+                    float zcx = 252.0f, zcz = -180.0f;
+                    zooCampusY = std::max(GROUND_LEVEL + 0.5f, sampleHeightGridBilinear(m_heightmap, zcx, zcz));
+                    m_carvedPads.push_back(BuildingPad{zcx, zcz, 94.0f, 94.0f, 0.0f, zooCampusY, 24.0f, 1.0f});
+                    m_zooCenter = {zcx, zooCampusY, zcz};
+
+                    // Trees & habitat props inside the 6 Zoo enclosures (placed cleanly around viewing paths)
+                    queueTree(182.0f, -246.0f, 1.35f); queueTree(212.0f, -226.0f, 1.25f); // Elephant Savanna
+                    queueBoulder(194.0f, -244.0f, 1.9f);
+                    queueTree(292.0f, -246.0f, 1.45f); queueTree(322.0f, -226.0f, 1.35f); // Giraffe Acacia
+                    queueBush(184.0f, -118.0f, 1.25f); queueBush(210.0f, -132.0f, 1.20f); // Zebra Plains
+                    queueTree(182.0f, -134.0f, 1.15f);
+                    queueBoulder(306.0f, -124.0f, 2.4f); queueBoulder(314.0f, -118.0f, 1.8f); // Lion Pride Rock
+                    queueBoulder(298.0f, -130.0f, 1.6f);
+                    queuePine(180.0f, -188.0f, 1.30f); queuePine(210.0f, -172.0f, 1.22f); // Grizzly Timber Ridge
+                    queueBoulder(194.0f, -182.0f, 1.7f);
+                    queueBoulder(322.0f, -186.0f, 1.5f); queueBoulder(292.0f, -172.0f, 1.4f); // Penguin Cove
+
+                    // Visitor benches along the grand central Zoo promenade
+                    for (float dz : {-68.0f, -36.0f, 0.0f, 36.0f, 68.0f}) {
+                        queueBench(zcx - 7.5f, zcz + dz, HALF_PI);
+                        queueBench(zcx + 7.5f, zcz + dz, -HALF_PI);
+                    }
+                    for (float dx : {-64.0f, -30.0f, 30.0f, 64.0f}) {
+                        queueBench(zcx + dx, zcz - 7.5f, 0.0f);
+                        queueBench(zcx + dx, zcz + 7.5f, PI);
                     }
                 }
                 continue;
@@ -1699,6 +1822,71 @@ void CityWorld::generate(uint32_t seed) {
             }
 
             if (slabW < 42.0f || slabD < 42.0f) continue;
+
+            // =================================================================
+            // 4 WALK-IN ENTERABLE GUARDED BUILDINGS (Open Front Door + Interior Vault + Armed Guards!)
+            // =================================================================
+            const char* enterableName = nullptr;
+            Vec3 enterableNeon{1.00f, 0.80f, 0.24f};
+            int enterableGuards = 4;
+            if (bx == 1 && bz == -1)      { enterableName = "FIRST NATIONAL VAULT";  enterableNeon = {1.00f, 0.82f, 0.22f}; enterableGuards = 4; }
+            else if (bx == -2 && bz == 0) { enterableName = "METRO SECURITY HQ";     enterableNeon = {0.26f, 0.82f, 1.00f}; enterableGuards = 4; }
+            else if (bx == 1 && bz == -2) { enterableName = "CROWN DIAMOND HALL";    enterableNeon = {0.98f, 0.42f, 0.84f}; enterableGuards = 3; }
+            else if (bx == 2 && bz == 0)  { enterableName = "HARBOR GOLD EXCHANGE";  enterableNeon = {1.00f, 0.68f, 0.18f}; enterableGuards = 4; }
+
+            if (enterableName) {
+                PendingEnterable eh;
+                eh.name       = enterableName;
+                eh.cx         = cx;
+                eh.cz         = cz + 7.5f;
+                eh.w          = 24.0f;
+                eh.h          = 10.5f;
+                eh.d          = 24.0f;
+                eh.guardCount = enterableGuards;
+                eh.neonColor  = enterableNeon;
+                float frontH  = sampleHeightGridBilinear(m_heightmap, eh.cx, eh.cz + eh.d * 0.5f + 2.5f);
+                float midH    = sampleHeightGridBilinear(m_heightmap, eh.cx, eh.cz);
+                eh.padY       = std::max(GROUND_LEVEL + 0.15f, 0.5f * (frontH + midH));
+                m_carvedPads.push_back(BuildingPad{eh.cx, eh.cz, eh.w * 0.5f + 2.0f, eh.d * 0.5f + 2.0f, 0.0f, eh.padY, 5.0f, 0.66f});
+                pendingEnterables.push_back(eh);
+
+                // Companion tower behind the enterable hall so the city skyline stays dense!
+                PendingBuilding cb;
+                cb.mesh = MeshID::SkyscraperGlass;
+                cb.cx = cx; cb.cz = cz - 15.5f; cb.yaw = 0.0f; cb.w = 24.0f; cb.h = rng.range(64.0f, 92.0f); cb.d = 18.0f;
+                cb.tint = glassTints[rng.nextU32() % glassTints.size()];
+                cb.mat = MaterialType::GlassFacade;
+                cb.rough = 0.16f; cb.metal = 0.40f; cb.emissive = 1.0f; cb.dist = dist;
+                registerBuildingWithPad(cb, 4.8f);
+
+                queueBush(eh.cx - 10.5f, eh.cz + 13.8f, 0.95f);
+                queueBush(eh.cx + 10.5f, eh.cz + 13.8f, 0.95f);
+                queueTree(eh.cx - 18.0f, eh.cz + 8.0f, 1.05f);
+                queueTree(eh.cx + 18.0f, eh.cz + 8.0f, 1.05f);
+                continue;
+            }
+
+            // =================================================================
+            // WHISPERING PINES FOREST (Tall Conifers, Mossy Boulders & Wildlife!)
+            // =================================================================
+            if (dist == DistrictType::PineForest) {
+                int pineCount = 6 + int(rng.nextU32() % 5);
+                for (int p = 0; p < pineCount; ++p) {
+                    float px = cx + rng.range(-23.0f, 23.0f);
+                    float pz = cz + rng.range(-23.0f, 23.0f);
+                    queuePine(px, pz, rng.range(0.95f, 1.72f));
+                    if (rng.next01() < 0.45f) {
+                        queueBush(px + rng.range(-3.0f, 3.0f), pz + rng.range(-3.0f, 3.0f), rng.range(0.85f, 1.35f));
+                    }
+                }
+                if (rng.next01() < 0.72f) {
+                    queueBoulder(cx + rng.range(-18.0f, 18.0f), cz + rng.range(-18.0f, 18.0f), rng.range(1.2f, 2.6f));
+                }
+                if (rng.next01() < 0.35f) {
+                    queueTree(cx + rng.range(-16.0f, 16.0f), cz + rng.range(-16.0f, 16.0f), rng.range(1.0f, 1.35f));
+                }
+                continue;
+            }
 
             if (const StoreBlueprint* bp = findStoreBlueprint(bx, bz)) {
                 Vec3 fwd{std::sin(bp->facingYaw), 0.0f, std::cos(bp->facingYaw)};
@@ -2124,7 +2312,7 @@ void CityWorld::generate(uint32_t seed) {
             const auto& m = m_roadNodes[size_t(nbX)];
             float hNbX = getGroundHeight(m.pos.x, m.pos.y);
             float midX = (n.pos.x + m.pos.x) * 0.5f;
-            bool urbanSW = (std::abs(gx) <= 5 && std::abs(gz) <= 5);
+            bool urbanSW = (std::abs(gx) <= 4 && std::abs(gz) <= 4);
             emitSlopedRoadArm(n.pos, hNode, m.pos, hNbX, HALF_PI, urbanSW);
 
             bool placeLamp = (std::abs(n.pos.x) <= 440.0f && std::abs(n.pos.y) <= 440.0f) && ((gz & 1) == 0);
@@ -2202,7 +2390,7 @@ void CityWorld::generate(uint32_t seed) {
             const auto& m = m_roadNodes[size_t(nbZ)];
             float hNbZ = getGroundHeight(m.pos.x, m.pos.y);
             float midZ = (n.pos.y + m.pos.y) * 0.5f;
-            bool urbanSW = (std::abs(gx) <= 5 && std::abs(gz) <= 5);
+            bool urbanSW = (std::abs(gx) <= 4 && std::abs(gz) <= 4);
             emitSlopedRoadArm(n.pos, hNode, m.pos, hNbZ, 0.0f, urbanSW);
 
             bool placeLamp = (std::abs(n.pos.x) <= 440.0f && std::abs(n.pos.y) <= 440.0f) && ((gx & 1) == 0);
@@ -2310,29 +2498,310 @@ void CityWorld::generate(uint32_t seed) {
     }
 
     float pedOff = (BLOCK_SIZE - ROAD_WIDTH - 0.08f) * 0.5f - 1.8f;
-    for (int bz = -7; bz <= 6; ++bz) {
-        for (int bx = -7; bx <= 6; ++bx) {
+    for (int bz = -8; bz <= 7; ++bz) {
+        for (int bx = -8; bx <= 7; ++bx) {
             if (bz == 2 && bx >= -2 && bx <= 2) continue;
             float cx = (float(bx) + 0.5f) * BLOCK_SIZE;
             float cz = (float(bz) + 0.5f) * BLOCK_SIZE;
             if (evaluateSolidLandSignedDist(cx, cz) < 20.0f) continue;
             DistrictType dist = getDistrict(cx, cz);
+            if (dist == DistrictType::CentralPark || dist == DistrictType::Zoo || dist == DistrictType::PineForest) continue;
             auto pushPed = [&](float px, float pz) {
                 if (evaluateSolidLandSignedDist(px, pz) > 4.0f) {
                     m_pedSpawnPoints.push_back({px, getGroundHeight(px, pz) + 0.04f, pz});
                 }
             };
-            if (dist == DistrictType::Downtown || dist == DistrictType::Midtown || dist == DistrictType::HarborMarina) {
+            if (dist == DistrictType::Downtown) {
+                pushPed(cx - pedOff, cz - 14.0f);
+                pushPed(cx - pedOff, cz + 12.0f);
+                pushPed(cx + pedOff, cz - 12.0f);
+                pushPed(cx + pedOff, cz + 14.0f);
+                pushPed(cx - 10.0f, cz - pedOff);
+                pushPed(cx + 12.0f, cz - pedOff);
+                pushPed(cx - 12.0f, cz + pedOff);
+                pushPed(cx + 10.0f, cz + pedOff);
+            } else if (dist == DistrictType::Midtown || dist == DistrictType::HarborMarina) {
                 pushPed(cx - pedOff, cz + rng.range(-18.0f, 18.0f));
                 pushPed(cx + pedOff, cz + rng.range(-18.0f, 18.0f));
-                if (dist == DistrictType::Downtown || ((bx + bz) & 1) == 0) {
-                    pushPed(cx + rng.range(-18.0f, 18.0f), cz - pedOff);
-                    pushPed(cx + rng.range(-18.0f, 18.0f), cz + pedOff);
+                pushPed(cx + rng.range(-18.0f, 18.0f), cz - pedOff);
+                pushPed(cx + rng.range(-18.0f, 18.0f), cz + pedOff);
+            } else {
+                pushPed(cx - pedOff, cz + rng.range(-14.0f, 14.0f));
+                if (((bx + bz) & 1) == 0) {
+                    pushPed(cx + pedOff, cz + rng.range(-14.0f, 14.0f));
                 }
-            } else if (((bx + bz) & 1) == 0) {
-                pushPed(cx - pedOff, cz);
             }
         }
+    }
+
+    // ------------------------------------------------------------------------
+    // Emit Emerald Central Park Paths, Pond, Fountain, Helipad & Park Crowds
+    // ------------------------------------------------------------------------
+    if (centralParkBuilt) {
+        float pcx = -144.0f, pcz = -72.0f;
+        float py = getGroundHeight(pcx, pcz);
+        m_centralParkCenter = {pcx, py, pcz};
+        // Cross paved footpaths (E-W & N-S) + central stone plaza
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::SidewalkBlock, Mat4::trs({pcx, py - 0.14f, pcz}, 0.0f, 0.0f, 0.0f, {116.0f, 0.24f, 6.2f}),
+            {0.84f, 0.82f, 0.78f}, MaterialType::Concrete, 0.84f, 0.0f, 0.0f, false));
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::SidewalkBlock, Mat4::trs({pcx, py - 0.14f, pcz}, 0.0f, 0.0f, 0.0f, {6.2f, 0.24f, 116.0f}),
+            {0.84f, 0.82f, 0.78f}, MaterialType::Concrete, 0.84f, 0.0f, 0.0f, false));
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::SidewalkBlock, Mat4::trs({pcx, py - 0.10f, pcz}, 0.0f, 0.0f, 0.0f, {18.0f, 0.24f, 18.0f}),
+            {0.88f, 0.86f, 0.82f}, MaterialType::MarbleStorefront, 0.55f, 0.05f, 0.0f, false));
+        // Central stone fountain basin + pedestal
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::SidewalkBlock, Mat4::trs({pcx, py + 0.12f, pcz}, 0.0f, 0.0f, 0.0f, {6.4f, 0.65f, 6.4f}),
+            {0.86f, 0.85f, 0.83f}, MaterialType::MarbleStorefront, 0.35f, 0.08f, 0.0f, true));
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::GroundQuad, Mat4::trs({pcx, py + 0.72f, pcz}, 0.0f, 0.0f, 0.0f, {5.2f, 0.12f, 5.2f}),
+            {0.12f, 0.54f, 0.76f}, MaterialType::GlassFacade, 0.06f, 0.15f, 0.12f, false));
+        addCollider(AABB{{pcx - 3.3f, py - 1.0f, pcz - 3.3f}, {pcx + 3.3f, py + 1.4f, pcz + 3.3f}}, DistrictType::CentralPark, false);
+
+        // Scenic Central Park Pond (NW quadrant)
+        float pondX = -166.0f, pondZ = -92.0f;
+        float pondY = getGroundHeight(pondX, pondZ);
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::SidewalkBlock, Mat4::trs({pondX, pondY - 0.06f, pondZ}, 0.0f, 0.0f, 0.0f, {36.0f, 0.22f, 26.0f}),
+            {0.76f, 0.75f, 0.72f}, MaterialType::Concrete, 0.84f, 0.0f, 0.0f, false));
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::GroundQuad, Mat4::trs({pondX, pondY + 0.22f, pondZ}, 0.0f, 0.0f, 0.0f, {32.0f, 0.12f, 22.0f}),
+            {0.08f, 0.38f, 0.54f}, MaterialType::GlassFacade, 0.05f, 0.22f, 0.05f, false));
+
+        // Central Park Helipad (SE corner at -108, -28) with crisp glowing yellow "H"
+        float hx = -108.0f, hz = -28.0f;
+        float hy = getGroundHeight(hx, hz);
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::SidewalkBlock, Mat4::trs({hx, hy - 0.08f, hz}, 0.0f, 0.0f, 0.0f, {20.0f, 0.24f, 20.0f}),
+            {0.34f, 0.36f, 0.38f}, MaterialType::Asphalt, 0.78f, 0.04f, 0.0f, false));
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::GroundQuad, Mat4::trs({hx - 2.6f, hy + 0.19f, hz}, 0.0f, 0.0f, 0.0f, {1.1f, 0.05f, 8.6f}),
+            {0.98f, 0.80f, 0.10f}, MaterialType::Concrete, 0.55f, 0.02f, 0.0f, false));
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::GroundQuad, Mat4::trs({hx + 2.6f, hy + 0.19f, hz}, 0.0f, 0.0f, 0.0f, {1.1f, 0.05f, 8.6f}),
+            {0.98f, 0.80f, 0.10f}, MaterialType::Concrete, 0.55f, 0.02f, 0.0f, false));
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::GroundQuad, Mat4::trs({hx, hy + 0.19f, hz}, 0.0f, 0.0f, 0.0f, {5.2f, 0.05f, 1.1f}),
+            {0.98f, 0.80f, 0.10f}, MaterialType::Concrete, 0.55f, 0.02f, 0.0f, false));
+
+        // Park lamps + 48 strolling park visitor spawns
+        for (float lx : {-176.0f, -144.0f, -112.0f}) {
+            for (float lz : {-104.0f, -40.0f}) {
+                float ly = getGroundHeight(lx, lz);
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::StreetLamp, Mat4::trs({lx, ly, lz}, 0.0f, 0.0f, 0.0f, Vec3(0.92f)),
+                    {0.26f, 0.34f, 0.28f}, MaterialType::WoodMetal, 0.42f, 0.65f, 0.0f, true));
+                m_streetLamps.push_back(StreetLampInfo{{lx, ly + 6.6f, lz + 1.8f}, 0.0f});
+            }
+        }
+        for (int p = 0; p < 48; ++p) {
+            float px = pcx + rng.range(-50.0f, 50.0f);
+            float pz = pcz + rng.range(-50.0f, 50.0f);
+            if (px < -148.0f && px > -184.0f && pz < -78.0f && pz > -106.0f) continue;
+            if (px > -120.0f && pz > -40.0f) continue;
+            m_pedSpawnPoints.push_back({px, getGroundHeight(px, pz) + 0.04f, pz});
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Emit Grand Theft City Zoo Walkways, Fenced Enclosures, Penguin Pool & 68 Animals!
+    // ------------------------------------------------------------------------
+    if (zooBuilt) {
+        float zcx = 252.0f, zcz = -180.0f;
+        float zy = getGroundHeight(zcx, zcz);
+        m_zooCenter = {zcx, zy, zcz};
+
+        // Grand N-S and E-W visitor promenades
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::SidewalkBlock, Mat4::trs({zcx, zy - 0.14f, zcz}, 0.0f, 0.0f, 0.0f, {12.0f, 0.24f, 188.0f}),
+            {0.86f, 0.83f, 0.77f}, MaterialType::Concrete, 0.82f, 0.0f, 0.0f, false));
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::SidewalkBlock, Mat4::trs({zcx, zy - 0.14f, zcz}, 0.0f, 0.0f, 0.0f, {188.0f, 0.24f, 12.0f}),
+            {0.86f, 0.83f, 0.77f}, MaterialType::Concrete, 0.82f, 0.0f, 0.0f, false));
+        // Secondary walkways separating the middle & outer enclosures
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::SidewalkBlock, Mat4::trs({zcx, zy - 0.14f, -206.0f}, 0.0f, 0.0f, 0.0f, {178.0f, 0.24f, 7.0f}),
+            {0.84f, 0.81f, 0.75f}, MaterialType::Concrete, 0.84f, 0.0f, 0.0f, false));
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::SidewalkBlock, Mat4::trs({zcx, zy - 0.14f, -154.0f}, 0.0f, 0.0f, 0.0f, {178.0f, 0.24f, 7.0f}),
+            {0.84f, 0.81f, 0.75f}, MaterialType::Concrete, 0.84f, 0.0f, 0.0f, false));
+
+        // South Main Zoo Entrance Archway (at z = -88)
+        float gateZ = -88.0f;
+        float gateY = getGroundHeight(zcx, gateZ);
+        for (float sx : {-6.5f, 6.5f}) {
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::SidewalkBlock, Mat4::trs({zcx + sx, gateY, gateZ}, 0.0f, 0.0f, 0.0f, {1.4f, 6.2f, 1.4f}),
+                {0.62f, 0.44f, 0.26f}, MaterialType::WoodMetal, 0.72f, 0.05f, 0.0f, true));
+        }
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::GroundQuad, Mat4::trs({zcx, gateY + 6.4f, gateZ}, 0.0f, 0.0f, 0.0f, {15.0f, 1.4f, 0.8f}),
+            {0.18f, 0.56f, 0.26f}, MaterialType::WoodMetal, 0.42f, 0.15f, 0.35f, true));
+
+        // Antarctic Penguin Aquatic Pool in the SE-Middle enclosure (308, -180)
+        float poolY = getGroundHeight(308.0f, -180.0f);
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::SidewalkBlock, Mat4::trs({308.0f, poolY - 0.06f, -180.0f}, 0.0f, 0.0f, 0.0f, {24.0f, 0.24f, 16.0f}),
+            {0.88f, 0.92f, 0.96f}, MaterialType::Concrete, 0.50f, 0.0f, 0.0f, false));
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::GroundQuad, Mat4::trs({308.0f, poolY + 0.22f, -180.0f}, 0.0f, 0.0f, 0.0f, {20.0f, 0.12f, 12.0f}),
+            {0.14f, 0.62f, 0.86f}, MaterialType::GlassFacade, 0.05f, 0.20f, 0.10f, false));
+
+        // Helper to fence a rectangular habitat with continuous MeshID::ZooFence panels (open 6m gate on center side!)
+        auto emitZooEnclosure = [&](float ecx, float ecz, float ew, float ed, AnimalSpecies species, int count, float minScale, float maxScale) {
+            float halfW = ew * 0.5f;
+            float halfD = ed * 0.5f;
+            auto placeFenceSeg = [&](float fx, float fz, float yaw, float segLen) {
+                float fy = getGroundHeight(fx, fz);
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::ZooFence, Mat4::trs({fx, fy, fz}, yaw, 0.0f, 0.0f, {segLen, 1.0f, 1.0f}),
+                    {0.86f, 0.78f, 0.64f}, MaterialType::WoodMetal, 0.68f, 0.22f, 0.0f, true));
+            };
+            // North & South fence walls
+            int nxSegs = std::max(2, int(std::round(ew / 6.0f)));
+            float dxSeg = ew / float(nxSegs);
+            for (int s = 0; s < nxSegs; ++s) {
+                float fx = ecx - halfW + (float(s) + 0.5f) * dxSeg;
+                placeFenceSeg(fx, ecz - halfD, 0.0f, dxSeg);
+                // Leave a clean 6m viewing/keeper gateway on the South side center
+                if (std::abs(fx - ecx) > 3.5f) {
+                    placeFenceSeg(fx, ecz + halfD, 0.0f, dxSeg);
+                }
+            }
+            // West & East fence walls
+            int nzSegs = std::max(2, int(std::round(ed / 6.0f)));
+            float dzSeg = ed / float(nzSegs);
+            for (int s = 0; s < nzSegs; ++s) {
+                float fz = ecz - halfD + (float(s) + 0.5f) * dzSeg;
+                placeFenceSeg(ecx - halfW, fz, HALF_PI, dzSeg);
+                placeFenceSeg(ecx + halfW, fz, HALF_PI, dzSeg);
+            }
+            // Spawn herd / pride of live animated animals inside this habitat!
+            float roamR = std::min(halfW, halfD) - 3.8f;
+            for (int a = 0; a < count; ++a) {
+                float ang = (float(a) / float(std::max(1, count))) * TWO_PI + rng.range(-0.35f, 0.35f);
+                float rad = rng.range(2.2f, std::max(3.0f, roamR * 0.80f));
+                float ax = ecx + std::cos(ang) * rad;
+                float az = ecz + std::sin(ang) * rad;
+                m_animalSpawns.push_back(AnimalSpawn{
+                    species,
+                    {ax, getGroundHeight(ax, az), az},
+                    {ecx, getGroundHeight(ecx, ecz), ecz},
+                    roamR,
+                    rng.range(minScale, maxScale),
+                    rng.range(0.0f, TWO_PI)
+                });
+            }
+        };
+
+        // 6 Themed Zoo Habitats = 68 Live Animals!
+        emitZooEnclosure(196.0f, -238.0f, 54.0f, 44.0f, AnimalSpecies::Elephant,  8, 0.92f, 1.20f);
+        emitZooEnclosure(308.0f, -238.0f, 54.0f, 44.0f, AnimalSpecies::Giraffe,  10, 0.92f, 1.18f);
+        emitZooEnclosure(196.0f, -180.0f, 54.0f, 36.0f, AnimalSpecies::Bear,     10, 0.90f, 1.16f);
+        emitZooEnclosure(308.0f, -180.0f, 54.0f, 36.0f, AnimalSpecies::Penguin,  16, 0.88f, 1.18f);
+        emitZooEnclosure(196.0f, -122.0f, 54.0f, 44.0f, AnimalSpecies::Zebra,    14, 0.90f, 1.12f);
+        emitZooEnclosure(308.0f, -122.0f, 54.0f, 44.0f, AnimalSpecies::Lion,     10, 0.92f, 1.15f);
+
+        // Zoo visitor crowds strolling along the promenades (56 spawn points)
+        for (int p = 0; p < 28; ++p) {
+            float px = zcx + rng.range(-5.2f, 5.2f);
+            float pz = zcz + rng.range(-86.0f, 86.0f);
+            m_pedSpawnPoints.push_back({px, getGroundHeight(px, pz) + 0.04f, pz});
+        }
+        for (int p = 0; p < 28; ++p) {
+            float px = zcx + rng.range(-86.0f, 86.0f);
+            float pz = zcz + rng.range(-5.2f, 5.2f);
+            m_pedSpawnPoints.push_back({px, getGroundHeight(px, pz) + 0.04f, pz});
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Whispering Pines Forest Center + 26 Free-Roaming Forest Wildlife Animals!
+    // ------------------------------------------------------------------------
+    m_forestCenter = {-440.0f, getGroundHeight(-440.0f, -440.0f), -440.0f};
+    for (int w = 0; w < 26; ++w) {
+        bool northWoods = (w < 16);
+        float wx = northWoods ? rng.range(-480.0f, 480.0f) : rng.range(-580.0f, -385.0f);
+        float wz = northWoods ? rng.range(-580.0f, -385.0f) : rng.range(-360.0f, 95.0f);
+        if (evaluateSolidLandSignedDist(wx, wz) < 28.0f) continue;
+        AnimalSpecies sp = (w % 3 == 0) ? AnimalSpecies::Bear : AnimalSpecies::Deer;
+        float wy = getGroundHeight(wx, wz);
+        m_animalSpawns.push_back(AnimalSpawn{
+            sp,
+            {wx, wy, wz},
+            {wx, wy, wz},
+            26.0f,
+            (sp == AnimalSpecies::Bear) ? rng.range(0.95f, 1.22f) : rng.range(0.84f, 1.05f),
+            rng.range(0.0f, TWO_PI)
+        });
+    }
+
+    // ------------------------------------------------------------------------
+    // Emit 4 Walk-In Enterable Guarded Buildings (Open Front Door + 5 Wall Colliders + Vault!)
+    // ------------------------------------------------------------------------
+    for (size_t ei = 0; ei < pendingEnterables.size(); ++ei) {
+        const auto& eh = pendingEnterables[ei];
+        Vec3 ePos{eh.cx, eh.padY, eh.cz};
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::EnterableHall,
+            Mat4::trs(ePos, 0.0f, 0.0f, 0.0f, {eh.w, eh.h, eh.d}),
+            eh.tint, MaterialType::MarbleStorefront, 0.34f, 0.14f, 0.35f, true
+        ));
+        // Foundation plinth slightly beneath floor so steep hills never expose undersides
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::GroundQuad,
+            Mat4::trs({eh.cx, eh.padY + 0.04f, eh.cz}, 0.0f, 0.0f, 0.0f, {eh.w + 1.6f, 10.0f, eh.d + 1.6f}),
+            {0.76f, 0.75f, 0.73f}, MaterialType::Concrete, 0.86f, 0.0f, 0.0f, false
+        ));
+        // Glowing neon header sign above the wide front doorway (+Z face)
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::GroundQuad,
+            Mat4::trs({eh.cx, eh.padY + eh.h * 0.66f, eh.cz + eh.d * 0.5f + 0.25f}, 0.0f, 0.0f, 0.0f, {eh.w * 0.56f, 0.68f, 0.22f}),
+            eh.neonColor, MaterialType::EmissiveNeon, 0.20f, 0.10f, 3.4f, false
+        ));
+
+        // 5 Split Wall AABBs leaving the 7.2m wide front doorway & entire interior 100% walkable!
+        float hw = eh.w * 0.5f;
+        float hd = eh.d * 0.5f;
+        float wallT = eh.w * 0.072f; // 1.73m thick outer masonry walls matching buildEnterableHall
+        float doorHalfW = eh.w * 0.152f; // 3.65m half-width => 7.3m open front doorway!
+        // 1. Left wall
+        addCollider(AABB{{eh.cx - hw, eh.padY - 4.0f, eh.cz - hd}, {eh.cx - hw + wallT, eh.padY + eh.h, eh.cz + hd}}, DistrictType::Downtown, false);
+        // 2. Right wall
+        addCollider(AABB{{eh.cx + hw - wallT, eh.padY - 4.0f, eh.cz - hd}, {eh.cx + hw, eh.padY + eh.h, eh.cz + hd}}, DistrictType::Downtown, false);
+        // 3. Back wall
+        addCollider(AABB{{eh.cx - hw, eh.padY - 4.0f, eh.cz - hd}, {eh.cx + hw, eh.padY + eh.h, eh.cz - hd + wallT}}, DistrictType::Downtown, false);
+        // 4. Front-left wall (left of doorway)
+        addCollider(AABB{{eh.cx - hw, eh.padY - 4.0f, eh.cz + hd - wallT}, {eh.cx - doorHalfW, eh.padY + eh.h, eh.cz + hd}}, DistrictType::Downtown, false);
+        // 5. Front-right wall (right of doorway)
+        addCollider(AABB{{eh.cx + doorHalfW, eh.padY - 4.0f, eh.cz + hd - wallT}, {eh.cx + hw, eh.padY + eh.h, eh.cz + hd}}, DistrictType::Downtown, false);
+
+        EnterableBuildingInfo info;
+        info.id             = static_cast<uint32_t>(ei + 1);
+        info.name           = eh.name;
+        info.center         = {eh.cx, eh.padY + 0.24f, eh.cz};
+        info.doorPos        = {eh.cx, eh.padY + 0.24f, eh.cz + hd + 1.0f};
+        info.vaultPos       = {eh.cx, eh.padY + 0.24f, eh.cz - hd * 0.32f};
+        info.interiorHalfW  = hw - wallT - 1.2f;
+        info.interiorHalfD  = hd - wallT - 1.2f;
+        info.floorY         = eh.padY + 0.24f;
+        info.guardCount     = eh.guardCount;
+        m_enterableBuildings.push_back(info);
+
+        // Register interior vault as a high-payout robbable target ([E] once you walk inside past the guards!)
+        StoreLocation vaultLoc;
+        vaultLoc.id               = static_cast<uint32_t>(m_stores.size() + 1);
+        vaultLoc.name             = std::string(eh.name) + " (INTERIOR VAULT)";
+        vaultLoc.type             = StoreType::Bank;
+        vaultLoc.buildingPos      = ePos;
+        vaultLoc.entrancePos      = info.vaultPos;
+        vaultLoc.alarmPos         = {eh.cx, eh.padY + eh.h * 0.72f, eh.cz + hd + 0.35f};
+        vaultLoc.facingYaw        = 0.0f;
+        vaultLoc.maxLoot          = 40000;
+        vaultLoc.wantedStarsOnRob = 4;
+        m_stores.push_back(vaultLoc);
     }
 
     for (const auto& b : pendingBuildings) {
@@ -2456,6 +2925,19 @@ void CityWorld::generate(uint32_t seed) {
             m_staticInstances.push_back(makeStaticInst(MeshID::PalmFronds, m, {0.86f * pr.gVar, 1.00f * pr.gVar, 0.82f * pr.gVar}, MaterialType::Foliage, 0.74f, 0.0f, 0.0f, true));
             addCollider(AABB{{pr.x - 0.30f * pr.scale, gy - 1.0f, pr.z - 0.30f * pr.scale},
                              {pr.x + 0.30f * pr.scale, gy + 4.5f * pr.scale, pr.z + 0.30f * pr.scale}},
+                        getDistrict(pr.x, pr.z), false);
+        } else if (pr.kind == PendingProp::Kind::Pine) {
+            Mat4 m = Mat4::trs({pr.x, gy - 0.14f, pr.z}, pr.yaw, 0.0f, 0.0f, Vec3(pr.scale));
+            m_staticInstances.push_back(makeStaticInst(MeshID::PineTrunk, m, {0.74f, 0.56f, 0.42f}, MaterialType::WoodMetal, 0.92f, 0.0f, 0.0f, true));
+            m_staticInstances.push_back(makeStaticInst(MeshID::PineCanopy, m, {0.26f * pr.gVar, 0.56f * pr.gVar, 0.30f * pr.gVar}, MaterialType::Foliage, 0.80f, 0.0f, 0.0f, true));
+            addCollider(AABB{{pr.x - 0.42f * pr.scale, gy - 1.0f, pr.z - 0.42f * pr.scale},
+                             {pr.x + 0.42f * pr.scale, gy + 6.5f * pr.scale, pr.z + 0.42f * pr.scale}},
+                        getDistrict(pr.x, pr.z), false);
+        } else if (pr.kind == PendingProp::Kind::Boulder) {
+            Mat4 m = Mat4::trs({pr.x, gy + pr.scale * 0.25f, pr.z}, pr.yaw, 0.0f, 0.0f, {pr.scale * 1.4f, pr.scale * 0.92f, pr.scale * 1.2f});
+            m_staticInstances.push_back(makeStaticInst(MeshID::RubbleChunk, m, {0.48f * pr.gVar, 0.50f * pr.gVar, 0.46f * pr.gVar}, MaterialType::Concrete, 0.92f, 0.02f, 0.0f, true));
+            addCollider(AABB{{pr.x - pr.scale * 0.65f, gy - 1.0f, pr.z - pr.scale * 0.65f},
+                             {pr.x + pr.scale * 0.65f, gy + pr.scale * 1.1f, pr.z + pr.scale * 0.65f}},
                         getDistrict(pr.x, pr.z), false);
         } else if (pr.kind == PendingProp::Kind::Bush) {
             m_staticInstances.push_back(makeStaticInst(
@@ -2892,6 +3374,19 @@ void CityWorld::generate(uint32_t seed) {
                     dp.secondaryPbrParams   = m_staticInstances[i + 1].pbrParams;
                     dp.secondaryMesh        = MeshID::PalmFronds;
                 }
+                break;
+            case MeshID::PineTrunk:
+                dp.radius = 0.85f; dp.height = 12.0f; dp.health = 75.0f; dp.pointValue = 200;
+                if (i + 1 < m_staticInstances.size() && m_staticInstances[i + 1].mesh == MeshID::PineCanopy) {
+                    dp.secondaryInstanceIdx = static_cast<int32_t>(i + 1);
+                    dp.secondaryBaseModel   = m_staticInstances[i + 1].model;
+                    dp.secondaryTint        = m_staticInstances[i + 1].albedoTint;
+                    dp.secondaryPbrParams   = m_staticInstances[i + 1].pbrParams;
+                    dp.secondaryMesh        = MeshID::PineCanopy;
+                }
+                break;
+            case MeshID::ZooFence:
+                dp.radius = 1.60f; dp.height = 1.8f; dp.health = 35.0f; dp.pointValue = 75;
                 break;
             default:
                 continue;

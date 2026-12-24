@@ -30,17 +30,19 @@ struct Vehicle {
     bool isTruck = false;
     bool isTank = false;
     bool isJet = false;
+    bool isHeli = false;
     bool sirenOn = false;
     bool playerControlled = false;
     bool occupiedByAI = true;
     bool wrecked = false;
 
-    // Tank turret & Jet flight / weapons state
+    // Tank turret, Jet flight & Helicopter rotor/bomb state
     float turretYaw = 0.0f;
     float prevTurretYaw = 0.0f;
     float turretPitch = 0.0f;
     float recoilOffset = 0.0f;
     float throttleLevel = 0.0f;
+    float rotorSpin = 0.0f;
     float cannonCooldown = 0.0f;
     int   missileSide = 0;
 
@@ -71,6 +73,9 @@ struct Pedestrian {
     uint8_t hairStyle = 0;   // 0=short, 1=long, 2=cap
     uint8_t torsoStyle = 0;  // 0=shirt, 1=jacket
     bool isCop = false;
+    bool isGuard = false;
+    int  guardBuildingId = -1;
+    Vec3 guardHomePos{};
     bool alive = true;
     bool panicked = false;
     float stateTimer = 0.0f;
@@ -103,8 +108,28 @@ struct Projectile {
     float blastRadius = 0.0f;
     float yaw = 0.0f;
     float pitch = 0.0f;
-    uint8_t kind = 0; // 0=bullet, 1=RPG rocket, 2=120mm tank shell, 3=jet AGM missile
+    uint8_t kind = 0; // 0=bullet, 1=RPG rocket, 2=120mm tank shell, 3=jet AGM missile, 4=helicopter bomb
     bool fromPlayer = true;
+};
+
+struct Animal {
+    uint32_t id = 0;
+    AnimalSpecies species = AnimalSpecies::Zebra;
+    Vec3 pos;
+    Vec3 prevPos;
+    Vec3 homePos;
+    float roamRadius = 14.0f;
+    float yaw = 0.0f;
+    float prevYaw = 0.0f;
+    float speed = 0.0f;
+    float walkPhase = 0.0f;
+    float stateTimer = 0.0f;
+    float scale = 1.0f;
+    Vec3 tint{1.0f, 1.0f, 1.0f};
+    Vec2 targetXZ{};
+    bool wandering = true;
+    bool panicked = false;
+    bool inZoo = true;
 };
 
 struct FallingProp {
@@ -229,6 +254,7 @@ private:
     // Entities
     std::vector<Vehicle> m_vehicles;
     std::vector<Pedestrian> m_peds;
+    std::vector<Animal> m_animals;
     std::vector<Projectile> m_projectiles;
     std::vector<Particle> m_particles;
     std::vector<FallingProp> m_fallingProps;
@@ -256,6 +282,8 @@ private:
     void updateVehiclePhysics(Vehicle& v, float dt, float throttle, float steer, bool handbrake, bool boost);
     void updateTankPhysics(Vehicle& t, float dt, float throttle, float steer, const InputState& input);
     void updateJetPhysics(Vehicle& j, float dt, const InputState& input);
+    void updateHeliPhysics(Vehicle& h, float dt, const InputState& input);
+    void updateAnimals(float dt);
     void updateBoatPhysics(Vehicle& b, float dt, float throttle, float steer);
     void updateDestructibles(float dt);
     void damageEnvironmentAt(const Vec3& pos, float radius, float maxDamage, bool fromPlayer);

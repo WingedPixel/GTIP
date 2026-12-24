@@ -67,8 +67,21 @@ enum class MeshID : uint32_t {
     TankHull,
     TankTurret,
     FighterJet,
+    HelicopterBody,
+    HelicopterRotor,
+    Bomb,
     Missile,
     RubbleChunk,
+    EnterableHall,
+    PineTrunk,
+    PineCanopy,
+    ZooFence,
+    AnimalElephant,
+    AnimalGiraffe,
+    AnimalLion,
+    AnimalBear,
+    AnimalZebra,
+    AnimalPenguin,
     WaterGrid,
     TerrainPatch,
     DecalCube,
@@ -273,7 +286,7 @@ enum class WeaponType : uint32_t {
 struct MinimapBlip {
     float worldX = 0.0f;
     float worldZ = 0.0f;
-    uint32_t kind = 0; // 0=civilian car, 1=police car, 2=boat, 3=police boat, 4=pedestrian, 5=Bank, 6=Jewelry Store, 7=Store, 8=Tank, 9=Fighter Jet
+    uint32_t kind = 0; // 0=car, 1=police, 2=boat, 3=policeBoat, 4=ped, 5=Bank, 6=Jewelry, 7=Store, 8=Tank, 9=Jet, 10=Helicopter, 11=Zoo, 12=Park, 13=Enterable
 };
 
 struct HUDState {
@@ -287,6 +300,7 @@ struct HUDState {
     bool inBoat = false;
     bool inTank = false;
     bool inJet = false;
+    bool inHeli = false;
     float speedKmh = 0.0f;
     float altitudeM = 0.0f;
     float vehicleWeaponReady = 1.0f; // 0..1 reload bar for tank cannon / jet missiles

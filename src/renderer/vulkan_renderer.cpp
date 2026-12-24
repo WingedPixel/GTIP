@@ -4070,19 +4070,20 @@ struct VulkanRenderer::Impl {
             std::snprintf(scoreBuf, sizeof(scoreBuf), "SCORE %07d", hud.score);
             hb.addText(px + 14.0f, py + 71.0f, 1.6f, scoreBuf, colGold);
 
-            // Weapon & Ammo readout (adapts for Tank 120mm Cannon & Fighter Jet AGM Missiles!)
+            // Weapon & Ammo readout (adapts for Tank 120mm Cannon, Fighter Jet AGM Missiles & Heli Bombs!)
             const char* wName = "PISTOL";
             if (hud.inTank) wName = "120MM TANK CANNON";
             else if (hud.inJet) wName = "AGM MISSILES + 20MM";
+            else if (hud.inHeli) wName = "AERIAL BOMBS + 20MM";
             else if (hud.weapon == WeaponType::AssaultRifle) wName = "ASSAULT RIFLE";
             else if (hud.weapon == WeaponType::Shotgun) wName = "SHOTGUN";
             else if (hud.weapon == WeaponType::RocketLauncher) wName = "ROCKET LAUNCHER";
-            hb.addText(px + 14.0f, py + 92.0f, 1.55f, wName, (hud.inTank || hud.inJet) ? colCyan : colMuted);
+            hb.addText(px + 14.0f, py + 92.0f, 1.55f, wName, (hud.inTank || hud.inJet || hud.inHeli) ? colCyan : colMuted);
 
             char ammoBuf[64];
-            if (hud.inTank || hud.inJet) {
+            if (hud.inTank || hud.inJet || hud.inHeli) {
                 const bool ready = (hud.vehicleWeaponReady >= 0.99f);
-                std::snprintf(ammoBuf, sizeof(ammoBuf), ready ? "WEAPON READY [LMB]" : "LOADING %d%%",
+                std::snprintf(ammoBuf, sizeof(ammoBuf), ready ? (hud.inHeli ? "BOMBS READY [LMB]" : "WEAPON READY [LMB]") : "LOADING %d%%",
                               static_cast<int>(hud.vehicleWeaponReady * 100.0f));
                 hb.addText(px + 14.0f, py + 111.0f, 1.65f, ammoBuf, ready ? colGreen : colGold);
             } else if (hud.reloading) {
@@ -4124,7 +4125,7 @@ struct VulkanRenderer::Impl {
                 for (int gx = -4; gx <= 4; ++gx) {
                     const float wx = std::floor(hud.playerPos.x / stepW) * stepW + float(gx) * stepW;
                     const float wz = std::floor(hud.playerPos.z / stepW) * stepW + float(gz) * stepW;
-                    const bool onLand = (std::abs(wx) < 520.0f && std::abs(wz) < 520.0f && !(wx > 220.0f && wz > 140.0f));
+                    const bool onLand = (std::abs(wx) < 680.0f && std::abs(wz) < 680.0f && !(wx > 220.0f && wz > 140.0f));
                     if (!onLand) continue;
                     Vec2 rp = worldToRadar(wx, wz);
                     if (rp.length() < radarR - 10.0f) {
@@ -4175,8 +4176,8 @@ struct VulkanRenderer::Impl {
                 const float dist = rp.length();
                 const float maxR = radarR - 7.0f;
                 if (dist > maxR) {
-                    if (b.kind == 5 || b.kind == 6 || b.kind == 8 || b.kind == 9) {
-                        // Clamp Banks, Jewelry Stores, Tanks & Fighter Jets to radar rim so player always sees direction!
+                    if (b.kind == 5 || b.kind == 6 || b.kind == 8 || b.kind == 9 || b.kind == 10 || b.kind == 11 || b.kind == 12 || b.kind == 13) {
+                        // Clamp Banks, Jewelry Stores, Heavy Military Vehicles, Park, Zoo & Enterable Halls to radar rim!
                         rp = rp * (maxR / dist);
                     } else {
                         continue;
@@ -4210,6 +4211,26 @@ struct VulkanRenderer::Impl {
                     hb.addDiamond(bx, by, 8.6f, Vec4{0.06f, 0.02f, 0.12f, 0.94f});
                     hb.addDiamond(bx, by, 7.0f, Vec4{0.35f, 0.92f, 1.00f, 0.98f});
                     hb.addText(bx - 2.6f, by - 3.6f, 1.05f, "J", Vec4{0.04f, 0.06f, 0.12f, 1.0f}, false);
+                } else if (b.kind == 10) {
+                    // Pilotable Attack Helicopter: bright amber-gold diamond + H glyph
+                    hb.addDiamond(bx, by, 8.6f, Vec4{0.10f, 0.06f, 0.02f, 0.94f});
+                    hb.addDiamond(bx, by, 7.0f, Vec4{1.00f, 0.78f, 0.18f, 0.98f});
+                    hb.addText(bx - 2.8f, by - 3.6f, 1.05f, "H", Vec4{0.08f, 0.05f, 0.02f, 1.0f}, false);
+                } else if (b.kind == 11) {
+                    // Grand Theft City Zoo: vibrant green-gold circle + Z glyph
+                    hb.addCircle(bx, by, 7.2f, 12, Vec4{0.04f, 0.10f, 0.04f, 0.92f});
+                    hb.addCircle(bx, by, 5.8f, 12, Vec4{0.58f, 0.96f, 0.24f, 0.96f});
+                    hb.addText(bx - 2.6f, by - 3.5f, 1.0f, "Z", Vec4{0.04f, 0.10f, 0.04f, 1.0f}, false);
+                } else if (b.kind == 12) {
+                    // Emerald Central Park: lush emerald circle + P glyph
+                    hb.addCircle(bx, by, 7.0f, 12, Vec4{0.02f, 0.10f, 0.06f, 0.92f});
+                    hb.addCircle(bx, by, 5.6f, 12, Vec4{0.18f, 0.86f, 0.44f, 0.96f});
+                    hb.addText(bx - 2.6f, by - 3.5f, 1.0f, "P", Vec4{0.02f, 0.08f, 0.04f, 1.0f}, false);
+                } else if (b.kind == 13) {
+                    // Walk-In Enterable Guarded Hall: magenta-gold square + E glyph
+                    hb.addRect(bx - 6.0f, by - 6.0f, 12.0f, 12.0f, Vec4{0.10f, 0.03f, 0.10f, 0.92f});
+                    hb.addRect(bx - 4.8f, by - 4.8f, 9.6f, 9.6f, Vec4{0.96f, 0.36f, 0.86f, 0.96f});
+                    hb.addText(bx - 2.6f, by - 3.5f, 1.0f, "E", Vec4{0.08f, 0.02f, 0.08f, 1.0f}, false);
                 }
             }
 
@@ -4246,31 +4267,32 @@ struct VulkanRenderer::Impl {
         // 4. Bottom-Right: Speedometer / Flight Altimeter & Time-of-Day Clock
         {
             const float panelW = 228.0f;
-            const float panelH = hud.inJet ? 116.0f : ((hud.inVehicle || hud.inBoat) ? 92.0f : 42.0f);
+            const float panelH = (hud.inJet || hud.inHeli) ? 116.0f : ((hud.inVehicle || hud.inBoat) ? 92.0f : 42.0f);
             const float px = W - panelW - 22.0f;
             const float py = H - panelH - 22.0f;
             hb.addRect(px, py, panelW, panelH, colBgDark);
-            hb.addRect(px, py, panelW, 2.5f, (hud.inBoat || hud.inJet) ? colCyan : (hud.inTank ? colGreen : colGold));
+            hb.addRect(px, py, panelW, 2.5f, (hud.inBoat || hud.inJet) ? colCyan : ((hud.inTank || hud.inHeli) ? colGreen : colGold));
 
             float yCur = py + 12.0f;
             if (hud.inVehicle || hud.inBoat) {
-                const bool useKnots = hud.inBoat || hud.inJet;
+                const bool useKnots = hud.inBoat || hud.inJet || hud.inHeli;
                 const float spdVal = useKnots ? (hud.speedKmh * 0.539957f) : hud.speedKmh;
                 const char* unit = useKnots ? "KTS" : "KM/H";
                 char spdBuf[64];
                 std::snprintf(spdBuf, sizeof(spdBuf), "%03d %s", static_cast<int>(std::round(std::abs(spdVal))), unit);
                 hb.addText(px + 14.0f, yCur, 2.8f, spdBuf, useKnots ? colCyan : colWhite);
 
-                const float maxSpd = hud.inJet ? 260.0f : (hud.inBoat ? 65.0f : (hud.inTank ? 85.0f : 220.0f));
+                const float maxSpd = hud.inJet ? 260.0f : (hud.inHeli ? 140.0f : (hud.inBoat ? 65.0f : (hud.inTank ? 85.0f : 220.0f)));
                 const float ratio = clampf(std::abs(spdVal) / maxSpd, 0.0f, 1.0f);
                 hb.addRect(px + 14.0f, yCur + 28.0f, panelW - 28.0f, 8.0f, Vec4{0.15f, 0.18f, 0.24f, 0.85f});
                 hb.addRect(px + 14.0f, yCur + 28.0f, (panelW - 28.0f) * ratio, 8.0f,
                            ratio > 0.82f ? colRed : (useKnots ? colCyan : colGold));
                 yCur += 46.0f;
-                if (hud.inJet) {
+                if (hud.inJet || hud.inHeli) {
                     char altBuf[64];
-                    std::snprintf(altBuf, sizeof(altBuf), "ALT %03d M  |  AGM", static_cast<int>(std::round(hud.altitudeM)));
-                    hb.addText(px + 14.0f, yCur, 1.75f, altBuf, colGreen);
+                    std::snprintf(altBuf, sizeof(altBuf), hud.inHeli ? "ALT %03d M  |  BOMBS" : "ALT %03d M  |  AGM",
+                                  static_cast<int>(std::round(hud.altitudeM)));
+                    hb.addText(px + 14.0f, yCur, 1.75f, altBuf, hud.inHeli ? colGold : colGreen);
                     yCur += 24.0f;
                 }
             }
@@ -4324,6 +4346,14 @@ struct VulkanRenderer::Impl {
                 hb.addRect(cx - 2.0f, cy - 2.0f, 4.0f, 4.0f, colCyan);
                 hb.addLine({cx - 56.0f, cy - 26.0f}, {cx - 56.0f, cy + 26.0f}, 2.0f, jCol);
                 hb.addLine({cx + 56.0f, cy - 26.0f}, {cx + 56.0f, cy + 26.0f}, 2.0f, jCol);
+            } else if (hud.inHeli) {
+                // Attack Helicopter bombing pipper & gunship horizon reticle
+                const Vec4 hCol = (hud.vehicleWeaponReady >= 0.99f) ? colGold : colCyan;
+                hb.addRing(cx, cy, 22.0f, 24.0f, 28, hCol);
+                hb.addRing(cx, cy, 6.0f, 7.6f, 16, colGreen);
+                hb.addRect(cx - 48.0f, cy - 1.2f, 18.0f, 2.4f, hCol);
+                hb.addRect(cx + 30.0f, cy - 1.2f, 18.0f, 2.4f, hCol);
+                hb.addRect(cx - 1.2f, cy + 24.0f, 2.4f, 22.0f, hCol);
             }
 
             if (hud.hitMarkerTimer > 0.01f) {

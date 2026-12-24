@@ -6,9 +6,9 @@ namespace gtip {
 
 static constexpr uint32_t MAX_CSM_CASCADES = 4;
 static constexpr uint32_t MAX_DYNAMIC_LIGHTS = 64;
-static constexpr uint32_t MAX_INSTANCES = 32768;
+static constexpr uint32_t MAX_INSTANCES = 49152;
 static constexpr uint32_t MAX_TERRAIN_NODES = 2048;
-static constexpr uint32_t MAX_DECALS = 4096;
+static constexpr uint32_t MAX_DECALS = 6144;
 static constexpr uint32_t RVT_FEEDBACK_SLOTS = 2048;
 static constexpr uint32_t RVT_MAX_BAKES_PER_FRAME = 64;
 static constexpr uint32_t GI_GRID_X = 16;

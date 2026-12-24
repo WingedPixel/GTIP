@@ -40,7 +40,8 @@ enum class SoundKind : uint8_t {
     RocketLaunch = 6,
     TankCannon = 7,
     MissileLaunch = 8,
-    BuildingCollapse = 9
+    BuildingCollapse = 9,
+    BombDrop = 10
 };
 
 struct SoundEvent {
@@ -233,6 +234,9 @@ struct AudioEngine::Impl {
                 v.duration = 2.90f;
                 v.pan = nextWhiteNoise(rng) * 0.12f;
                 break;
+            case SoundKind::BombDrop:
+                v.duration = 1.15f;
+                break;
         }
     }
 
@@ -394,6 +398,17 @@ struct AudioEngine::Impl {
                 s = softClip((rumble + roar + crash) * 1.25f) * 0.85f;
                 break;
             }
+            case SoundKind::BombDrop: {
+                // Metallic pylon release clunk + classic descending aerial bomb whistle!
+                const float clunk = std::sin(t * 165.0f * kTwoPi) * std::exp(-t * 48.0f) * 0.65f;
+                const float fWhistle = 760.0f * std::exp(-t * 0.95f) + 190.0f;
+                v.phaseA += fWhistle * kInvSampleRate;
+                if (v.phaseA >= 1.0f) v.phaseA -= 1.0f;
+                const float env = clampfAudio(t * 10.0f, 0.0f, 1.0f) * std::exp(-t * 1.45f);
+                const float whistle = (std::sin(v.phaseA * kTwoPi) + 0.18f * std::sin(v.phaseA * kTwoPi * 2.0f)) * env * 0.28f;
+                s = softClip((clunk + whistle) * 1.25f) * 0.58f;
+                break;
+            }
         }
 
         s *= v.intensity;
@@ -492,7 +507,18 @@ struct AudioEngine::Impl {
                 const float boatSig = boatMotor + boatSpray;
 
                 float engTotal = 0.0f;
-                if (curEngMode == 3) {
+                if (curEngMode == 4) {
+                    // Attack Helicopter 4-blade rhythmic main rotor chop-chop + turboshaft turbine hum!
+                    const float bladeFreq = 11.5f + smEngineRpm * 6.5f;
+                    engSubPhase += static_cast<double>(bladeFreq) * static_cast<double>(kInvSampleRate);
+                    if (engSubPhase >= 1.0) engSubPhase -= 1.0;
+                    const float bladePulse = std::pow(0.5f + 0.5f * std::sin(static_cast<float>(engSubPhase) * kTwoPi), 3.0f);
+                    engWindLp += (0.045f + 0.085f * bladePulse) * (wNoise - engWindLp);
+                    const float chop = engWindLp * (0.65f + 2.35f * bladePulse);
+                    const float subThump = std::sin(static_cast<float>(engSubPhase) * kTwoPi * 2.0f) * 0.22f * bladePulse;
+                    const float turb = std::sin(p * 3.8f) * 0.06f;
+                    engTotal = softClip((chop + subThump + turb) * 1.35f) * 0.34f * smEngineAmp;
+                } else if (curEngMode == 3) {
                     // Supersonic Fighter Jet turbine whine + roaring afterburner jetwash!
                     const float turbFreq = 420.0f + smEngineRpm * 980.0f;
                     engPhase += static_cast<double>(turbFreq) * static_cast<double>(kInvSampleRate);
@@ -786,6 +812,7 @@ void AudioEngine::playGunshot(int weaponType) {
     else if (weaponType == 3) kind = SoundKind::RocketLaunch;
     else if (weaponType == 4) kind = SoundKind::TankCannon;
     else if (weaponType == 5) kind = SoundKind::MissileLaunch;
+    else if (weaponType == 6) kind = SoundKind::BombDrop;
     m_impl->pushEvent(kind, 1.0f);
 }
 

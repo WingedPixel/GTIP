@@ -150,6 +150,12 @@ const VehicleProfile& getVehicleProfile(MeshID mesh) {
         MeshID::CarWheel, 0,
         {{}, {}, {}, {}, {}, {}}
     };
+    static const VehicleProfile kHeli = {
+        "AH-64 Attack Chopper", 58.0f, 18.0f, 26.0f, 22.0f, 8.0f, 2.10f, 7.2f, 4.20f, 3.60f, 680.0f,
+        0.34f, 1.00f, 4.20f, 1.15f, 0.0f, -5.80f, 1.85f, -5.80f, 0.0f, 2.20f, 4.40f, 3.20f, 15.2f,
+        MeshID::CarWheel, 0,
+        {{}, {}, {}, {}, {}, {}}
+    };
 
     switch (mesh) {
         case MeshID::SportsCarBody:    return kSports;
@@ -160,6 +166,7 @@ const VehicleProfile& getVehicleProfile(MeshID mesh) {
         case MeshID::PoliceCarBody:    return kPolice;
         case MeshID::TankHull:         return kTank;
         case MeshID::FighterJet:       return kJet;
+        case MeshID::HelicopterBody:   return kHeli;
         case MeshID::SedanBody:
         default:                       return kSedan;
     }
@@ -549,11 +556,12 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
     m_hud.weapon = m_weapon;
     m_hud.ammoInMag = m_magAmmo[static_cast<int>(m_weapon)];
     m_hud.ammoReserve = m_reserveAmmo[static_cast<int>(m_weapon)];
-    m_hud.statusBanner = "GTIP  |  [1-4] RPG  |  [F] CAR/TANK/JET  |  [E] ROB  |  [F12] DEBUG  |  [B] LOG BUG";
+    m_hud.statusBanner = "GTIP  |  [1-4] RPG  |  [F] CAR/TANK/JET/HELI  |  [E] ROB  |  [F12] DEBUG  |  [B] LOG BUG";
 
     // Clear & reserve containers for massive living city scale
     m_vehicles.clear();
     m_peds.clear();
+    m_animals.clear();
     m_projectiles.clear();
     m_particles.clear();
     m_fallingProps.clear();
@@ -564,11 +572,12 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
     m_dynamicLights.clear();
     m_particleVertices.clear();
 
-    m_vehicles.reserve(128);
-    m_peds.reserve(280);
-    m_projectiles.reserve(128);
+    m_vehicles.reserve(140);
+    m_peds.reserve(580);
+    m_animals.reserve(128);
+    m_projectiles.reserve(160);
     m_particles.reserve(kMaxParticles);
-    m_dynamicInstances.reserve(2560);
+    m_dynamicInstances.reserve(4800);
     m_dynamicLights.reserve(MAX_DYNAMIC_LIGHTS);
     m_particleVertices.reserve(kMaxParticles);
 
@@ -702,6 +711,36 @@ void GameWorld::spawnInitialWorldEntities() {
             jet.occupiedByAI = false;
             jet.playerControlled = false;
             m_vehicles.push_back(jet);
+        }
+    }
+
+    // 2d. Spawn 2 Pilotable Bomb-Dropping Attack Helicopters on Central Park & Harbor Helipads!
+    {
+        const std::array<Vec3, 2> heliSpots = {{
+            {-108.0f, HALF_PI, -28.0f}, // Central Park Helipad (1 block west of Downtown spawn!)
+            {  72.0f, PI,      166.0f}  // Harbor Promenade Helipad overlooking the bay!
+        }};
+        for (const auto& hs : heliSpots) {
+            Vec2 hxz{hs.x, hs.z};
+            float gy = m_city ? std::max(0.25f, m_city->getGroundHeight(hxz.x, hxz.y)) : CityWorld::GROUND_LEVEL;
+            if (m_city) {
+                m_city->resolveCircleCollision(hxz, 4.4f, gy, 3.6f);
+                gy = std::max(0.25f, m_city->getGroundHeight(hxz.x, hxz.y));
+            }
+            Vehicle heli{};
+            heli.id = g_aux.nextEntityId++;
+            heli.pos = {hxz.x, gy + 0.12f, hxz.y};
+            heli.prevPos = heli.pos;
+            heli.yaw = hs.y;
+            heli.prevYaw = heli.yaw;
+            heli.bodyColor = {0.92f, 0.94f, 0.90f};
+            heli.bodyMesh = MeshID::HelicopterBody;
+            heli.health = getVehicleProfile(MeshID::HelicopterBody).maxHealth;
+            heli.isHeli = true;
+            heli.rotorSpin = randRange(0.0f, TWO_PI);
+            heli.occupiedByAI = false;
+            heli.playerControlled = false;
+            m_vehicles.push_back(heli);
         }
     }
 
@@ -952,12 +991,12 @@ void GameWorld::spawnInitialWorldEntities() {
         }
     }
 
-    // 6. Spawn 232 Diverse Civilian Pedestrians + 10 Foot-Patrol Police Officers (242+ total!)
+    // 6. Spawn 480 Diverse Civilian Pedestrians + 18 Beat Cops + Armed Building Guards (~515+ total!)
     {
         const auto& pedPts = m_city ? m_city->pedSpawnPoints() : std::vector<Vec3>{};
         const auto& stores = m_city ? m_city->stores() : std::vector<StoreLocation>{};
-        constexpr int kTargetCivPeds = 232;
-        constexpr int kTargetBeatCops = 10;
+        constexpr int kTargetCivPeds = 480;
+        constexpr int kTargetBeatCops = 18;
 
         int civSpawned = 0;
         int copSpawned = 0;
@@ -1045,6 +1084,64 @@ void GameWorld::spawnInitialWorldEntities() {
             }
         }
     }
+
+    // 7. Spawn Armed Interior Security Guards inside every Walk-In Enterable Hall!
+    if (m_city) {
+        for (const auto& eb : m_city->enterableBuildings()) {
+            const std::array<Vec2, 4> guardOffsets = {{
+                {-4.5f,  2.8f},
+                { 4.5f,  2.8f},
+                {-3.8f, -4.8f},
+                { 3.8f, -4.8f}
+            }};
+            for (int g = 0; g < eb.guardCount && g < 4; ++g) {
+                Vec3 gPos{eb.center.x + guardOffsets[static_cast<size_t>(g)].x, eb.floorY, eb.center.z + guardOffsets[static_cast<size_t>(g)].y};
+                Pedestrian guard{};
+                guard.id = g_aux.nextEntityId++;
+                guard.pos = gPos;
+                guard.prevPos = gPos;
+                guard.yaw = 0.0f; // Facing front doorway (+Z) ready for intruders!
+                guard.prevYaw = guard.yaw;
+                guard.walkPhase = randRange(0.0f, TWO_PI);
+                guard.strideAmp = 0.0f;
+                guard.alive = true;
+                configurePedAppearance(guard, true);
+                guard.isCop = false; // Interior tactical guard (separate from street patrol cops)
+                guard.isGuard = true;
+                guard.guardBuildingId = static_cast<int>(eb.id);
+                guard.guardHomePos = eb.center;
+                guard.shirtColor = {0.14f, 0.16f, 0.20f}; // Tactical dark charcoal-black armor vest
+                guard.pantsColor = {0.10f, 0.11f, 0.14f};
+                guard.hairColor  = {0.72f, 0.56f, 0.16f}; // Gold-badged security cap
+                guard.health = 135.0f;
+                guard.stateTimer = randRange(2.0f, 5.0f);
+                guard.patrolTarget = {gPos.x, gPos.z};
+                m_peds.push_back(guard);
+            }
+        }
+    }
+
+    // 8. Spawn All Live Animated Zoo & Whispering Pines Forest Animals!
+    if (m_city) {
+        for (const auto& sp : m_city->animalSpawns()) {
+            Animal a{};
+            a.id = g_aux.nextEntityId++;
+            a.species = sp.species;
+            a.pos = sp.pos;
+            a.prevPos = sp.pos;
+            a.homePos = sp.homePos;
+            a.roamRadius = sp.roamRadius;
+            a.yaw = sp.yaw;
+            a.prevYaw = sp.yaw;
+            a.scale = sp.scale;
+            a.walkPhase = randRange(0.0f, TWO_PI);
+            a.stateTimer = randRange(1.5f, 6.0f);
+            float ang = randRange(0.0f, TWO_PI);
+            float r = randRange(2.0f, std::max(2.5f, sp.roamRadius * 0.75f));
+            a.targetXZ = {sp.homePos.x + std::cos(ang) * r, sp.homePos.z + std::sin(ang) * r};
+            m_animals.push_back(a);
+        }
+    }
 }
 
 // ============================================================================
@@ -1064,6 +1161,10 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
     for (auto& p : m_peds) {
         p.prevPos = p.pos;
         p.prevYaw = p.yaw;
+    }
+    for (auto& a : m_animals) {
+        a.prevPos = a.pos;
+        a.prevYaw = a.yaw;
     }
 
     // Decay HUD timers & threat timer
@@ -1363,6 +1464,8 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
                 updateTankPhysics(veh, dt, throttle, steer, gfx.debugMenuOpen ? InputState{} : input);
             } else if (veh.isJet) {
                 updateJetPhysics(veh, dt, gfx.debugMenuOpen ? InputState{} : input);
+            } else if (veh.isHeli) {
+                updateHeliPhysics(veh, dt, gfx.debugMenuOpen ? InputState{} : input);
             } else {
                 g_aux.playerBraking = (throttle < -0.1f && veh.speed > 1.5f) || handbrake;
                 g_aux.playerBoosting = boost && (throttle > 0.2f);
@@ -1370,7 +1473,7 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
             }
 
             // Keep player anchored to vehicle seat
-            float seatY = veh.isJet ? 1.85f : (veh.isTank ? 1.95f : (veh.isBoat ? 0.85f : (veh.bodyMesh == MeshID::SemiBoxTruckBody ? 1.55f : 0.78f)));
+            float seatY = veh.isHeli ? 1.55f : (veh.isJet ? 1.85f : (veh.isTank ? 1.95f : (veh.isBoat ? 0.85f : (veh.bodyMesh == MeshID::SemiBoxTruckBody ? 1.55f : 0.78f))));
             m_playerPos = veh.pos + Vec3{0.0f, seatY, 0.0f};
             m_playerVel = veh.vel;
             m_playerYaw = veh.isTank ? veh.turretYaw : veh.yaw;
@@ -1381,11 +1484,12 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
         updatePlayerOnFoot(dt, input);
     }
 
-    // ---- Store Heists & Robberies, Destructibles, City AI, Pedestrians, Police Chase, Gunplay & Particles ----
+    // ---- Store Heists & Robberies, Destructibles, City AI, Pedestrians, Animals, Police Chase, Gunplay & Particles ----
     updateStoreRobberies(dt, input);
     updateDestructibles(dt);
     updateTrafficAI(dt);
     updatePedestrians(dt);
+    updateAnimals(dt);
     updatePoliceSystem(dt);
     if (gfx.debugMenuOpen) {
         InputState uiSuppressedInput{};
@@ -1433,7 +1537,10 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
             float spdNorm = clampf(std::abs(v.speed) / maxSpd, 0.0f, 1.25f);
             float rpmNorm = 0.14f;
             int engMode = 0;
-            if (v.isJet) {
+            if (v.isHeli) {
+                engMode = 4;
+                rpmNorm = clampf(0.32f + v.throttleLevel * 0.65f + (input.isDown(VK_SPACE) ? 0.22f : 0.0f), 0.28f, 1.22f);
+            } else if (v.isJet) {
                 engMode = 3;
                 rpmNorm = clampf(0.22f + v.throttleLevel * 0.78f + (input.isDown(VK_SHIFT) ? 0.25f : 0.0f), 0.18f, 1.25f);
             } else if (v.isTank) {
@@ -1506,12 +1613,12 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
         if (!g_aux.storeInteractPrompt.empty()) {
             m_hud.interactPrompt = g_aux.storeInteractPrompt;
         } else {
-            float bestDist = kInteractRadius + 1.5f;
+            float bestDist = kInteractRadius + 4.5f;
             int bestIdx = -1;
             for (int i = 0; i < static_cast<int>(m_vehicles.size()); ++i) {
                 const Vehicle& v = m_vehicles[static_cast<size_t>(i)];
                 if (v.wrecked) continue;
-                float maxR = kInteractRadius + (v.isTruck ? 1.5f : 0.0f);
+                float maxR = kInteractRadius + ((v.isJet || v.isHeli) ? 4.2f : (v.isTank ? 2.5f : (v.isTruck ? 1.5f : 0.0f)));
                 float d = distanceXZ(v.pos, m_playerPos);
                 if (d < maxR && d < bestDist) {
                     bestDist = d;
@@ -1520,7 +1627,11 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
             }
             if (bestIdx >= 0) {
                 const Vehicle& v = m_vehicles[static_cast<size_t>(bestIdx)];
-                if (v.isBoat) {
+                if (v.isHeli) {
+                    m_hud.interactPrompt = "Press [F] to Pilot AH-64 Attack Chopper (Bombs)";
+                } else if (v.isJet) {
+                    m_hud.interactPrompt = "Press [F] to Pilot F-22 Strike Jet";
+                } else if (v.isBoat) {
                     m_hud.interactPrompt = v.isPolice
                         ? "Press [F] to Board Harbor Patrol Boat"
                         : "Press [F] to Board Speedboat";
@@ -2718,6 +2829,248 @@ void GameWorld::updateJetPhysics(Vehicle& j, float dt, const InputState& input) 
 }
 
 // ============================================================================
+// GameWorld::updateHeliPhysics (Pilotable AH-64 Attack Chopper + Aerial Bombs!)
+// ============================================================================
+void GameWorld::updateHeliPhysics(Vehicle& h, float dt, const InputState& input) {
+    h.prevPos = h.pos;
+    h.prevYaw = h.yaw;
+    if (h.cannonCooldown > 0.0f) h.cannonCooldown = std::max(0.0f, h.cannonCooldown - dt);
+    if (h.fireCooldown > 0.0f) h.fireCooldown = std::max(0.0f, h.fireCooldown - dt);
+
+    if (h.wrecked) {
+        h.vel.y -= kGravity * dt;
+        h.pos += h.vel * dt;
+        return;
+    }
+
+    const VehicleProfile& prof = getVehicleProfile(MeshID::HelicopterBody);
+    float surfY = sampleOceanWaveHeight(h.pos.x, h.pos.z, m_simTime) + 0.8f;
+    if (m_city) {
+        float gH = 0.0f;
+        if (m_city->sampleSupportSurface(h.pos.x, h.pos.z, h.pos.y + 2.0f, gH)) {
+            surfY = std::max(surfY, gH + 0.12f);
+        }
+    }
+
+    // Collective vertical climb / descend (SPACE = ascend, CTRL / C = descend)
+    float collectiveInput = 0.0f;
+    if (input.isDown(VK_SPACE)) collectiveInput += 1.0f;
+    if (input.isDown(VK_CONTROL) || input.isDown('C')) collectiveInput -= 1.0f;
+
+    float fwdInput = 0.0f;
+    if (input.isDown('W')) fwdInput += 1.0f;
+    if (input.isDown('S')) fwdInput -= 1.0f;
+
+    float yawInput = 0.0f;
+    if (input.isDown('A')) yawInput -= 1.0f;
+    if (input.isDown('D')) yawInput += 1.0f;
+
+    const bool boost = input.isDown(VK_SHIFT);
+    const bool airborne = (h.pos.y > surfY + 0.45f) || (collectiveInput > 0.1f);
+
+    // Smooth collective throttle & high-speed spinning rotor blades!
+    float targetThrottle = airborne ? clampf(0.55f + std::abs(fwdInput) * 0.28f + std::max(0.0f, collectiveInput) * 0.30f, 0.45f, 1.0f) : 0.25f;
+    h.throttleLevel = lerpf(h.throttleLevel, targetThrottle, clampf(dt * 3.8f, 0.0f, 1.0f));
+    h.rotorSpin = std::fmod(h.rotorSpin + dt * (14.0f + h.throttleLevel * 20.0f), TWO_PI * 100.0f);
+
+    // Responsive helicopter yaw & cyclic pitch/roll tilt!
+    h.yaw = wrapAngle(h.yaw - yawInput * prof.steerRate * dt);
+    if (airborne && std::abs(yawInput) < 0.05f && g_aux.camManualLookCooldown > 0.8f && std::abs(fwdInput) > 0.1f) {
+        float dYaw = wrapAngle(m_camera.yaw - h.yaw);
+        h.yaw = wrapAngle(h.yaw + clampf(dYaw, -1.2f, 1.2f) * dt * 2.0f);
+    }
+
+    Vec3 fwd = forwardFromYaw(h.yaw);
+    Vec3 right = rightFromYaw(h.yaw);
+
+    float maxSpd = boost ? prof.maxFwdSpeed * 1.22f : prof.maxFwdSpeed;
+    Vec3 desiredHorizVel = airborne ? (fwd * (fwdInput * maxSpd)) : Vec3{0.0f, 0.0f, 0.0f};
+    float horizRate = (std::abs(fwdInput) > 0.05f) ? 2.8f : 2.1f; // Crisp auto-hover brake when releasing W/S!
+    h.vel.x = lerpf(h.vel.x, desiredHorizVel.x, clampf(dt * horizRate, 0.0f, 1.0f));
+    h.vel.z = lerpf(h.vel.z, desiredHorizVel.z, clampf(dt * horizRate, 0.0f, 1.0f));
+
+    float targetVertVel = collectiveInput * (boost ? 24.0f : 17.5f);
+    h.vel.y = lerpf(h.vel.y, targetVertVel, clampf(dt * 4.5f, 0.0f, 1.0f));
+    h.speed = std::hypot(h.vel.x, h.vel.z);
+
+    // Authentic helicopter nose-down forward tilt & banked turn roll!
+    float targetPitch = airborne ? clampf(fwdInput * 0.28f, -0.26f, 0.30f) : 0.0f;
+    float targetRoll  = airborne ? clampf(-yawInput * 0.34f, -0.38f, 0.38f) : 0.0f;
+    h.pitch = lerpf(h.pitch, targetPitch, clampf(dt * 4.5f, 0.0f, 1.0f));
+    h.roll  = lerpf(h.roll,  targetRoll,  clampf(dt * 4.5f, 0.0f, 1.0f));
+
+    h.pos += h.vel * dt;
+
+    constexpr float kAirLimit = CityWorld::CITY_HALF_EXTENT + 320.0f;
+    h.pos.x = clampf(h.pos.x, -kAirLimit, kAirLimit);
+    h.pos.z = clampf(h.pos.z, -kAirLimit, kAirLimit);
+    h.pos.y = clampf(h.pos.y, surfY, 320.0f);
+    if (h.pos.y <= surfY + 0.05f) {
+        h.pos.y = surfY;
+        if (h.vel.y < 0.0f) h.vel.y = 0.0f;
+    }
+
+    // Building collision deflection
+    if (m_city) {
+        Vec2 hxz{h.pos.x, h.pos.z};
+        Vec2 colN{};
+        if (m_city->resolveCircleCollision(hxz, 3.8f, h.pos.y + 0.4f, 3.2f, &colN)) {
+            h.pos.x = hxz.x;
+            h.pos.z = hxz.y;
+            float vn = h.vel.x * colN.x + h.vel.z * colN.y;
+            if (vn < 0.0f) {
+                h.vel.x -= colN.x * vn * 1.45f;
+                h.vel.z -= colN.y * vn * 1.45f;
+            }
+        }
+    }
+
+    // Rotor downwash dust ring when hovering low over streets/park!
+    float altAboveGround = h.pos.y - surfY;
+    if (altAboveGround < 9.5f && h.throttleLevel > 0.35f && rand01() < dt * 26.0f) {
+        float ang = randRange(0.0f, TWO_PI);
+        float rad = randRange(1.5f, 4.8f);
+        Vec3 dPos{h.pos.x + std::cos(ang) * rad, surfY + 0.15f, h.pos.z + std::sin(ang) * rad};
+        spawnParticle(
+            dPos,
+            {std::cos(ang) * randRange(5.0f, 10.0f), randRange(0.5f, 2.2f), std::sin(ang) * randRange(5.0f, 10.0f)},
+            {0.62f, 0.60f, 0.56f, 0.35f},
+            randRange(0.55f, 1.25f),
+            randRange(0.45f, 0.85f),
+            0.0f
+        );
+    }
+
+    // Left Click (LMB): Drop Heavy 500lb Aerial Demolition Bombs from underwing racks!
+    if (input.mouseDown(0) && h.cannonCooldown <= 0.0f) {
+        float sideSign = (h.missileSide == 0) ? -1.0f : 1.0f;
+        h.missileSide = 1 - h.missileSide;
+
+        Vec3 dropPos = h.pos + fwd * 0.45f + right * (sideSign * 1.65f) + Vec3{0.0f, 0.68f, 0.0f};
+        Vec3 dropVel = {h.vel.x * 0.85f + fwd.x * 4.5f, std::min(h.vel.y, 0.0f) - 4.0f, h.vel.z * 0.85f + fwd.z * 4.5f};
+
+        Projectile bomb{};
+        bomb.pos         = dropPos;
+        bomb.prevPos     = dropPos;
+        bomb.vel         = dropVel;
+        bomb.life        = 9.0f;
+        bomb.damage      = 340.0f;
+        bomb.blastRadius = 24.0f;
+        bomb.yaw         = h.yaw;
+        bomb.pitch       = 0.35f; // Tilts nose-down along fall arc!
+        bomb.kind        = 4;     // Helicopter Gravity Bomb!
+        bomb.fromPlayer  = true;
+        m_projectiles.push_back(bomb);
+
+        h.cannonCooldown = 0.44f;
+        if (m_audio) m_audio->playGunshot(6); // Descending bomb drop whistle!
+        addWantedHeat(0.65f, "AERIAL BOMBING RUN");
+    }
+
+    // Right Click (RMB): Rapid 20mm chin autocannon aimed toward camera crosshair!
+    if (input.mouseDown(1) && h.fireCooldown <= 0.0f) {
+        Vec3 gunPos = h.pos + fwd * 3.85f + Vec3{0.0f, 0.96f, 0.0f};
+        Vec3 gunDir = (dot(m_camera.forward, fwd) > 0.35f) ? m_camera.forward : normalize(fwd + Vec3{0.0f, -0.22f, 0.0f});
+        Projectile br{};
+        br.pos        = gunPos;
+        br.prevPos    = gunPos;
+        br.vel        = gunDir * 310.0f;
+        br.life       = 1.6f;
+        br.damage     = 40.0f;
+        br.fromPlayer = true;
+        m_projectiles.push_back(br);
+        h.fireCooldown = 0.085f;
+        if (m_audio) m_audio->playGunshot(1);
+    }
+}
+
+// ============================================================================
+// GameWorld::updateAnimals (Live Animated Zoo & Forest Wildlife Simulation!)
+// ============================================================================
+void GameWorld::updateAnimals(float dt) {
+    for (auto& a : m_animals) {
+        float baseSpeed = 2.0f;
+        switch (a.species) {
+            case AnimalSpecies::Elephant: baseSpeed = 1.55f; break;
+            case AnimalSpecies::Giraffe:  baseSpeed = 2.15f; break;
+            case AnimalSpecies::Lion:     baseSpeed = 2.55f; break;
+            case AnimalSpecies::Bear:     baseSpeed = 2.30f; break;
+            case AnimalSpecies::Zebra:    baseSpeed = 3.10f; break;
+            case AnimalSpecies::Penguin:  baseSpeed = 1.35f; break;
+            case AnimalSpecies::Deer:     baseSpeed = 3.40f; break;
+        }
+
+        // Animals get spooked by nearby explosions/gunfire!
+        if (g_aux.threatTimer > 0.0f && distanceXZ(a.pos, g_aux.lastThreatPos) < 42.0f) {
+            a.panicked = true;
+            a.stateTimer = 4.5f;
+        }
+
+        a.stateTimer -= dt;
+        Vec2 toTarget{a.targetXZ.x - a.pos.x, a.targetXZ.y - a.pos.z};
+        float distTgt = toTarget.length();
+
+        if (a.panicked) {
+            Vec2 away{a.pos.x - g_aux.lastThreatPos.x, a.pos.z - g_aux.lastThreatPos.z};
+            float al = away.length();
+            Vec2 dir = (al > 1e-3f) ? (away / al) : Vec2{std::sin(a.yaw), std::cos(a.yaw)};
+            Vec2 cand{a.pos.x + dir.x * 12.0f, a.pos.z + dir.y * 12.0f};
+            // Keep zoo animals inside their enclosure radius
+            Vec2 fromHome{cand.x - a.homePos.x, cand.y - a.homePos.z};
+            float fhLen = fromHome.length();
+            if (fhLen > a.roamRadius) {
+                cand = {a.homePos.x + (fromHome.x / fhLen) * a.roamRadius * 0.85f,
+                        a.homePos.z + (fromHome.y / fhLen) * a.roamRadius * 0.85f};
+            }
+            a.targetXZ = cand;
+            if (a.stateTimer <= 0.0f) {
+                a.panicked = false;
+                a.stateTimer = randRange(3.0f, 7.0f);
+            }
+            toTarget = {a.targetXZ.x - a.pos.x, a.targetXZ.y - a.pos.z};
+            distTgt = toTarget.length();
+        } else if (distTgt < 1.8f || a.stateTimer <= 0.0f) {
+            if (rand01() < 0.30f) {
+                // Brief natural grazing / resting pause
+                a.targetXZ = {a.pos.x, a.pos.z};
+                a.stateTimer = randRange(2.0f, 5.0f);
+            } else {
+                float ang = randRange(0.0f, TWO_PI);
+                float r = randRange(1.5f, std::max(2.0f, a.roamRadius * 0.85f));
+                a.targetXZ = {a.homePos.x + std::cos(ang) * r, a.homePos.z + std::sin(ang) * r};
+                a.stateTimer = randRange(4.0f, 9.5f);
+            }
+            toTarget = {a.targetXZ.x - a.pos.x, a.targetXZ.y - a.pos.z};
+            distTgt = toTarget.length();
+        }
+
+        float spd = 0.0f;
+        if (distTgt > 0.65f) {
+            Vec2 dir = toTarget / distTgt;
+            spd = a.panicked ? (baseSpeed * 2.15f) : baseSpeed;
+            a.yaw = approachAngle(a.yaw, yawFromDirXZ(dir.x, dir.y), (a.panicked ? 6.5f : 3.2f) * dt);
+            Vec2 nextXZ{a.pos.x + std::sin(a.yaw) * spd * dt, a.pos.z + std::cos(a.yaw) * spd * dt};
+            // Stay gently inside home roam bounds & on dry land
+            Vec2 off{nextXZ.x - a.homePos.x, nextXZ.y - a.homePos.z};
+            float offLen = off.length();
+            if (offLen > a.roamRadius) {
+                nextXZ = {a.homePos.x + (off.x / offLen) * a.roamRadius,
+                          a.homePos.z + (off.y / offLen) * a.roamRadius};
+            }
+            if (!m_city || !m_city->isWater(nextXZ.x, nextXZ.y)) {
+                a.pos.x = nextXZ.x;
+                a.pos.z = nextXZ.y;
+                if (m_city) {
+                    a.pos.y = std::max(0.10f, m_city->getGroundHeight(a.pos.x, a.pos.z));
+                }
+            }
+            a.walkPhase += spd * dt * (a.species == AnimalSpecies::Penguin ? 5.5f : 2.8f);
+            if (a.walkPhase > TWO_PI * 100.0f) a.walkPhase -= TWO_PI * 100.0f;
+        }
+    }
+}
+
+// ============================================================================
 // Destructible Environment: Collapsing Buildings, Knock-Over Street Props & Rubble!
 // ============================================================================
 void GameWorld::spawnBuildingRubble(const Vec3& center, const Vec3& bScale, int count, bool permanentMound) {
@@ -3319,6 +3672,10 @@ void GameWorld::updateTrafficAI(float dt) {
         if (!v.occupiedByAI) {
             if (v.isBoat) {
                 updateBoatPhysics(v, dt, 0.0f, 0.0f);
+            } else if (v.isHeli) {
+                v.rotorSpin = std::fmod(v.rotorSpin + dt * 4.5f, TWO_PI * 100.0f);
+                v.vel *= std::max(0.0f, 1.0f - 4.0f * dt);
+                v.speed = 0.0f;
             } else {
                 v.vel *= std::max(0.0f, 1.0f - 4.0f * dt);
                 v.speed = dot(v.vel, forwardFromYaw(v.yaw));
@@ -3687,6 +4044,78 @@ void GameWorld::updatePedestrians(float dt) {
         if (!p.alive) continue;
 
         if (p.isCop && m_wantedLevel > 0) {
+            continue;
+        }
+
+        // ---- Armed Interior Security Guards inside Enterable Buildings! ----
+        if (p.isGuard) {
+            if (p.shootCooldown > 0.0f) p.shootCooldown -= dt;
+            const float distPlayerToHall = distanceXZ(m_playerPos, p.guardHomePos);
+            const float distToPlayer = distance(p.pos, m_playerPos);
+            const bool playerIntruding = (distPlayerToHall < 13.8f) || (p.health < 134.0f) ||
+                                         (g_aux.threatTimer > 0.0f && distanceXZ(g_aux.lastThreatPos, p.guardHomePos) < 22.0f);
+
+            Vec2 desiredDir{0.0f, 0.0f};
+            float moveSpeed = 1.65f;
+            if (playerIntruding && distToPlayer < 48.0f) {
+                // Engage intruder! Check line of sight & fire tactical rifle bursts!
+                Vec3 eyeA = p.pos + Vec3{0.0f, 1.52f, 0.0f};
+                Vec3 eyeB = m_playerPos + Vec3{0.0f, 1.25f, 0.0f};
+                Vec3 toP = eyeB - eyeA;
+                float len = toP.length();
+                float hitD = 0.0f;
+                Vec3 hitN{};
+                bool hasLOS = !(m_city && len > 0.8f && m_city->raycastBuildings(eyeA, toP / len, len - 0.35f, hitD, hitN));
+
+                p.yaw = approachAngle(p.yaw, yawFromDirXZ(m_playerPos.x - p.pos.x, m_playerPos.z - p.pos.z), 10.0f * dt);
+                // Tactical strafe inside the building without leaving the guarded hall
+                float strafeDir = ((p.id % 2 == 0) ? 1.0f : -1.0f) * std::sin(m_simTime * 1.1f + static_cast<float>(p.id));
+                Vec2 toPXZ{m_playerPos.x - p.pos.x, m_playerPos.z - p.pos.z};
+                float xzLen = toPXZ.length();
+                if (xzLen > 1e-3f) {
+                    toPXZ = toPXZ / xzLen;
+                    desiredDir = {-toPXZ.y * strafeDir, toPXZ.x * strafeDir};
+                    moveSpeed = 2.2f;
+                }
+                if (hasLOS && p.shootCooldown <= 0.0f && distToPlayer < 38.0f) {
+                    Vec3 muzzle = p.pos + Vec3{0.0f, 1.35f, 0.0f} + forwardFromYaw(p.yaw) * 0.55f;
+                    fireWeapon(false, muzzle, normalize(eyeB - muzzle), WeaponType::AssaultRifle);
+                    p.shootCooldown = randRange(0.55f, 0.95f);
+                }
+            } else {
+                // Patrol calmly inside the guarded hall around guardHomePos
+                p.stateTimer -= dt;
+                Vec2 toTgt{p.patrolTarget.x - p.pos.x, p.patrolTarget.y - p.pos.z};
+                if (toTgt.lengthSq() < 1.8f || p.stateTimer <= 0.0f) {
+                    p.patrolTarget = {p.guardHomePos.x + randRange(-7.2f, 7.2f), p.guardHomePos.z + randRange(-7.2f, 7.2f)};
+                    p.stateTimer = randRange(3.0f, 7.0f);
+                    toTgt = {p.patrolTarget.x - p.pos.x, p.patrolTarget.y - p.pos.z};
+                }
+                float len = toTgt.length();
+                if (len > 0.4f) desiredDir = toTgt / len;
+                if (desiredDir.lengthSq() > 0.01f) {
+                    p.yaw = approachAngle(p.yaw, yawFromDirXZ(desiredDir.x, desiredDir.y), 6.0f * dt);
+                }
+            }
+
+            p.vel.x = lerpf(p.vel.x, desiredDir.x * moveSpeed, clampf(dt * 7.5f, 0.0f, 1.0f));
+            p.vel.z = lerpf(p.vel.z, desiredDir.y * moveSpeed, clampf(dt * 7.5f, 0.0f, 1.0f));
+            Vec2 nextXZ{
+                clampf(p.pos.x + p.vel.x * dt, p.guardHomePos.x - 8.2f, p.guardHomePos.x + 8.2f),
+                clampf(p.pos.z + p.vel.z * dt, p.guardHomePos.z - 8.2f, p.guardHomePos.z + 8.2f)
+            };
+            if (m_city) {
+                m_city->resolveCircleCollision(nextXZ, 0.45f, p.pos.y, 1.8f);
+            }
+            p.pos.x = nextXZ.x;
+            p.pos.z = nextXZ.y;
+            p.pos.y = p.guardHomePos.y;
+            float spd = std::hypot(p.vel.x, p.vel.z);
+            p.strideAmp = lerpf(p.strideAmp, clampf(spd / 2.4f, 0.0f, 1.2f), clampf(dt * 9.0f, 0.0f, 1.0f));
+            if (spd > 0.15f) {
+                p.walkPhase += spd * dt * 2.55f;
+                if (p.walkPhase > TWO_PI * 100.0f) p.walkPhase -= TWO_PI * 100.0f;
+            }
             continue;
         }
 
@@ -4062,7 +4491,7 @@ void GameWorld::updatePoliceSystem(float dt) {
             }
         }
 
-        if (activeFootCops < desiredFootCops && m_city && !playerOnWater && m_peds.size() < 270) {
+        if (activeFootCops < desiredFootCops && m_city && !playerOnWater && m_peds.size() < 560) {
             for (int tries = 0; tries < 20; ++tries) {
                 float ang = randRange(0.0f, TWO_PI);
                 float dist = randRange(42.0f, 82.0f);
@@ -4179,7 +4608,9 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
     }
 
     const bool inHeavyWeaponVeh = (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) &&
-        (m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isTank || m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isJet);
+        (m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isTank ||
+         m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isJet ||
+         m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isHeli);
     const bool aiming = (m_activeVehicleIdx < 0) && !g_aux.playerSwimming && input.mouseDown(1);
     m_hud.aiming = aiming;
 
@@ -4322,7 +4753,7 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
         for (int pi = 0; pi < static_cast<int>(m_peds.size()); ++pi) {
             const Pedestrian& ped = m_peds[static_cast<size_t>(pi)];
             if (!ped.alive) continue;
-            if (!proj.fromPlayer && ped.isCop) continue;
+            if (!proj.fromPlayer && (ped.isCop || ped.isGuard)) continue;
             float pt = 0.0f;
             if (rayCylinderHit(proj.prevPos, stepDir, ped.pos, 0.54f, 1.85f * ped.heightScale, bestT, pt)) {
                 bestT = pt;
@@ -4344,8 +4775,8 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
         if (hitKind != 0) {
             Vec3 hitPos = proj.prevPos + stepDir * bestT;
             if (proj.kind >= 1) {
-                // Explosive RPG rocket (1), 120mm tank shell (2), or jet AGM missile (3)!
-                float blastScale = (proj.kind == 1) ? 1.30f : ((proj.kind == 2) ? 1.48f : 1.45f);
+                // Explosive RPG rocket (1), 120mm tank shell (2), jet AGM missile (3), or 500lb heli bomb (4)!
+                float blastScale = (proj.kind == 1) ? 1.30f : ((proj.kind == 2) ? 1.48f : ((proj.kind == 3) ? 1.45f : 1.72f));
                 spawnExplosion(hitPos + hitNormal * 0.35f, blastScale, proj.fromPlayer);
                 if (hitKind == 2 && hitIdx >= 0) {
                     Vehicle& v = m_vehicles[static_cast<size_t>(hitIdx)];
@@ -4458,10 +4889,18 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
                     m_hud.hitMarkerTimer = 0.18f;
                     if (m_audio) m_audio->playImpact(0.75f);
                     if (lethalShot) {
-                        m_hud.score += ped.isCop ? 120 : 30;
-                        addWantedHeat(ped.isCop ? 0.90f : 0.48f, ped.isCop ? "OFFICER NEUTRALIZED" : "ASSAULT");
+                        if (ped.isGuard) {
+                            m_hud.score += 150;
+                            m_playerCash += 250;
+                            m_hud.statusBanner = "SECURITY GUARD NEUTRALIZED  +150 PTS  +$250";
+                            m_bannerTimer = 2.0f;
+                            addWantedHeat(0.65f, "VAULT GUARD NEUTRALIZED");
+                        } else {
+                            m_hud.score += ped.isCop ? 120 : 30;
+                            addWantedHeat(ped.isCop ? 0.90f : 0.48f, ped.isCop ? "OFFICER NEUTRALIZED" : "ASSAULT");
+                        }
                     } else {
-                        addWantedHeat(ped.isCop ? 0.45f : 0.24f, ped.isCop ? "SHOT AT POLICE" : "ASSAULT");
+                        addWantedHeat(ped.isCop ? 0.45f : (ped.isGuard ? 0.35f : 0.24f), ped.isCop ? "SHOT AT POLICE" : "ASSAULT");
                     }
                 }
             } else if (hitKind == 4) {
@@ -4481,14 +4920,29 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
             continue;
         }
 
-        // Slight realistic gravity arc on 120mm tank shells
+        // Realistic gravity arcs on 120mm tank shells (kind=2) and heavy Helicopter Bombs (kind=4)
         if (proj.kind == 2) {
             proj.vel.y -= 7.5f * dt;
             float spdXZ = std::max(0.01f, std::hypot(proj.vel.x, proj.vel.z));
             proj.pitch = -std::atan2(proj.vel.y, spdXZ);
+        } else if (proj.kind == 4) {
+            proj.vel.y -= kGravity * 1.15f * dt;
+            float spdXZ = std::max(0.01f, std::hypot(proj.vel.x, proj.vel.z));
+            proj.yaw   = std::atan2(proj.vel.x, proj.vel.z);
+            proj.pitch = -std::atan2(proj.vel.y, spdXZ);
         }
         proj.pos += step;
-        if (proj.kind >= 1) {
+        if (proj.kind == 4) {
+            // Subtle aerodynamic vapor slipstream trail behind falling aerial bomb
+            if (rand01() < dt * 28.0f) {
+                spawnParticle(
+                    proj.pos - stepDir * 0.7f,
+                    Vec3{randRange(-0.5f, 0.5f), randRange(0.2f, 0.8f), randRange(-0.5f, 0.5f)},
+                    Vec4{0.68f, 0.70f, 0.72f, 0.42f},
+                    0.38f, 0.45f, 0.0f
+                );
+            }
+        } else if (proj.kind >= 1) {
             // Rocket / Tank Shell / Jet Missile glowing motor flame + billowing smoke contrail!
             spawnParticle(
                 proj.pos - stepDir * 0.9f,
@@ -4624,7 +5078,7 @@ void GameWorld::tryEnterOrExitVehicle() {
                 m_playerPos.y = sampleOceanWaveHeight(m_playerPos.x, m_playerPos.z, m_simTime) - 0.35f;
                 g_aux.playerSwimming = true;
             }
-        } else if (v.isJet) {
+        } else if (v.isJet || v.isHeli) {
             // Safe pilot ejection / landing exit!
             Vec3 exitPos = v.pos + leftFromYaw(v.yaw) * 4.2f;
             float surfY = CityWorld::GROUND_LEVEL;
@@ -4637,7 +5091,7 @@ void GameWorld::tryEnterOrExitVehicle() {
             m_playerVel = {v.vel.x * 0.25f, 4.5f, v.vel.z * 0.25f};
             m_playerPrevPos = m_playerPos;
             v.throttleLevel = 0.0f;
-            m_hud.statusBanner = "EJECTED FROM STRIKE JET!";
+            m_hud.statusBanner = v.isHeli ? "EXITED ATTACK CHOPPER!" : "EJECTED FROM STRIKE JET!";
             m_bannerTimer = 2.5f;
             return;
         } else {
@@ -4667,7 +5121,7 @@ void GameWorld::tryEnterOrExitVehicle() {
     for (int i = 0; i < static_cast<int>(m_vehicles.size()); ++i) {
         const Vehicle& v = m_vehicles[static_cast<size_t>(i)];
         if (v.wrecked) continue;
-        float maxR = kInteractRadius + (v.isJet ? 4.2f : (v.isTank ? 2.5f : (v.isTruck ? 1.5f : 0.0f)));
+        float maxR = kInteractRadius + ((v.isJet || v.isHeli) ? 4.2f : (v.isTank ? 2.5f : (v.isTruck ? 1.5f : 0.0f)));
         float d = distanceXZ(v.pos, m_playerPos);
         if (d < maxR && std::abs(v.pos.y - m_playerPos.y) < 4.5f && d < bestDist) {
             bestDist = d;
@@ -4691,7 +5145,10 @@ void GameWorld::tryEnterOrExitVehicle() {
             addWantedHeat(0.45f, "GRAND THEFT AUTO");
         }
 
-        if (v.isJet) {
+        if (v.isHeli) {
+            m_hud.statusBanner = "AH-64 ATTACK CHOPPER  |  [SPACE/CTRL] ALT  [W/S] FLY  [A/D] TURN  [LMB] DROP BOMBS  [RMB] 20MM";
+            m_bannerTimer = 5.5f;
+        } else if (v.isJet) {
             m_hud.statusBanner = "F-22 STRIKE JET  |  [W/SHIFT] AFTERBURNER  [A/D] BANK  [SPACE/CTRL] PITCH  [LMB] MISSILES  [RMB] 20MM";
             m_bannerTimer = 5.5f;
         } else if (v.isTank) {
@@ -4973,10 +5430,10 @@ void GameWorld::updateCamera(float dt, const InputState& input) {
 
     if (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) {
         const Vehicle& v = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
-        if (v.isJet) {
+        if (v.isJet || v.isHeli) {
             if (g_aux.camManualLookCooldown <= 0.35f) {
-                m_camera.yaw = approachAngle(m_camera.yaw, v.yaw, dt * 4.2f);
-                float idealPitch = clampf(-v.pitch - 0.14f, -0.85f, 0.72f);
+                m_camera.yaw = approachAngle(m_camera.yaw, v.yaw, dt * (v.isHeli ? 3.2f : 4.2f));
+                float idealPitch = v.isHeli ? -0.26f : clampf(-v.pitch - 0.14f, -0.85f, 0.72f);
                 m_camera.pitch = lerpf(m_camera.pitch, idealPitch, clampf(dt * 3.6f, 0.0f, 1.0f));
             }
         } else if (!v.isTank && g_aux.camManualLookCooldown <= 0.0f && std::abs(v.speed) > 2.5f) {
@@ -5009,7 +5466,9 @@ void GameWorld::updateCamera(float dt, const InputState& input) {
     if (m_camera.firstPerson) {
         if (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) {
             const Vehicle& v = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
-            if (v.isJet) {
+            if (v.isHeli) {
+                m_camera.position = v.pos + Vec3{0.0f, 2.20f, 0.0f} + forwardFromYaw(v.yaw) * 2.15f;
+            } else if (v.isJet) {
                 m_camera.position = v.pos + Vec3{0.0f, 2.55f, 0.0f} + forwardFromYaw(v.yaw) * 3.10f;
             } else if (v.isTank) {
                 m_camera.position = v.pos + Vec3{0.0f, 2.95f, 0.0f} + forwardFromYaw(v.turretYaw) * 0.65f;
@@ -5339,6 +5798,13 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
             else if (st.type == StoreType::JewelryStore) blipKind = 6u;
             m_hud.blips.push_back({st.entrancePos.x, st.entrancePos.z, blipKind});
         }
+
+        // Always show Grand Theft City Zoo (11), Emerald Central Park (12) & Enterable Guarded Halls (13) on Minimap!
+        m_hud.blips.push_back({m_city->zooCenter().x, m_city->zooCenter().z, 11u});
+        m_hud.blips.push_back({m_city->centralParkCenter().x, m_city->centralParkCenter().z, 12u});
+        for (const auto& eb : m_city->enterableBuildings()) {
+            m_hud.blips.push_back({eb.doorPos.x, eb.doorPos.z, 13u});
+        }
     }
 
     // ---- 3. Vehicles (Bodies + 4 or 6 Spinning Wheels each) & Boats ----
@@ -5376,13 +5842,13 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                     static_cast<float>(16 + glbInfo.albedoTextureLayer)
                 };
             } else {
-                const bool matteFinish = (v.bodyMesh == MeshID::SemiBoxTruckBody || v.isTank || v.isJet);
+                const bool matteFinish = (v.bodyMesh == MeshID::SemiBoxTruckBody || v.isTank || v.isJet || v.isHeli);
                 body.albedoTint = {v.bodyColor.x, v.bodyColor.y, v.bodyColor.z, -1.0f};
                 body.pbrParams = {
-                    v.isTank ? 0.56f : (v.isJet ? 0.30f : (v.isBoat ? 0.22f : (matteFinish ? 0.34f : 0.16f))),
-                    v.isTank ? 0.55f : (v.isJet ? 0.62f : (v.isBoat ? 0.25f : (matteFinish ? 0.35f : 0.72f))),
+                    (v.isTank || v.isHeli) ? 0.50f : (v.isJet ? 0.30f : (v.isBoat ? 0.22f : (matteFinish ? 0.34f : 0.16f))),
+                    (v.isTank || v.isHeli) ? 0.54f : (v.isJet ? 0.62f : (v.isBoat ? 0.25f : (matteFinish ? 0.35f : 0.72f))),
                     (v.playerControlled && g_aux.playerBraking) ? 0.35f : 0.0f,
-                    (v.isTank || v.isJet) ? static_cast<float>(MaterialType::WoodMetal) : static_cast<float>(MaterialType::CarPaint)
+                    (v.isTank || v.isJet || v.isHeli) ? static_cast<float>(MaterialType::WoodMetal) : static_cast<float>(MaterialType::CarPaint)
                 };
             }
             body.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
@@ -5403,6 +5869,24 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                 tur.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
                 tur.castShadow = (distToCam < 240.0f);
                 m_dynamicInstances.push_back(tur);
+            }
+
+            // Render spinning 4-blade Main Rotor Assembly atop HelicopterBody!
+            if (v.isHeli) {
+                const Mat4 hRot     = Mat4::rotateY(v.yaw) * Mat4::rotateX(v.pitch) * Mat4::rotateZ(v.roll);
+                const Mat4 prevHRot = Mat4::rotateY(v.prevYaw) * Mat4::rotateX(v.pitch) * Mat4::rotateZ(v.roll);
+                Vec3 mastOff{0.0f, 3.05f, 0.25f};
+                Vec3 rPos     = v.pos     + hRot.transformPoint(mastOff);
+                Vec3 prevRPos = v.prevPos + prevHRot.transformPoint(mastOff);
+                RenderInstance rot{};
+                rot.mesh = MeshID::HelicopterRotor;
+                rot.model     = Mat4::translate(rPos)     * hRot     * Mat4::rotateY(v.rotorSpin);
+                rot.prevModel = Mat4::translate(prevRPos) * prevHRot * Mat4::rotateY(v.rotorSpin - 0.15f);
+                rot.albedoTint = {0.22f, 0.24f, 0.26f, -1.0f};
+                rot.pbrParams = {0.36f, 0.72f, 0.0f, static_cast<float>(MaterialType::WoodMetal)};
+                rot.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
+                rot.castShadow = (distToCam < 220.0f);
+                m_dynamicInstances.push_back(rot);
             }
 
             // Render 4 (cars/SUV/pickup/police) or 6 (SemiBoxTruck) spinning wheels
@@ -5464,10 +5948,11 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         }
 
         if (!v.wrecked && !v.playerControlled) {
-            float maxBlipD = (v.isTank || v.isJet) ? 680.0f : 260.0f;
+            float maxBlipD = (v.isTank || v.isJet || v.isHeli) ? 760.0f : 260.0f;
             if (distanceXZ(v.pos, m_playerPos) < maxBlipD) {
                 uint32_t kind = 0;
-                if (v.isJet)       kind = 9u;
+                if (v.isHeli)      kind = 10u;
+                else if (v.isJet)  kind = 9u;
                 else if (v.isTank) kind = 8u;
                 else if (v.isBoat) kind = v.isPolice ? 3u : 2u;
                 else               kind = v.isPolice ? 1u : 0u;
@@ -5476,18 +5961,21 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         }
     }
 
-    // ---- 3b. Active Flying Rockets, 120mm Tank Shells & Jet AGM Missiles ----
+    // ---- 3b. Active Flying Rockets, 120mm Tank Shells, Jet AGM Missiles & Helicopter Bombs ----
     for (const auto& proj : m_projectiles) {
         if (proj.kind < 1) continue;
-        float mScale = (proj.kind == 2) ? 0.65f : ((proj.kind == 3) ? 1.15f : 0.85f);
+        const bool isBomb = (proj.kind == 4);
+        float mScale = isBomb ? 1.25f : ((proj.kind == 2) ? 0.65f : ((proj.kind == 3) ? 1.15f : 0.85f));
         RenderInstance mi{};
-        mi.mesh = MeshID::Missile;
+        mi.mesh = isBomb ? MeshID::Bomb : MeshID::Missile;
         mi.model = Mat4::trs(proj.pos, proj.yaw, proj.pitch, 0.0f, {mScale, mScale, mScale});
         mi.prevModel = Mat4::trs(proj.prevPos, proj.yaw, proj.pitch, 0.0f, {mScale, mScale, mScale});
-        mi.albedoTint = {0.96f, 0.96f, 0.98f, -1.0f};
-        mi.pbrParams = {0.26f, 0.55f, 0.85f, static_cast<float>(MaterialType::WoodMetal)};
+        mi.albedoTint = isBomb ? Vec4{0.92f, 0.94f, 0.88f, -1.0f} : Vec4{0.96f, 0.96f, 0.98f, -1.0f};
+        mi.pbrParams = isBomb
+            ? Vec4{0.42f, 0.58f, 0.0f, static_cast<float>(MaterialType::WoodMetal)}
+            : Vec4{0.26f, 0.55f, 0.85f, static_cast<float>(MaterialType::WoodMetal)};
         mi.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
-        mi.castShadow = false;
+        mi.castShadow = isBomb;
         m_dynamicInstances.push_back(mi);
     }
 
@@ -5525,12 +6013,12 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
 
         const float distToCam = distanceXZ(p.pos, m_camera.position);
         if (distToCam < 185.0f) {
-            const float aimPitch = (p.alive && !p.ragdolled && p.isCop && m_wantedLevel > 0) ? 0.12f : 0.0f;
+            const float aimPitch = (p.alive && !p.ragdolled && ((p.isCop && m_wantedLevel > 0) || p.isGuard)) ? 0.12f : 0.0f;
             appendCharacterInstances(
                 p.pos, p.prevPos, p.yaw, p.prevYaw,
                 p.walkPhase, p.strideAmp, aimPitch, p.heightScale,
                 p.skinColor, p.shirtColor, p.pantsColor, p.hairColor,
-                p.hairStyle, p.torsoStyle, (p.isCop && p.alive && !p.ragdolled),
+                p.hairStyle, p.torsoStyle, ((p.isCop || p.isGuard) && p.alive && !p.ragdolled),
                 p.ragdolled, p.ragPitch, p.ragRoll,
                 p.prevRagPitch, p.prevRagRoll,
                 p.ragBlend, p.ragFlailPhase, p.ragFlailAmp, p.ragPoseSeed
@@ -5539,13 +6027,47 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
 
         if (p.alive) {
             const float distToPlayer = distanceXZ(p.pos, m_playerPos);
-            if (p.isCop && distToPlayer < 180.0f) {
+            if ((p.isCop || p.isGuard) && distToPlayer < 180.0f) {
                 m_hud.blips.push_back({p.pos.x, p.pos.z, 1u});
-            } else if (!p.isCop && distToPlayer < 80.0f && civBlipsAdded < 44) {
+            } else if (!p.isCop && !p.isGuard && distToPlayer < 80.0f && civBlipsAdded < 56) {
                 m_hud.blips.push_back({p.pos.x, p.pos.z, 4u});
                 ++civBlipsAdded;
             }
         }
+    }
+
+    // ---- 4b. Live Animated Zoo & Forest Wildlife Animals (94+ across 7 species!) ----
+    for (const auto& a : m_animals) {
+        const float distToCam = distanceXZ(a.pos, m_camera.position);
+        if (distToCam > 260.0f) continue;
+
+        MeshID mesh = MeshID::AnimalElephant;
+        Vec3 tint{1.0f, 1.0f, 1.0f};
+        Vec3 sc{a.scale, a.scale, a.scale};
+        switch (a.species) {
+            case AnimalSpecies::Elephant: mesh = MeshID::AnimalElephant; break;
+            case AnimalSpecies::Giraffe:  mesh = MeshID::AnimalGiraffe;  break;
+            case AnimalSpecies::Lion:     mesh = MeshID::AnimalLion;     break;
+            case AnimalSpecies::Bear:     mesh = MeshID::AnimalBear;     break;
+            case AnimalSpecies::Zebra:    mesh = MeshID::AnimalZebra;    break;
+            case AnimalSpecies::Penguin:  mesh = MeshID::AnimalPenguin;  break;
+            case AnimalSpecies::Deer:
+                mesh = MeshID::AnimalZebra;
+                tint = {0.62f, 0.39f, 0.22f}; // Warm woodland deer coat
+                sc = {a.scale * 0.85f, a.scale * 0.94f, a.scale * 0.94f};
+                break;
+        }
+        float bob = std::abs(std::sin(a.walkPhase)) * (a.species == AnimalSpecies::Penguin ? 0.06f : 0.09f);
+        float waddle = std::sin(a.walkPhase) * (a.species == AnimalSpecies::Penguin ? 0.14f : 0.045f);
+        RenderInstance ai{};
+        ai.mesh = mesh;
+        ai.model     = Mat4::trs(a.pos + Vec3{0.0f, bob, 0.0f}, a.yaw, 0.0f, waddle, sc);
+        ai.prevModel = Mat4::trs(a.prevPos + Vec3{0.0f, bob, 0.0f}, a.prevYaw, 0.0f, waddle, sc);
+        ai.albedoTint = {tint.x, tint.y, tint.z, -1.0f};
+        ai.pbrParams  = {0.82f, 0.02f, 0.0f, static_cast<float>(MaterialType::FabricSkin)};
+        ai.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
+        ai.castShadow = (distToCam < 160.0f);
+        m_dynamicInstances.push_back(ai);
     }
 
     // ---- 5. Dynamic Lights (Strict Budget <= MAX_DYNAMIC_LIGHTS = 64) ----
@@ -5608,6 +6130,19 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                 {0.45f, 0.68f, 1.0f, 18.0f * pv.throttleLevel},
                 {0.0f, 0.0f, 0.0f, -2.0f}
             });
+        }
+    }
+
+    // Priority 3c: Warm Interior Lighting inside nearby Walk-In Enterable Guarded Halls!
+    if (m_city) {
+        for (const auto& eb : m_city->enterableBuildings()) {
+            if (distanceXZ(eb.center, m_camera.position) < 95.0f) {
+                pushLight({
+                    {eb.center.x, eb.floorY + 6.8f, eb.center.z, 34.0f},
+                    {1.0f, 0.88f, 0.68f, 18.0f},
+                    {0.0f, 0.0f, 0.0f, -2.0f}
+                });
+            }
         }
     }
 
@@ -5729,6 +6264,7 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
     m_hud.inBoat = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isBoat);
     m_hud.inTank = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isTank);
     m_hud.inJet  = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isJet);
+    m_hud.inHeli = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isHeli);
     m_hud.speedKmh = (m_activeVehicleIdx >= 0)
         ? (std::abs(m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].speed) * 3.6f)
         : (std::sqrt(m_playerVel.x * m_playerVel.x + m_playerVel.z * m_playerVel.z) * 3.6f);
@@ -5742,6 +6278,9 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
     } else if (m_hud.inJet) {
         const Vehicle& jv = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
         m_hud.vehicleWeaponReady = clampf(1.0f - jv.cannonCooldown / 0.36f, 0.0f, 1.0f);
+    } else if (m_hud.inHeli) {
+        const Vehicle& hv = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
+        m_hud.vehicleWeaponReady = clampf(1.0f - hv.cannonCooldown / 0.44f, 0.0f, 1.0f);
     } else {
         m_hud.vehicleWeaponReady = 1.0f;
     }

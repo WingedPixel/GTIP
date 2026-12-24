@@ -1489,6 +1489,56 @@ Added a full destructible city environment (collapsible buildings + knock-over s
 
 ---
 
+### Prompt #42 — Bomb-Dropping Attack Helicopters, Walk-In Enterable Guarded Buildings, Denser City Crowds & Expanded World (Central Park, Pine Forest & Animal Zoo)
+- **Timestamp (Start)**: `2026-12-24T18:34:09-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-24T18:51:30-05:00`
+- **Duration**: `~17m 21s` (13 new procedural PBR meshes, pilotable AH-64 attack helicopter with aerial demolition bombs + 20mm chin gun + rotor-chop/bomb-whistle audio, 4 walk-in enterable guarded halls with split 5-wall colliders + armed interior guards + interior vault heists, 500+ living city pedestrians, ~65% larger island with Emerald Central Park + Whispering Pines Forest + Grand Theft City Zoo with 94 live animated animals across 7 species, Release x64 build, close-up visual verification of all 4 zones, 6-scenario headless Vulkan validation, commit & push)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `189 chars` / `36 words` (`~48 est. input tokens`)
+
+#### Exact Prompt
+```text
+add helicopters that drop bombs
+make some buindings can be entered, they will have guards
+add more people to the city
+make the city larger and more diverse, add a forest and part and a zoo with lots of animals
+```
+
+#### Assistant Response
+```text
+Added pilotable bomb-dropping AH-64 attack helicopters, 4 walk-in enterable guarded buildings with armed security guards and robbable interior vaults, more than doubled the city's living pedestrian crowd (~524 people), and expanded the island (~65% larger landmass) with **Emerald Central Park**, **Whispering Pines Forest**, and **Grand Theft City Zoo** featuring 94 live animated animals across 7 species. Rebuilt Release x64 `GTIP.exe` (`0` warnings, `0` errors), visually verified the helicopter & park, enterable building doorway & guards, zoo habitats & fences, and pine forest in headless captures, passed all 6 headless Vulkan validation scenarios (`ValErrors=0`, `ValWarnings=0`), updated `PROMPT.md`, and pushed to `origin main`.
+
+### 1. Pilotable Bomb-Dropping Attack Helicopters (`HelicopterBody`, `HelicopterRotor`, `Bomb`)
+- Spawned **2 pilotable AH-64 Attack Choppers** (marked with gold **`H`** diamonds on the minimap — one on the **Central Park Helipad** just 1 block west of spawn, and one on the **Harbor Promenade**); board/exit with **`[F]`**.
+- **Flight & Weapons (`updateHeliPhysics`)**:
+  - **`[Space]` / `[Ctrl]`** (or **`[C]`**): smooth collective ascend / descend up to `320m` with automatic hover stabilization and low-altitude rotor downwash dust rings.
+  - **`[W/S]`**: forward/reverse cyclic pitch & acceleration (hold **`[Shift]`** for sprint boost); **`[A/D]`**: responsive yaw turning & banked roll.
+  - **`[LMB]`**: drops heavy gravity-accelerated **500lb Aerial Bombs** (`MeshID::Bomb`, `340` dmg, `24m` blast radius, `1.72x` massive explosion scale capable of leveling city blocks & skyscrapers) from alternating underwing pylons with descending bomb-whistle audio (`SoundKind::BombDrop`).
+  - **`[RMB]`**: rapid **20mm chin autocannon** bursts aimed toward the camera crosshair.
+- Added spinning 4-blade main rotor rendering, rhythmic 4-blade rotor-chop + turbine audio synthesis (`engineMode = 4`), dedicated gunship bombing reticle, `KTS` airspeed + `ALT XXX M | BOMBS` HUD readout, and gold **`H`** minimap diamonds.
+
+### 2. Walk-In Enterable Guarded Buildings (`EnterableHall`)
+- Placed **4 walk-in enterable guarded halls** across Downtown (marked with magenta **`E`** squares on the minimap): **First National Vault**, **Metro Security HQ**, **Crown Diamond Hall**, and **Harbor Gold Exchange**.
+- Each hall features a wide `7.3m` open front portico doorway, furnished interior lobby (tiled floor, marble columns, teller counter, giant brushed-steel & gold circular bank vault door, and warm interior dynamic lighting), and **5 split wall AABB colliders** leaving the doorway and entire interior 100% walkable.
+- **Armed Interior Guards & Vault Heists**: Each building is patrolled inside by **3–4 armed Security Guards** (`Pedestrian::isGuard`, tactical charcoal armor & gold security caps, `135 HP`, carrying rifles) who engage intruders on entry or gunfire and award **`+150 PTS` & `+$250`** when neutralized. Reaching the interior vault counter and pressing **`[E]`** triggers a `$40,000` interior vault heist.
+
+### 3. More People Across the City
+- Raised GPU `MAX_INSTANCES` to `49,152` and `MAX_DECALS` to `6,144`, expanded sidewalk/plaza/park/zoo pedestrian spawn points, and more than doubled the living population from ~253 to **~524 active people** (`480` civilians across Downtown, Midtown, Central Park & the Zoo + `18` street beat cops + `15` armed interior building guards + patrol cruiser/boat officers).
+
+### 4. Larger, More Diverse City — Central Park, Pine Forest & Animal Zoo
+- Expanded the island landmass and road network from `1600m × 1600m` (`[-7..+7]` grid) to **`2000m × 2000m`** (`TERRAIN_MIN = -1000`, `TERRAIN_SPAN = 2000`, `CITY_HALF_EXTENT = 880`, `[-9..+9]` road grid), adding 3 brand-new biomes:
+  - **Emerald Central Park** (emerald **`P`** on minimap, west of Downtown): unified `144m × 144m` green parkland with criss-crossing stone footpaths, central marble fountain plaza, scenic park pond, 40+ deciduous & conifer trees, benches, park visitors, and the **Central Park Helipad**.
+  - **Grand Theft City Zoo** (lime **`Z`** on minimap, northeast of Downtown): unified `216m × 216m` campus with grand visitor promenades, wood-and-steel viewing fences (`ZooFence`), Antarctic Penguin aquatic pool, 56+ strolling zoo visitors, and **68 live animated zoo animals** across **6 themed habitats** (`8` Elephants, `10` Giraffes, `10` Grizzly Bears, `16` Penguins, `14` Zebras, `10` Lions).
+  - **Whispering Pines Forest** (northern & western mountain ridges): dense clusters of towering tiered conifers (`PineTrunk` + `PineCanopy`, knock-over destructible too!), mossy boulders, woodland roads, and **26 free-roaming forest animals** (`Bears` & `Deer`) — **94 live animated animals total** that roam, graze, waddle/bob, and scatter when spooked by gunfire or explosions.
+
+### 5. Build & Verification
+- Rebuilt all 47 shaders + Release x64 `GTIP.exe` via `build.ps1 -Config Release` (`0` warnings, `0` errors).
+- Visually inspected headless captures of the Attack Helicopter on the Central Park Helipad (`heli_park3.png`), First National Vault open doorway & armed interior guards (`enterable_hall2.png`), Grand Theft City Zoo fenced animal habitats (`zoo_closeup3.png`), and Whispering Pines Forest (`pine_forest.png`).
+- Ran all 6 scenarios in `validate_headless.ps1` (`city_clear`, `ocean_waves`, `rainy_city`, `wire_overlay`, `rvt_pages`, `debug_dropdown`): **6/6 PASS**, `ValErrors=0`, `ValWarnings=0`, `ExitCode=0`, `86.6–119.7 FPS` on RTX 3060 (`StaticInst=14863`, `Peds=495`, `Police=29`, `Traffic=57`).
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

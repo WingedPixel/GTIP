@@ -15,7 +15,42 @@ enum class DistrictType : uint8_t {
     HarborMarina,
     IndustrialDocks,
     ResidentialHills,
-    BeachCoast
+    BeachCoast,
+    CentralPark,
+    Zoo,
+    PineForest
+};
+
+enum class AnimalSpecies : uint8_t {
+    Elephant = 0,
+    Giraffe = 1,
+    Lion = 2,
+    Bear = 3,
+    Zebra = 4,
+    Penguin = 5,
+    Deer = 6
+};
+
+struct AnimalSpawn {
+    AnimalSpecies species = AnimalSpecies::Zebra;
+    Vec3 pos;
+    Vec3 homePos;
+    float roamRadius = 14.0f;
+    float scale = 1.0f;
+    float yaw = 0.0f;
+};
+
+struct EnterableBuildingInfo {
+    uint32_t id = 0;
+    std::string name;
+    Vec3 center;      // Ground center of building
+    Vec3 doorPos;     // Center of walkable front doorway
+    Vec3 vaultPos;    // Interior vault / counter position
+    float facingYaw = 0.0f;
+    float interiorHalfW = 9.0f;
+    float interiorHalfD = 9.0f;
+    float floorY = 2.6f;
+    int guardCount = 4;
 };
 
 enum class StoreType : uint8_t {
@@ -111,7 +146,7 @@ struct DockSpawn {
 
 class CityWorld {
 public:
-    static constexpr float CITY_HALF_EXTENT = 720.0f;
+    static constexpr float CITY_HALF_EXTENT = 880.0f;
     static constexpr float BLOCK_SIZE = 72.0f;
     static constexpr float ROAD_WIDTH = 16.0f;
     static constexpr float SIDEWALK_WIDTH = 3.5f;
@@ -119,10 +154,10 @@ public:
     static constexpr float GROUND_LEVEL = 2.4f;
 
     // Dynamically tessellated CDLOD Quadtree Heightmap Terrain constants
-    static constexpr int   HEIGHTMAP_RES = 4096;   // 0.390625m / texel across 1600m world (16x higher res!)
-    static constexpr float TERRAIN_MIN   = -800.0f;
-    static constexpr float TERRAIN_SPAN  = 1600.0f;
-    static constexpr int   QUADTREE_MAX_LEVEL = 7; // Level 0 = 1600m .. Level 7 = 12.5m (32x32 quads => 0.39m/quad!)
+    static constexpr int   HEIGHTMAP_RES = 4096;   // 0.488m / texel across 2000m world!
+    static constexpr float TERRAIN_MIN   = -1000.0f;
+    static constexpr float TERRAIN_SPAN  = 2000.0f;
+    static constexpr int   QUADTREE_MAX_LEVEL = 7;
 
     struct BuildingPad {
         float cx = 0.0f;
@@ -192,6 +227,11 @@ public:
     const std::vector<Vec3>& parkedCarSpawns() const { return m_parkedCarSpawns; }
     const std::vector<Vec3>& pedSpawnPoints() const { return m_pedSpawnPoints; }
     const std::vector<StoreLocation>& stores() const { return m_stores; }
+    const std::vector<EnterableBuildingInfo>& enterableBuildings() const { return m_enterableBuildings; }
+    const std::vector<AnimalSpawn>& animalSpawns() const { return m_animalSpawns; }
+    Vec3 zooCenter() const { return m_zooCenter; }
+    Vec3 centralParkCenter() const { return m_centralParkCenter; }
+    Vec3 forestCenter() const { return m_forestCenter; }
     const std::vector<TrafficSignalMount>& trafficSignals() const { return m_trafficSignals; }
     const std::vector<DecalInstance>& staticDecals() const { return m_staticDecals; }
 
@@ -204,6 +244,11 @@ private:
     std::vector<Vec3> m_parkedCarSpawns;
     std::vector<Vec3> m_pedSpawnPoints;
     std::vector<StoreLocation> m_stores;
+    std::vector<EnterableBuildingInfo> m_enterableBuildings;
+    std::vector<AnimalSpawn> m_animalSpawns;
+    Vec3 m_zooCenter{252.0f, GROUND_LEVEL, -180.0f};
+    Vec3 m_centralParkCenter{-72.0f, GROUND_LEVEL, -72.0f};
+    Vec3 m_forestCenter{-460.0f, GROUND_LEVEL, -480.0f};
     std::vector<TrafficSignalMount> m_trafficSignals;
     std::vector<bool> m_trafficSignalDisabled;
     std::vector<DestructibleBuilding> m_destructibleBuildings;
@@ -224,9 +269,9 @@ private:
     std::vector<BridgeSpec> m_bridges;
 
     // Spatial hash grid for fast collision/raycast
-    static constexpr int GRID_DIM = 48;
-    static constexpr float GRID_MIN = -800.0f;
-    static constexpr float GRID_CELL = 1600.0f / GRID_DIM;
+    static constexpr int GRID_DIM = 64;
+    static constexpr float GRID_MIN = -1000.0f;
+    static constexpr float GRID_CELL = 2000.0f / GRID_DIM;
     std::vector<std::vector<uint32_t>> m_spatialGrid;
 
     // Heightmap terrain + carved building footprints + roadbed lock + 8-level Error/Footprint Quadtree
