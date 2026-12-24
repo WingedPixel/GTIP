@@ -1216,6 +1216,39 @@ Updated the camera-lens raindrop post-process so sliding drops progressively str
 
 ---
 
+### Prompt #35 — Fix Building Interior/Exterior Flickering (Non-Uniform Derivatives, Mipmap Cutoff, Solid Trim Window Bleed & Coplanar Seams)
+- **Timestamp (Start)**: `2026-12-24T10:16:10-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-24T10:23:30-05:00`
+- **Duration**: `~7m 20s` (full geometry + shader root-cause audit, 3-part fix across `gbuffer.vert`, `gbuffer.frag`, and all 7 building meshes in `mesh_generator.cpp`, rebuild, visual before/after verification, 6-scenario headless Vulkan validation, commit & push)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `76 chars` / `14 words` (`~19 est. input tokens`)
+
+#### Exact Prompt
+```text
+i still see flickering on some buidling between the interior and exterior views
+```
+
+#### Assistant Response
+```text
+Identified and fixed all three root causes of buildings flickering between interior and exterior views, rebuilt all 47 shaders + Release x64 GTIP.exe (0 warnings/errors), visually verified the clean before/after captures (`city_clear.png` and `rainy_city.png`), passed all 6 headless Vulkan validation scenarios (ValErrors=0, ValWarnings=0), updated PROMPT.md, and pushed to https://github.com/WingedPixel/GTIP.
+
+1. Eliminated Non-Uniform `dFdx/dFdy` & Hard Mipmap Threshold Flickering (`shaders/gbuffer.frag`):
+- Root cause A: `evalParallaxInterior()` previously called `dFdx()`/`dFdy()` inside the non-uniform branch `if (texOrm.a > 0.45 && abs(Ngeom.y) < 0.62)`, producing undefined quad-helper derivatives along window mullions and silhouettes that jumped frame-to-frame under TAA jitter. Moved `dFdx`/`dFdy` (`vWorldPos`, `vUV`) to uniform top-of-`main()` control flow and passed them into `evalParallaxInterior()`.
+- Root cause B: The hard `texOrm.a > 0.45` (`smoothstep(0.45, 0.62, texOrm.a)`) cutoff sat directly on the mipmapped average of `uOrmArray.a` across window grids, causing TAA subpixel jitter to snap pixels every frame between `0.0` (solid exterior wall) and `1.0` (glowing interior room). Replaced it with continuous blending (`winMask = clamp(texOrm.a, 0.0, 1.0)`) and added spatial-frequency anti-aliasing (`detailWeight = 1.0 - smoothstep(0.11, 0.38, roomFootprint)`) that smoothly cross-fades distant/grazing rooms into temporally invariant average interior radiance.
+
+2. Eliminated Solid-Trim Interior Bleed & Coplanar Geometry Overlaps (`shaders/gbuffer.vert`, `shaders/gbuffer.frag`, `src/world/mesh_generator.cpp`):
+- Root cause C: Solid architectural trim (skyscraper corner pilasters, lobby podiums, overhanging cornices, mechanical louver floors, tapered steel mullions, midrise balconies, bank columns/pediments/doorways, jewelry awnings/bezels, corner store doors/fascia) shared the building's `GlassFacade`/`BrickFacade`/`MarbleStorefront` material and sampled `uOrmArray.a` window masks — causing stretched glowing interior rooms to appear and fight right on solid stone pilasters and trim!
+- Forwarded `inBoneData` into `vAnimParams` for all rigid meshes (`inst.animParams.w < 0.5`) and tagged all non-window architectural trim across all 7 building meshes with `solidTrimBone()` (`vAnimParams.x = 1.0`), forcing `winMask = 0.0` with clean architectural stone/steel grain normals and albedo.
+- Anchored `SkyscraperGlass` tapered fins, `MidriseBuilding` balconies, `BankBuilding` pilasters/doorway, `JewelryStore` bay windows/pilasters, and `CornerStore` doors/fascia cleanly into their parent walls and separated every remaining coplanar horizontal tier plane across all building meshes.
+
+3. Build & Verification:
+- Compiled all 47 shaders + Release x64 `GTIP.exe` (`0` warnings, `0` errors).
+- Visually verified `city_clear.png` and `rainy_city.png` confirming spotless solid limestone pilasters/podiums/cornices and crisp, stable building window interiors.
+- All 6 scenarios in `validate_headless.ps1` (`city_clear`, `ocean_waves`, `rainy_city`, `wire_overlay`, `rvt_pages`, `debug_dropdown`) PASSED with `ValErrors=0`, `ValWarnings=0`, `ExitCode=0`.
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

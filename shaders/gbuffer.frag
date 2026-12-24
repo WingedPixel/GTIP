@@ -83,6 +83,10 @@ vec3 evalParallaxInterior(
     vec3 worldPos,
     vec3 modelOrigin,
     float nightFactor,
+    vec3 dPdx,
+    vec3 dPdy,
+    vec2 dUvDx,
+    vec2 dUvDy,
     out float outBlindFactor
 ) {
     // Subdivide facade UVs into individual office / apartment / grand showcase rooms
@@ -105,18 +109,21 @@ vec3 evalParallaxInterior(
     float cellX = (dot(T, roomRight) >= 0.0) ? cellFrac.x : (1.0 - cellFrac.x);
     float cellY = 1.0 - cellFrac.y;
 
-    // Measure exact physical room cell size in world meters via screen-space derivatives
-    // (locks interior perspective 1:1 to true world geometry with ZERO aspect-ratio tilt!)
-    vec3 dPdx = dFdx(worldPos);
-    vec3 dPdy = dFdy(worldPos);
-    vec2 dUdx = dFdx(uvScaled);
-    vec2 dUdy = dFdy(uvScaled);
+    // Measure exact physical room cell size in world meters using UNIFORMLY computed derivatives
+    // (100% free of non-uniform quad-derivative artifacts along window mullions & silhouettes!)
+    vec2 dUdx = dUvDx * roomGrid;
+    vec2 dUdy = dUvDy * roomGrid;
     float meterX = abs(dot(dPdx, roomRight)) + abs(dot(dPdy, roomRight));
     float uvSpanX = abs(dUdx.x) + abs(dUdy.x);
     float meterY = abs(dPdx.y) + abs(dPdy.y);
     float uvSpanY = abs(dUdx.y) + abs(dUdy.y);
     float cellW = clamp(meterX / max(uvSpanX, 1e-5), 1.5, 18.0);
     float cellH = clamp(meterY / max(uvSpanY, 1e-5), 1.5, 18.0);
+
+    // Spatial-frequency anti-aliasing: when an entire room shrinks below ~3-8 pixels (distance or grazing angle),
+    // smoothly blend per-room hashed detail into temporally invariant average interior radiance (ZERO TAA strobing!)
+    float roomFootprint = max(length(dUdx), length(dUdy));
+    float detailWeight  = 1.0 - smoothstep(0.11, 0.38, roomFootprint);
 
     // Deterministic per-room + per-building hash seeds (4 cubemap variations x 4 rotations x mirror = 32 layouts!)
     vec2 bldgSeed = floor(modelOrigin.xz * 0.1);
@@ -257,12 +264,29 @@ vec3 evalParallaxInterior(
         interiorRad = mix(interiorRad, blindCol * (0.55 + 0.30 * roomBrightness), outBlindFactor * 0.84);
     }
 
+    // Temporally invariant far/grazing average interior radiance (matches exact expected occupancy & tint!)
+    if (detailWeight < 0.999) {
+        vec3 avgTint = (matType == 4) ? vec3(1.00, 0.89, 0.65) : vec3(0.92, 0.85, 0.72);
+        float avgProb = (matType == 4) ? 1.0 : mix(0.28, 0.50, nightFactor);
+        float avgLit  = (matType == 4) ? mix(0.38, 1.25, nightFactor) : mix(0.24, 0.95, nightFactor);
+        float avgUnlit = mix(0.06, 0.018, nightFactor);
+        vec3 avgRoomRad = vec3(0.42, 0.40, 0.38) * avgTint * mix(avgUnlit, avgLit, avgProb);
+        interiorRad = mix(avgRoomRad, interiorRad, detailWeight);
+        outBlindFactor *= detailWeight;
+    }
+
     return interiorRad;
 }
 
 void main() {
     int matType = int(vPbrParams.w + 0.5);
     float layer = getMaterialLayer(matType);
+
+    // Compute screen-space derivatives UNIFORMLY at top of main() before any dynamic branches!
+    vec3 dPdx_unif = dFdx(vWorldPos);
+    vec3 dPdy_unif = dFdy(vWorldPos);
+    vec2 dUvDx_unif = dFdx(vUV);
+    vec2 dUvDy_unif = dFdy(vUV);
 
     // World-space TBN frame & view vector (computed before sampling so roads & sidewalks use exact metric UVs!)
     vec3 Ngeom = normalize(vWorldNormal);
@@ -368,12 +392,16 @@ void main() {
             texNormal.xy += evalMicroNormalDetail(vWorldPos, 1.8, 0.004 * microFade);
         }
 
-        // Only evaluate parallax interior mapping on vertical/facade window panes (skip roofs & ledges!)
-        if (texOrm.a > 0.45 && abs(Ngeom.y) < 0.62) {
-            float winMask = smoothstep(0.45, 0.62, texOrm.a);
+        // Only evaluate parallax interior mapping on vertical/facade window panes:
+        //   - Solid architectural trim (pilasters, cornices, structural mullions, doors -> vAnimParams.x > 0.5) NEVER gets windows!
+        //   - Continuous winMask = texOrm.a (NO hard 0.45 mipmap cliff!) eliminates exterior/interior TAA flickering!
+        bool isSolidTrim = (vAnimParams.x > 0.5);
+        float winMask = (!isSolidTrim && abs(Ngeom.y) < 0.62) ? clamp(texOrm.a, 0.0, 1.0) : 0.0;
+        if (winMask > 0.015) {
             float blindFactor = 0.0;
             vec3 interiorRad = evalParallaxInterior(
-                vUV, matType, V_world, T, Ngeom, vWorldPos, vModelOrigin, nightFactor, blindFactor
+                vUV, matType, V_world, T, Ngeom, vWorldPos, vModelOrigin, nightFactor,
+                dPdx_unif, dPdy_unif, dUvDx_unif, dUvDy_unif, blindFactor
             );
 
             // Physical dielectric exterior glass Fresnel (F0 = 0.04)
@@ -401,11 +429,21 @@ void main() {
             normalStrength = mix(frameNrmStr, 0.05, winMask);
             ao             = mix(ao, 1.0, winMask * 0.85);
         } else {
-            albedo         = frameAlbedo;
-            roughness      = frameRough;
-            metallic       = frameMetal;
-            coat           = frameCoat;
-            normalStrength = frameNrmStr;
+            // Solid architectural trim uses clean stone/steel grain normals & albedo (never window-grid bevels!)
+            if (isSolidTrim) {
+                albedo         = vVertColor.rgb * vAlbedoTint.rgb * mix(0.88, 1.06, macroWeather) * mix(1.0, 0.80, streetGrime * 0.55);
+                roughness      = clamp(mix(0.45, 0.72, macroWeather), 0.35, 0.82);
+                metallic       = (matType == 2) ? 0.34 : 0.06;
+                coat           = 0.10;
+                texNormal      = vec3(evalMicroNormalDetail(vWorldPos, 2.4, 0.006 * microFade), 1.0);
+                normalStrength = 0.75;
+            } else {
+                albedo         = frameAlbedo;
+                roughness      = frameRough;
+                metallic       = frameMetal;
+                coat           = frameCoat;
+                normalStrength = frameNrmStr;
+            }
             ao            *= mix(1.0, 0.85, streetGrime * 0.5);
         }
     } else if (matType == 5) {

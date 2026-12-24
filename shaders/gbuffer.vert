@@ -67,8 +67,10 @@ void main() {
     vPrevClipUnjittered = scene.prevViewProj * prevWorldPos;
     vAlbedoTint = inst.albedoTint;
     vPbrParams = inst.pbrParams;
-    // Rigid imported .glb meshes carry per-primitive glTF PBR scalars (rough, metal, emissive, coat) in inBoneData
-    vAnimParams = (inst.animParams.w < 0.5 && inst.pbrParams.w >= 15.5) ? inBoneData : inst.animParams;
+    // Rigid meshes (animParams.w < 0.5) carry per-vertex material flags in inBoneData:
+    //   - Imported .glb assets (matType >= 16): (roughness, metallic, emissive, clearcoat)
+    //   - Architectural buildings (matType 2..4): x > 0.5 marks solid trim (pilasters/cornices/mullions -> no windows!)
+    vAnimParams = (inst.animParams.w < 0.5) ? inBoneData : inst.animParams;
     vModelOrigin = inst.model[3].xyz;
 
     gl_Position = scene.viewProj * worldPos;

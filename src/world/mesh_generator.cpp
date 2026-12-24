@@ -24,6 +24,12 @@ inline Vec4 rigidBone() {
     return Vec4(0.0f, 0.0f, 0.0f, 0.0f);
 }
 
+// Marks solid non-window architectural trim (pilasters, cornices, mullions, doors, roofs)
+// so gbuffer.frag never projects parallax room interiors onto solid trim geometry!
+inline Vec4 solidTrimBone() {
+    return Vec4(1.0f, 0.0f, 0.0f, 0.0f);
+}
+
 inline Vec4 singleBone(int id) {
     return Vec4(static_cast<float>(id), 1.0f, 0.0f, 0.0f);
 }
@@ -197,27 +203,28 @@ public:
     void addArchitecturalBox(const Vec3& minP, const Vec3& maxP, const Vec3& rgb,
                              float uFront, float uSide, float vHeight,
                              float aoBottom = 0.74f, float aoTop = 1.0f,
-                             bool includeBottom = false) {
+                             bool includeBottom = false,
+                             const Vec4& bone = Vec4(0.0f, 0.0f, 0.0f, 0.0f)) {
         const float x0 = minP.x, y0 = minP.y, z0 = minP.z;
         const float x1 = maxP.x, y1 = maxP.y, z1 = maxP.z;
         // +Z front (V=0 top -> V=vHeight bottom matches texture top-to-bottom orientation)
         addQuad({x0,y0,z1}, {x1,y0,z1}, {x1,y1,z1}, {x0,y1,z1},
-                {0,vHeight}, {uFront,vHeight}, {uFront,0}, {0,0}, rgb, aoBottom, aoBottom, aoTop, aoTop, {0,0,1});
+                {0,vHeight}, {uFront,vHeight}, {uFront,0}, {0,0}, rgb, aoBottom, aoBottom, aoTop, aoTop, {0,0,1}, bone);
         // -Z back
         addQuad({x1,y0,z0}, {x0,y0,z0}, {x0,y1,z0}, {x1,y1,z0},
-                {0,vHeight}, {uFront,vHeight}, {uFront,0}, {0,0}, rgb, aoBottom, aoBottom, aoTop, aoTop, {0,0,-1});
+                {0,vHeight}, {uFront,vHeight}, {uFront,0}, {0,0}, rgb, aoBottom, aoBottom, aoTop, aoTop, {0,0,-1}, bone);
         // +X right
         addQuad({x1,y0,z1}, {x1,y0,z0}, {x1,y1,z0}, {x1,y1,z1},
-                {0,vHeight}, {uSide,vHeight}, {uSide,0}, {0,0}, rgb, aoBottom, aoBottom, aoTop, aoTop, {1,0,0});
+                {0,vHeight}, {uSide,vHeight}, {uSide,0}, {0,0}, rgb, aoBottom, aoBottom, aoTop, aoTop, {1,0,0}, bone);
         // -X left
         addQuad({x0,y0,z0}, {x0,y0,z1}, {x0,y1,z1}, {x0,y1,z0},
-                {0,vHeight}, {uSide,vHeight}, {uSide,0}, {0,0}, rgb, aoBottom, aoBottom, aoTop, aoTop, {-1,0,0});
-        // +Y roof
+                {0,vHeight}, {uSide,vHeight}, {uSide,0}, {0,0}, rgb, aoBottom, aoBottom, aoTop, aoTop, {-1,0,0}, bone);
+        // +Y roof (always solid trim)
         addQuad({x0,y1,z1}, {x1,y1,z1}, {x1,y1,z0}, {x0,y1,z0},
-                {0,0}, {uFront,0}, {uFront,uSide}, {0,uSide}, rgb * 0.85f, aoTop, aoTop, aoTop, aoTop, {0,1,0});
+                {0,0}, {uFront,0}, {uFront,uSide}, {0,uSide}, rgb * 0.85f, aoTop, aoTop, aoTop, aoTop, {0,1,0}, solidTrimBone());
         if (includeBottom) {
             addQuad({x0,y0,z0}, {x1,y0,z0}, {x1,y0,z1}, {x0,y0,z1},
-                    {0,0}, {uFront,0}, {uFront,uSide}, {0,uSide}, rgb * 0.7f, aoBottom, aoBottom, aoBottom, aoBottom, {0,-1,0});
+                    {0,0}, {uFront,0}, {uFront,uSide}, {0,uSide}, rgb * 0.7f, aoBottom, aoBottom, aoBottom, aoBottom, {0,-1,0}, solidTrimBone());
         }
     }
 
@@ -225,7 +232,8 @@ public:
                     float hx0, float hz0, float hx1, float hz1,
                     const Vec3& rgb, float uvU = 1.0f, float uvV = 1.0f,
                     float ao0 = 0.78f, float ao1 = 1.0f,
-                    bool capTop = true, bool capBottom = false) {
+                    bool capTop = true, bool capBottom = false,
+                    const Vec4& bone = Vec4(0.0f, 0.0f, 0.0f, 0.0f)) {
         Vec3 b0{cx - hx0, y0, cz + hz0};
         Vec3 b1{cx + hx0, y0, cz + hz0};
         Vec3 b2{cx + hx0, y0, cz - hz0};
@@ -236,16 +244,16 @@ public:
         Vec3 t2{cx + hx1, y1, cz - hz1};
         Vec3 t3{cx - hx1, y1, cz - hz1};
 
-        addQuad(b0, b1, t1, t0, {0,uvV}, {uvU,uvV}, {uvU,0}, {0,0}, rgb, ao0, ao0, ao1, ao1);
-        addQuad(b1, b2, t2, t1, {0,uvV}, {uvU,uvV}, {uvU,0}, {0,0}, rgb, ao0, ao0, ao1, ao1);
-        addQuad(b2, b3, t3, t2, {0,uvV}, {uvU,uvV}, {uvU,0}, {0,0}, rgb, ao0, ao0, ao1, ao1);
-        addQuad(b3, b0, t0, t3, {0,uvV}, {uvU,uvV}, {uvU,0}, {0,0}, rgb, ao0, ao0, ao1, ao1);
+        addQuad(b0, b1, t1, t0, {0,uvV}, {uvU,uvV}, {uvU,0}, {0,0}, rgb, ao0, ao0, ao1, ao1, Vec3(0.0f), bone);
+        addQuad(b1, b2, t2, t1, {0,uvV}, {uvU,uvV}, {uvU,0}, {0,0}, rgb, ao0, ao0, ao1, ao1, Vec3(0.0f), bone);
+        addQuad(b2, b3, t3, t2, {0,uvV}, {uvU,uvV}, {uvU,0}, {0,0}, rgb, ao0, ao0, ao1, ao1, Vec3(0.0f), bone);
+        addQuad(b3, b0, t0, t3, {0,uvV}, {uvU,uvV}, {uvU,0}, {0,0}, rgb, ao0, ao0, ao1, ao1, Vec3(0.0f), bone);
 
         if (capTop) {
-            addQuad(t0, t1, t2, t3, {0,0}, {1,0}, {1,1}, {0,1}, rgb, ao1, ao1, ao1, ao1, {0,1,0});
+            addQuad(t0, t1, t2, t3, {0,0}, {1,0}, {1,1}, {0,1}, rgb, ao1, ao1, ao1, ao1, {0,1,0}, solidTrimBone());
         }
         if (capBottom) {
-            addQuad(b3, b2, b1, b0, {0,0}, {1,0}, {1,1}, {0,1}, rgb, ao0, ao0, ao0, ao0, {0,-1,0});
+            addQuad(b3, b2, b1, b0, {0,0}, {1,0}, {1,1}, {0,1}, rgb, ao0, ao0, ao0, ao0, {0,-1,0}, solidTrimBone());
         }
     }
 
@@ -254,7 +262,8 @@ public:
                          float chamfer, const Vec3& rgb,
                          float uvU = 2.0f, float uvV = 4.0f,
                          float ao0 = 0.80f, float ao1 = 1.0f,
-                         bool capTop = true, bool capBottom = false) {
+                         bool capTop = true, bool capBottom = false,
+                         const Vec4& bone = Vec4(0.0f, 0.0f, 0.0f, 0.0f)) {
         auto makeRing = [&](float y, float rx, float rz) {
             float c = clampf(chamfer, 0.05f, 0.45f);
             float ix = rx * (1.0f - c);
@@ -283,7 +292,7 @@ public:
             Vec3 outDir = normalize(Vec3(midB.x - cx, 0.0f, midB.z - cz));
             addQuad(bot[i], bot[j], top[j], top[i],
                     {0.0f, uvV}, {segU, uvV}, {segU, 0.0f}, {0.0f, 0.0f},
-                    rgb, ao0, ao0, ao1, ao1, outDir);
+                    rgb, ao0, ao0, ao1, ao1, outDir, bone);
         }
 
         if (capTop) {
@@ -291,7 +300,7 @@ public:
             for (int i = 0; i < 8; ++i) {
                 int j = (i + 1) & 7;
                 addTri(center, top[i], top[j], {0.5f, 0.5f}, {0.0f, 0.0f}, {1.0f, 0.0f},
-                       rgb * 0.88f, ao1, ao1, ao1, {0,1,0});
+                       rgb * 0.88f, ao1, ao1, ao1, {0,1,0}, solidTrimBone());
             }
         }
         if (capBottom) {
@@ -299,7 +308,7 @@ public:
             for (int i = 0; i < 8; ++i) {
                 int j = (i + 1) & 7;
                 addTri(center, bot[j], bot[i], {0.5f, 0.5f}, {1.0f, 0.0f}, {0.0f, 0.0f},
-                       rgb * 0.72f, ao0, ao0, ao0, {0,-1,0});
+                       rgb * 0.72f, ao0, ao0, ao0, {0,-1,0}, solidTrimBone());
             }
         }
     }
@@ -662,124 +671,127 @@ MeshData buildSidewalkBlock() {
 // ============================================================================
 MeshData buildSkyscraperTower() {
     MeshBuilder mb;
-    const Vec3 stoneTrim{0.84f, 0.85f, 0.88f};
+    const Vec3 stoneTrim{0.78f, 0.80f, 0.84f};
     const Vec3 facadeMain{1.0f, 1.0f, 1.0f};
-    const Vec3 darkMetal{0.30f, 0.34f, 0.40f};
+    const Vec3 darkMetal{0.26f, 0.30f, 0.36f};
+    const Vec4 trim = solidTrimBone();
 
-    // Grand lobby podium + overhanging stone cornice ledge (solid underside + non-coplanar Y!)
-    mb.addArchitecturalBox({-0.50f, 0.00f, -0.50f}, {0.50f, 0.079f, 0.50f}, stoneTrim, 2.0f, 2.0f, 1.0f, 0.64f, 0.92f);
-    mb.addBox({-0.525f, 0.080f, -0.525f}, {0.525f, 0.100f, 0.525f}, stoneTrim * 0.96f, 2.0f, 0.2f, 0.86f, 1.0f, true);
+    // Grand lobby podium + overhanging stone cornice ledge (solid trim, zero window bleed!)
+    mb.addArchitecturalBox({-0.50f, 0.00f, -0.50f}, {0.50f, 0.078f, 0.50f}, stoneTrim, 2.0f, 2.0f, 1.0f, 0.64f, 0.92f, false, trim);
+    mb.addBox({-0.525f, 0.080f, -0.525f}, {0.525f, 0.100f, 0.525f}, stoneTrim * 0.96f, 2.0f, 0.2f, 0.86f, 1.0f, true, trim);
 
-    // Lower tower shaft with crisp integer 3x6 window-bay UVs
-    mb.addArchitecturalBox({-0.45f, 0.101f, -0.45f}, {0.45f, 0.439f, 0.45f}, facadeMain, 3.0f, 3.0f, 5.0f, 0.78f, 0.96f);
+    // Lower tower shaft with crisp integer 3x5 window-bay UVs
+    mb.addArchitecturalBox({-0.45f, 0.102f, -0.45f}, {0.45f, 0.438f, 0.45f}, facadeMain, 3.0f, 3.0f, 5.0f, 0.78f, 0.96f);
 
-    // Sculpted vertical corner pilasters split cleanly around cornice belts (solid undersides + zero Z-fighting!)
+    // Sculpted solid stone vertical corner pilasters (solidTrimBone -> NEVER projects glowing interiors!)
     for (int sx : {-1, 1}) {
         for (int sz : {-1, 1}) {
             float px = float(sx) * 0.456f;
             float pz = float(sz) * 0.456f;
             mb.addBox({px - 0.032f, 0.102f, pz - 0.032f}, {px + 0.032f, 0.438f, pz + 0.032f},
-                      stoneTrim, 0.4f, 3.0f, 0.76f, 0.96f, true);
+                      stoneTrim, 0.4f, 3.0f, 0.76f, 0.96f, true, trim);
             float mx = float(sx) * 0.436f;
             float mz = float(sz) * 0.436f;
             mb.addBox({mx - 0.028f, 0.497f, mz - 0.028f}, {mx + 0.028f, 0.678f, mz + 0.028f},
-                      stoneTrim, 0.4f, 2.0f, 0.82f, 0.98f, true);
+                      stoneTrim, 0.4f, 2.0f, 0.82f, 0.98f, true, trim);
         }
     }
 
-    // Recessed mechanical louver floor + overhanging cornice belt (solid undersides!)
-    mb.addArchitecturalBox({-0.42f, 0.441f, -0.42f}, {0.42f, 0.474f, 0.42f}, darkMetal, 2.0f, 2.0f, 0.5f, 0.62f, 0.80f);
-    mb.addBox({-0.475f, 0.475f, -0.475f}, {0.475f, 0.495f, 0.475f}, stoneTrim, 2.0f, 0.25f, 0.86f, 0.98f, true);
+    // Recessed mechanical louver floor + overhanging cornice belt (solid trim + solid undersides!)
+    mb.addArchitecturalBox({-0.42f, 0.440f, -0.42f}, {0.42f, 0.473f, 0.42f}, darkMetal, 2.0f, 2.0f, 0.5f, 0.62f, 0.80f, false, trim);
+    mb.addBox({-0.475f, 0.475f, -0.475f}, {0.475f, 0.495f, 0.475f}, stoneTrim, 2.0f, 0.25f, 0.86f, 0.98f, true, trim);
 
     // Middle shaft (3x3 window tiles)
-    mb.addArchitecturalBox({-0.43f, 0.496f, -0.43f}, {0.43f, 0.679f, 0.43f}, facadeMain, 3.0f, 3.0f, 3.0f, 0.84f, 0.98f);
-    mb.addBox({-0.465f, 0.680f, -0.465f}, {0.465f, 0.700f, 0.465f}, stoneTrim, 2.0f, 0.25f, 0.88f, 1.0f, true);
+    mb.addArchitecturalBox({-0.43f, 0.497f, -0.43f}, {0.43f, 0.678f, 0.43f}, facadeMain, 3.0f, 3.0f, 3.0f, 0.84f, 0.98f);
+    mb.addBox({-0.465f, 0.680f, -0.465f}, {0.465f, 0.700f, 0.465f}, stoneTrim, 2.0f, 0.25f, 0.88f, 1.0f, true, trim);
 
     // Upper Art-Deco setback tier (2x2 window tiles)
-    mb.addArchitecturalBox({-0.34f, 0.701f, -0.34f}, {0.34f, 0.859f, 0.34f}, facadeMain, 2.0f, 2.0f, 2.0f, 0.88f, 1.0f);
-    mb.addBox({-0.375f, 0.860f, -0.375f}, {0.375f, 0.885f, 0.375f}, stoneTrim, 1.5f, 0.2f, 0.90f, 1.0f, true);
+    mb.addArchitecturalBox({-0.34f, 0.702f, -0.34f}, {0.34f, 0.858f, 0.34f}, facadeMain, 2.0f, 2.0f, 2.0f, 0.88f, 1.0f);
+    mb.addBox({-0.375f, 0.860f, -0.375f}, {0.375f, 0.885f, 0.375f}, stoneTrim, 1.5f, 0.2f, 0.90f, 1.0f, true, trim);
 
     // Stepped crown lantern, HVAC units & tall tapered spire
     mb.addFrustum(0.0f, 0.0f, 0.887f, 0.95f, 0.26f, 0.26f, 0.18f, 0.18f, facadeMain * 0.96f, 1.0f, 1.0f, 0.92f, 1.0f);
-    mb.addBox({-0.28f, 0.887f,  0.14f}, {-0.14f, 0.925f, 0.28f}, darkMetal * 1.15f, 0.5f, 0.5f, 0.85f, 0.98f, false);
-    mb.addBox({ 0.14f, 0.887f, -0.28f}, { 0.28f, 0.920f, -0.14f}, darkMetal * 1.15f, 0.5f, 0.5f, 0.85f, 0.98f, false);
-    mb.addCylinder({0.0f, 0.95f, 0.0f}, {0.0f, 1.045f, 0.0f}, 0.025f, 0.005f, 12, {0.88f, 0.90f, 0.94f}, false, true, 0.95f, 1.0f);
+    mb.addBox({-0.28f, 0.887f,  0.14f}, {-0.14f, 0.925f, 0.28f}, darkMetal * 1.15f, 0.5f, 0.5f, 0.85f, 0.98f, false, trim);
+    mb.addBox({ 0.14f, 0.887f, -0.28f}, { 0.28f, 0.920f, -0.14f}, darkMetal * 1.15f, 0.5f, 0.5f, 0.85f, 0.98f, false, trim);
+    mb.addCylinder({0.0f, 0.95f, 0.0f}, {0.0f, 1.045f, 0.0f}, 0.025f, 0.005f, 12, {0.88f, 0.90f, 0.94f}, false, true, 0.95f, 1.0f, 1.0f, trim, trim);
     return std::move(mb.data);
 }
 
 MeshData buildSkyscraperGlass() {
     MeshBuilder mb;
     const Vec3 glassTint{1.0f, 1.0f, 1.0f};
-    const Vec3 trimSteel{0.58f, 0.65f, 0.74f};
+    const Vec3 trimSteel{0.52f, 0.58f, 0.66f};
+    const Vec4 trim = solidTrimBone();
 
-    mb.addOctagonShaft(0.0f, 0.0f, 0.0f, 0.089f, 0.50f, 0.50f, 0.48f, 0.48f, 0.22f, trimSteel, 2.0f, 1.0f, 0.66f, 0.92f, true, false);
-    mb.addOctagonShaft(0.0f, 0.0f, 0.090f, 0.499f, 0.465f, 0.465f, 0.44f, 0.44f, 0.25f, glassTint, 2.0f, 5.0f, 0.80f, 0.96f, true, false);
-    mb.addOctagonShaft(0.0f, 0.0f, 0.500f, 0.534f, 0.415f, 0.415f, 0.415f, 0.415f, 0.25f, trimSteel * 0.70f, 2.0f, 0.5f, 0.72f, 0.86f, false, false);
+    mb.addOctagonShaft(0.0f, 0.0f, 0.0f, 0.088f, 0.50f, 0.50f, 0.48f, 0.48f, 0.22f, trimSteel, 2.0f, 1.0f, 0.66f, 0.92f, true, false, trim);
+    mb.addOctagonShaft(0.0f, 0.0f, 0.090f, 0.498f, 0.465f, 0.465f, 0.44f, 0.44f, 0.25f, glassTint, 2.0f, 5.0f, 0.80f, 0.96f, true, false);
+    mb.addOctagonShaft(0.0f, 0.0f, 0.500f, 0.533f, 0.415f, 0.415f, 0.415f, 0.415f, 0.25f, trimSteel * 0.70f, 2.0f, 0.5f, 0.72f, 0.86f, false, false, trim);
     // Upper cantilevered glass tier overhangs recessed mechanical band -> capBottom=true for solid underside!
-    mb.addOctagonShaft(0.0f, 0.0f, 0.535f, 0.839f, 0.44f, 0.44f, 0.365f, 0.365f, 0.28f, glassTint, 2.0f, 4.0f, 0.88f, 1.0f, true, true);
+    mb.addOctagonShaft(0.0f, 0.0f, 0.535f, 0.838f, 0.44f, 0.44f, 0.365f, 0.365f, 0.28f, glassTint, 2.0f, 4.0f, 0.88f, 1.0f, true, true);
 
-    // Sleek tapered vertical structural mullions cleanly proud of glass walls (watertight top & bottom caps!)
+    // Sleek tapered vertical structural mullions anchored cleanly INSIDE glass walls (solid trim, zero gap/Z-fighting!)
     auto addTaperedFin = [&](float dirX, float dirZ, float y0, float y1, float r0, float r1) {
         float w = 0.020f;
-        float thick = 0.018f;
+        float thick = 0.028f;
         Vec3 perp{-dirZ * w, 0.0f, dirX * w};
-        Vec3 out0{dirX * (r0 + 0.008f), y0, dirZ * (r0 + 0.008f)};
-        Vec3 out1{dirX * (r1 + 0.008f), y1, dirZ * (r1 + 0.008f)};
-        Vec3 front0 = out0 + Vec3{dirX * thick, 0.0f, dirZ * thick};
-        Vec3 front1 = out1 + Vec3{dirX * thick, 0.0f, dirZ * thick};
+        Vec3 in0{dirX * (r0 - 0.014f), y0, dirZ * (r0 - 0.014f)};
+        Vec3 in1{dirX * (r1 - 0.014f), y1, dirZ * (r1 - 0.014f)};
+        Vec3 front0{dirX * (r0 + thick), y0, dirZ * (r0 + thick)};
+        Vec3 front1{dirX * (r1 + thick), y1, dirZ * (r1 + thick)};
         Vec3 fN{dirX, 0.0f, dirZ};
         // Outer face
         mb.addQuad(front0 - perp, front0 + perp, front1 + perp, front1 - perp,
-                   {0, 0}, {0.2f, 0}, {0.2f, 4.0f}, {0, 4.0f}, trimSteel, 0.78f, 0.78f, 1.0f, 1.0f, fN);
-        // Side faces
-        mb.addQuad(out0 + perp, front0 + perp, front1 + perp, out1 + perp,
-                   {0, 0}, {0.1f, 0}, {0.1f, 4.0f}, {0, 4.0f}, trimSteel * 0.88f, 0.76f, 0.76f, 0.96f, 0.96f, normalize(perp));
-        mb.addQuad(front0 - perp, out0 - perp, out1 - perp, front1 - perp,
-                   {0, 0}, {0.1f, 0}, {0.1f, 4.0f}, {0, 4.0f}, trimSteel * 0.88f, 0.76f, 0.76f, 0.96f, 0.96f, -normalize(perp));
-        // Solid underside & top caps so fins look completely solid when viewed from below!
-        mb.addQuad(out0 - perp, out0 + perp, front0 + perp, front0 - perp,
-                   {0, 0}, {0.1f, 0}, {0.1f, 0.1f}, {0, 0.1f}, trimSteel * 0.76f, 0.74f, 0.74f, 0.78f, 0.78f, {0, -1, 0});
-        mb.addQuad(out1 - perp, front1 - perp, front1 + perp, out1 + perp,
-                   {0, 0}, {0.1f, 0}, {0.1f, 0.1f}, {0, 0.1f}, trimSteel * 0.96f, 0.94f, 0.94f, 1.0f, 1.0f, {0, 1, 0});
+                   {0, 0}, {0.2f, 0}, {0.2f, 4.0f}, {0, 4.0f}, trimSteel, 0.78f, 0.78f, 1.0f, 1.0f, fN, trim);
+        // Side faces anchored into shaft
+        mb.addQuad(in0 + perp, front0 + perp, front1 + perp, in1 + perp,
+                   {0, 0}, {0.1f, 0}, {0.1f, 4.0f}, {0, 4.0f}, trimSteel * 0.88f, 0.76f, 0.76f, 0.96f, 0.96f, normalize(perp), trim);
+        mb.addQuad(front0 - perp, in0 - perp, in1 - perp, front1 - perp,
+                   {0, 0}, {0.1f, 0}, {0.1f, 4.0f}, {0, 4.0f}, trimSteel * 0.88f, 0.76f, 0.76f, 0.96f, 0.96f, -normalize(perp), trim);
+        // Solid underside & top caps
+        mb.addQuad(in0 - perp, in0 + perp, front0 + perp, front0 - perp,
+                   {0, 0}, {0.1f, 0}, {0.1f, 0.1f}, {0, 0.1f}, trimSteel * 0.76f, 0.74f, 0.74f, 0.78f, 0.78f, {0, -1, 0}, trim);
+        mb.addQuad(in1 - perp, front1 - perp, front1 + perp, in1 + perp,
+                   {0, 0}, {0.1f, 0}, {0.1f, 0.1f}, {0, 0.1f}, trimSteel * 0.96f, 0.94f, 0.94f, 1.0f, 1.0f, {0, 1, 0}, trim);
     };
     const float dirs[4][2] = {{0.0f, 1.0f}, {0.0f, -1.0f}, {1.0f, 0.0f}, {-1.0f, 0.0f}};
     for (const auto& d : dirs) {
-        addTaperedFin(d[0], d[1], 0.092f, 0.498f, 0.465f, 0.440f);
-        addTaperedFin(d[0], d[1], 0.537f, 0.838f, 0.440f, 0.365f);
+        addTaperedFin(d[0], d[1], 0.092f, 0.496f, 0.465f, 0.440f);
+        addTaperedFin(d[0], d[1], 0.537f, 0.836f, 0.440f, 0.365f);
     }
 
     // Sculpted glass crown & twin antennas
-    mb.addOctagonShaft(0.0f, 0.0f, 0.84f, 0.925f, 0.34f, 0.34f, 0.22f, 0.22f, 0.30f, glassTint * 1.04f, 2.0f, 1.0f, 0.94f, 1.0f, true);
-    mb.addCylinder({-0.045f, 0.915f, 0.0f}, {-0.045f, 1.035f, 0.0f}, 0.018f, 0.004f, 10, {0.90f, 0.93f, 0.96f}, false, true, 0.96f, 1.0f);
-    mb.addCylinder({ 0.055f, 0.915f, 0.0f}, { 0.055f, 0.995f, 0.0f}, 0.014f, 0.004f, 10, {0.86f, 0.89f, 0.93f}, false, true, 0.96f, 1.0f);
+    mb.addOctagonShaft(0.0f, 0.0f, 0.840f, 0.925f, 0.34f, 0.34f, 0.22f, 0.22f, 0.30f, glassTint * 1.04f, 2.0f, 1.0f, 0.94f, 1.0f, true);
+    mb.addCylinder({-0.045f, 0.915f, 0.0f}, {-0.045f, 1.035f, 0.0f}, 0.018f, 0.004f, 10, {0.90f, 0.93f, 0.96f}, false, true, 0.96f, 1.0f, 1.0f, trim, trim);
+    mb.addCylinder({ 0.055f, 0.915f, 0.0f}, { 0.055f, 0.995f, 0.0f}, 0.014f, 0.004f, 10, {0.86f, 0.89f, 0.93f}, false, true, 0.96f, 1.0f, 1.0f, trim, trim);
     return std::move(mb.data);
 }
 
 MeshData buildMidriseBuilding() {
     MeshBuilder mb;
     const Vec3 bodyCol{1.0f, 1.0f, 1.0f};
-    const Vec3 trimCol{0.84f, 0.82f, 0.78f};
+    const Vec3 trimCol{0.82f, 0.80f, 0.76f};
     const Vec3 darkRoof{0.34f, 0.36f, 0.40f};
+    const Vec4 trim = solidTrimBone();
 
-    mb.addArchitecturalBox({-0.49f, 0.00f, -0.49f}, {0.49f, 0.16f, 0.49f}, {0.76f, 0.75f, 0.74f}, 2.0f, 2.0f, 1.0f, 0.62f, 0.88f);
-    mb.addBox({-0.52f, 0.16f, -0.52f}, {0.52f, 0.19f, 0.52f}, trimCol, 2.0f, 0.2f, 0.82f, 0.96f, true);
+    mb.addArchitecturalBox({-0.49f, 0.00f, -0.49f}, {0.49f, 0.158f, 0.49f}, {0.72f, 0.71f, 0.70f}, 2.0f, 2.0f, 1.0f, 0.62f, 0.88f, false, trim);
+    mb.addBox({-0.52f, 0.160f, -0.52f}, {0.52f, 0.190f, 0.52f}, trimCol, 2.0f, 0.2f, 0.82f, 0.96f, true, trim);
 
-    // Main multi-story masonry/glass shaft (2x3 integer window bays)
-    mb.addArchitecturalBox({-0.47f, 0.19f, -0.47f}, {0.47f, 0.89f, 0.47f}, bodyCol, 2.0f, 2.0f, 3.0f, 0.78f, 0.98f);
+    // Main multi-story masonry/glass shaft (2x3 integer window bays, cleanly separated from cornices)
+    mb.addArchitecturalBox({-0.47f, 0.192f, -0.47f}, {0.47f, 0.888f, 0.47f}, bodyCol, 2.0f, 2.0f, 3.0f, 0.78f, 0.98f);
 
-    // Window balcony ledges & Juliet railings (offset cleanly from shaft at z=±0.47)
+    // Window balcony ledges anchored cleanly INSIDE the shaft (solidTrimBone -> zero Z-fighting or window bleed!)
     for (float ly : {0.38f, 0.56f, 0.74f}) {
-        mb.addBox({-0.38f, ly,  0.472f}, {-0.08f, ly + 0.028f, 0.525f}, trimCol, 1.0f, 0.2f, 0.76f, 0.96f, true);
-        mb.addBox({ 0.08f, ly,  0.472f}, { 0.38f, ly + 0.028f, 0.525f}, trimCol, 1.0f, 0.2f, 0.76f, 0.96f, true);
-        mb.addBox({-0.38f, ly, -0.525f}, {-0.08f, ly + 0.028f, -0.472f}, trimCol, 1.0f, 0.2f, 0.76f, 0.96f, true);
-        mb.addBox({ 0.08f, ly, -0.525f}, { 0.38f, ly + 0.028f, -0.472f}, trimCol, 1.0f, 0.2f, 0.76f, 0.96f, true);
+        mb.addBox({-0.38f, ly,  0.455f}, {-0.08f, ly + 0.028f, 0.525f}, trimCol, 1.0f, 0.2f, 0.76f, 0.96f, true, trim);
+        mb.addBox({ 0.08f, ly,  0.455f}, { 0.38f, ly + 0.028f, 0.525f}, trimCol, 1.0f, 0.2f, 0.76f, 0.96f, true, trim);
+        mb.addBox({-0.38f, ly, -0.525f}, {-0.08f, ly + 0.028f, -0.455f}, trimCol, 1.0f, 0.2f, 0.76f, 0.96f, true, trim);
+        mb.addBox({ 0.08f, ly, -0.525f}, { 0.38f, ly + 0.028f, -0.455f}, trimCol, 1.0f, 0.2f, 0.76f, 0.96f, true, trim);
     }
 
-    // Crown cornice + parapet + rooftop penthouse (cleanly above roof deck y=0.96)
-    mb.addBox({-0.52f, 0.89f, -0.52f}, {0.52f, 0.935f, 0.52f}, trimCol, 2.0f, 0.25f, 0.86f, 1.0f, true);
-    mb.addBox({-0.48f, 0.936f, -0.48f}, {0.48f, 0.96f, 0.48f}, darkRoof, 1.5f, 0.15f, 0.88f, 0.96f, false);
-    mb.addBox({-0.30f, 0.962f, -0.32f}, {-0.04f, 1.00f, -0.08f}, trimCol * 0.85f, 0.6f, 0.4f, 0.86f, 1.0f, false);
-    mb.addBox({ 0.10f, 0.962f,  0.08f}, { 0.32f, 0.995f,  0.28f}, darkRoof * 1.2f, 0.5f, 0.4f, 0.86f, 1.0f, false);
+    // Crown cornice + parapet + rooftop penthouse (clean non-coplanar Y + solidTrimBone!)
+    mb.addBox({-0.52f, 0.890f, -0.52f}, {0.52f, 0.935f, 0.52f}, trimCol, 2.0f, 0.25f, 0.86f, 1.0f, true, trim);
+    mb.addBox({-0.48f, 0.937f, -0.48f}, {0.48f, 0.960f, 0.48f}, darkRoof, 1.5f, 0.15f, 0.88f, 0.96f, false, trim);
+    mb.addBox({-0.30f, 0.962f, -0.32f}, {-0.04f, 1.00f, -0.08f}, trimCol * 0.85f, 0.6f, 0.4f, 0.86f, 1.0f, false, trim);
+    mb.addBox({ 0.10f, 0.962f,  0.08f}, { 0.32f, 0.995f,  0.28f}, darkRoof * 1.2f, 0.5f, 0.4f, 0.86f, 1.0f, false, trim);
     return std::move(mb.data);
 }
 
@@ -789,18 +801,19 @@ MeshData buildVillaBuilding() {
     const Vec3 stuccoCol{1.0f, 0.98f, 0.94f};
     const Vec3 roofTile{0.76f, 0.34f, 0.22f};
     const Vec3 trimCol{0.92f, 0.90f, 0.86f};
+    const Vec4 trim = solidTrimBone();
 
-    mb.addBox({-0.48f, 0.00f, -0.48f}, {0.48f, 0.10f, 0.48f}, stoneBase, 2.0f, 0.5f, 0.62f, 0.88f, false);
-    mb.addArchitecturalBox({-0.44f, 0.10f, -0.44f}, {0.44f, 0.66f, 0.30f}, stuccoCol, 1.0f, 1.0f, 1.0f, 0.78f, 0.98f);
+    mb.addBox({-0.48f, 0.00f, -0.48f}, {0.48f, 0.098f, 0.48f}, stoneBase, 2.0f, 0.5f, 0.62f, 0.88f, false, trim);
+    mb.addArchitecturalBox({-0.44f, 0.100f, -0.44f}, {0.44f, 0.648f, 0.30f}, stuccoCol, 1.0f, 1.0f, 1.0f, 0.78f, 0.98f);
 
-    // Front porch overhang & turned columns
-    mb.addBox({-0.42f, 0.42f, 0.28f}, {0.42f, 0.47f, 0.49f}, roofTile * 0.92f, 1.5f, 0.3f, 0.80f, 0.96f, true);
-    mb.addCylinder({-0.35f, 0.10f, 0.45f}, {-0.35f, 0.42f, 0.45f}, 0.032f, 0.028f, 10, trimCol, false, false, 0.78f, 0.96f);
-    mb.addCylinder({ 0.35f, 0.10f, 0.45f}, { 0.35f, 0.42f, 0.45f}, 0.032f, 0.028f, 10, trimCol, false, false, 0.78f, 0.96f);
+    // Front porch overhang & turned columns (solid trim)
+    mb.addBox({-0.42f, 0.42f, 0.28f}, {0.42f, 0.47f, 0.49f}, roofTile * 0.92f, 1.5f, 0.3f, 0.80f, 0.96f, true, trim);
+    mb.addCylinder({-0.35f, 0.10f, 0.45f}, {-0.35f, 0.42f, 0.45f}, 0.032f, 0.028f, 10, trimCol, false, false, 0.78f, 0.96f, 1.0f, trim, trim);
+    mb.addCylinder({ 0.35f, 0.10f, 0.45f}, { 0.35f, 0.42f, 0.45f}, 0.032f, 0.028f, 10, trimCol, false, false, 0.78f, 0.96f, 1.0f, trim, trim);
 
-    // Pitched terracotta hip roof + chimney
-    mb.addFrustum(0.0f, -0.07f, 0.65f, 1.00f, 0.51f, 0.46f, 0.16f, 0.04f, roofTile, 2.0f, 1.5f, 0.84f, 1.0f, true, true);
-    mb.addBox({0.20f, 0.74f, -0.26f}, {0.31f, 0.98f, -0.15f}, stoneBase * 0.88f, 0.4f, 0.8f, 0.86f, 1.0f, false);
+    // Pitched terracotta hip roof + chimney (solid trim)
+    mb.addFrustum(0.0f, -0.07f, 0.650f, 1.00f, 0.51f, 0.46f, 0.16f, 0.04f, roofTile, 2.0f, 1.5f, 0.84f, 1.0f, true, true, trim);
+    mb.addBox({0.20f, 0.74f, -0.26f}, {0.31f, 0.98f, -0.15f}, stoneBase * 0.88f, 0.4f, 0.8f, 0.86f, 1.0f, false, trim);
     return std::move(mb.data);
 }
 
@@ -851,32 +864,32 @@ MeshData buildBankBuilding() {
     const Vec3 marbleStone{0.88f, 0.86f, 0.82f};
     const Vec3 brassGold{0.86f, 0.70f, 0.34f};
     const Vec3 darkPortal{0.18f, 0.20f, 0.24f};
+    const Vec4 trim = solidTrimBone();
 
-    // Grand 3-stepped granite entry plinth (front steps projecting to +0.50)
-    mb.addBox({-0.50f, 0.00f, -0.46f}, {0.50f, 0.035f, 0.50f}, marbleStone * 0.88f, 2.0f, 0.2f, 0.65f, 0.88f, false);
-    mb.addBox({-0.49f, 0.035f, -0.46f}, {0.49f, 0.070f, 0.46f}, marbleStone * 0.92f, 2.0f, 0.2f, 0.72f, 0.92f, false);
-    mb.addBox({-0.48f, 0.070f, -0.46f}, {0.48f, 0.105f, 0.42f}, marbleStone * 0.96f, 2.0f, 0.2f, 0.80f, 0.96f, false);
+    // Grand 3-stepped granite entry plinth (solid trim, clean non-coplanar steps!)
+    mb.addBox({-0.50f, 0.000f, -0.46f}, {0.50f, 0.034f, 0.50f}, marbleStone * 0.88f, 2.0f, 0.2f, 0.65f, 0.88f, false, trim);
+    mb.addBox({-0.49f, 0.035f, -0.46f}, {0.49f, 0.069f, 0.46f}, marbleStone * 0.92f, 2.0f, 0.2f, 0.72f, 0.92f, false, trim);
+    mb.addBox({-0.48f, 0.070f, -0.46f}, {0.48f, 0.104f, 0.42f}, marbleStone * 0.96f, 2.0f, 0.2f, 0.80f, 0.96f, false, trim);
 
     // Main bank hall body with crisp 2x1 MarbleStorefront showcase windows (cubemap interior mapped!)
-    mb.addArchitecturalBox({-0.46f, 0.105f, -0.45f}, {0.46f, 0.76f, 0.26f}, marbleMain, 2.0f, 2.0f, 1.0f, 0.78f, 0.98f);
+    mb.addArchitecturalBox({-0.46f, 0.106f, -0.45f}, {0.46f, 0.758f, 0.26f}, marbleMain, 2.0f, 2.0f, 1.0f, 0.78f, 0.98f);
 
-    // Side pilasters framing the tall lobby windows
-    for (float sz : {-0.43f, -0.14f, 0.14f, 0.25f}) {
-        mb.addBox({-0.485f, 0.105f, sz - 0.025f}, {-0.455f, 0.76f, sz + 0.025f}, marbleStone, 0.2f, 1.5f, 0.76f, 0.98f, false);
-        mb.addBox({ 0.455f, 0.105f, sz - 0.025f}, { 0.485f, 0.76f, sz + 0.025f}, marbleStone, 0.2f, 1.5f, 0.76f, 0.98f, false);
+    // Side pilasters anchored into bank wall (solid trim -> NEVER triggers windows!)
+    for (float sz : {-0.43f, -0.14f, 0.14f, 0.24f}) {
+        mb.addBox({-0.488f, 0.106f, sz - 0.025f}, {-0.440f, 0.758f, sz + 0.025f}, marbleStone, 0.2f, 1.5f, 0.76f, 0.98f, false, trim);
+        mb.addBox({ 0.440f, 0.106f, sz - 0.025f}, { 0.488f, 0.758f, sz + 0.025f}, marbleStone, 0.2f, 1.5f, 0.76f, 0.98f, false, trim);
     }
 
-    // Recessed grand revolving entry doorway frame at center +Z (clean non-coplanar offsets)
-    mb.addBox({-0.14f, 0.107f, 0.264f}, {0.14f, 0.454f, 0.292f}, darkPortal, 0.5f, 0.8f, 0.60f, 0.85f, false);
-    mb.addBox({-0.155f, 0.456f, 0.264f}, {0.155f, 0.495f, 0.312f}, brassGold, 0.6f, 0.2f, 0.88f, 1.0f, true);
-    // Revolving brass door mullion cross
-    mb.addBox({-0.012f, 0.107f, 0.294f}, {0.012f, 0.454f, 0.310f}, brassGold, 0.1f, 0.6f, 0.82f, 0.98f, false);
+    // Grand entry doorway anchored cleanly into +Z facade (solid trim, zero gap!)
+    mb.addBox({-0.14f, 0.107f, 0.245f}, {0.14f, 0.454f, 0.295f}, darkPortal, 0.5f, 0.8f, 0.60f, 0.85f, false, trim);
+    mb.addBox({-0.155f, 0.456f, 0.245f}, {0.155f, 0.495f, 0.315f}, brassGold, 0.6f, 0.2f, 0.88f, 1.0f, true, trim);
+    mb.addBox({-0.012f, 0.107f, 0.295f}, {0.012f, 0.454f, 0.312f}, brassGold, 0.1f, 0.6f, 0.82f, 0.98f, false, trim);
 
-    // 6 Monumental Fluted Classical Stone Columns along the +Z Portico!
+    // 6 Monumental Fluted Classical Stone Columns along the +Z Portico (solid trim)
     const float colXs[6] = {-0.40f, -0.24f, -0.095f, 0.095f, 0.24f, 0.40f};
     for (float cx : colXs) {
         std::vector<MeshBuilder::LathePt> colProf = {
-            {0.105f, 0.044f, marbleStone * 0.92f, 0.70f},
+            {0.106f, 0.044f, marbleStone * 0.92f, 0.70f},
             {0.135f, 0.042f, marbleStone * 0.96f, 0.78f},
             {0.155f, 0.034f, marbleMain,          0.84f},
             {0.440f, 0.032f, marbleMain,          0.92f},
@@ -884,34 +897,30 @@ MeshData buildBankBuilding() {
             {0.720f, 0.038f, marbleStone,         0.98f},
             {0.755f, 0.046f, marbleStone,         1.00f}
         };
-        mb.addLathe(colProf, 14, false, {cx, 0.0f, 0.37f}, true);
-        // Square plinth base & capital abacus
-        mb.addBox({cx - 0.048f, 0.105f, 0.322f}, {cx + 0.048f, 0.135f, 0.418f}, marbleStone, 0.2f, 0.2f, 0.70f, 0.90f, false);
-        mb.addBox({cx - 0.050f, 0.735f, 0.320f}, {cx + 0.050f, 0.765f, 0.420f}, marbleStone, 0.2f, 0.2f, 0.90f, 1.0f, true);
+        mb.addLathe(colProf, 14, false, {cx, 0.0f, 0.37f}, true, trim);
+        mb.addBox({cx - 0.048f, 0.106f, 0.322f}, {cx + 0.048f, 0.135f, 0.418f}, marbleStone, 0.2f, 0.2f, 0.70f, 0.90f, false, trim);
+        mb.addBox({cx - 0.050f, 0.735f, 0.320f}, {cx + 0.050f, 0.758f, 0.420f}, marbleStone, 0.2f, 0.2f, 0.90f, 1.0f, true, trim);
     }
 
-    // Monumental Entablature & Carved Cornice spanning portico and main hall
-    mb.addBox({-0.50f, 0.76f, -0.48f}, {0.50f, 0.835f, 0.45f}, marbleStone, 2.0f, 0.3f, 0.86f, 0.98f, true);
-    mb.addBox({-0.525f, 0.835f, -0.50f}, {0.525f, 0.875f, 0.48f}, marbleMain, 2.0f, 0.2f, 0.90f, 1.0f, true);
-    // Brushed gold frieze trim band across portico front (solid underside!)
-    mb.addBox({-0.46f, 0.785f, 0.452f}, {0.46f, 0.818f, 0.472f}, brassGold, 1.5f, 0.15f, 0.92f, 1.0f, true);
+    // Monumental Entablature & Carved Cornice (solid trim, clean non-coplanar Y!)
+    mb.addBox({-0.50f, 0.760f, -0.48f}, {0.50f, 0.834f, 0.45f}, marbleStone, 2.0f, 0.3f, 0.86f, 0.98f, true, trim);
+    mb.addBox({-0.525f, 0.836f, -0.50f}, {0.525f, 0.874f, 0.48f}, marbleMain, 2.0f, 0.2f, 0.90f, 1.0f, true, trim);
+    mb.addBox({-0.46f, 0.785f, 0.440f}, {0.46f, 0.818f, 0.474f}, brassGold, 1.5f, 0.15f, 0.92f, 1.0f, true, trim);
 
-    // Classical Triangular Neoclassical Pediment crowning the +Z Portico!
+    // Classical Triangular Neoclassical Pediment (solid trim)
     const float pZ0 = 0.25f, pZ1 = 0.465f;
-    const float pY0 = 0.875f, pYPeak = 1.00f;
-    // Front & back tympanum triangles
+    const float pY0 = 0.876f, pYPeak = 1.00f;
     mb.addTri({-0.48f, pY0, pZ1}, {0.48f, pY0, pZ1}, {0.0f, pYPeak, pZ1},
-              {0,1}, {1,1}, {0.5f,0}, marbleMain, 0.92f, 0.92f, 1.0f, {0,0,1});
+              {0,1}, {1,1}, {0.5f,0}, marbleMain, 0.92f, 0.92f, 1.0f, {0,0,1}, trim);
     mb.addTri({0.48f, pY0, pZ0}, {-0.48f, pY0, pZ0}, {0.0f, pYPeak, pZ0},
-              {0,1}, {1,1}, {0.5f,0}, marbleStone, 0.90f, 0.90f, 1.0f, {0,0,-1});
-    // Left & right raking roof slopes of pediment
+              {0,1}, {1,1}, {0.5f,0}, marbleStone, 0.90f, 0.90f, 1.0f, {0,0,-1}, trim);
     mb.addQuad({-0.51f, pY0, pZ0}, {-0.51f, pY0, pZ1 + 0.02f}, {0.0f, pYPeak + 0.015f, pZ1 + 0.02f}, {0.0f, pYPeak + 0.015f, pZ0},
-               {0,0}, {1,0}, {1,1}, {0,1}, marbleStone * 0.94f, 0.92f, 0.94f, 1.0f, 1.0f);
+               {0,0}, {1,0}, {1,1}, {0,1}, marbleStone * 0.94f, 0.92f, 0.94f, 1.0f, 1.0f, Vec3(0.0f), trim);
     mb.addQuad({0.0f, pYPeak + 0.015f, pZ0}, {0.0f, pYPeak + 0.015f, pZ1 + 0.02f}, {0.51f, pY0, pZ1 + 0.02f}, {0.51f, pY0, pZ0},
-               {0,0}, {1,0}, {1,1}, {0,1}, marbleStone * 0.94f, 1.0f, 1.0f, 0.94f, 0.92f);
+               {0,0}, {1,0}, {1,1}, {0,1}, marbleStone * 0.94f, 1.0f, 1.0f, 0.94f, 0.92f, Vec3(0.0f), trim);
 
-    // Rooftop skylight dome over main vault hall
-    mb.addEllipsoid({0.0f, 0.87f, -0.10f}, {0.20f, 0.11f, 0.18f}, 8, 14, {0.72f, 0.80f, 0.86f}, 0.0f, 1, 0.88f, 1.0f);
+    // Rooftop skylight dome over main vault hall (solid trim)
+    mb.addEllipsoid({0.0f, 0.874f, -0.10f}, {0.20f, 0.11f, 0.18f}, 8, 14, {0.72f, 0.80f, 0.86f}, 0.0f, 1, 0.88f, 1.0f, trim);
     return std::move(mb.data);
 }
 
@@ -924,28 +933,28 @@ MeshData buildJewelryStore() {
     const Vec3 onyxTrim{0.18f, 0.19f, 0.22f};
     const Vec3 goldTrim{0.92f, 0.76f, 0.34f};
     const Vec3 canopyVelvet{0.14f, 0.18f, 0.28f};
+    const Vec4 trim = solidTrimBone();
 
-    // Polished dark onyx granite base plinth
-    mb.addBox({-0.50f, 0.00f, -0.48f}, {0.50f, 0.11f, 0.46f}, onyxTrim, 2.0f, 0.3f, 0.62f, 0.88f, false);
+    // Polished dark onyx granite base plinth (solid trim)
+    mb.addBox({-0.50f, 0.00f, -0.48f}, {0.50f, 0.108f, 0.46f}, onyxTrim, 2.0f, 0.3f, 0.62f, 0.88f, false, trim);
 
     // Main luxury boutique structure (clean MarbleStorefront showcase windows!)
-    mb.addArchitecturalBox({-0.48f, 0.11f, -0.46f}, {0.48f, 0.90f, 0.42f}, marbleBody, 2.0f, 2.0f, 1.0f, 0.78f, 0.98f);
+    mb.addArchitecturalBox({-0.48f, 0.110f, -0.46f}, {0.48f, 0.898f, 0.42f}, marbleBody, 2.0f, 2.0f, 1.0f, 0.78f, 0.98f);
 
-    // Curved protruding twin showcase bay windows on +Z flanking central entry vestibule (zero overlap with pilasters!)
+    // Twin protruding showcase bay windows anchored deeply into wall (z=0.400..0.482 -> clean 1.1m projection, zero Z-fighting!)
     for (float sx : {-0.285f, 0.285f}) {
-        mb.addArchitecturalBox({sx - 0.142f, 0.132f, 0.422f}, {sx + 0.142f, 0.542f, 0.474f}, marbleBody, 1.0f, 0.5f, 0.5f, 0.82f, 0.98f);
-        // Gold showcase bezel frame cleanly above & below bay window
-        mb.addBox({sx - 0.152f, 0.111f, 0.422f}, {sx + 0.152f, 0.131f, 0.490f}, goldTrim, 0.5f, 0.1f, 0.86f, 1.0f, true);
-        mb.addBox({sx - 0.152f, 0.543f, 0.422f}, {sx + 0.152f, 0.574f, 0.490f}, goldTrim, 0.5f, 0.1f, 0.90f, 1.0f, true);
+        mb.addArchitecturalBox({sx - 0.142f, 0.132f, 0.400f}, {sx + 0.142f, 0.542f, 0.482f}, marbleBody, 1.0f, 0.5f, 0.5f, 0.82f, 0.98f);
+        mb.addBox({sx - 0.152f, 0.111f, 0.400f}, {sx + 0.152f, 0.131f, 0.494f}, goldTrim, 0.5f, 0.1f, 0.86f, 1.0f, true, trim);
+        mb.addBox({sx - 0.152f, 0.543f, 0.400f}, {sx + 0.152f, 0.574f, 0.494f}, goldTrim, 0.5f, 0.1f, 0.90f, 1.0f, true, trim);
     }
 
-    // Polished marble corner & vestibule pilasters cleanly proud of showcase bays (zero coplanar Z-fighting!)
+    // Polished marble corner & vestibule pilasters (solid trim, anchored into wall!)
     for (float px : {-0.474f, -0.102f, 0.102f, 0.474f}) {
-        mb.addBox({px - 0.026f, 0.111f, 0.422f}, {px + 0.026f, 0.600f, 0.494f}, onyxTrim * 1.3f, 0.2f, 1.0f, 0.76f, 0.96f, false);
-        mb.addBox({px - 0.032f, 0.601f, 0.422f}, {px + 0.032f, 0.635f, 0.502f}, goldTrim, 0.2f, 0.1f, 0.90f, 1.0f, true);
+        mb.addBox({px - 0.026f, 0.111f, 0.400f}, {px + 0.026f, 0.600f, 0.498f}, onyxTrim * 1.3f, 0.2f, 1.0f, 0.76f, 0.96f, false, trim);
+        mb.addBox({px - 0.032f, 0.601f, 0.400f}, {px + 0.032f, 0.635f, 0.506f}, goldTrim, 0.2f, 0.1f, 0.90f, 1.0f, true, trim);
     }
 
-    // Sculpted curved designer awning canopy over the +Z entrance (double-sided so solid from below!)
+    // Sculpted curved designer awning canopy over the +Z entrance (solid trim)
     constexpr int AWNING_SEGS = 8;
     for (int i = 0; i < AWNING_SEGS; ++i) {
         float t0 = float(i) / float(AWNING_SEGS);
@@ -955,19 +964,17 @@ MeshData buildJewelryStore() {
         float y0 = 0.64f - 0.085f * (t0 * t0);
         float y1 = 0.64f - 0.085f * (t1 * t1);
         mb.addQuad({-0.46f, y0, z0}, {0.46f, y0, z0}, {0.46f, y1, z1}, {-0.46f, y1, z1},
-                   {0,t0}, {2,t0}, {2,t1}, {0,t1}, canopyVelvet, 0.92f, 0.92f, 0.88f, 0.88f);
-        // Underside soffit slightly below top surface
+                   {0,t0}, {2,t0}, {2,t1}, {0,t1}, canopyVelvet, 0.92f, 0.92f, 0.88f, 0.88f, Vec3(0.0f), trim);
         mb.addQuad({-0.46f, y0 - 0.008f, z0}, {-0.46f, y1 - 0.008f, z1}, {0.46f, y1 - 0.008f, z1}, {0.46f, y0 - 0.008f, z0},
-                   {0,t0}, {0,t1}, {2,t1}, {2,t0}, canopyVelvet * 0.65f, 0.72f, 0.70f, 0.70f, 0.72f, {0, -1, 0});
+                   {0,t0}, {0,t1}, {2,t1}, {2,t0}, canopyVelvet * 0.65f, 0.72f, 0.70f, 0.70f, 0.72f, {0, -1, 0}, trim);
     }
-    // Gold canopy front trim valance
-    mb.addBox({-0.465f, 0.535f, 0.56f}, {0.465f, 0.565f, 0.585f}, goldTrim, 2.0f, 0.1f, 0.90f, 1.0f, true);
+    mb.addBox({-0.465f, 0.535f, 0.56f}, {0.465f, 0.565f, 0.585f}, goldTrim, 2.0f, 0.1f, 0.90f, 1.0f, true, trim);
 
-    // Illuminated boutique signage frieze & ornate rooftop cornice (solid undersides + clean non-coplanar offsets!)
-    mb.addBox({-0.46f, 0.65f, 0.423f}, {0.46f, 0.75f, 0.460f}, onyxTrim, 1.5f, 0.3f, 0.88f, 0.98f, true);
-    mb.addBox({-0.42f, 0.675f, 0.462f}, {0.42f, 0.725f, 0.478f}, goldTrim * 1.05f, 1.2f, 0.15f, 0.96f, 1.0f, true);
-    mb.addBox({-0.52f, 0.902f, -0.49f}, {0.52f, 0.955f, 0.47f}, marbleBody * 0.94f, 2.0f, 0.2f, 0.88f, 1.0f, true);
-    mb.addBox({-0.49f, 0.957f, -0.46f}, {0.49f, 1.00f, 0.44f}, onyxTrim * 1.4f, 1.5f, 0.15f, 0.90f, 1.0f, false);
+    // Illuminated boutique signage frieze & ornate rooftop cornice (solid trim, anchored into wall!)
+    mb.addBox({-0.46f, 0.65f, 0.405f}, {0.46f, 0.75f, 0.465f}, onyxTrim, 1.5f, 0.3f, 0.88f, 0.98f, true, trim);
+    mb.addBox({-0.42f, 0.675f, 0.455f}, {0.42f, 0.725f, 0.482f}, goldTrim * 1.05f, 1.2f, 0.15f, 0.96f, 1.0f, true, trim);
+    mb.addBox({-0.52f, 0.900f, -0.49f}, {0.52f, 0.955f, 0.47f}, marbleBody * 0.94f, 2.0f, 0.2f, 0.88f, 1.0f, true, trim);
+    mb.addBox({-0.49f, 0.957f, -0.46f}, {0.49f, 1.00f, 0.44f}, onyxTrim * 1.4f, 1.5f, 0.15f, 0.90f, 1.0f, false, trim);
     return std::move(mb.data);
 }
 
@@ -982,34 +989,34 @@ MeshData buildCornerStore() {
     const Vec3 awningB{0.96f, 0.95f, 0.92f};
     const Vec3 signBg{0.14f, 0.24f, 0.38f};
     const Vec3 doorDark{0.18f, 0.22f, 0.26f};
+    const Vec4 trim = solidTrimBone();
 
-    mb.addBox({-0.49f, 0.00f, -0.48f}, {0.49f, 0.12f, 0.46f}, {0.52f, 0.50f, 0.48f}, 2.0f, 0.3f, 0.62f, 0.86f, false);
-    mb.addArchitecturalBox({-0.48f, 0.12f, -0.46f}, {0.48f, 0.84f, 0.44f}, wallCol, 2.0f, 2.0f, 1.0f, 0.76f, 0.96f);
+    mb.addBox({-0.49f, 0.00f, -0.48f}, {0.49f, 0.118f, 0.46f}, {0.52f, 0.50f, 0.48f}, 2.0f, 0.3f, 0.62f, 0.86f, false, trim);
+    mb.addArchitecturalBox({-0.48f, 0.120f, -0.46f}, {0.48f, 0.838f, 0.44f}, wallCol, 2.0f, 2.0f, 1.0f, 0.76f, 0.96f);
 
-    // Recessed glass entry door on +Z center-right (cleanly proud of wall z=0.44)
-    mb.addBox({0.06f, 0.122f, 0.443f}, {0.28f, 0.558f, 0.468f}, doorDark, 0.4f, 0.8f, 0.65f, 0.88f, false);
+    // Entry door anchored into +Z wall (solid trim)
+    mb.addBox({0.06f, 0.122f, 0.425f}, {0.28f, 0.558f, 0.472f}, doorDark, 0.4f, 0.8f, 0.65f, 0.88f, false, trim);
 
-    // Striped slanted neighborhood storefront awning (solid double-sided from below!)
+    // Striped slanted neighborhood storefront awning (solid trim)
     for (int s = 0; s < 8; ++s) {
         float x0 = lerpf(-0.46f, 0.46f, float(s) / 8.0f);
         float x1 = lerpf(-0.46f, 0.46f, float(s + 1) / 8.0f);
         const Vec3& sc = (s & 1) ? awningB : awningA;
         mb.addQuad({x0, 0.64f, 0.44f}, {x1, 0.64f, 0.44f}, {x1, 0.52f, 0.60f}, {x0, 0.52f, 0.60f},
-                   {0,0}, {0.25f,0}, {0.25f,1}, {0,1}, sc, 0.96f, 0.96f, 0.86f, 0.86f);
+                   {0,0}, {0.25f,0}, {0.25f,1}, {0,1}, sc, 0.96f, 0.96f, 0.86f, 0.86f, Vec3(0.0f), trim);
         mb.addQuad({x0, 0.632f, 0.44f}, {x0, 0.512f, 0.60f}, {x1, 0.512f, 0.60f}, {x1, 0.632f, 0.44f},
-                   {0,0}, {0,1}, {0.25f,1}, {0.25f,0}, sc * 0.68f, 0.74f, 0.72f, 0.72f, 0.74f, {0, -1, 0});
-        // Front hanging valance flap (front + back)
+                   {0,0}, {0,1}, {0.25f,1}, {0.25f,0}, sc * 0.68f, 0.74f, 0.72f, 0.72f, 0.74f, {0, -1, 0}, trim);
         mb.addQuad({x0, 0.47f, 0.60f}, {x1, 0.47f, 0.60f}, {x1, 0.52f, 0.60f}, {x0, 0.52f, 0.60f},
-                   {0,0}, {0.25f,0}, {0.25f,0.2f}, {0,0.2f}, sc * 0.92f, 0.82f, 0.82f, 0.88f, 0.88f, {0,0,1});
+                   {0,0}, {0.25f,0}, {0.25f,0.2f}, {0,0.2f}, sc * 0.92f, 0.82f, 0.82f, 0.88f, 0.88f, {0,0,1}, trim);
         mb.addQuad({x1, 0.47f, 0.594f}, {x0, 0.47f, 0.594f}, {x0, 0.52f, 0.594f}, {x1, 0.52f, 0.594f},
-                   {0,0}, {0.25f,0}, {0.25f,0.2f}, {0,0.2f}, sc * 0.68f, 0.74f, 0.74f, 0.78f, 0.78f, {0,0,-1});
+                   {0,0}, {0.25f,0}, {0.25f,0.2f}, {0,0.2f}, sc * 0.68f, 0.74f, 0.74f, 0.78f, 0.78f, {0,0,-1}, trim);
     }
 
-    // Storefront sign fascia board + parapet wall + rooftop AC unit (non-coplanar offsets)
-    mb.addBox({-0.46f, 0.66f, 0.445f}, {0.46f, 0.82f, 0.492f}, signBg, 1.5f, 0.3f, 0.88f, 0.98f, true);
-    mb.addBox({-0.51f, 0.842f, -0.49f}, {0.51f, 0.91f, 0.48f}, trimCol, 2.0f, 0.2f, 0.88f, 1.0f, true);
-    mb.addBox({-0.30f, 0.912f, -0.30f}, {-0.04f, 1.00f, -0.06f}, {0.52f, 0.55f, 0.58f}, 0.6f, 0.5f, 0.84f, 0.98f, false);
-    mb.addCylinder({0.18f, 0.912f, -0.18f}, {0.18f, 0.99f, -0.18f}, 0.08f, 0.08f, 10, {0.46f, 0.48f, 0.52f}, false, true, 0.84f, 0.98f);
+    // Storefront sign fascia board + parapet wall + rooftop AC unit (solid trim)
+    mb.addBox({-0.46f, 0.66f, 0.425f}, {0.46f, 0.82f, 0.495f}, signBg, 1.5f, 0.3f, 0.88f, 0.98f, true, trim);
+    mb.addBox({-0.51f, 0.840f, -0.49f}, {0.51f, 0.910f, 0.48f}, trimCol, 2.0f, 0.2f, 0.88f, 1.0f, true, trim);
+    mb.addBox({-0.30f, 0.912f, -0.30f}, {-0.04f, 1.00f, -0.06f}, {0.52f, 0.55f, 0.58f}, 0.6f, 0.5f, 0.84f, 0.98f, false, trim);
+    mb.addCylinder({0.18f, 0.912f, -0.18f}, {0.18f, 0.99f, -0.18f}, 0.08f, 0.08f, 10, {0.46f, 0.48f, 0.52f}, false, true, 0.84f, 0.98f, 1.0f, trim, trim);
     return std::move(mb.data);
 }
 
