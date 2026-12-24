@@ -27,6 +27,11 @@ void InputState::onMouseMoveDelta(float dx, float dy) {
     m_mouseDY += dy;
 }
 
+void InputState::onMousePos(float x, float y) {
+    m_mouseX = x;
+    m_mouseY = y;
+}
+
 void InputState::onMouseButton(int button, bool down) {
     if (button >= 0 && button < static_cast<int>(m_mouseDown.size())) {
         m_mouseDown[static_cast<size_t>(button)] = down;

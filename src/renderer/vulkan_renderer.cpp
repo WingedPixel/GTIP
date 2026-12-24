@@ -45,7 +45,7 @@ constexpr uint32_t CSM_RESOLUTION = 4096;
 constexpr uint32_t ENV_PROBE_RESOLUTION = 512;
 constexpr uint32_t ENV_PROBE_MIP_LEVELS = 6; // 512, 256, 128, 64, 32, 16
 constexpr uint32_t MAX_PARTICLES = 4096;
-constexpr uint32_t MAX_HUD_VERTICES = 65536;
+constexpr uint32_t MAX_HUD_VERTICES = 262144;
 constexpr uint32_t BLOOM_MIP_COUNT = 4;
 
 struct HudVertex {
@@ -3534,7 +3534,7 @@ struct VulkanRenderer::Impl {
 
         ubo.lightCount = lightCount;
         ubo.frameIndex = frameCounter;
-        ubo.debugViewMode = static_cast<uint32_t>(std::clamp(settings.debugViewMode, 0, 17));
+        ubo.debugViewMode = static_cast<uint32_t>(std::clamp(settings.debugViewMode, 0, DEBUG_VIEW_COUNT - 1));
 
         std::memcpy(frame.sceneUBO.mapped, &ubo, sizeof(SceneUBO));
 
@@ -4248,15 +4248,16 @@ struct VulkanRenderer::Impl {
                 hb.addText(bx + 14.0f, by + 9.0f, sc, hud.interactPrompt, colWhite);
             }
 
-            if (!hud.statusBanner.empty()) {
-                const float sc = 2.2f;
+            if (!hud.statusBanner.empty() && !settings.debugMenuOpen) {
+                const float sc = 2.0f;
                 const float tw = hb.measureText(hud.statusBanner, sc);
                 const float bw = tw + 34.0f;
                 const float bx = cx - bw * 0.5f;
-                const float by = 32.0f;
-                hb.addRect(bx, by, bw, 38.0f, Vec4{0.08f, 0.04f, 0.04f, 0.80f});
+                const bool hasTopBar = settings.showDebugOverlay || settings.debugViewMode > 0 || settings.wireframeMode != WireframeMode::Off;
+                const float by = hasTopBar ? 54.0f : 32.0f;
+                hb.addRect(bx, by, bw, 34.0f, Vec4{0.08f, 0.04f, 0.04f, 0.80f});
                 hb.addRect(bx, by, bw, 3.0f, colGold);
-                hb.addText(bx + 17.0f, by + 11.0f, sc, hud.statusBanner, colGold);
+                hb.addText(bx + 17.0f, by + 10.0f, sc, hud.statusBanner, colGold);
             }
 
             // Center-Bottom: Sleek HEIST IN PROGRESS Bar
@@ -4369,7 +4370,7 @@ struct VulkanRenderer::Impl {
             hb.addText(px + 12.0f, py + 168.0f, 1.35f,
                        "WASD MOVE | F CAR/BOAT | E ROB | V CAM | Z WIREFRAME", colMuted);
             hb.addText(px + 12.0f, py + 184.0f, 1.35f,
-                       "F1 HUD | F4 WEATHER | F12 DEBUG | BKSP FINAL | [ ] TIME", colMuted);
+                       "F1 HUD | F4 WEATHER | F12 MENU | BKSP FINAL | [ ] TIME", colMuted);
         } else {
             hb.addRect(18.0f, 18.0f, 152.0f, 24.0f, colBgDark);
             char miniBuf[48];
@@ -4377,43 +4378,116 @@ struct VulkanRenderer::Impl {
             hb.addText(26.0f, 24.0f, 1.5f, miniBuf, colGold);
         }
 
-        // Prominent Top-Center Offscreen / PostFX Debug Buffer Indicator when F12 Debug View is active!
-        if (settings.debugViewMode > 0 && settings.debugViewMode <= 17) {
-            static const char* kHudViewLabels[18] = {
-                "FINAL OUTPUT",
-                "01/17 G-BUFFER ALBEDO",
-                "02/17 G-BUFFER WORLD NORMALS",
-                "03/17 G-BUFFER ROUGH/METAL/COAT",
-                "04/17 G-BUFFER EMISSIVE & INTERIORS",
-                "05/17 G-BUFFER MOTION VECTORS",
-                "06/17 LINEARIZED SCENE DEPTH",
-                "07/17 32-BIT VBAO (BLURRED)",
-                "08/17 SDSM CSM CASCADE SPLITS",
-                "09/17 SCREEN-SPACE REFLECTIONS",
-                "10/17 SSR CONFIDENCE MASK",
-                "11/17 DYNAMIC GI / ENV PROBE",
-                "12/17 HDR BLOOM BUFFER",
-                "13/17 GLARE & LENS FLARE ONLY",
-                "14/17 4-CASCADE SHADOW MAPS (2X2)",
-                "15/17 SPLIT: FINAL|SSAO|SSR|BLOOM",
-                "16/17 SIGGRAPH VOLUMETRIC CLOUDS",
-                "17/17 RAIN WETNESS & PUDDLE MAP"
+        // Top-Center Interactive Debug View Dropdown Selector (open/close with [F12] or click!)
+        const bool showDebugDropdownBar = settings.showDebugOverlay || settings.debugMenuOpen || settings.debugViewMode > 0;
+        const DebugDropdownLayout dd = DebugDropdownLayout::compute(W, H);
+        if (showDebugDropdownBar) {
+            const bool activeDbg = (settings.debugViewMode > 0) || settings.debugMenuOpen;
+            const Vec4 hdrBg = settings.debugMenuOpen
+                ? Vec4{0.06f, 0.11f, 0.18f, 0.94f}
+                : Vec4{0.04f, 0.07f, 0.12f, 0.86f};
+            const Vec4 hdrBorder = activeDbg ? colCyan : Vec4{0.35f, 0.50f, 0.68f, 0.55f};
+            hb.addRect(dd.x, dd.y, dd.w, dd.headerH, hdrBg);
+            hb.addRect(dd.x, dd.y, dd.w, 2.5f, activeDbg ? colCyan : colGold);
+            hb.addRectOutline(dd.x, dd.y, dd.w, dd.headerH, 1.2f, hdrBorder);
+
+            std::string hdrTxt = std::string("DEBUG [F12]: ") + getDebugViewLabel(settings.debugViewMode);
+            if (hdrTxt.size() > 41) hdrTxt = hdrTxt.substr(0, 41);
+            hb.addText(dd.x + 10.0f, dd.y + 9.0f, 1.38f, hdrTxt, activeDbg ? colCyan : colWhite, false);
+
+            // Crisp vector dropdown chevron button on the right side of the header
+            const float btnX = dd.x + dd.w - 26.0f;
+            hb.addRect(btnX, dd.y + 3.0f, 23.0f, dd.headerH - 6.0f, Vec4{0.10f, 0.18f, 0.28f, 0.85f});
+            const float cxChev = btnX + 11.5f;
+            const float cyChev = dd.y + dd.headerH * 0.5f;
+            if (settings.debugMenuOpen) {
+                hb.pushTri({cxChev, cyChev - 4.0f}, {cxChev + 5.5f, cyChev + 3.5f}, {cxChev - 5.5f, cyChev + 3.5f}, colCyan);
+            } else {
+                hb.pushTri({cxChev - 5.5f, cyChev - 3.5f}, {cxChev + 5.5f, cyChev - 3.5f}, {cxChev, cyChev + 4.0f}, colGold);
+            }
+
+            if (settings.debugMenuOpen) {
+                const float footerH = 22.0f;
+                const float totalListH = dd.listH + footerH;
+                hb.addRect(dd.x - 2.0f, dd.listY - 2.0f, dd.w + 4.0f, totalListH + 4.0f, Vec4{0.01f, 0.02f, 0.04f, 0.55f});
+                hb.addRect(dd.x, dd.listY, dd.w, totalListH, Vec4{0.04f, 0.06f, 0.10f, 0.94f});
+                hb.addRectOutline(dd.x, dd.listY, dd.w, totalListH, 1.4f, colCyan);
+
+                const float txtScale = (dd.rowH >= 20.0f) ? 1.40f : 1.25f;
+                const float txtPadY = std::max(2.0f, (dd.rowH - 7.0f * txtScale) * 0.5f);
+                for (int i = 0; i < DEBUG_VIEW_COUNT; ++i) {
+                    const float ry = dd.listY + 4.0f + float(i) * dd.rowH;
+                    const bool isSelected = (i == settings.debugViewMode);
+                    const bool isHovered  = (i == settings.debugMenuHover);
+                    if (isHovered) {
+                        hb.addRect(dd.x + 3.0f, ry, dd.w - 6.0f, dd.rowH - 1.0f, Vec4{0.12f, 0.34f, 0.48f, 0.85f});
+                    } else if (isSelected) {
+                        hb.addRect(dd.x + 3.0f, ry, dd.w - 6.0f, dd.rowH - 1.0f, Vec4{0.18f, 0.16f, 0.06f, 0.78f});
+                    }
+                    if (isSelected) {
+                        hb.addRect(dd.x + 3.0f, ry, 4.0f, dd.rowH - 1.0f, colGold);
+                    }
+                    const Vec4 rowCol = isHovered ? colWhite : (isSelected ? colGold : colMuted);
+                    hb.addText(dd.x + 12.0f, ry + txtPadY, txtScale, getDebugViewLabel(i), rowCol, false);
+                    if (isSelected) {
+                        hb.addText(dd.x + dd.w - 48.0f, ry + txtPadY, 1.2f, "ACTIVE", colGreen, false);
+                    }
+                }
+
+                // Footer control hint inside dropdown
+                const float fy = dd.listY + dd.listH;
+                hb.addRect(dd.x + 2.0f, fy, dd.w - 4.0f, footerH - 2.0f, Vec4{0.06f, 0.09f, 0.15f, 0.92f});
+                hb.addText(dd.x + 10.0f, fy + 6.0f, 1.20f,
+                           "CLICK ITEM OR UP/DOWN + ENTER  |  BKSP RESET", colCyan, false);
+            }
+        }
+
+        // Labels & Mip Legend for Mode 18: Runtime Virtual Texture (RVT) Pages Inspector!
+        if (settings.debugViewMode == 18) {
+            const float aspect = W / std::max(1.0f, H);
+            const float pipH = 0.285f;
+            const float pipW = pipH / std::max(aspect, 0.5f);
+            const float x0 = (1.0f - 0.018f - pipW) * W;
+            const float pw = pipW * W;
+            const float yTopLabel = 0.255f * H - 20.0f;
+            const float yBotLabel = (0.255f + pipH + 0.042f) * H - 20.0f;
+
+            hb.addRect(x0, yTopLabel, pw, 18.0f, Vec4{0.04f, 0.07f, 0.12f, 0.88f});
+            hb.addText(x0 + 6.0f, yTopLabel + 5.0f, 1.20f, "RVT PHYSICAL CACHE 16X16", colCyan, false);
+
+            hb.addRect(x0, yBotLabel, pw, 18.0f, Vec4{0.04f, 0.07f, 0.12f, 0.88f});
+            hb.addText(x0 + 6.0f, yBotLabel + 5.0f, 1.20f, "RVT PAGE TABLE 256X256", colGold, false);
+
+            // Compact bottom-center RVT Mip-Level Color Legend
+            const float legW = 472.0f;
+            const float legX = (W - legW) * 0.5f;
+            const float legY = H - 36.0f;
+            hb.addRect(legX, legY, legW, 24.0f, Vec4{0.04f, 0.06f, 0.10f, 0.90f});
+            hb.addRectOutline(legX, legY, legW, 24.0f, 1.0f, colCyan);
+            static const char* kMipNames[6] = {"M0 2.5CM", "M1 5CM", "M2 10CM", "M3 20CM", "M4 40CM", "M5+ COARSE"};
+            static const Vec4 kMipSwatches[6] = {
+                {0.08f, 0.92f, 0.98f, 1.0f},
+                {0.16f, 0.90f, 0.36f, 1.0f},
+                {0.92f, 0.92f, 0.18f, 1.0f},
+                {0.98f, 0.54f, 0.12f, 1.0f},
+                {0.95f, 0.20f, 0.24f, 1.0f},
+                {0.76f, 0.22f, 0.92f, 1.0f}
             };
-            const std::string dbgTxt = std::string("VIEW [F12]: ") + kHudViewLabels[settings.debugViewMode] + "  (BKSP RESET)";
-            const float dw = std::min(W - 40.0f, static_cast<float>(dbgTxt.size()) * 9.5f + 26.0f);
-            const float dx = (W - dw) * 0.5f;
-            hb.addRect(dx, 14.0f, dw, 28.0f, Vec4{0.05f, 0.08f, 0.14f, 0.88f});
-            hb.addRectOutline(dx, 14.0f, dw, 28.0f, 1.5f, colCyan);
-            hb.addText(dx + 13.0f, 22.0f, 1.5f, dbgTxt, colCyan);
+            float lx = legX + 8.0f;
+            for (int m = 0; m < 6; ++m) {
+                hb.addRect(lx, legY + 6.0f, 10.0f, 12.0f, kMipSwatches[m]);
+                hb.addText(lx + 14.0f, legY + 8.0f, 1.20f, kMipNames[m], colWhite, false);
+                lx += (m == 0) ? 84.0f : ((m == 5) ? 90.0f : 72.0f);
+            }
         }
 
         // Prominent Top-Center Wireframe Mode Indicator when Wireframe or Dark Magenta Overlay is active!
-        if (settings.wireframeMode != WireframeMode::Off) {
+        if (settings.wireframeMode != WireframeMode::Off && !settings.debugMenuOpen) {
             const bool isOverlay = (settings.wireframeMode == WireframeMode::MagentaOverlay);
             const std::string wireTxt = isOverlay
                 ? "WIREFRAME [Z]: DARK MAGENTA OVERLAY  (BKSP RESET)"
                 : "WIREFRAME [Z]: PURE WIREFRAME WORLD  (BKSP RESET)";
-            const float wy = (settings.debugViewMode > 0 && settings.debugViewMode <= 17) ? 46.0f : 14.0f;
+            const float wy = showDebugDropdownBar ? 46.0f : 14.0f;
             const float dw = std::min(W - 40.0f, static_cast<float>(wireTxt.size()) * 9.5f + 26.0f);
             const float dx = (W - dw) * 0.5f;
             const Vec4 borderCol = isOverlay ? Vec4{0.82f, 0.14f, 0.64f, 0.96f} : colCyan;

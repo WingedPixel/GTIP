@@ -1043,6 +1043,38 @@ Added a pure headless offscreen Vulkan 1.4 validation mode (`--headless`), in-pr
 
 ---
 
+### Prompt #30 — Interactive Debug View Dropdown Menu & Mode 18 Runtime Virtual Texture (RVT) Pages Inspector
+- **Timestamp (Start)**: `2026-12-23T20:29:56-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-23T20:35:38-05:00`
+- **Duration**: `~5m 42s`
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `147 chars` / `29 words` (`~37 est. input tokens`)
+- **Verified Runtime & Validation**: **47/47 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors & 0 warnings** across all 6 headless 1280×720 offscreen validation scenarios (`city_clear`, `ocean_waves`, `rainy_city`, `wire_overlay`, `rvt_pages` @ 103.8 FPS, `debug_dropdown` @ 102.8 FPS — visually verified via captured headless PNG screenshots)
+
+#### Exact Prompt
+```text
+the debug menu is a bit hard to use, an we make it a drop down selection rather than toggling through modes? also add a mode that shows teh virtua texture pages
+```
+
+#### Assistant Response
+```text
+Replaced the linear F12 debug-mode cycling with a full interactive top-center Dropdown Selection Menu (mouse hover/click + Up/Down/Wheel live preview + automatic cursor unlock/relock) and added Debug Mode 18 (`18 VIRTUAL TEXTURE PAGES (RVT)`), rebuilt all 47 shaders + Release x64 GTIP.exe (0 warnings/errors), visually verified both the open dropdown and the RVT pages view via headless PNG captures with 0 Khronos Vulkan Validation errors & 0 warnings on your RTX 3060, updated PROMPT.md, and pushed to https://github.com/WingedPixel/GTIP.
+
+1. Interactive Debug View Dropdown Menu (src/core/types.h, src/core/input.h, src/core/input.cpp, src/game/game_world.cpp, src/main.cpp, src/renderer/vulkan_renderer.cpp):
+- Press [F12] (or click the top-center `DEBUG [F12]` dropdown bar when the cursor is unlocked) to open/close a sleek 19-item dropdown panel listing every render target (`00` through `18`).
+- Opening the dropdown automatically unlocks the mouse cursor and suppresses weapon fire so you can hover & left-click any buffer directly (or scroll/preview live with Up/Down arrows or Mouse Wheel and confirm with Enter, Esc, or clicking outside — automatically re-locking the cursor when closed).
+- Added a shared `DebugDropdownLayout` helper in `types.h` so HUD rendering and mouse hit-testing stay 100% aligned across all resolutions, and bumped `MAX_HUD_VERTICES` to 262,144 so the full F1 telemetry HUD, 19-row dropdown, and RVT overlays render simultaneously with zero truncation.
+
+2. Debug Mode 18: Runtime Virtual Texture (RVT) Pages Inspector (shaders/post_fx.frag, src/renderer/vulkan_renderer.cpp):
+- 3D Viewport Overlay: Reads the live 256x256 `uRvtPageTable` for every terrain/ground/road pixel, draws crisp virtual page tile boundaries at each tile's exact resident mip scale, and color-codes mip residency (`M0 2.5cm` Cyan -> `M1 5cm` Green -> `M2 10cm` Yellow -> `M3 20cm` Orange -> `M4 40cm` Red -> `M5+ Coarse` Magenta) with per-physical-slot hash tinting and a bottom-center color legend.
+- Dual Live Right-Side PIP Inspectors:
+  - Top PIP (`RVT PHYSICAL CACHE 16X16`): Displays the live 4096x4096 `uRvtPhysAlbedo` tile cache atlas with 16x16 slot grid lines so you can see all resident baked tiles in VRAM.
+  - Bottom PIP (`RVT PAGE TABLE 256X256`): Displays the live 256x256 virtual indirection table color-coded by resident mip level with a bright white crosshair tracking the camera's live virtual UV streaming footprint.
+- Added `rvt_pages` (103.8 FPS) and `debug_dropdown` (102.8 FPS) scenarios to `validate_headless.ps1`; all 6 headless validation scenarios passed with `ValErrors=0`, `ValWarnings=0`, `ExitCode=0`.
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

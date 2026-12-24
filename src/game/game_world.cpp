@@ -1160,32 +1160,55 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
         }
     }
 
-    // F12 cycles through 18 Live Offscreen, Post-Processing, Cloud & Wetness Debug Views (Shift+F12 previous, Backspace reset)
-    static const char* kDebugViewNames[18] = {
-        "00: FINAL LIT + POST-FX",
-        "01: G-BUFFER ALBEDO",
-        "02: G-BUFFER WORLD NORMALS",
-        "03: G-BUFFER ROUGH / METAL / COAT",
-        "04: G-BUFFER EMISSIVE & INTERIORS",
-        "05: G-BUFFER MOTION VECTORS (TAA)",
-        "06: LINEARIZED SCENE DEPTH",
-        "07: 32-BIT VBAO (BLURRED)",
-        "08: SDSM CSM CASCADE SPLITS",
-        "09: SCREEN-SPACE REFLECTIONS (SSR)",
-        "10: SSR CONFIDENCE MASK",
-        "11: DYNAMIC 3D GI / ENV PROBE",
-        "12: HDR BLOOM BUFFER",
-        "13: GLARE & LENS FLARE ISOLATED",
-        "14: 4-CASCADE SHADOW MAPS (2X2)",
-        "15: 2X2 SPLIT-SCREEN INSPECTOR",
-        "16: SIGGRAPH VOLUMETRIC CLOUDS",
-        "17: WORLD-SPACE RAIN WETNESS MAP"
-    };
+    // F12 opens/closes the Interactive Debug View Dropdown Menu (mouse click OR Up/Down/Wheel + Enter; Backspace resets)
+    const bool debugHeaderVisible = gfx.showDebugOverlay || gfx.debugMenuOpen || gfx.debugViewMode > 0;
+    const DebugDropdownLayout ddLayout = DebugDropdownLayout::compute(
+        static_cast<float>(std::max(1u, input.viewportWidth)),
+        static_cast<float>(std::max(1u, input.viewportHeight)));
+
     if (input.wasPressed(VK_F12)) {
-        const int dir = input.isDown(VK_SHIFT) ? 17 : 1;
-        gfx.debugViewMode = (gfx.debugViewMode + dir) % 18;
-        m_hud.statusBanner = std::string("DEBUG VIEW  |  ") + kDebugViewNames[gfx.debugViewMode];
-        m_bannerTimer = 3.2f;
+        gfx.debugMenuOpen = !gfx.debugMenuOpen;
+        gfx.debugMenuHover = gfx.debugMenuOpen ? gfx.debugViewMode : -1;
+    }
+
+    if (gfx.debugMenuOpen) {
+        const int hoverRow = ddLayout.hitRowIndex(input.mouseX(), input.mouseY());
+        if (hoverRow >= 0) {
+            gfx.debugMenuHover = hoverRow;
+        }
+        // Keyboard Up/Down & Mouse Wheel navigate and live-preview views immediately
+        int stepDir = 0;
+        if (input.wasPressed(VK_DOWN) || input.mouseWheel() < -0.1f) stepDir = 1;
+        else if (input.wasPressed(VK_UP) || input.mouseWheel() > 0.1f) stepDir = -1;
+        if (stepDir != 0) {
+            gfx.debugViewMode = (gfx.debugViewMode + DEBUG_VIEW_COUNT + stepDir) % DEBUG_VIEW_COUNT;
+            gfx.debugMenuHover = gfx.debugViewMode;
+        }
+        if (input.wasPressed(VK_RETURN)) {
+            if (gfx.debugMenuHover >= 0 && gfx.debugMenuHover < DEBUG_VIEW_COUNT) {
+                gfx.debugViewMode = gfx.debugMenuHover;
+            }
+            gfx.debugMenuOpen = false;
+            m_hud.statusBanner = std::string("DEBUG VIEW  |  ") + getDebugViewLabel(gfx.debugViewMode);
+            m_bannerTimer = 2.6f;
+        } else if (input.mousePressed(0)) {
+            if (hoverRow >= 0) {
+                gfx.debugViewMode = hoverRow;
+                gfx.debugMenuOpen = false;
+                m_hud.statusBanner = std::string("DEBUG VIEW  |  ") + getDebugViewLabel(gfx.debugViewMode);
+                m_bannerTimer = 2.6f;
+            } else if (ddLayout.hitHeader(input.mouseX(), input.mouseY()) || !ddLayout.hitList(input.mouseX(), input.mouseY())) {
+                gfx.debugMenuOpen = false;
+            }
+        }
+    } else {
+        gfx.debugMenuHover = -1;
+        // When cursor is unlocked (e.g. via Esc), clicking the top-center dropdown header opens the menu
+        if (!input.cursorLocked && debugHeaderVisible && input.mousePressed(0) &&
+            ddLayout.hitHeader(input.mouseX(), input.mouseY())) {
+            gfx.debugMenuOpen = true;
+            gfx.debugMenuHover = gfx.debugViewMode;
+        }
     }
 
     // Z cycles World Wireframe Modes: Off -> Pure Wireframe -> Dark Magenta Overlay
@@ -1202,8 +1225,10 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
         m_bannerTimer = 3.0f;
     }
 
-    if (input.wasPressed(VK_BACK) && (gfx.debugViewMode != 0 || gfx.wireframeMode != WireframeMode::Off)) {
+    if (input.wasPressed(VK_BACK) && (gfx.debugViewMode != 0 || gfx.wireframeMode != WireframeMode::Off || gfx.debugMenuOpen)) {
         gfx.debugViewMode = 0;
+        gfx.debugMenuOpen = false;
+        gfx.debugMenuHover = -1;
         gfx.wireframeMode = WireframeMode::Off;
         m_hud.statusBanner = "VIEW RESET  |  FINAL SHADED OUTPUT";
         m_bannerTimer = 2.0f;
@@ -1274,7 +1299,13 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
     updateTrafficAI(dt);
     updatePedestrians(dt);
     updatePoliceSystem(dt);
-    updateWeaponsAndProjectiles(dt, input);
+    if (gfx.debugMenuOpen) {
+        InputState uiSuppressedInput{};
+        uiSuppressedInput.cursorLocked = false;
+        updateWeaponsAndProjectiles(dt, uiSuppressedInput);
+    } else {
+        updateWeaponsAndProjectiles(dt, input);
+    }
     updateParticles(dt);
 
     // Check player respawn if health depleted

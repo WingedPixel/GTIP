@@ -437,7 +437,7 @@ vec3 evalDebugView(uint mode, vec2 uv, float aspect) {
         vec4 cl = texture(uCloudTex, uv);
         vec3 skyBg = vec3(0.06, 0.10, 0.18);
         return linearToSRGB(acesFilmic(skyBg * cl.a + cl.rgb));
-    } else {
+    } else if (mode == 17u) {
         // Mode 17: World-Space Wetness & Puddle Map (R=PuddleBasin, G=Porosity, B=Active Puddle Mask)
         float d = texture(uDepthTex, uv).r;
         if (d >= 0.9999) {
@@ -451,6 +451,85 @@ vec3 evalDebugView(uint mode, vec2 uv, float aspect) {
         float wet = scene.weatherParams.y;
         float puddleMask = smoothstep(1.0 - wet * 0.88 - 0.16, 1.0 - wet * 0.88 + 0.14, wm.r) * smoothstep(0.18, 0.55, wet);
         return vec3(wm.r * 0.45, wm.g * wet * 0.55, clamp(puddleMask + wet * 0.25, 0.0, 1.0));
+    } else {
+        // Mode 18: Runtime Virtual Texture (RVT) Pages & Physical Tile Cache Inspector!
+        // Mip-level color palette: M0=Cyan (2.5cm), M1=Green (5cm), M2=Yellow (10cm), M3=Orange (20cm), M4=Red (40cm), M5+=Magenta
+        vec3 mipCols[6] = vec3[6](
+            vec3(0.08, 0.92, 0.98), // Mip 0 (finest 2.5cm/texel)
+            vec3(0.16, 0.90, 0.36), // Mip 1 (5cm/texel)
+            vec3(0.92, 0.92, 0.18), // Mip 2 (10cm/texel)
+            vec3(0.98, 0.54, 0.12), // Mip 3 (20cm/texel)
+            vec3(0.95, 0.20, 0.24), // Mip 4 (40cm/texel)
+            vec3(0.76, 0.22, 0.92)  // Mip 5..8 (coarse)
+        );
+
+        // Right-side square Picture-in-Picture (PIP) panels: Top = 4096^2 Physical Cache, Bottom = 256^2 Page Table
+        float pipH = 0.285;
+        float pipW = pipH / max(aspect, 0.5);
+        float padX = 0.018;
+        float x0 = 1.0 - padX - pipW;
+        float x1 = 1.0 - padX;
+        float yTop0 = 0.255;
+        float yTop1 = yTop0 + pipH;
+        float yBot0 = yTop1 + 0.042;
+        float yBot1 = yBot0 + pipH;
+
+        // PIP 1: Live 4096x4096 Physical Tile Cache (16x16 x 256^2 tiles)
+        if (uv.x >= x0 && uv.x <= x1 && uv.y >= yTop0 && uv.y <= yTop1) {
+            vec2 puv = vec2((uv.x - x0) / pipW, (uv.y - yTop0) / pipH);
+            float b = max(step(puv.x, 0.012), max(step(0.988, puv.x), max(step(puv.y, 0.012), step(0.988, puv.y))));
+            if (b > 0.5) return vec3(0.20, 0.90, 0.98);
+            vec3 physAlb = linearToSRGB(texture(uRvtPhysAlbedo, puv).rgb);
+            vec2 slotF = fract(puv * 16.0);
+            float slotLine = max(step(slotF.x, 0.035), step(slotF.y, 0.035));
+            return mix(physAlb, vec3(0.08, 0.12, 0.16), slotLine * 0.65);
+        }
+
+        // PIP 2: Live 256x256 Indirection Page Table (colored by resident mip + camera marker)
+        if (uv.x >= x0 && uv.x <= x1 && uv.y >= yBot0 && uv.y <= yBot1) {
+            vec2 puv = vec2((uv.x - x0) / pipW, (uv.y - yBot0) / pipH);
+            float b = max(step(puv.x, 0.012), max(step(0.988, puv.x), max(step(puv.y, 0.012), step(0.988, puv.y))));
+            if (b > 0.5) return vec3(1.00, 0.80, 0.22);
+            uvec4 pt = texelFetch(uRvtPageTable, clamp(ivec2(puv * 256.0), ivec2(0), ivec2(255)), 0);
+            uint mipIdx = min(pt.b, 5u);
+            float slotHash = fract(sin(dot(vec2(pt.rg), vec2(12.9898, 78.233))) * 43758.5453);
+            vec3 col = (pt.a > 0u) ? (mipCols[mipIdx] * (0.78 + 0.30 * slotHash)) : vec3(0.06, 0.07, 0.10);
+            float pages = 256.0 / exp2(float(min(pt.b, 8u)));
+            vec2 pf = fract(puv * pages);
+            float gLine = max(step(pf.x, 0.06), step(pf.y, 0.06));
+            col = mix(col, vec3(0.04, 0.06, 0.08), gLine * 0.45);
+            // Bright white crosshair showing camera's live virtual UV position
+            vec2 camVirtUV = clamp((scene.cameraPosTime.xz - scene.terrainParams.xy) * scene.terrainParams.w, vec2(0.0), vec2(1.0));
+            vec2 dc = abs(puv - camVirtUV);
+            if ((dc.x < 0.006 && dc.y < 0.032) || (dc.y < 0.006 && dc.x < 0.032)) return vec3(1.0);
+            return col;
+        }
+
+        // Main 3D Viewport: Overlay live resident RVT virtual pages + mip heatmap onto terrain & ground surfaces!
+        float d = texture(uDepthTex, uv).r;
+        if (d >= 0.9999) {
+            return computeFinalSrgb(uv, aspect, bloomTmp, glareTmp) * 0.45;
+        }
+        vec3 wp = reconstructWorldPos(uv, d);
+        vec3 wn = normalize(texture(uGBufNormal, uv).xyz);
+        vec3 baseAlb = linearToSRGB(texture(uGBufAlbedo, uv).rgb);
+        vec2 virtUV = (wp.xz - scene.terrainParams.xy) * scene.terrainParams.w;
+
+        bool onDomain = all(greaterThanEqual(virtUV, vec2(0.0))) && all(lessThanEqual(virtUV, vec2(1.0)));
+        if (onDomain && wn.y > 0.35 && wp.y < 60.0) {
+            uvec4 pt = texelFetch(uRvtPageTable, clamp(ivec2(virtUV * 256.0), ivec2(0), ivec2(255)), 0);
+            uint mipIdx = min(pt.b, 5u);
+            float pagesPerAxis = 256.0 / exp2(float(min(pt.b, 8u)));
+            vec2 pf = fract(virtUV * pagesPerAxis);
+            float bw = clamp(0.025 + float(pt.b) * 0.006, 0.025, 0.075);
+            float isEdge = max(max(step(pf.x, bw), step(1.0 - bw, pf.x)), max(step(pf.y, bw), step(1.0 - bw, pf.y)));
+            float slotTint = 0.84 + 0.24 * fract(sin(dot(vec2(pt.rg), vec2(12.9898, 78.233))) * 43758.5453);
+            vec3 pageCol = (pt.a > 0u) ? (mipCols[mipIdx] * slotTint) : vec3(0.25, 0.05, 0.05);
+            vec3 shaded = mix(baseAlb * 0.42, pageCol, 0.70);
+            return mix(shaded, vec3(0.98, 0.99, 1.0), isEdge * 0.85);
+        }
+        // Keep buildings, vehicles & characters recognizable as subtle dark silhouettes in context
+        return baseAlb * 0.32;
     }
 }
 

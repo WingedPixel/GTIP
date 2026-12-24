@@ -186,7 +186,75 @@ struct GraphicsSettings {
     float windSpeedX = 8.5f;
     float windSpeedZ = -4.2f;
     float exposureBias = 0.0f;
-    int debugViewMode = 0; // 0=Final, 1..17=Offscreen/PostFX/Clouds/Wetness Visualizer
+    int debugViewMode = 0; // 0=Final, 1..18=Offscreen/PostFX/Clouds/Wetness/RVT-Pages Visualizer
+    bool debugMenuOpen = false;
+    int debugMenuHover = -1;
+};
+
+static constexpr int DEBUG_VIEW_COUNT = 19;
+
+inline const char* getDebugViewLabel(int mode) {
+    static const char* kLabels[DEBUG_VIEW_COUNT] = {
+        "00 FINAL LIT + POST-FX",
+        "01 G-BUFFER ALBEDO",
+        "02 G-BUFFER WORLD NORMALS",
+        "03 G-BUFFER ROUGH/METAL/COAT",
+        "04 G-BUFFER EMISSIVE + ROOMS",
+        "05 G-BUFFER MOTION VECTORS",
+        "06 LINEARIZED SCENE DEPTH",
+        "07 32-BIT VBAO (BLURRED)",
+        "08 SDSM CSM CASCADE SPLITS",
+        "09 SCREEN-SPACE REFLECTIONS",
+        "10 SSR CONFIDENCE MASK",
+        "11 DYNAMIC GI / ENV PROBE",
+        "12 HDR BLOOM BUFFER",
+        "13 GLARE + LENS FLARE ONLY",
+        "14 4-CASCADE SHADOW MAPS",
+        "15 2X2 SPLIT INSPECTOR",
+        "16 SIGGRAPH VOLUMETRIC CLOUDS",
+        "17 RAIN WETNESS + PUDDLE MAP",
+        "18 VIRTUAL TEXTURE PAGES (RVT)"
+    };
+    if (mode < 0 || mode >= DEBUG_VIEW_COUNT) return kLabels[0];
+    return kLabels[mode];
+}
+
+struct DebugDropdownLayout {
+    float x = 0.0f;
+    float y = 14.0f;
+    float w = 396.0f;
+    float headerH = 28.0f;
+    float rowH = 22.0f;
+    float listY = 44.0f;
+    float listH = 22.0f * float(DEBUG_VIEW_COUNT) + 8.0f;
+
+    static DebugDropdownLayout compute(float screenW, float screenH) {
+        DebugDropdownLayout l{};
+        l.w = (screenW - 40.0f < 396.0f) ? ((screenW - 40.0f > 280.0f) ? (screenW - 40.0f) : 280.0f) : 396.0f;
+        l.x = (screenW - l.w) * 0.5f;
+        l.y = 14.0f;
+        l.headerH = 28.0f;
+        const float maxListH = (screenH - 80.0f > 180.0f) ? (screenH - 80.0f) : 180.0f;
+        const float fitRow = std::floor((maxListH - 8.0f) / float(DEBUG_VIEW_COUNT));
+        l.rowH = (fitRow < 22.0f) ? ((fitRow > 14.0f) ? fitRow : 14.0f) : 22.0f;
+        l.listY = l.y + l.headerH + 2.0f;
+        l.listH = l.rowH * float(DEBUG_VIEW_COUNT) + 8.0f;
+        return l;
+    }
+
+    bool hitHeader(float px, float py) const {
+        return px >= x && px <= (x + w) && py >= y && py <= (y + headerH);
+    }
+    bool hitList(float px, float py) const {
+        return px >= x && px <= (x + w) && py >= listY && py <= (listY + listH);
+    }
+    int hitRowIndex(float px, float py) const {
+        if (!hitList(px, py)) return -1;
+        const float relY = py - (listY + 4.0f);
+        if (relY < 0.0f) return -1;
+        const int idx = static_cast<int>(relY / rowH);
+        return (idx >= 0 && idx < DEBUG_VIEW_COUNT) ? idx : -1;
+    }
 };
 
 enum class WeaponType : uint32_t {

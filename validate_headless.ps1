@@ -40,8 +40,10 @@ $scenarios = @(
 
 if ($CaptureAll) {
     $scenarios += @(
-        @{ Name = "rainy_city";    Args = @("--headless", "--validate", "--frames", "$Frames", "--width", "$Width", "--height", "$Height", "--camera", "city",   "--weather", "rainy", "--no-hud", "--capture", (Join-Path $OutDir "rainy_city.png")) },
-        @{ Name = "wire_overlay";  Args = @("--headless", "--validate", "--frames", "$Frames", "--width", "$Width", "--height", "$Height", "--camera", "ocean",  "--wireframe", "overlay", "--no-hud", "--capture", (Join-Path $OutDir "wire_overlay.png")) }
+        @{ Name = "rainy_city";     Args = @("--headless", "--validate", "--frames", "$Frames", "--width", "$Width", "--height", "$Height", "--camera", "city",   "--weather", "rainy", "--no-hud", "--capture", (Join-Path $OutDir "rainy_city.png")) },
+        @{ Name = "wire_overlay";   Args = @("--headless", "--validate", "--frames", "$Frames", "--width", "$Width", "--height", "$Height", "--camera", "ocean",  "--wireframe", "overlay", "--no-hud", "--capture", (Join-Path $OutDir "wire_overlay.png")) },
+        @{ Name = "rvt_pages";      Args = @("--headless", "--validate", "--frames", "$Frames", "--width", "$Width", "--height", "$Height", "--camera", "city",   "--debug-view", "18", "--no-hud", "--capture", (Join-Path $OutDir "rvt_pages.png")) },
+        @{ Name = "debug_dropdown"; Args = @("--headless", "--validate", "--frames", "$Frames", "--width", "$Width", "--height", "$Height", "--camera", "city",   "--debug-view", "18", "--debug-menu", "--capture", (Join-Path $OutDir "debug_dropdown.png")) }
     )
 }
 

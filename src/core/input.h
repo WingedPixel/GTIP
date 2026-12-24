@@ -10,6 +10,7 @@ public:
     void onKeyDown(uint32_t vk);
     void onKeyUp(uint32_t vk);
     void onMouseMoveDelta(float dx, float dy);
+    void onMousePos(float x, float y);
     void onMouseButton(int button, bool down);
     void onMouseWheel(float delta);
 
@@ -19,9 +20,13 @@ public:
     bool mousePressed(int button) const;
     float mouseDX() const { return m_mouseDX; }
     float mouseDY() const { return m_mouseDY; }
+    float mouseX() const { return m_mouseX; }
+    float mouseY() const { return m_mouseY; }
     float mouseWheel() const { return m_mouseWheel; }
 
     bool cursorLocked = true;
+    uint32_t viewportWidth = 1600;
+    uint32_t viewportHeight = 900;
 
 private:
     std::array<bool, 256> m_down{};
@@ -30,6 +35,8 @@ private:
     std::array<bool, 3> m_prevMouseDown{};
     float m_mouseDX = 0.0f;
     float m_mouseDY = 0.0f;
+    float m_mouseX = 0.0f;
+    float m_mouseY = 0.0f;
     float m_mouseWheel = 0.0f;
 };
 

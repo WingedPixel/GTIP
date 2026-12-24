@@ -78,6 +78,7 @@ struct AppWindowState {
     HWND hwnd = nullptr;
     gtip::InputState* input = nullptr;
     gtip::VulkanRenderer* renderer = nullptr;
+    gtip::GraphicsSettings* settings = nullptr;
     bool running = true;
     bool active = true;
     bool smokeTest = false;
@@ -178,6 +179,12 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         }
         const bool isRepeat = (lParam & (1 << 30)) != 0;
         if (vk == VK_ESCAPE && !isRepeat) {
+            if (state->settings && state->settings->debugMenuOpen) {
+                state->settings->debugMenuOpen = false;
+                state->settings->debugMenuHover = -1;
+                if (!state->smokeTest) state->applyCursorLock(true);
+                return 0;
+            }
             if (state->input) {
                 state->applyCursorLock(!state->input->cursorLocked);
             }
@@ -206,9 +213,26 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         return 0;
     }
 
+    case WM_MOUSEMOVE:
+        if (state->input) {
+            const float mx = static_cast<float>(static_cast<short>(LOWORD(lParam)));
+            const float my = static_cast<float>(static_cast<short>(HIWORD(lParam)));
+            state->input->onMousePos(mx, my);
+        }
+        return 0;
+
     case WM_LBUTTONDOWN:
         if (state->input) {
-            if (!state->input->cursorLocked && !state->smokeTest) {
+            const float mx = static_cast<float>(static_cast<short>(LOWORD(lParam)));
+            const float my = static_cast<float>(static_cast<short>(HIWORD(lParam)));
+            state->input->onMousePos(mx, my);
+            const bool menuOpen = state->settings && state->settings->debugMenuOpen;
+            const bool headerVisible = state->settings && (state->settings->showDebugOverlay || state->settings->debugViewMode > 0);
+            const auto dd = gtip::DebugDropdownLayout::compute(
+                static_cast<float>(std::max(1u, state->clientWidth)),
+                static_cast<float>(std::max(1u, state->clientHeight)));
+            const bool hitDropdownUi = menuOpen || (headerVisible && dd.hitHeader(mx, my));
+            if (!state->input->cursorLocked && !state->smokeTest && !hitDropdownUi) {
                 state->applyCursorLock(true);
                 return 0;
             }
@@ -394,6 +418,7 @@ struct CliOptions {
     std::string weatherPreset;
     std::string wireframePreset;
     int debugViewMode = -1;
+    bool debugMenuOpen = false;
     float timeOfDay = -1.0f;
 };
 
@@ -451,7 +476,9 @@ CliOptions parseCli(const wchar_t* fullCmdLine) {
         } else if (a == "--wireframe") {
             opt.wireframePreset = nextVal();
         } else if (a == "--debug-view") {
-            opt.debugViewMode = std::clamp(std::atoi(nextVal().c_str()), 0, 17);
+            opt.debugViewMode = std::clamp(std::atoi(nextVal().c_str()), 0, gtip::DEBUG_VIEW_COUNT - 1);
+        } else if (a == "--debug-menu") {
+            opt.debugMenuOpen = true;
         } else if (a == "--time") {
             opt.timeOfDay = static_cast<float>(std::atof(nextVal().c_str()));
         }
@@ -493,6 +520,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR /*lp
     if (cli.hideHud) settings.showDebugOverlay = false;
     if (cli.timeOfDay >= 0.0f) settings.timeOfDay = cli.timeOfDay;
     if (cli.debugViewMode >= 0) settings.debugViewMode = cli.debugViewMode;
+    if (cli.debugMenuOpen) {
+        settings.debugMenuOpen = true;
+        settings.debugMenuHover = settings.debugViewMode;
+    }
     if (cli.weatherPreset == "clear") {
         settings.weather = gtip::WeatherType::Clear;
         settings.rainIntensity = 0.0f; settings.wetness = 0.0f; settings.fogWeatherBoost = 0.0f; settings.cloudCoverage = 0.38f;
@@ -512,6 +543,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR /*lp
 
     AppWindowState appState{};
     appState.input = &input;
+    appState.settings = &settings;
     appState.smokeTest = smokeTest;
     appState.clientWidth = cli.width;
     appState.clientHeight = cli.height;
@@ -674,9 +706,15 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR /*lp
         }
 
         // Update simulation when active (or in smoke-test / headless mode)
+        input.viewportWidth = appState.clientWidth;
+        input.viewportHeight = appState.clientHeight;
+        const bool prevDebugMenuOpen = settings.debugMenuOpen;
         const bool simStep = headless || smokeTest || appState.active;
         if (simStep) {
             game.update(dt, input, settings);
+        }
+        if (!headless && !smokeTest && settings.debugMenuOpen != prevDebugMenuOpen) {
+            appState.applyCursorLock(!settings.debugMenuOpen);
         }
 
         // Request GPU->CPU offscreen frame readback on the final headless frame for pixel sanity + optional PNG export
