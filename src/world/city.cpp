@@ -357,13 +357,14 @@ struct PendingPark {
 };
 
 struct PendingProp {
-    enum class Kind : uint8_t { Tree, Palm, Pine, Bush, Bench, TrashBin, Boulder };
+    enum class Kind : uint8_t { Tree, Palm, Pine, Willow, Birch, Cypress, Blossom, Bush, Bench, TrashBin, Boulder };
     Kind kind = Kind::Tree;
     float x = 0.0f;
     float z = 0.0f;
     float scale = 1.0f;
     float yaw = 0.0f;
     float gVar = 1.0f;
+    uint8_t colorVariant = 0;
 };
 
 struct PendingEnterable {
@@ -552,6 +553,7 @@ float CityWorld::getWaterDepth(float x, float z) const {
 
 DistrictType CityWorld::getDistrict(float x, float z) const {
     if (isWater(x, z)) return DistrictType::Ocean;
+    if (x >= -364.0f && x <= -150.0f && z >= 462.0f && z <= 622.0f) return DistrictType::AmusementPark;
     if (x >= -216.0f && x <= -72.0f && z >= -144.0f && z <= 0.0f) return DistrictType::CentralPark;
     if (x >= 144.0f && x <= 360.0f && z >= -288.0f && z <= -72.0f) return DistrictType::Zoo;
     if (x > 175.0f && z > 335.0f) return DistrictType::BeachCoast;
@@ -1660,6 +1662,10 @@ void CityWorld::generate(uint32_t seed) {
     m_bridges.clear();
     m_enterableBuildings.clear();
     m_animalSpawns.clear();
+    m_squirrelSpawns.clear();
+    m_beeHiveSpawns.clear();
+    m_policeStation = PoliceStationInfo{};
+    m_amusementPark = AmusementParkInfo{};
     m_spatialGrid.assign(size_t(GRID_DIM) * GRID_DIM, {});
 
     m_staticInstances.reserve(28000);
@@ -2000,31 +2006,59 @@ void CityWorld::generate(uint32_t seed) {
 
     auto queueTree = [&](float tx, float tz, float scale) {
         if (evaluateSolidLandSignedDist(tx, tz) < 4.0f) return;
-        pendingProps.push_back({PendingProp::Kind::Tree, tx, tz, scale, rng.range(0.0f, TWO_PI), rng.range(0.88f, 1.14f)});
+        DistrictType d = getDistrict(tx, tz);
+        float r = rng.next01();
+        PendingProp::Kind k = PendingProp::Kind::Tree;
+        if (d == DistrictType::CentralPark || d == DistrictType::Zoo) {
+            if (r < 0.24f)      k = PendingProp::Kind::Willow;
+            else if (r < 0.48f) k = PendingProp::Kind::Blossom;
+            else if (r < 0.70f) k = PendingProp::Kind::Birch;
+            else if (r < 0.80f) k = PendingProp::Kind::Cypress;
+            else                k = PendingProp::Kind::Tree;
+        } else if (d == DistrictType::PineForest) {
+            if (r < 0.36f)      k = PendingProp::Kind::Birch;
+            else if (r < 0.56f) k = PendingProp::Kind::Blossom; // Autumn crimson/amber forest maple
+            else if (r < 0.72f) k = PendingProp::Kind::Willow;
+            else                k = PendingProp::Kind::Tree;
+        } else if (d == DistrictType::BeachCoast || d == DistrictType::AmusementPark) {
+            if (r < 0.48f)      k = PendingProp::Kind::Cypress;
+            else if (r < 0.82f) k = PendingProp::Kind::Blossom;
+            else                k = PendingProp::Kind::Tree;
+        } else {
+            if (r < 0.28f)      k = PendingProp::Kind::Cypress;
+            else if (r < 0.52f) k = PendingProp::Kind::Blossom;
+            else if (r < 0.74f) k = PendingProp::Kind::Birch;
+            else                k = PendingProp::Kind::Tree;
+        }
+        pendingProps.push_back({k, tx, tz, scale, rng.range(0.0f, TWO_PI), rng.range(0.88f, 1.14f), uint8_t(rng.nextU32() % 4u)});
+    };
+    auto queueTreeKind = [&](PendingProp::Kind kind, float tx, float tz, float scale, uint8_t variant = 0) {
+        if (evaluateSolidLandSignedDist(tx, tz) < 3.0f) return;
+        pendingProps.push_back({kind, tx, tz, scale, rng.range(0.0f, TWO_PI), rng.range(0.90f, 1.12f), variant});
     };
     auto queuePalm = [&](float tx, float tz, float scale, float yaw) {
         if (evaluateSolidLandSignedDist(tx, tz) < 2.5f) return;
-        pendingProps.push_back({PendingProp::Kind::Palm, tx, tz, scale, yaw, rng.range(0.90f, 1.12f)});
+        pendingProps.push_back({PendingProp::Kind::Palm, tx, tz, scale, yaw, rng.range(0.90f, 1.12f), 0});
     };
     auto queuePine = [&](float tx, float tz, float scale) {
         if (evaluateSolidLandSignedDist(tx, tz) < 4.0f) return;
-        pendingProps.push_back({PendingProp::Kind::Pine, tx, tz, scale, rng.range(0.0f, TWO_PI), rng.range(0.84f, 1.16f)});
+        pendingProps.push_back({PendingProp::Kind::Pine, tx, tz, scale, rng.range(0.0f, TWO_PI), rng.range(0.84f, 1.16f), 0});
     };
     auto queueBoulder = [&](float tx, float tz, float scale) {
         if (evaluateSolidLandSignedDist(tx, tz) < 4.0f) return;
-        pendingProps.push_back({PendingProp::Kind::Boulder, tx, tz, scale, rng.range(0.0f, TWO_PI), rng.range(0.85f, 1.15f)});
+        pendingProps.push_back({PendingProp::Kind::Boulder, tx, tz, scale, rng.range(0.0f, TWO_PI), rng.range(0.85f, 1.15f), 0});
     };
     auto queueBush = [&](float tx, float tz, float scale) {
         if (evaluateSolidLandSignedDist(tx, tz) < 3.0f) return;
-        pendingProps.push_back({PendingProp::Kind::Bush, tx, tz, scale, rng.range(0.0f, TWO_PI), rng.range(0.86f, 1.14f)});
+        pendingProps.push_back({PendingProp::Kind::Bush, tx, tz, scale, rng.range(0.0f, TWO_PI), rng.range(0.86f, 1.14f), 0});
     };
     auto queueBench = [&](float bx, float bz, float yaw) {
         if (evaluateSolidLandSignedDist(bx, bz) < 3.0f) return;
-        pendingProps.push_back({PendingProp::Kind::Bench, bx, bz, 1.0f, yaw, 1.0f});
+        pendingProps.push_back({PendingProp::Kind::Bench, bx, bz, 1.0f, yaw, 1.0f, 0});
     };
     auto queueTrash = [&](float tx, float tz) {
         if (evaluateSolidLandSignedDist(tx, tz) < 3.0f) return;
-        pendingProps.push_back({PendingProp::Kind::TrashBin, tx, tz, 1.0f, 0.0f, 1.0f});
+        pendingProps.push_back({PendingProp::Kind::TrashBin, tx, tz, 1.0f, 0.0f, 1.0f, 0});
     };
 
     bool centralParkBuilt = false;
@@ -2198,6 +2232,60 @@ void CityWorld::generate(uint32_t seed) {
             }
 
             if (slabW < 42.0f || slabD < 42.0f) continue;
+
+            // =================================================================
+            // GRAND THEFT CITY POLICE PRECINCT HQ (Downtown Block bx=-2, bz=1!)
+            //   Civic limestone & navy precinct, rooftop 'H' Helipad for Police
+            //   Attack Chopper, twin glowing blue globe lamps & cruiser bay!
+            // =================================================================
+            if (bx == -2 && bz == 1) {
+                float pW = 34.0f, pH = 15.5f, pD = 26.0f;
+                float pCx = cx, pCz = cz - 2.0f;
+                // Match surrounding avenue/sidewalk elevation so the Police HQ plaza sits flush with the streets (no sunken pit!)
+                float hS = sampleHeightGridBilinear(m_heightmap, cx, cz + 28.0f);
+                float hN = sampleHeightGridBilinear(m_heightmap, cx, cz - 28.0f);
+                float hW = sampleHeightGridBilinear(m_heightmap, cx - 28.0f, cz);
+                float hE = sampleHeightGridBilinear(m_heightmap, cx + 28.0f, cz);
+                float pPadY = std::max(GROUND_LEVEL + 0.15f, 0.45f * hS + 0.20f * hW + 0.20f * hE + 0.15f * hN);
+
+                // Carve wide flat concrete precinct plaza & cruiser apron cleanly inside the block sidewalks
+                m_carvedPads.push_back(BuildingPad{cx, cz, 23.2f, 23.2f, 0.0f, pPadY, 3.5f, kBiomeUrban});
+
+                PendingBuilding pb;
+                pb.mesh = MeshID::PoliceStation;
+                pb.cx = pCx; pb.cz = pCz; pb.padY = pPadY;
+                pb.yaw = 0.0f; // Faces South (+Z) onto Harbor Promenade Blvd!
+                pb.w = pW; pb.h = pH; pb.d = pD;
+                pb.tint = {0.96f, 0.97f, 1.00f};
+                pb.mat = MaterialType::BrickFacade;
+                pb.rough = 0.44f; pb.metal = 0.14f; pb.emissive = 0.45f;
+                pb.dist = DistrictType::Downtown;
+                pb.colliderScale = 0.485f;
+                pendingBuildings.push_back(pb);
+
+                m_policeStation.valid = true;
+                m_policeStation.center = {pCx, pPadY, pCz};
+                m_policeStation.doorPos = {pCx, pPadY, pCz + pD * 0.5f + 2.4f};
+                m_policeStation.helipadPos = {pCx, pPadY + pH + 0.14f, pCz - 0.02f * pD};
+                m_policeStation.facingYaw = 0.0f;
+                m_policeStation.halfW = pW * 0.5f;
+                m_policeStation.halfD = pD * 0.5f;
+                m_policeStation.padY = pPadY;
+                m_policeStation.cruiserSpawns = {
+                    {pCx - 11.5f, pPadY, pCz + pD * 0.5f + 7.5f},
+                    {pCx + 11.5f, pPadY, pCz + pD * 0.5f + 7.5f},
+                    {pCx,         pPadY, pCz + pD * 0.5f + 9.2f}
+                };
+
+                // Framing cypresses, benches & plaza landscaping around Police HQ
+                queueTreeKind(PendingProp::Kind::Cypress, pCx - 20.5f, pCz + 13.0f, 0.95f, 0);
+                queueTreeKind(PendingProp::Kind::Cypress, pCx + 20.5f, pCz + 13.0f, 0.95f, 0);
+                queueBush(pCx - 14.0f, pCz + 14.5f, 0.92f);
+                queueBush(pCx + 14.0f, pCz + 14.5f, 0.92f);
+                queueBench(pCx - 9.5f, pCz + 16.5f, 0.0f);
+                queueBench(pCx + 9.5f, pCz + 16.5f, 0.0f);
+                continue;
+            }
 
             // =================================================================
             // 4 WALK-IN ENTERABLE GUARDED BUILDINGS (Open Front Door + Interior Vault + Armed Guards!)
@@ -2590,7 +2678,7 @@ void CityWorld::generate(uint32_t seed) {
             float setback = edge.halfWidth + rng.range(13.5f, 20.5f);
             Vec2 lotPos = mid + perp * (side * setback) + dir * rng.range(-4.5f, 4.5f);
             DistrictType dist = getDistrict(lotPos.x, lotPos.y);
-            if (dist == DistrictType::Ocean || dist == DistrictType::CentralPark || dist == DistrictType::Zoo) continue;
+            if (dist == DistrictType::Ocean || dist == DistrictType::CentralPark || dist == DistrictType::Zoo || dist == DistrictType::AmusementPark) continue;
 
             // Facing inward toward the winding road curve!
             float faceYaw = roadYaw + (side > 0.0f ? -HALF_PI : HALF_PI) + rng.range(-0.10f, 0.10f);
@@ -2768,6 +2856,78 @@ void CityWorld::generate(uint32_t seed) {
             qb.colliderScale = 0.49f;
             qb.padY = qy;
             pendingBuildings.push_back(qb);
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // PHASE 3B-AMUSE: SUNSET PIER BEACHFRONT AMUSEMENT PARK (right by the Beach
+    //   directly South of the Warehouse District: x in [-350..-162], z in [468..584]!)
+    // ------------------------------------------------------------------------
+    {
+        const float apCx = -256.0f;
+        const float apCz = 526.0f;
+        // True low oceanfront boardwalk elevation right at the golden sandy beach edge!
+        const float apPadY = GROUND_LEVEL + 1.4f;
+        m_carvedPads.push_back(BuildingPad{apCx, apCz, 92.0f, 56.0f, 0.0f, apPadY, 18.0f, kBiomeUrban});
+
+        m_amusementPark.valid = true;
+        m_amusementPark.center = {apCx, apPadY, apCz};
+        m_amusementPark.padY = apPadY;
+        m_amusementPark.ferrisCenter = {-204.0f, apPadY, 548.0f};
+        m_amusementPark.ferrisAxleY  = apPadY + 20.5f;
+        m_amusementPark.ferrisRadius = 16.5f;
+        m_amusementPark.ferrisYaw    = 0.24f;
+        m_amusementPark.carouselCenter = {-296.0f, apPadY, 514.0f};
+        m_amusementPark.carouselRadius = 6.6f;
+        m_amusementPark.dropTowerCenter = {-328.0f, apPadY, 554.0f};
+
+        // Oceanfront Cyclone Roller Coaster closed 3D Catmull-Rom spline track loop (high ocean-view lift hill + thrilling drop + camelbacks!)
+        const std::vector<Vec3> coasterCtrl = {
+            {-268.0f, apPadY + 4.4f,  496.0f}, // Station launch
+            {-246.0f, apPadY + 10.5f, 488.0f}, // Lift hill climb
+            {-220.0f, apPadY + 19.5f, 486.0f}, // Lift crest approach
+            {-192.0f, apPadY + 24.5f, 494.0f}, // Peak ocean-view summit!
+            {-174.0f, apPadY + 14.5f, 512.0f}, // Steep thrilling first drop!
+            {-178.0f, apPadY + 5.6f,  536.0f}, // High-speed valley swoop beside Ferris wheel
+            {-204.0f, apPadY + 14.8f, 568.0f}, // Beachfront airtime camelback hill #1
+            {-236.0f, apPadY + 6.8f,  574.0f}, // Surfside low-altitude dip
+            {-268.0f, apPadY + 13.5f, 566.0f}, // Airtime camelback hill #2
+            {-288.0f, apPadY + 7.2f,  548.0f}, // Banked turn around Carousel
+            {-286.0f, apPadY + 5.2f,  522.0f}, // Return straightaway
+            {-278.0f, apPadY + 4.4f,  504.0f}  // Brake run back into station
+        };
+        m_amusementPark.coasterTrack.clear();
+        const int nCtrl = static_cast<int>(coasterCtrl.size());
+        constexpr int kSubSteps = 8; // 96 silky-smooth 3D track points!
+        for (int i = 0; i < nCtrl; ++i) {
+            const Vec3& p0 = coasterCtrl[size_t((i - 1 + nCtrl) % nCtrl)];
+            const Vec3& p1 = coasterCtrl[size_t(i)];
+            const Vec3& p2 = coasterCtrl[size_t((i + 1) % nCtrl)];
+            const Vec3& p3 = coasterCtrl[size_t((i + 2) % nCtrl)];
+            for (int s = 0; s < kSubSteps; ++s) {
+                float t = float(s) / float(kSubSteps);
+                float t2 = t * t, t3 = t2 * t;
+                Vec3 pt = (p1 * 2.0f
+                          + (p2 - p0) * t
+                          + (p0 * 2.0f - p1 * 5.0f + p2 * 4.0f - p3) * t2
+                          + (-p0 + p1 * 3.0f - p2 * 3.0f + p3) * t3) * 0.5f;
+                m_amusementPark.coasterTrack.push_back(pt);
+            }
+        }
+
+        // Coastal palms, Mediterranean cypresses & pink sakura blossoms framing the amusement park perimeter!
+        for (int i = 0; i < 12; ++i) {
+            float fx = lerpf(-344.0f, -168.0f, float(i) / 11.0f);
+            if (std::abs(fx - (-268.0f)) > 16.0f) {
+                queuePalm(fx, 472.0f, rng.range(0.95f, 1.25f), rng.range(0.0f, TWO_PI));
+            }
+            if (std::abs(fx - (-256.0f)) > 22.0f) {
+                queuePalm(fx, 584.0f, rng.range(0.98f, 1.30f), rng.range(0.0f, TWO_PI));
+            }
+        }
+        for (float sz : {490.0f, 514.0f, 538.0f, 562.0f}) {
+            queueTreeKind(PendingProp::Kind::Cypress, -344.0f, sz, 1.05f, 0);
+            queueTreeKind(PendingProp::Kind::Blossom, -168.0f, sz, 1.02f, 0); // Soft sakura pink!
         }
     }
 
@@ -3091,7 +3251,8 @@ void CityWorld::generate(uint32_t seed) {
             for (float dOff : {-14.0f, 14.0f}) {
                 Vec2 tp = mid + dir * dOff + (alongX ? Vec2{0.0f, -(ROAD_WIDTH * 0.5f + 1.85f)}
                                                      : Vec2{-(ROAD_WIDTH * 0.5f + 1.85f), 0.0f});
-                if (evaluateSolidLandSignedDist(tp.x, tp.y) > 5.0f && (sampleFeatureMask(tp.x, tp.y) & 2u) == 0u) {
+                if (evaluateSolidLandSignedDist(tp.x, tp.y) > 5.0f && (sampleFeatureMask(tp.x, tp.y) & 2u) == 0u &&
+                    !(tp.x > -128.0f && tp.x < -88.0f && tp.y > 118.0f && tp.y < 146.0f)) {
                     float ty = getGroundHeight(tp.x, tp.y) + 0.04f;
                     if (coastalAv || (!alongX && gx == 0)) {
                         Mat4 pm = Mat4::trs({tp.x, ty, tp.y}, rng.range(0.0f, TWO_PI), 0.0f, 0.0f, Vec3(rng.range(0.88f, 1.08f)));
@@ -3540,7 +3701,11 @@ void CityWorld::generate(uint32_t seed) {
         db.mesh              = b.mesh;
         db.baseTint          = m_staticInstances[bInstIdx].albedoTint;
         db.material          = b.mat;
-        if (b.mesh == MeshID::SkyscraperTower || b.mesh == MeshID::SkyscraperGlass) {
+        if (b.mesh == MeshID::PoliceStation) {
+            db.maxHealth  = 900.0f;
+            db.pointValue = 8000;
+            m_policeStation.destructibleIdx = static_cast<int32_t>(m_destructibleBuildings.size());
+        } else if (b.mesh == MeshID::SkyscraperTower || b.mesh == MeshID::SkyscraperGlass) {
             db.maxHealth  = 360.0f;
             db.pointValue = 5000;
         } else if (b.mesh == MeshID::MidriseBuilding || b.mesh == MeshID::WarehouseBuilding) {
@@ -3552,6 +3717,38 @@ void CityWorld::generate(uint32_t seed) {
         }
         db.health = db.maxHealth;
         m_destructibleBuildings.push_back(db);
+
+        if (b.mesh == MeshID::PoliceStation) {
+            // Iconic twin glowing cobalt-blue Police Precinct globe lamps flanking the grand entrance stairs!
+            for (float sx : {-1.0f, 1.0f}) {
+                Vec3 lampPos{b.cx + sx * 6.8f, b.padY + 2.85f, b.cz + b.d * 0.5f + 1.85f};
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::CoasterPillar,
+                    Mat4::trs({lampPos.x, b.padY, lampPos.z}, 0.0f, 0.0f, 0.0f, {0.36f, 2.75f, 0.36f}),
+                    {0.16f, 0.20f, 0.26f}, MaterialType::WoodMetal, 0.38f, 0.72f, 0.0f, true
+                ));
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::TrafficSignalBulb,
+                    Mat4::trs(lampPos, 0.0f, 0.0f, 0.0f, {2.8f, 2.8f, 2.8f}),
+                    {0.18f, 0.58f, 1.00f}, MaterialType::EmissiveNeon, 0.15f, 0.0f, 4.8f, false
+                ));
+            }
+            // Bright illuminated blue POLICE HQ sign bar above front portico + 4 rooftop helipad corner beacons!
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::GroundQuad,
+                Mat4::trs({b.cx, b.padY + b.h * 0.88f, b.cz + b.d * 0.5f - 0.85f}, 0.0f, 0.0f, 0.0f, {14.5f, 0.75f, 0.22f}),
+                {0.20f, 0.62f, 1.00f}, MaterialType::EmissiveNeon, 0.15f, 0.0f, 4.2f, false
+            ));
+            for (float sx : {-1.0f, 1.0f}) {
+                for (float sz : {-1.0f, 1.0f}) {
+                    m_staticInstances.push_back(makeStaticInst(
+                        MeshID::TrafficSignalBulb,
+                        Mat4::trs({b.cx + sx * 12.2f, b.padY + b.h + 0.18f, b.cz + sz * 8.6f}, 0.0f, 0.0f, 0.0f, {1.4f, 1.4f, 1.4f}),
+                        {0.25f, 0.78f, 1.00f}, MaterialType::EmissiveNeon, 0.15f, 0.0f, 3.6f, false
+                    ));
+                }
+            }
+        }
 
         if (b.storeBp) {
             const StoreBlueprint* bp = b.storeBp;
@@ -3613,13 +3810,70 @@ void CityWorld::generate(uint32_t seed) {
         if (gy < 0.35f) continue;
         // Final safety net: NEVER emit trees, pines, bushes, or boulders on paved road asphalt or forest dirt trails!
         if ((sampleFeatureMask(pr.x, pr.z) & (2u | 8u)) != 0u) continue;
-        if (pr.kind == PendingProp::Kind::Tree) {
+        if (pr.kind == PendingProp::Kind::Tree || pr.kind == PendingProp::Kind::Willow ||
+            pr.kind == PendingProp::Kind::Birch || pr.kind == PendingProp::Kind::Cypress ||
+            pr.kind == PendingProp::Kind::Blossom) {
             Mat4 m = Mat4::trs({pr.x, gy - 0.10f, pr.z}, pr.yaw, 0.0f, 0.0f, Vec3(pr.scale));
-            m_staticInstances.push_back(makeStaticInst(MeshID::TreeTrunk, m, {0.92f, 0.84f, 0.76f}, MaterialType::WoodMetal, 0.90f, 0.0f, 0.0f, true));
-            m_staticInstances.push_back(makeStaticInst(MeshID::TreeCanopy, m, {0.88f * pr.gVar, 1.00f * pr.gVar, 0.86f * pr.gVar}, MaterialType::Foliage, 0.76f, 0.0f, 0.0f, true));
-            addCollider(AABB{{pr.x - 0.36f * pr.scale, gy - 1.0f, pr.z - 0.36f * pr.scale},
-                             {pr.x + 0.36f * pr.scale, gy + 3.4f * pr.scale, pr.z + 0.36f * pr.scale}},
+            MeshID trunkM = MeshID::TreeTrunk, canM = MeshID::TreeCanopy;
+            Vec3 trunkTint{0.92f, 0.84f, 0.76f};
+            Vec3 canTint{0.88f * pr.gVar, 1.00f * pr.gVar, 0.86f * pr.gVar};
+            float colR = 0.36f * pr.scale;
+            float trunkH = 3.8f * pr.scale;
+            float branchR = 1.65f * pr.scale;
+
+            if (pr.kind == PendingProp::Kind::Willow) {
+                trunkM = MeshID::WillowTrunk; canM = MeshID::WillowCanopy;
+                trunkTint = {0.86f, 0.82f, 0.76f};
+                canTint = {0.82f * pr.gVar, 1.00f * pr.gVar, 0.74f * pr.gVar};
+                colR = 0.48f * pr.scale; trunkH = 4.6f * pr.scale; branchR = 2.25f * pr.scale;
+            } else if (pr.kind == PendingProp::Kind::Birch) {
+                trunkM = MeshID::BirchTrunk; canM = MeshID::BirchCanopy;
+                trunkTint = {0.98f, 0.97f, 0.94f};
+                // Mix sunlit golden-birch & lush spring-lime birch crowns!
+                canTint = (pr.colorVariant & 1u)
+                              ? Vec3{1.05f * pr.gVar, 0.94f * pr.gVar, 0.56f * pr.gVar}
+                              : Vec3{0.78f * pr.gVar, 0.98f * pr.gVar, 0.58f * pr.gVar};
+                colR = 0.28f * pr.scale; trunkH = 5.4f * pr.scale; branchR = 1.45f * pr.scale;
+            } else if (pr.kind == PendingProp::Kind::Cypress) {
+                trunkM = MeshID::CypressTrunk; canM = MeshID::CypressCanopy;
+                trunkTint = {0.84f, 0.78f, 0.70f};
+                canTint = {0.72f * pr.gVar, 0.96f * pr.gVar, 0.76f * pr.gVar};
+                colR = 0.28f * pr.scale; trunkH = 4.2f * pr.scale; branchR = 0.85f * pr.scale;
+            } else if (pr.kind == PendingProp::Kind::Blossom) {
+                trunkM = MeshID::BlossomTrunk; canM = MeshID::BlossomCanopy;
+                trunkTint = {0.84f, 0.74f, 0.70f};
+                // 4 vibrant ornamental species tints: Sakura Pink, Royal Jacaranda Lilac, Autumn Crimson Maple, Golden Amber!
+                static constexpr std::array<Vec3, 4> kBlossomPal = {{
+                    {1.00f, 0.68f, 0.80f}, // Sakura Cherry Blossom Pink
+                    {0.68f, 0.52f, 0.98f}, // Flowering Jacaranda Purple
+                    {0.96f, 0.34f, 0.20f}, // Crimson Autumn Maple
+                    {0.98f, 0.68f, 0.22f}  // Golden Autumn Maple
+                }};
+                canTint = kBlossomPal[pr.colorVariant % 4u] * pr.gVar;
+                colR = 0.38f * pr.scale; trunkH = 3.6f * pr.scale; branchR = 1.85f * pr.scale;
+            }
+
+            m_staticInstances.push_back(makeStaticInst(trunkM, m, trunkTint, MaterialType::WoodMetal, 0.90f, 0.0f, 0.0f, true));
+            m_staticInstances.push_back(makeStaticInst(canM,   m, canTint,   MaterialType::Foliage,   0.76f, 0.0f, 0.0f, true));
+            addCollider(AABB{{pr.x - colR, gy - 1.0f, pr.z - colR},
+                             {pr.x + colR, gy + trunkH, pr.z + colR}},
                         getDistrict(pr.x, pr.z), false);
+
+            // Populate Tree Squirrels & Hanging Bee Hives on suitable park, forest, zoo & hillside trees!
+            DistrictType td = getDistrict(pr.x, pr.z);
+            if (pr.kind != PendingProp::Kind::Cypress &&
+                (td == DistrictType::CentralPark || td == DistrictType::PineForest ||
+                 td == DistrictType::ResidentialHills || td == DistrictType::Zoo || td == DistrictType::Midtown)) {
+                if (m_squirrelSpawns.size() < 78 && rng.next01() < (td == DistrictType::CentralPark ? 0.32f : 0.14f)) {
+                    m_squirrelSpawns.push_back(SquirrelSpawn{{pr.x, gy, pr.z}, colR * 0.92f, trunkH * 0.85f, branchR, uint8_t(rng.nextU32() % 3u)});
+                }
+                if (m_beeHiveSpawns.size() < 46 && rng.next01() < (td == DistrictType::CentralPark ? 0.22f : 0.09f)) {
+                    float hAng = rng.range(0.0f, TWO_PI);
+                    float hRad = std::max(1.05f, branchR * 0.68f);
+                    float hY   = gy + clampf(2.45f * pr.scale, 2.25f, 3.15f);
+                    m_beeHiveSpawns.push_back(BeeHiveSpawn{{pr.x + std::cos(hAng) * hRad, hY, pr.z + std::sin(hAng) * hRad}, {pr.x, gy, pr.z}, rng.range(0.95f, 1.22f)});
+                }
+            }
         } else if (pr.kind == PendingProp::Kind::Palm) {
             Mat4 m = Mat4::trs({pr.x, gy - 0.10f, pr.z}, pr.yaw, 0.0f, 0.0f, Vec3(pr.scale));
             m_staticInstances.push_back(makeStaticInst(MeshID::PalmTrunk, m, {0.92f, 0.84f, 0.74f}, MaterialType::WoodMetal, 0.88f, 0.0f, 0.0f, true));
@@ -3634,6 +3888,14 @@ void CityWorld::generate(uint32_t seed) {
             addCollider(AABB{{pr.x - 0.42f * pr.scale, gy - 1.0f, pr.z - 0.42f * pr.scale},
                              {pr.x + 0.42f * pr.scale, gy + 6.5f * pr.scale, pr.z + 0.42f * pr.scale}},
                         getDistrict(pr.x, pr.z), false);
+            if (m_squirrelSpawns.size() < 78 && rng.next01() < 0.045f) {
+                m_squirrelSpawns.push_back(SquirrelSpawn{{pr.x, gy, pr.z}, 0.34f * pr.scale, 4.8f * pr.scale, 1.55f * pr.scale, uint8_t(rng.nextU32() % 3u)});
+            }
+            if (m_beeHiveSpawns.size() < 46 && rng.next01() < 0.032f) {
+                float hAng = rng.range(0.0f, TWO_PI);
+                float hRad = 1.45f * pr.scale;
+                m_beeHiveSpawns.push_back(BeeHiveSpawn{{pr.x + std::cos(hAng) * hRad, gy + 2.45f, pr.z + std::sin(hAng) * hRad}, {pr.x, gy, pr.z}, rng.range(0.95f, 1.22f)});
+            }
         } else if (pr.kind == PendingProp::Kind::Boulder) {
             Mat4 m = Mat4::trs({pr.x, gy + pr.scale * 0.25f, pr.z}, pr.yaw, 0.0f, 0.0f, {pr.scale * 1.4f, pr.scale * 0.92f, pr.scale * 1.2f});
             m_staticInstances.push_back(makeStaticInst(MeshID::RubbleChunk, m, {0.48f * pr.gVar, 0.50f * pr.gVar, 0.46f * pr.gVar}, MaterialType::Concrete, 0.92f, 0.02f, 0.0f, true));
@@ -3658,6 +3920,171 @@ void CityWorld::generate(uint32_t seed) {
                 Mat4::trs({pr.x, gy, pr.z}, 0.0f, 0.0f, 0.0f, Vec3(1.0f)),
                 {0.24f, 0.36f, 0.30f}, MaterialType::WoodMetal, 0.52f, 0.48f, 0.0f, true
             ));
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // PHASE 6B: Emit Beachfront Amusement Park Rides, Roller Coaster Track,
+    //   Grand Entrance Arch, Midway Stalls, Boardwalk Pier & Visitor Spawns!
+    // ------------------------------------------------------------------------
+    if (m_amusementPark.valid) {
+        const float apY = m_amusementPark.padY;
+        const Vec3& fc = m_amusementPark.ferrisCenter;
+        const Vec3& cc = m_amusementPark.carouselCenter;
+        const Vec3& dc = m_amusementPark.dropTowerCenter;
+
+        // 1. Giant Ferris Wheel Static A-Frame Tower & Boarding Deck
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::FerrisWheelFrame,
+            Mat4::trs(fc, m_amusementPark.ferrisYaw, 0.0f, 0.0f, Vec3(1.0f)),
+            {0.96f, 0.96f, 0.98f}, MaterialType::WoodMetal, 0.36f, 0.72f, 0.0f, true
+        ));
+        addCollider(AABB{{fc.x - 10.5f, apY - 1.0f, fc.z - 4.5f}, {fc.x + 10.5f, apY + 24.0f, fc.z + 4.5f}}, DistrictType::AmusementPark, false);
+
+        // 2. Grand Carousel Static Striped Tent Canopy & Platform
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::CarouselCanopy,
+            Mat4::trs(cc, 0.0f, 0.0f, 0.0f, Vec3(1.0f)),
+            {1.0f, 1.0f, 1.0f}, MaterialType::WoodMetal, 0.46f, 0.25f, 0.0f, true
+        ));
+        addCollider(AABB{{cc.x - 2.2f, apY - 1.0f, cc.z - 2.2f}, {cc.x + 2.2f, apY + 9.0f, cc.z + 2.2f}}, DistrictType::AmusementPark, false);
+
+        // 3. Sky-Drop Freefall Tower 35m Mast
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::DropTowerMast,
+            Mat4::trs(dc, 0.0f, 0.0f, 0.0f, Vec3(1.0f)),
+            {1.0f, 1.0f, 1.0f}, MaterialType::WoodMetal, 0.34f, 0.74f, 0.0f, true
+        ));
+        addCollider(AABB{{dc.x - 2.4f, apY - 1.0f, dc.z - 2.4f}, {dc.x + 2.4f, apY + 35.0f, dc.z + 2.4f}}, DistrictType::AmusementPark, false);
+        // Glowing red beacon crown atop Drop Tower
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::TrafficSignalBulb,
+            Mat4::trs({dc.x, apY + 35.4f, dc.z}, 0.0f, 0.0f, 0.0f, {3.0f, 3.0f, 3.0f}),
+            {1.00f, 0.24f, 0.32f}, MaterialType::EmissiveNeon, 0.15f, 0.0f, 5.2f, false
+        ));
+
+        // 4. Oceanfront Cyclone Roller Coaster Steel Track Rails + Vertical Support Columns!
+        const auto& tr = m_amusementPark.coasterTrack;
+        const size_t nTr = tr.size();
+        for (size_t i = 0; i < nTr; ++i) {
+            const Vec3& p0 = tr[i];
+            const Vec3& p1 = tr[(i + 1) % nTr];
+            Vec3 seg = p1 - p0;
+            float segLen = seg.length();
+            if (segLen < 0.05f) continue;
+            Vec3 fwd = seg / segLen;
+            Vec3 right = cross({0.0f, 1.0f, 0.0f}, fwd);
+            if (right.lengthSq() < 1e-4f) right = {1.0f, 0.0f, 0.0f};
+            else right = normalize(right);
+            Vec3 up = normalize(cross(fwd, right));
+
+            // Construct orthonormal basis where +Y aligns along the track segment p0 -> p1!
+            auto makeTubeMat = [](const Vec3& a, const Vec3& b, float rad) -> Mat4 {
+                Vec3 d = b - a;
+                float l = d.length();
+                Vec3 yAx = d / std::max(l, 1e-4f);
+                Vec3 ref = (std::abs(yAx.y) < 0.92f) ? Vec3{0.0f, 1.0f, 0.0f} : Vec3{1.0f, 0.0f, 0.0f};
+                Vec3 xAx = normalize(cross(ref, yAx));
+                Vec3 zAx = normalize(cross(xAx, yAx));
+                Mat4 m = Mat4::identity();
+                m.m[0] = xAx.x * rad; m.m[1] = xAx.y * rad; m.m[2]  = xAx.z * rad;
+                m.m[4] = yAx.x * l;   m.m[5] = yAx.y * l;   m.m[6]  = yAx.z * l;
+                m.m[8] = zAx.x * rad; m.m[9] = zAx.y * rad; m.m[10] = zAx.z * rad;
+                m.m[12] = a.x;        m.m[13] = a.y;        m.m[14] = a.z;
+                return m;
+            };
+
+            // Twin bright crimson tubular steel rails + central yellow spine tube!
+            Vec3 rL0 = p0 - right * 0.62f, rL1 = p1 - right * 0.62f;
+            Vec3 rR0 = p0 + right * 0.62f, rR1 = p1 + right * 0.62f;
+            Vec3 sp0 = p0 - up * 0.42f,    sp1 = p1 - up * 0.42f;
+            m_staticInstances.push_back(makeStaticInst(MeshID::CoasterPillar, makeTubeMat(rL0, rL1, 0.22f), {0.92f, 0.16f, 0.18f}, MaterialType::WoodMetal, 0.30f, 0.78f, 0.0f, true));
+            m_staticInstances.push_back(makeStaticInst(MeshID::CoasterPillar, makeTubeMat(rR0, rR1, 0.22f), {0.92f, 0.16f, 0.18f}, MaterialType::WoodMetal, 0.30f, 0.78f, 0.0f, true));
+            m_staticInstances.push_back(makeStaticInst(MeshID::CoasterPillar, makeTubeMat(sp0, sp1, 0.30f), {0.96f, 0.78f, 0.16f}, MaterialType::WoodMetal, 0.34f, 0.72f, 0.0f, true));
+
+            // Vertical steel support columns every 3rd track segment grounded cleanly to terrain/pad!
+            if ((i % 3u) == 0u) {
+                float groundH = std::min(apY, getGroundHeight(sp0.x, sp0.z)) - 0.4f;
+                float colH = sp0.y - groundH;
+                if (colH > 0.6f) {
+                    m_staticInstances.push_back(makeStaticInst(
+                        MeshID::CoasterPillar,
+                        Mat4::trs({sp0.x, groundH, sp0.z}, 0.0f, 0.0f, 0.0f, {0.42f, colH, 0.42f}),
+                        {0.86f, 0.88f, 0.92f}, MaterialType::WoodMetal, 0.38f, 0.75f, 0.0f, true
+                    ));
+                    addCollider(AABB{{sp0.x - 0.35f, groundH, sp0.z - 0.35f}, {sp0.x + 0.35f, sp0.y, sp0.z + 0.35f}}, DistrictType::AmusementPark, false);
+                }
+            }
+        }
+
+        // 5. Grand Illuminated Amusement Park Entrance Archway (facing North toward the Warehouse Road!)
+        {
+            float archX = -268.0f, archZ = 474.0f;
+            for (float sx : {-6.5f, 6.5f}) {
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::CoasterPillar,
+                    Mat4::trs({archX + sx, apY, archZ}, 0.0f, 0.0f, 0.0f, {0.95f, 9.2f, 0.95f}),
+                    {0.96f, 0.94f, 0.90f}, MaterialType::WoodMetal, 0.40f, 0.35f, 0.0f, true
+                ));
+                addCollider(AABB{{archX + sx - 0.7f, apY - 1.0f, archZ - 0.7f}, {archX + sx + 0.7f, apY + 9.2f, archZ + 0.7f}}, DistrictType::AmusementPark, false);
+            }
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::GroundQuad,
+                Mat4::trs({archX, apY + 8.6f, archZ}, 0.0f, 0.0f, 0.0f, {15.4f, 1.85f, 1.35f}),
+                {0.96f, 0.22f, 0.54f}, MaterialType::EmissiveNeon, 0.18f, 0.10f, 3.8f, false
+            ));
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::GroundQuad,
+                Mat4::trs({archX, apY + 9.75f, archZ}, 0.0f, 0.0f, 0.0f, {12.0f, 0.48f, 0.95f}),
+                {0.20f, 0.92f, 1.00f}, MaterialType::EmissiveNeon, 0.18f, 0.10f, 4.4f, false
+            ));
+        }
+
+        // 6. 6 Colorful Boardwalk Midway Carnival Booths (Tickets, Cotton Candy, Ring Toss, Popcorn, Arcade, Games!)
+        struct BoothSpec { float x, z, yaw; Vec3 tint; Vec3 neon; };
+        const std::array<BoothSpec, 6> booths = {{
+            { -255.0f, 480.0f,  PI,       {1.00f, 0.45f, 0.65f}, {1.00f, 0.35f, 0.72f} },
+            { -282.0f, 480.0f,  PI,       {0.35f, 0.85f, 1.00f}, {0.22f, 0.92f, 1.00f} },
+            { -252.0f, 524.0f, -HALF_PI,  {1.00f, 0.78f, 0.24f}, {1.00f, 0.82f, 0.24f} },
+            { -252.0f, 536.0f, -HALF_PI,  {0.38f, 0.95f, 0.56f}, {0.28f, 1.00f, 0.58f} },
+            { -228.0f, 524.0f,  HALF_PI,  {0.98f, 0.32f, 0.32f}, {1.00f, 0.42f, 0.24f} },
+            { -228.0f, 536.0f,  HALF_PI,  {0.78f, 0.46f, 1.00f}, {0.82f, 0.40f, 1.00f} }
+        }};
+        for (const auto& bs : booths) {
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::CarnivalBooth,
+                Mat4::trs({bs.x, apY, bs.z}, bs.yaw, 0.0f, 0.0f, Vec3(1.0f)),
+                bs.tint, MaterialType::WoodMetal, 0.52f, 0.12f, 0.0f, true
+            ));
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::GroundQuad,
+                Mat4::trs({bs.x, apY + 3.02f, bs.z}, bs.yaw, 0.0f, 0.0f, {3.8f, 0.26f, 0.26f}),
+                bs.neon, MaterialType::EmissiveNeon, 0.15f, 0.0f, 3.6f, false
+            ));
+            addCollider(AABB{{bs.x - 2.3f, apY - 1.0f, bs.z - 2.1f}, {bs.x + 2.3f, apY + 3.5f, bs.z + 2.1f}}, DistrictType::AmusementPark, false);
+        }
+
+        // 7. Wooden Sunset Beach Pier extending straight from the Amusement Park out onto the sandy beach!
+        for (int seg = 0; seg < 2; ++seg) {
+            float pz = 592.0f + float(seg) * 20.0f;
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::PierWood,
+                Mat4::trs({-256.0f, apY, pz}, 0.0f, 0.0f, 0.0f, {16.0f, 6.2f, 20.4f}),
+                {0.82f, 0.68f, 0.52f}, MaterialType::WoodMetal, 0.82f, 0.0f, 0.0f, true
+            ));
+            m_streetLamps.push_back(StreetLampInfo{{-263.0f, apY + 6.5f, pz}, 0.0f});
+            m_streetLamps.push_back(StreetLampInfo{{-249.0f, apY + 6.5f, pz}, PI});
+        }
+        // Festive midway lamps & 36 strolling amusement park visitor spawn points!
+        for (float lx : {-315.0f, -270.0f, -240.0f, -205.0f}) {
+            for (float lz : {494.0f, 530.0f, 566.0f}) {
+                m_streetLamps.push_back(StreetLampInfo{{lx, apY + 7.2f, lz}, 0.0f});
+            }
+        }
+        for (int i = 0; i < 36; ++i) {
+            float vx = rng.range(-336.0f, -182.0f);
+            float vz = rng.range(478.0f, 578.0f);
+            m_pedSpawnPoints.push_back({vx, apY, vz});
         }
     }
 
@@ -4073,6 +4500,24 @@ void CityWorld::generate(uint32_t seed) {
                     dp.secondaryMesh        = MeshID::PineCanopy;
                 }
                 break;
+            case MeshID::WillowTrunk:
+            case MeshID::BirchTrunk:
+            case MeshID::CypressTrunk:
+            case MeshID::BlossomTrunk: {
+                MeshID expectedCan = (inst.mesh == MeshID::WillowTrunk)  ? MeshID::WillowCanopy
+                                   : (inst.mesh == MeshID::BirchTrunk)   ? MeshID::BirchCanopy
+                                   : (inst.mesh == MeshID::CypressTrunk) ? MeshID::CypressCanopy
+                                                                         : MeshID::BlossomCanopy;
+                dp.radius = 0.78f; dp.height = 7.5f; dp.health = 60.0f; dp.pointValue = 175;
+                if (i + 1 < m_staticInstances.size() && m_staticInstances[i + 1].mesh == expectedCan) {
+                    dp.secondaryInstanceIdx = static_cast<int32_t>(i + 1);
+                    dp.secondaryBaseModel   = m_staticInstances[i + 1].model;
+                    dp.secondaryTint        = m_staticInstances[i + 1].albedoTint;
+                    dp.secondaryPbrParams   = m_staticInstances[i + 1].pbrParams;
+                    dp.secondaryMesh        = expectedCan;
+                }
+                break;
+            }
             case MeshID::ZooFence:
                 dp.radius = 1.60f; dp.height = 1.8f; dp.health = 35.0f; dp.pointValue = 75;
                 break;

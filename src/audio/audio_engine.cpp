@@ -103,6 +103,7 @@ struct AudioEngine::Impl {
 
     std::atomic<float> oceanProximity{0.0f};
     std::atomic<float> rainIntensity{0.0f};
+    std::atomic<float> beeBuzzIntensity{0.0f};
 
     std::atomic<float> screechIntensity{0.0f};
     std::atomic<uint32_t> screechTriggerStamp{0};
@@ -124,6 +125,11 @@ struct AudioEngine::Impl {
     float smSirenAmp = 0.0f;
     float smOceanAmp = 0.0f;
     float smRainAmp = 0.0f;
+    float smBeeBuzzAmp = 0.0f;
+    double beePhaseA = 0.0;
+    double beePhaseB = 0.0;
+    double beePhaseC = 0.0;
+    double beeLfo = 0.0;
     float smScreechAmp = 0.0f;
     float screechHoldTimer = 0.0f;
     uint32_t lastScreechStamp = 0;
@@ -433,6 +439,7 @@ struct AudioEngine::Impl {
             : 0.0f;
         const float targetOcean = clampfAudio(oceanProximity.load(std::memory_order_relaxed), 0.0f, 1.0f);
         const float targetRain  = clampfAudio(rainIntensity.load(std::memory_order_relaxed), 0.0f, 1.0f);
+        const float targetBee   = clampfAudio(beeBuzzIntensity.load(std::memory_order_relaxed), 0.0f, 1.0f);
 
         const uint32_t stamp = screechTriggerStamp.load(std::memory_order_relaxed);
         if (stamp != lastScreechStamp) {
@@ -455,6 +462,7 @@ struct AudioEngine::Impl {
             smSirenAmp += smoothFast * (targetSiren - smSirenAmp);
             smOceanAmp += smoothMed * (targetOcean - smOceanAmp);
             smRainAmp  += smoothMed * (targetRain  - smRainAmp);
+            smBeeBuzzAmp += smoothFast * (targetBee - smBeeBuzzAmp);
 
             if (screechHoldTimer > 0.0f) {
                 screechHoldTimer = std::max(0.0f, screechHoldTimer - kInvSampleRate);
@@ -634,6 +642,26 @@ struct AudioEngine::Impl {
                 outR += squeal * 1.05f;
             }
 
+            // 4b. Angry Bee Swarm Buzz (3 detuned stereo buzzing sawtooth-harmonics around 185-245 Hz!)
+            if (smBeeBuzzAmp > 0.003f) {
+                beeLfo += 5.4 * static_cast<double>(kInvSampleRate);
+                if (beeLfo >= 1.0) beeLfo -= 1.0;
+                const float fm = std::sin(static_cast<float>(beeLfo) * kTwoPi);
+                beePhaseA += (192.0 + fm * 14.0) * static_cast<double>(kInvSampleRate);
+                beePhaseB += (214.0 - fm * 11.0) * static_cast<double>(kInvSampleRate);
+                beePhaseC += (238.0 + fm * 18.0) * static_cast<double>(kInvSampleRate);
+                if (beePhaseA >= 1.0) beePhaseA -= 1.0;
+                if (beePhaseB >= 1.0) beePhaseB -= 1.0;
+                if (beePhaseC >= 1.0) beePhaseC -= 1.0;
+                const float sawA = static_cast<float>(beePhaseA) * 2.0f - 1.0f;
+                const float sawB = static_cast<float>(beePhaseB) * 2.0f - 1.0f;
+                const float sawC = static_cast<float>(beePhaseC) * 2.0f - 1.0f;
+                const float buzzL = softClip((sawA * 0.65f + sawB * 0.55f + sawC * 0.35f) * 1.25f) * smBeeBuzzAmp * 0.16f;
+                const float buzzR = softClip((sawB * 0.65f + sawC * 0.55f + sawA * 0.35f) * 1.25f) * smBeeBuzzAmp * 0.16f;
+                outL += buzzL;
+                outR += buzzR;
+            }
+
             // 5. Polyphonic One-Shot Sound Voices
             for (auto& v : voices) {
                 if (v.active) {
@@ -802,6 +830,11 @@ void AudioEngine::setOceanState(float proximity01) {
 void AudioEngine::setWeatherState(float rainIntensity01) {
     if (!m_impl) return;
     m_impl->rainIntensity.store(clampfAudio(rainIntensity01, 0.0f, 1.0f), std::memory_order_relaxed);
+}
+
+void AudioEngine::setBeeBuzzState(float intensity01) {
+    if (!m_impl) return;
+    m_impl->beeBuzzIntensity.store(clampfAudio(intensity01, 0.0f, 1.0f), std::memory_order_relaxed);
 }
 
 void AudioEngine::playGunshot(int weaponType) {

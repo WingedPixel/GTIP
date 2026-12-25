@@ -18,7 +18,8 @@ enum class DistrictType : uint8_t {
     BeachCoast,
     CentralPark,
     Zoo,
-    PineForest
+    PineForest,
+    AmusementPark
 };
 
 enum class AnimalSpecies : uint8_t {
@@ -38,6 +39,51 @@ struct AnimalSpawn {
     float roamRadius = 14.0f;
     float scale = 1.0f;
     float yaw = 0.0f;
+};
+
+struct SquirrelSpawn {
+    Vec3 treePos;
+    float trunkRadius = 0.34f;
+    float trunkHeight = 4.5f;
+    float branchRadius = 2.0f;
+    uint8_t colorVariant = 0; // 0=red-russet, 1=eastern gray, 2=cinnamon fox squirrel
+};
+
+struct BeeHiveSpawn {
+    Vec3 pos;      // Branch attachment point (hive hangs down 0.8m below this!)
+    Vec3 treePos;
+    float scale = 1.0f;
+};
+
+struct PoliceStationInfo {
+    bool valid = false;
+    Vec3 center{-108.0f, 2.4f, 108.0f};
+    Vec3 doorPos{-108.0f, 2.4f, 125.0f};
+    Vec3 helipadPos{-108.0f, 18.0f, 107.5f};
+    float facingYaw = 0.0f;
+    float halfW = 18.0f;
+    float halfD = 14.0f;
+    float padY = 2.4f;
+    int32_t destructibleIdx = -1;
+    std::vector<Vec3> cruiserSpawns;
+};
+
+struct AmusementParkInfo {
+    bool valid = false;
+    Vec3 center{-256.0f, 2.6f, 526.0f};
+    float padY = 2.6f;
+    // Giant Ferris Wheel
+    Vec3 ferrisCenter{-206.0f, 2.6f, 548.0f};
+    float ferrisAxleY = 23.1f;
+    float ferrisRadius = 16.5f;
+    float ferrisYaw = 0.0f;
+    // Spinning Grand Carousel
+    Vec3 carouselCenter{-298.0f, 2.6f, 514.0f};
+    float carouselRadius = 6.6f;
+    // Sky-Drop Freefall Tower
+    Vec3 dropTowerCenter{-328.0f, 2.6f, 554.0f};
+    // Oceanfront Cyclone Roller Coaster closed 3D spline points
+    std::vector<Vec3> coasterTrack;
 };
 
 struct EnterableBuildingInfo {
@@ -249,6 +295,10 @@ public:
     const std::vector<StoreLocation>& stores() const { return m_stores; }
     const std::vector<EnterableBuildingInfo>& enterableBuildings() const { return m_enterableBuildings; }
     const std::vector<AnimalSpawn>& animalSpawns() const { return m_animalSpawns; }
+    const std::vector<SquirrelSpawn>& squirrelSpawns() const { return m_squirrelSpawns; }
+    const std::vector<BeeHiveSpawn>& beeHiveSpawns() const { return m_beeHiveSpawns; }
+    const PoliceStationInfo& policeStation() const { return m_policeStation; }
+    const AmusementParkInfo& amusementPark() const { return m_amusementPark; }
     Vec3 zooCenter() const { return m_zooCenter; }
     Vec3 centralParkCenter() const { return m_centralParkCenter; }
     Vec3 forestCenter() const { return m_forestCenter; }
@@ -268,6 +318,10 @@ private:
     std::vector<StoreLocation> m_stores;
     std::vector<EnterableBuildingInfo> m_enterableBuildings;
     std::vector<AnimalSpawn> m_animalSpawns;
+    std::vector<SquirrelSpawn> m_squirrelSpawns;
+    std::vector<BeeHiveSpawn> m_beeHiveSpawns;
+    PoliceStationInfo m_policeStation;
+    AmusementParkInfo m_amusementPark;
     Vec3 m_zooCenter{252.0f, GROUND_LEVEL, -180.0f};
     Vec3 m_centralParkCenter{-72.0f, GROUND_LEVEL, -72.0f};
     Vec3 m_forestCenter{-460.0f, GROUND_LEVEL, -480.0f};

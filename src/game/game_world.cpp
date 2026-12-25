@@ -1279,6 +1279,156 @@ void GameWorld::spawnInitialWorldEntities() {
             m_birds.push_back(gull);
         }
     }
+
+    // ---- 7. Police Station HQ Cruisers, Precinct Patrol & Rooftop Police Attack Helicopter ----
+    m_policeStationAlerted = false;
+    m_policeSwarmRemaining = 0;
+    m_policeSwarmWaveTimer = 0.0f;
+    m_policeSwarmCooldown  = 0.0f;
+    m_policeHeliIdx        = -1;
+    m_policeHeliRespawnTimer = 0.0f;
+    m_policeHeliOrbitAngle = 0.0f;
+    m_policeHeliBurstTimer = 0.0f;
+    m_policeHeliBurstCooldown = 1.6f;
+    m_policeHeliShotTimer  = 0.0f;
+
+    if (m_city && m_city->policeStation().valid) {
+        const auto& ps = m_city->policeStation();
+        // Parked Police Cruisers ready outside the Precinct front steps
+        for (size_t ci = 0; ci < ps.cruiserSpawns.size(); ++ci) {
+            Vehicle pc{};
+            pc.id = g_aux.nextEntityId++;
+            Vec3 sp = ps.cruiserSpawns[ci];
+            sp.y = m_city->getGroundHeight(sp.x, sp.z);
+            pc.pos = sp;
+            pc.prevPos = pc.pos;
+            pc.yaw = (ci == 0) ? 0.25f : ((ci == 1) ? -0.25f : HALF_PI);
+            pc.prevYaw = pc.yaw;
+            pc.bodyMesh = MeshID::PoliceCarBody;
+            pc.bodyColor = {0.92f, 0.95f, 1.00f};
+            pc.health = getVehicleProfile(MeshID::PoliceCarBody).maxHealth;
+            pc.isPolice = true;
+            pc.occupiedByAI = false; // Stay parked neatly outside Police HQ until alerted!
+            pc.sirenOn = false;
+            m_vehicles.push_back(pc);
+        }
+        // 6 Armed Precinct Officers standing guard around the Police HQ steps & plaza
+        for (int g = 0; g < 6; ++g) {
+            float ox = (float(g) - 2.5f) * 4.4f;
+            float oz = (g % 2 == 0) ? 2.4f : 5.2f;
+            Pedestrian cop{};
+            cop.id = g_aux.nextEntityId++;
+            cop.pos = {ps.doorPos.x + ox, ps.padY, ps.doorPos.z + oz};
+            cop.prevPos = cop.pos;
+            cop.yaw = randRange(-0.5f, 0.5f);
+            cop.prevYaw = cop.yaw;
+            cop.alive = true;
+            configurePedAppearance(cop, true);
+            cop.health = 115.0f;
+            m_peds.push_back(cop);
+        }
+        // Dedicated Unarmed Police Pursuit Helicopter with Tracking Searchlight parked on the Precinct Rooftop Helipad!
+        Vehicle pHeli{};
+        pHeli.id = g_aux.nextEntityId++;
+        pHeli.pos = ps.helipadPos;
+        pHeli.prevPos = pHeli.pos;
+        pHeli.yaw = 0.35f;
+        pHeli.prevYaw = pHeli.yaw;
+        pHeli.bodyMesh = MeshID::HelicopterBody;
+        pHeli.bodyColor = {0.14f, 0.24f, 0.48f}; // Sleek dark-navy GTC Police Aviation livery!
+        pHeli.health = 340.0f;
+        pHeli.isPolice = true;
+        pHeli.isHeli = true;
+        pHeli.occupiedByAI = true;
+        pHeli.sirenOn = false;
+        pHeli.throttleLevel = 0.20f;
+        m_policeHeliIdx = static_cast<int>(m_vehicles.size());
+        m_vehicles.push_back(pHeli);
+    }
+
+    // ---- 8. Amusement Park Seated Ride Passengers (54 people actively riding all 4 rides!) ----
+    m_rideRiders.clear();
+    if (m_city && m_city->amusementPark().valid) {
+        auto makeRider = [&](uint8_t rideType, uint8_t slotIdx, uint8_t subSeat) {
+            Pedestrian tmp{};
+            configurePedAppearance(tmp, false);
+            RideRider rr{};
+            rr.rideType    = rideType;
+            rr.slotIndex   = slotIdx;
+            rr.subSeat     = subSeat;
+            rr.pos         = m_city->amusementPark().center;
+            rr.prevPos     = rr.pos;
+            rr.cheerPhase  = randRange(0.0f, TWO_PI);
+            rr.heightScale = randRange(0.88f, 1.04f);
+            rr.skinColor   = tmp.skinColor;
+            rr.shirtColor  = tmp.shirtColor;
+            rr.pantsColor  = tmp.pantsColor;
+            rr.hairColor   = tmp.hairColor;
+            rr.hairStyle   = tmp.hairStyle;
+            rr.torsoStyle  = tmp.torsoStyle;
+            m_rideRiders.push_back(rr);
+        };
+        // 14 Ferris Wheel Gondolas x 2 riders = 28 riders
+        for (uint8_t g = 0; g < 14; ++g) {
+            makeRider(0, g, 0);
+            makeRider(0, g, 1);
+        }
+        // 10 Carousel Horses x 1 rider = 10 riders
+        for (uint8_t h = 0; h < 10; ++h) {
+            makeRider(1, h, 0);
+        }
+        // 4 Roller Coaster Cars x 2 riders = 8 riders
+        for (uint8_t c = 0; c < 4; ++c) {
+            makeRider(2, c, 0);
+            makeRider(2, c, 1);
+        }
+        // 8 Sky-Drop Tower seats = 8 riders
+        for (uint8_t s = 0; s < 8; ++s) {
+            makeRider(3, s, 0);
+        }
+    }
+
+    // ---- 9. Tree-Climbing Squirrels & Hanging Bee Hives ----
+    m_squirrels.clear();
+    m_beeHives.clear();
+    if (m_city) {
+        static constexpr std::array<Vec3, 3> kSqTints = {{
+            {1.04f, 0.86f, 0.72f}, // Warm russet-red squirrel
+            {0.82f, 0.84f, 0.88f}, // Eastern gray squirrel
+            {0.96f, 0.74f, 0.56f}  // Cinnamon fox squirrel
+        }};
+        for (const auto& sp : m_city->squirrelSpawns()) {
+            Squirrel sq{};
+            sq.id = g_aux.nextEntityId++;
+            sq.treePos = sp.treePos;
+            sq.trunkRadius = sp.trunkRadius;
+            sq.trunkHeight = sp.trunkHeight;
+            sq.branchRadius = sp.branchRadius;
+            sq.trunkAngle = randRange(0.0f, TWO_PI);
+            sq.climbH = randRange(1.0f, std::max(1.6f, sp.trunkHeight));
+            sq.targetH = randRange(1.2f, std::max(1.8f, sp.trunkHeight));
+            sq.mode = uint8_t(randInt(0, 1));
+            sq.stateTimer = randRange(0.8f, 3.2f);
+            sq.walkPhase = randRange(0.0f, TWO_PI);
+            sq.tint = kSqTints[sp.colorVariant % 3u];
+            sq.scale = randRange(1.05f, 1.38f);
+            sq.pos = {sp.treePos.x + std::cos(sq.trunkAngle) * (sp.trunkRadius + 0.06f),
+                      sp.treePos.y + sq.climbH,
+                      sp.treePos.z + std::sin(sq.trunkAngle) * (sp.trunkRadius + 0.06f)};
+            sq.prevPos = sq.pos;
+            m_squirrels.push_back(sq);
+        }
+
+        for (const auto& hs : m_city->beeHiveSpawns()) {
+            BeeHiveEntity bh{};
+            bh.id = g_aux.nextEntityId++;
+            bh.pos = hs.pos;
+            bh.hiveCenter = {hs.pos.x, hs.pos.y - 0.45f * hs.scale, hs.pos.z};
+            bh.scale = hs.scale;
+            bh.swarmPos = bh.hiveCenter;
+            m_beeHives.push_back(bh);
+        }
+    }
 }
 
 // ============================================================================
@@ -1668,6 +1818,9 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
     updatePedestrians(dt);
     updateAnimals(dt);
     updateBirds(dt);
+    updateSquirrels(dt);
+    updateBeeHives(dt);
+    updateAmusementPark(dt);
     updatePoliceSystem(dt);
     if (gfx.debugMenuOpen) {
         InputState uiSuppressedInput{};
@@ -1696,6 +1849,9 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
         m_wantedLevel = 0;
         m_wantedHeat = 0.0f;
         m_timeSinceSeenByPolice = 0.0f;
+        m_policeStationAlerted = false;
+        m_policeSwarmRemaining = 0;
+        for (auto& bh : m_beeHives) { bh.angry = false; bh.swarmTimer = 0.0f; }
         for (auto& v : m_vehicles) {
             if (v.isPolice) v.sirenOn = false;
         }
@@ -1760,6 +1916,19 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
             }
         }
         m_audio->setSirenState(bestSirenProx > 0.01f, bestSirenProx);
+
+        // Angry Bee Swarm Buzz proximity audio
+        float bestBeeBuzz = 0.0f;
+        for (const auto& bh : m_beeHives) {
+            if (bh.angry) {
+                float d = distance(bh.swarmPos, m_playerPos);
+                bestBeeBuzz = std::max(bestBeeBuzz, clampf(1.0f - d / 26.0f, 0.0f, 1.0f));
+            } else if (bh.intact) {
+                float d = distance(bh.hiveCenter, m_playerPos);
+                if (d < 8.0f) bestBeeBuzz = std::max(bestBeeBuzz, clampf(1.0f - d / 8.0f, 0.0f, 1.0f) * 0.25f);
+            }
+        }
+        m_audio->setBeeBuzzState(bestBeeBuzz);
 
         // Ocean wave proximity
         float oceanProx = 0.0f;
@@ -3168,8 +3337,8 @@ void GameWorld::updateHeliPhysics(Vehicle& h, float dt, const InputState& input)
         );
     }
 
-    // Left Click (LMB): Drop Heavy 500lb Aerial Demolition Bombs from underwing racks!
-    if (input.mouseDown(0) && h.cannonCooldown <= 0.0f) {
+    // Left Click (LMB): Drop Heavy 500lb Aerial Demolition Bombs from underwing racks (military attack chopper only — Police Helicopter is unarmed!)
+    if (!h.isPolice && input.mouseDown(0) && h.cannonCooldown <= 0.0f) {
         float sideSign = (h.missileSide == 0) ? -1.0f : 1.0f;
         h.missileSide = 1 - h.missileSide;
 
@@ -3194,8 +3363,8 @@ void GameWorld::updateHeliPhysics(Vehicle& h, float dt, const InputState& input)
         addWantedHeat(0.65f, "AERIAL BOMBING RUN");
     }
 
-    // Right Click (RMB): Rapid 20mm chin autocannon aimed toward camera crosshair!
-    if (input.mouseDown(1) && h.fireCooldown <= 0.0f) {
+    // Right Click (RMB): Rapid 20mm chin autocannon aimed toward camera crosshair (military attack chopper only!)
+    if (!h.isPolice && input.mouseDown(1) && h.fireCooldown <= 0.0f) {
         Vec3 gunPos = h.pos + fwd * 3.85f + Vec3{0.0f, 0.96f, 0.0f};
         Vec3 gunDir = (dot(m_camera.forward, fwd) > 0.35f) ? m_camera.forward : normalize(fwd + Vec3{0.0f, -0.22f, 0.0f});
         Projectile br{};
@@ -3480,6 +3649,423 @@ void GameWorld::updateBirds(float dt) {
 // ============================================================================
 // Destructible Environment: Collapsing Buildings, Knock-Over Street Props & Rubble!
 // ============================================================================
+// ============================================================================
+// GameWorld::updateSquirrels (Tree-Climbing & Branch-Scurrying Squirrels!)
+// ============================================================================
+void GameWorld::updateSquirrels(float dt) {
+    for (auto& sq : m_squirrels) {
+        sq.prevPos = sq.pos;
+        sq.prevYaw = sq.yaw;
+
+        const float distPlayer = distance(sq.pos, m_playerPos);
+        const bool startled = (distPlayer < 6.5f) || (g_aux.threatTimer > 0.2f && distance(sq.pos, g_aux.lastThreatPos) < 28.0f);
+        if (startled && sq.mode != 2) {
+            sq.mode = 2;
+            sq.targetH = sq.trunkHeight * 1.15f;
+            sq.stateTimer = randRange(1.5f, 3.0f);
+        }
+
+        sq.stateTimer -= dt;
+        if (sq.stateTimer <= 0.0f) {
+            if (sq.mode == 1) {
+                sq.mode = 0; // Scurry vertically along the tree trunk!
+                sq.targetH = randRange(0.75f, std::max(1.4f, sq.trunkHeight));
+                sq.stateTimer = randRange(1.4f, 3.2f);
+            } else {
+                sq.mode = 1; // Pause & twitch tail perched on a branch!
+                sq.stateTimer = randRange(1.2f, 3.6f);
+            }
+        }
+
+        if (sq.mode == 0 || sq.mode == 2) {
+            // Climbing/scurrying vertically up or down the trunk bark!
+            float climbSpeed = (sq.mode == 2) ? 4.8f : 2.15f;
+            float dh = sq.targetH - sq.climbH;
+            float dirY = (dh >= 0.0f) ? 1.0f : -1.0f;
+            if (std::abs(dh) > 0.12f) {
+                sq.climbH += dirY * std::min(std::abs(dh), climbSpeed * dt);
+                sq.trunkAngle = wrapAngle(sq.trunkAngle + dt * (sq.mode == 2 ? 1.9f : 0.72f) * ((sq.id & 1u) ? 1.0f : -1.0f));
+                sq.pitch = (dirY > 0.0f) ? -1.35f : 1.35f; // Gripping trunk nose-up or nose-down!
+                sq.strideAmp = 1.0f;
+                sq.walkPhase += dt * (sq.mode == 2 ? 22.0f : 13.5f);
+            } else {
+                sq.mode = 1;
+                sq.stateTimer = randRange(1.0f, 2.8f);
+            }
+            sq.branchFrac = lerpf(sq.branchFrac, 0.0f, clampf(dt * 6.0f, 0.0f, 1.0f));
+        } else {
+            // Perched out on a lower branch looking alert with rapid tail twitch!
+            float desiredBranch = clampf(0.45f + 0.35f * std::sin(float(sq.id) * 1.7f), 0.25f, 0.85f);
+            sq.branchFrac = lerpf(sq.branchFrac, desiredBranch, clampf(dt * 3.0f, 0.0f, 1.0f));
+            sq.pitch = lerpf(sq.pitch, 0.0f, clampf(dt * 8.0f, 0.0f, 1.0f));
+            sq.strideAmp = 0.20f;
+            sq.walkPhase += dt * 7.5f; // Alert tail-flick rhythm!
+        }
+
+        float rad = sq.trunkRadius + 0.08f + sq.branchFrac * (sq.branchRadius * 0.55f);
+        sq.pos = {
+            sq.treePos.x + std::cos(sq.trunkAngle) * rad,
+            sq.treePos.y + sq.climbH,
+            sq.treePos.z + std::sin(sq.trunkAngle) * rad
+        };
+        sq.yaw = wrapAngle(sq.trunkAngle + HALF_PI);
+    }
+}
+
+// ============================================================================
+// GameWorld::updateBeeHives (Hanging Tree Bee Hives + Touch-Triggered Swarm!)
+// ============================================================================
+void GameWorld::updateBeeHives(float dt) {
+    const Vec3 playerChest = m_playerPos + Vec3{0.0f, 1.25f, 0.0f};
+    const bool playerInWater = g_aux.playerSwimming ||
+        (m_city && m_city->isWater(m_playerPos.x, m_playerPos.z) && m_city->getWaterDepth(m_playerPos.x, m_playerPos.z) > 0.8f);
+
+    for (auto& bh : m_beeHives) {
+        if (bh.calmCooldown > 0.0f) bh.calmCooldown = std::max(0.0f, bh.calmCooldown - dt);
+        if (bh.shakeTimer > 0.0f) bh.shakeTimer = std::max(0.0f, bh.shakeTimer - dt);
+
+        const float distCam = distance(bh.hiveCenter, m_camera.position);
+
+        // 1. Peaceful ambient bees gently orbiting an intact undisturbed hive
+        if (bh.intact && !bh.angry && distCam < 44.0f && rand01() < dt * 11.0f) {
+            float a = randRange(0.0f, TWO_PI);
+            Vec3 bp = bh.hiveCenter + Vec3{std::cos(a) * randRange(0.35f, 0.85f), randRange(-0.25f, 0.35f), std::sin(a) * randRange(0.35f, 0.85f)};
+            spawnParticle(bp, {-std::sin(a) * 1.4f, randRange(-0.3f, 0.4f), std::cos(a) * 1.4f},
+                          {4.2f, 3.1f, 0.35f, 0.95f}, randRange(0.07f, 0.11f), randRange(0.28f, 0.55f), 1.0f);
+        }
+
+        // 2. Touch / Brush Trigger: touching or walking/flying right into the hive unleashes the bee swarm!
+        if (bh.intact && !bh.angry && bh.calmCooldown <= 0.0f) {
+            float touchRad = (m_activeVehicleIdx >= 0) ? 3.8f : 2.65f;
+            if (distance(playerChest, bh.hiveCenter) < touchRad) {
+                bh.angry = true;
+                bh.swarmTimer = 18.0f;
+                bh.shakeTimer = 2.4f;
+                bh.swarmPos = bh.hiveCenter;
+                bh.swarmVel = {0.0f, 0.5f, 0.0f};
+                bh.stingTimer = 0.25f;
+                m_hud.statusBanner = "BEE SWARM! YOU TOUCHED A BEE HIVE - RUN OR JUMP IN WATER!";
+                m_bannerTimer = 4.2f;
+                if (m_audio) m_audio->playImpact(0.75f);
+            }
+        }
+
+        // 3. Active Angry Bee Swarm Pursuit & Stinging Attack!
+        if (bh.angry) {
+            bh.swarmTimer -= dt;
+            float distToPlayer = distance(bh.swarmPos, playerChest);
+
+            if (bh.swarmTimer <= 0.0f || playerInWater || distToPlayer > 48.0f) {
+                bh.angry = false;
+                bh.calmCooldown = 6.0f;
+                if (playerInWater && distToPlayer < 16.0f) {
+                    m_hud.statusBanner = "ESCAPED THE BEE SWARM IN THE WATER!";
+                    m_bannerTimer = 2.6f;
+                }
+                continue;
+            }
+
+            // Swarm darts relentlessly toward the player with organic buzzing weave
+            Vec3 toP = playerChest - bh.swarmPos;
+            float len = std::max(toP.length(), 0.01f);
+            Vec3 weave{std::sin(m_simTime * 7.5f + float(bh.id)) * 1.6f,
+                       std::cos(m_simTime * 5.8f + float(bh.id)) * 0.65f,
+                       std::cos(m_simTime * 6.9f + float(bh.id)) * 1.6f};
+            Vec3 desiredVel = (toP / len) * 9.2f + weave;
+            bh.swarmVel = lerp(bh.swarmVel, desiredVel, clampf(dt * 4.5f, 0.0f, 1.0f));
+            bh.swarmPos += bh.swarmVel * dt;
+
+            // Emit dense swirling cloud of golden-yellow & dark-black buzzing bees around the swarm!
+            int beeBurst = (distToPlayer < 22.0f) ? 5 : 2;
+            for (int k = 0; k < beeBurst; ++k) {
+                float a = randRange(0.0f, TWO_PI);
+                float r = randRange(0.18f, 1.35f);
+                Vec3 off{std::cos(a) * r, randRange(-0.65f, 0.85f), std::sin(a) * r};
+                Vec3 bVel{-std::sin(a) * randRange(3.0f, 6.5f), randRange(-1.4f, 1.8f), std::cos(a) * randRange(3.0f, 6.5f)};
+                // Alternate bright golden honeybee yellow and dark black-stripe bees so the swarm reads unmistakably!
+                Vec4 beeCol = (k % 3 == 0) ? Vec4{0.10f, 0.08f, 0.04f, 0.96f} : Vec4{4.8f, 3.4f, 0.25f, 0.98f};
+                spawnParticle(bh.swarmPos + off, bh.swarmVel * 0.45f + bVel, beeCol, randRange(0.08f, 0.14f), randRange(0.18f, 0.34f), 1.0f);
+            }
+
+            // Sting chip damage while swarm envelops the player (protected inside enclosed cars/tanks/jets!)
+            const bool insideEnclosedVehicle = (m_activeVehicleIdx >= 0 && !m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isBoat);
+            if (!insideEnclosedVehicle && distToPlayer < 2.85f) {
+                bh.stingTimer -= dt;
+                if (bh.stingTimer <= 0.0f) {
+                    bh.stingTimer = 0.55f;
+                    m_hud.health = std::max(0.0f, m_hud.health - 2.2f);
+                    m_hud.damageFlashTimer = std::max(m_hud.damageFlashTimer, 0.22f);
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// GameWorld::updateAmusementPark (Ferris Wheel, Carousel, Coaster, Drop Tower + 54 Riders!)
+// ============================================================================
+void GameWorld::updateAmusementPark(float dt) {
+    if (!m_city || !m_city->amusementPark().valid) return;
+    const auto& ap = m_city->amusementPark();
+
+    // 1. Ferris Wheel smooth rotation
+    m_prevFerrisAngle = m_ferrisAngle;
+    m_ferrisAngle = std::fmod(m_ferrisAngle + dt * 0.26f, TWO_PI);
+
+    // 2. Carousel spin
+    m_prevCarouselAngle = m_carouselAngle;
+    m_carouselAngle = std::fmod(m_carouselAngle + dt * 0.78f, TWO_PI);
+
+    // 3. Roller Coaster energy-conserving physics along 3D closed spline!
+    m_prevCoasterProgress = m_coasterProgress;
+    const size_t nTr = ap.coasterTrack.size();
+    if (nTr >= 4) {
+        size_t i0 = static_cast<size_t>(std::floor(m_coasterProgress)) % nTr;
+        size_t i1 = (i0 + 1) % nTr;
+        float frac = m_coasterProgress - std::floor(m_coasterProgress);
+        Vec3 currPt = lerp(ap.coasterTrack[i0], ap.coasterTrack[i1], frac);
+        float segLen = std::max(distance(ap.coasterTrack[i0], ap.coasterTrack[i1]), 0.5f);
+        // Slower lift-chain climb up the first quarter, thrilling gravity speed on drops & valleys!
+        float dropH = std::max(0.0f, (ap.padY + 25.0f) - currPt.y);
+        float targetSpeed = (m_coasterProgress < float(nTr) * 0.27f)
+            ? 8.5f
+            : clampf(std::sqrt(72.0f + 2.0f * 16.5f * dropH), 9.0f, 29.0f);
+        m_coasterSpeed = lerpf(m_coasterSpeed, targetSpeed, clampf(dt * 3.0f, 0.0f, 1.0f));
+        m_coasterProgress += (m_coasterSpeed * dt) / segLen;
+        while (m_coasterProgress >= float(nTr)) m_coasterProgress -= float(nTr);
+    }
+
+    // 4. Sky-Drop Freefall Tower state machine
+    m_prevDropTowerY = m_dropTowerY;
+    m_dropTowerTimer += dt;
+    switch (m_dropTowerPhase) {
+        case 0: // Boarding at bottom
+            m_dropTowerY = 0.75f;
+            if (m_dropTowerTimer >= 2.6f) { m_dropTowerPhase = 1; m_dropTowerTimer = 0.0f; }
+            break;
+        case 1: { // Steady hoist up to 31.2m
+            float t = clampf(m_dropTowerTimer / 6.8f, 0.0f, 1.0f);
+            m_dropTowerY = lerpf(0.75f, 31.2f, t);
+            if (t >= 1.0f) { m_dropTowerPhase = 2; m_dropTowerTimer = 0.0f; }
+            break;
+        }
+        case 2: // Dramatic suspense pause at peak!
+            m_dropTowerY = 31.2f;
+            if (m_dropTowerTimer >= 2.1f) { m_dropTowerPhase = 3; m_dropTowerTimer = 0.0f; }
+            break;
+        case 3: { // High-G freefall plunge!
+            float t = clampf(m_dropTowerTimer / 1.55f, 0.0f, 1.0f);
+            float easeDrop = t * t * t;
+            m_dropTowerY = lerpf(31.2f, 2.2f, easeDrop);
+            if (t >= 1.0f) { m_dropTowerPhase = 4; m_dropTowerTimer = 0.0f; }
+            break;
+        }
+        case 4: { // Smooth magnetic eddy-current brake cushion back to deck
+            float t = clampf(m_dropTowerTimer / 1.25f, 0.0f, 1.0f);
+            m_dropTowerY = lerpf(2.2f, 0.75f, t * (2.0f - t));
+            if (t >= 1.0f) { m_dropTowerPhase = 0; m_dropTowerTimer = 0.0f; }
+            break;
+        }
+    }
+
+    // 5. Update exact 3D seated positions & orientations of ALL 54 Ride Passengers!
+    const Mat4 ferrisRot = Mat4::rotateY(ap.ferrisYaw);
+    const Vec3 ferrisAxle{ap.ferrisCenter.x, ap.ferrisAxleY, ap.ferrisCenter.z};
+    auto sampleCoasterPose = [&](float prog, Vec3& outPos, Vec3& outFwd, Vec3& outRight, Vec3& outUp) {
+        if (nTr < 4) { outPos = ap.center; outFwd = {0,0,1}; outRight = {1,0,0}; outUp = {0,1,0}; return; }
+        float p = std::fmod(prog + float(nTr) * 10.0f, float(nTr));
+        size_t i0 = static_cast<size_t>(std::floor(p)) % nTr;
+        size_t i1 = (i0 + 1) % nTr;
+        size_t i2 = (i0 + 2) % nTr;
+        float f = p - std::floor(p);
+        outPos = lerp(ap.coasterTrack[i0], ap.coasterTrack[i1], f);
+        Vec3 tang0 = normalize(ap.coasterTrack[i1] - ap.coasterTrack[i0]);
+        Vec3 tang1 = normalize(ap.coasterTrack[i2] - ap.coasterTrack[i1]);
+        outFwd = normalize(lerp(tang0, tang1, f));
+        outRight = cross({0.0f, 1.0f, 0.0f}, outFwd);
+        if (outRight.lengthSq() < 1e-4f) outRight = {1.0f, 0.0f, 0.0f};
+        else outRight = normalize(outRight);
+        outUp = normalize(cross(outFwd, outRight));
+    };
+
+    for (auto& rr : m_rideRiders) {
+        rr.prevPos = rr.pos;
+        rr.prevYaw = rr.yaw;
+        rr.cheerPhase += dt * (rr.rideType == 2 ? 7.5f : 2.6f);
+
+        if (rr.rideType == 0) {
+            // Seated inside Ferris Wheel Gondola (hangs 2.22m below rim crossbar!)
+            float a = m_ferrisAngle + (TWO_PI * float(rr.slotIndex)) / 14.0f;
+            Vec3 localPin{std::cos(a) * ap.ferrisRadius, std::sin(a) * ap.ferrisRadius, 0.0f};
+            Vec3 pinWorld = ferrisAxle + ferrisRot.transformPoint(localPin);
+            float seatOffZ = (rr.subSeat == 0) ? -0.36f : 0.36f;
+            Vec3 seatOff = ferrisRot.transformPoint({0.0f, -2.18f, seatOffZ});
+            rr.pos = pinWorld + seatOff;
+            rr.yaw = ap.ferrisYaw + ((rr.subSeat == 0) ? 0.0f : PI);
+        } else if (rr.rideType == 1) {
+            // Seated right on a bobbing Carousel Horse!
+            float a = m_carouselAngle + (TWO_PI * float(rr.slotIndex)) / 10.0f;
+            float bob = 0.28f * std::sin(m_simTime * 2.8f + float(rr.slotIndex) * 1.25f);
+            float rHorse = ap.carouselRadius + ((rr.slotIndex & 1u) ? 0.75f : -0.75f);
+            Vec3 hPos{ap.carouselCenter.x + std::cos(a) * rHorse,
+                      ap.padY + 0.70f + bob,
+                      ap.carouselCenter.z + std::sin(a) * rHorse};
+            rr.pos = hPos + Vec3{0.0f, 0.78f, 0.0f};
+            rr.yaw = wrapAngle(-a); // Facing tangent direction of carousel horse travel!
+        } else if (rr.rideType == 2) {
+            // Seated inside banked 4-car Roller Coaster train!
+            float carProg = m_coasterProgress - float(rr.slotIndex) * 0.92f;
+            Vec3 cPos, cFwd, cRight, cUp;
+            sampleCoasterPose(carProg, cPos, cFwd, cRight, cUp);
+            float sideOff = (rr.subSeat == 0) ? -0.34f : 0.34f;
+            rr.pos = cPos + cUp * 0.08f + cRight * sideOff - cFwd * 0.15f;
+            rr.yaw = yawFromDirXZ(cFwd.x, cFwd.z);
+        } else {
+            // Seated facing outward on Sky-Drop Tower ring!
+            float a = (TWO_PI * float(rr.slotIndex)) / 8.0f;
+            Vec3 out{std::cos(a), 0.0f, std::sin(a)};
+            rr.pos = ap.dropTowerCenter + out * 2.48f + Vec3{0.0f, m_dropTowerY + 0.05f, 0.0f};
+            rr.yaw = yawFromDirXZ(out.x, out.z);
+        }
+    }
+}
+
+// ============================================================================
+// GameWorld::triggerPoliceStationSwarm (Dozens of Officers Swarm Out + Launch Police Gunship!)
+// ============================================================================
+void GameWorld::triggerPoliceStationSwarm(const char* reason) {
+    if (!m_city || !m_city->policeStation().valid) return;
+    if (m_policeSwarmCooldown > 0.0f && m_policeStationAlerted) return;
+
+    m_policeStationAlerted = true;
+    m_policeSwarmCooldown  = 14.0f;
+    m_wantedLevel          = 5;
+    m_wantedHeat           = 6.0f;
+    m_timeSinceSeenByPolice = 0.0f;
+
+    // Queue 36 armed precinct officers to pour out of Police HQ doors & sally-port in relentless waves!
+    m_policeSwarmRemaining = std::max(m_policeSwarmRemaining, 36);
+    m_policeSwarmWaveTimer = 0.0f;
+
+    // Immediate first wave of 14 armed officers bursting straight out of the Precinct entrance!
+    const auto& ps = m_city->policeStation();
+    int firstWave = std::min(14, m_policeSwarmRemaining);
+    for (int i = 0; i < firstWave && m_peds.size() < 900; ++i) {
+        float spreadX = (float(i % 7) - 3.0f) * 2.4f + randRange(-0.8f, 0.8f);
+        float spreadZ = float(i / 7) * 2.8f + randRange(0.5f, 2.5f);
+        Vec2 sxz{ps.doorPos.x + spreadX, ps.doorPos.z + spreadZ};
+        float gy = std::max(ps.padY, m_city->getGroundHeight(sxz.x, sxz.y));
+        Pedestrian cop{};
+        cop.id = g_aux.nextEntityId++;
+        cop.pos = {sxz.x, gy, sxz.y};
+        cop.prevPos = cop.pos;
+        cop.yaw = yawFromDirXZ(m_playerPos.x - sxz.x, m_playerPos.z - sxz.y);
+        cop.prevYaw = cop.yaw;
+        cop.alive = true;
+        configurePedAppearance(cop, true);
+        cop.health = 135.0f;
+        m_peds.push_back(cop);
+        --m_policeSwarmRemaining;
+    }
+
+    // Activate all Police Cruisers (including HQ parked fleet!) & immediately scramble the Police Attack Helicopter!
+    for (auto& v : m_vehicles) {
+        if (v.isPolice && !v.wrecked) {
+            v.sirenOn = true;
+            if (!v.playerControlled) v.occupiedByAI = true;
+        }
+    }
+
+    m_hud.statusBanner = std::string(reason ? reason : "POLICE HQ UNDER ATTACK!") + "  -  DOZENS OF POLICE SWARMING!";
+    m_bannerTimer = 5.0f;
+}
+
+// ============================================================================
+// GameWorld::updatePoliceHeliAI (Unarmed Police Pursuit Helicopter w/ Tracking Spotlight!)
+// ============================================================================
+void GameWorld::updatePoliceHeliAI(Vehicle& h, float dt, bool& anyPoliceHasLOS) {
+    if (h.wrecked) {
+        // Spiraling flaming crash descent!
+        h.vel.y -= kGravity * 0.65f * dt;
+        h.pos += h.vel * dt;
+        h.yaw = wrapAngle(h.yaw + dt * 4.5f);
+        h.roll = clampf(h.roll + dt * 0.8f, -1.2f, 1.2f);
+        float gH = m_city ? std::max(0.0f, m_city->getGroundHeight(h.pos.x, h.pos.z)) : 0.0f;
+        if (h.pos.y <= gH + 0.5f) {
+            h.pos.y = gH + 0.35f;
+            h.vel = {0.0f, 0.0f, 0.0f};
+        } else if (rand01() < dt * 28.0f) {
+            spawnParticle(h.pos, {randRange(-2, 2), randRange(1, 4), randRange(-2, 2)},
+                          {0.15f, 0.14f, 0.14f, 0.78f}, randRange(1.2f, 2.4f), 0.9f, 0.0f);
+        }
+        return;
+    }
+
+    const bool scrambled = (m_wantedLevel >= 3) || m_policeStationAlerted;
+    if (!scrambled) {
+        // Idle parked cleanly on the Police Station HQ rooftop helipad!
+        h.sirenOn = false;
+        h.throttleLevel = lerpf(h.throttleLevel, 0.18f, clampf(dt * 2.0f, 0.0f, 1.0f));
+        h.rotorSpin = std::fmod(h.rotorSpin + dt * 5.0f, TWO_PI * 100.0f);
+        h.pitch = lerpf(h.pitch, 0.0f, clampf(dt * 4.0f, 0.0f, 1.0f));
+        h.roll  = lerpf(h.roll,  0.0f, clampf(dt * 4.0f, 0.0f, 1.0f));
+        h.vel   = {0.0f, 0.0f, 0.0f};
+        if (m_city && m_city->policeStation().valid) {
+            h.pos = lerp(h.pos, m_city->policeStation().helipadPos, clampf(dt * 1.5f, 0.0f, 1.0f));
+        }
+        return;
+    }
+
+    // Active airborne Unarmed Police Pursuit Helicopter orbiting with tracking searchlight!
+    h.sirenOn = true;
+    h.sirenPhase += dt * 11.0f;
+    h.throttleLevel = lerpf(h.throttleLevel, 0.92f, clampf(dt * 3.0f, 0.0f, 1.0f));
+    h.rotorSpin = std::fmod(h.rotorSpin + dt * 32.0f, TWO_PI * 100.0f);
+    m_policeHeliOrbitAngle = wrapAngle(m_policeHeliOrbitAngle + dt * 0.42f);
+
+    const float orbitRad = 58.0f;
+    Vec3 desiredXZ{
+        m_playerPos.x + std::cos(m_policeHeliOrbitAngle) * orbitRad,
+        0.0f,
+        m_playerPos.z + std::sin(m_policeHeliOrbitAngle) * orbitRad
+    };
+    float groundUnder = m_city ? std::max(0.0f, m_city->getGroundHeight(h.pos.x, h.pos.z)) : 0.0f;
+    float desiredAlt = std::max(std::max(groundUnder + 36.0f, m_playerPos.y + 30.0f), 42.0f);
+    Vec3 desiredPos{desiredXZ.x, desiredAlt, desiredXZ.z};
+
+    Vec3 toDes = desiredPos - h.pos;
+    float distDes = toDes.length();
+    Vec3 desiredVel = (distDes > 1.0f) ? (toDes / distDes) * clampf(distDes * 1.15f, 8.0f, 38.0f) : Vec3{0.0f, 0.0f, 0.0f};
+    h.vel = lerp(h.vel, desiredVel, clampf(dt * 2.4f, 0.0f, 1.0f));
+    h.pos += h.vel * dt;
+    h.speed = std::hypot(h.vel.x, h.vel.z);
+
+    // Keep nose & aerial searchlight spotlight aimed smoothly toward the player with natural banking!
+    Vec3 toPlayer = (m_playerPos + Vec3{0.0f, 1.0f, 0.0f}) - h.pos;
+    float distPlayer = toPlayer.length();
+    float aimYaw = yawFromDirXZ(toPlayer.x, toPlayer.z);
+    h.yaw = approachAngle(h.yaw, aimYaw, dt * 3.4f);
+
+    Vec3 fwd = forwardFromYaw(h.yaw);
+    Vec3 right = rightFromYaw(h.yaw);
+    float fwdSpd = dot(h.vel, fwd);
+    float sideSpd = dot(h.vel, right);
+    h.pitch = lerpf(h.pitch, clampf(fwdSpd * 0.011f, -0.24f, 0.28f), clampf(dt * 4.0f, 0.0f, 1.0f));
+    h.roll  = lerpf(h.roll,  clampf(-sideSpd * 0.014f, -0.34f, 0.34f), clampf(dt * 4.0f, 0.0f, 1.0f));
+
+    // Line-of-sight Tracking & Sweeping Aerial Searchlight Spotlight (NO weapons — pure pursuit spotlight!)
+    if (distPlayer < 175.0f && distPlayer > 2.0f) {
+        float hitD = 0.0f;
+        Vec3 hitN{};
+        Vec3 eyeA = h.pos + Vec3{0.0f, 0.4f, 0.0f};
+        Vec3 dirP = toPlayer / distPlayer;
+        bool blocked = m_city ? m_city->raycastBuildings(eyeA, dirP, distPlayer - 1.5f, hitD, hitN) : false;
+        if (!blocked) {
+            anyPoliceHasLOS = true;
+        }
+    }
+}
+
 void GameWorld::spawnBuildingRubble(const Vec3& center, const Vec3& bScale, int count, bool permanentMound) {
     const float hw = bScale.x * 0.44f;
     const float hd = bScale.z * 0.44f;
@@ -3676,6 +4262,11 @@ void GameWorld::damageEnvironmentAt(const Vec3& pos, float radius, float maxDama
         // Spawn concrete chunks & dark soot smoke from impact wall!
         spawnBuildingRubble({cx, std::max(cy, db.center.y + 2.0f), cz}, {6.0f, 8.0f, 6.0f}, 5, false);
 
+        // Trigger massive Police Station HQ Swarm if the player damages or bombs the Police Station!
+        if (fromPlayer && m_city->policeStation().valid && db.mesh == MeshID::PoliceStation) {
+            triggerPoliceStationSwarm("POLICE HQ ATTACKED!");
+        }
+
         if (db.health <= 0.0f) {
             db.health = 0.0f;
             db.state = 1; // Trigger dramatic multi-stage seismic collapse!
@@ -3725,6 +4316,18 @@ void GameWorld::damageEnvironmentAt(const Vec3& pos, float radius, float maxDama
     }
 
     // 3. Damage nearby vehicles in the explosion radius too!
+    if (fromPlayer && m_city->policeStation().valid && distance(pos, m_city->policeStation().center) < radius + 34.0f) {
+        triggerPoliceStationSwarm("EXPLOSION AT POLICE HQ!");
+    }
+    // Explosions also knock loose & anger any nearby Bee Hives!
+    for (auto& bh : m_beeHives) {
+        if (bh.intact && distance(pos, bh.hiveCenter) < radius + 4.0f) {
+            bh.angry = true;
+            bh.swarmTimer = 20.0f;
+            bh.shakeTimer = 2.5f;
+            bh.swarmPos = bh.hiveCenter;
+        }
+    }
     for (auto& v : m_vehicles) {
         if (v.wrecked) continue;
         float d = distance(v.pos, pos);
@@ -4087,6 +4690,10 @@ void GameWorld::updateTrafficAI(float dt) {
                 v.vel *= std::max(0.0f, 1.0f - 4.0f * dt);
                 v.speed = dot(v.vel, forwardFromYaw(v.yaw));
             }
+            continue;
+        }
+
+        if (v.isHeli || v.isJet || v.isTank) {
             continue;
         }
 
@@ -4715,9 +5322,72 @@ void GameWorld::updatePedestrians(float dt) {
 // GameWorld::updatePoliceSystem
 // ============================================================================
 void GameWorld::updatePoliceSystem(float dt) {
+    if (m_policeSwarmCooldown > 0.0f) m_policeSwarmCooldown = std::max(0.0f, m_policeSwarmCooldown - dt);
+
+    // Keep the Police Tactical Gunship Helicopter ticking even at Wanted 0 (idling cleanly on the HQ helipad!)
+    bool heliLOS = false;
+    if (m_policeHeliIdx >= 0 && m_policeHeliIdx < static_cast<int>(m_vehicles.size())) {
+        Vehicle& ph = m_vehicles[static_cast<size_t>(m_policeHeliIdx)];
+        if (!ph.playerControlled) {
+            updatePoliceHeliAI(ph, dt, heliLOS);
+        }
+        if (ph.wrecked && (m_wantedLevel >= 3 || m_policeStationAlerted)) {
+            m_policeHeliRespawnTimer += dt;
+            if (m_policeHeliRespawnTimer >= 24.0f && m_vehicles.size() < 126) {
+                m_policeHeliRespawnTimer = 0.0f;
+                Vehicle newH{};
+                newH.id = g_aux.nextEntityId++;
+                newH.pos = {m_playerPos.x + 190.0f, std::max(65.0f, m_playerPos.y + 45.0f), m_playerPos.z - 160.0f};
+                newH.prevPos = newH.pos;
+                newH.bodyMesh = MeshID::HelicopterBody;
+                newH.bodyColor = {0.14f, 0.24f, 0.48f};
+                newH.health = 340.0f;
+                newH.isPolice = true;
+                newH.isHeli = true;
+                newH.occupiedByAI = true;
+                newH.sirenOn = true;
+                newH.throttleLevel = 0.90f;
+                m_policeHeliIdx = static_cast<int>(m_vehicles.size());
+                m_vehicles.push_back(newH);
+                m_hud.statusBanner = "POLICE PURSUIT HELICOPTER INBOUND WITH SPOTLIGHT!";
+                m_bannerTimer = 3.6f;
+            }
+        }
+    }
+
+    // Pour queued Precinct Swarm officers out of Police Station doors in relentless waves!
+    if (m_policeSwarmRemaining > 0 && m_city && m_city->policeStation().valid) {
+        m_policeSwarmWaveTimer -= dt;
+        if (m_policeSwarmWaveTimer <= 0.0f) {
+            m_policeSwarmWaveTimer = 0.48f;
+            const auto& ps = m_city->policeStation();
+            int batch = std::min(4, m_policeSwarmRemaining);
+            for (int i = 0; i < batch && m_peds.size() < 900; ++i) {
+                bool fromSide = (i == 3);
+                Vec2 sxz = fromSide
+                    ? Vec2{ps.center.x + ((m_policeSwarmRemaining & 1) ? ps.halfW + 2.5f : -(ps.halfW + 2.5f)),
+                           ps.center.z + randRange(-4.0f, 6.0f)}
+                    : Vec2{ps.doorPos.x + randRange(-5.5f, 5.5f), ps.doorPos.z + randRange(0.5f, 3.0f)};
+                float gy = std::max(ps.padY, m_city->getGroundHeight(sxz.x, sxz.y));
+                Pedestrian cop{};
+                cop.id = g_aux.nextEntityId++;
+                cop.pos = {sxz.x, gy, sxz.y};
+                cop.prevPos = cop.pos;
+                cop.yaw = yawFromDirXZ(m_playerPos.x - sxz.x, m_playerPos.z - sxz.y);
+                cop.prevYaw = cop.yaw;
+                cop.alive = true;
+                configurePedAppearance(cop, true);
+                cop.health = 135.0f;
+                m_peds.push_back(cop);
+                --m_policeSwarmRemaining;
+            }
+        }
+    }
+
     if (m_wantedLevel <= 0) {
         m_hud.evadingPolice = false;
         m_timeSinceSeenByPolice = 0.0f;
+        m_policeStationAlerted = false;
         if (m_wantedHeat > 0.0f) {
             m_wantedHeat = std::max(0.0f, m_wantedHeat - dt * 0.05f);
         }
@@ -4731,14 +5401,14 @@ void GameWorld::updatePoliceSystem(float dt) {
                             || g_aux.playerSwimming
                             || (!playerOnBridge && !playerHasGround && m_city && m_city->isWater(m_playerPos.x, m_playerPos.z));
 
-    bool anyPoliceHasLOS = false;
+    bool anyPoliceHasLOS = heliLOS;
     int activeCruisers = 0;
     int activePatrolBoats = 0;
     int activeFootCops = 0;
 
     // 1. Update chasing Police Cruisers & Harbor Patrol Boats
     for (auto& v : m_vehicles) {
-        if (!v.isPolice || v.wrecked || v.playerControlled || !v.occupiedByAI) continue;
+        if (!v.isPolice || v.isHeli || v.wrecked || v.playerControlled || !v.occupiedByAI) continue;
 
         v.sirenOn = true;
         v.sirenPhase += dt * 8.5f;
@@ -5313,6 +5983,26 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
                 // Bullets can also knock over nearby street props (hydrants, mailboxes, lamps, traffic lights!)
                 if (proj.fromPlayer) {
                     smashPropsAlongMotion(hitPos, stepDir * 14.0f, 1.35f, false, true);
+                    // Shooting at the Police Station triggers the full Precinct Swarm!
+                    if (m_city && m_city->policeStation().valid) {
+                        const auto& ps = m_city->policeStation();
+                        if (std::abs(hitPos.x - ps.center.x) <= ps.halfW + 3.5f &&
+                            std::abs(hitPos.z - ps.center.z) <= ps.halfD + 3.5f &&
+                            hitPos.y >= ps.padY - 1.0f && hitPos.y <= ps.padY + 18.0f) {
+                            triggerPoliceStationSwarm("SHOTS FIRED AT POLICE HQ!");
+                        }
+                    }
+                    // Shooting near a Bee Hive bursts it into an angry pursuing swarm!
+                    for (auto& bh : m_beeHives) {
+                        if (bh.intact && distance(hitPos, bh.hiveCenter) < 2.2f) {
+                            bh.angry = true;
+                            bh.swarmTimer = 20.0f;
+                            bh.shakeTimer = 2.5f;
+                            bh.swarmPos = bh.hiveCenter;
+                            m_hud.statusBanner = "YOU SHOT A BEE HIVE! ANGRY BEES SWARMING!";
+                            m_bannerTimer = 3.8f;
+                        }
+                    }
                 }
                 bool waterHit = m_city && m_city->isWater(hitPos.x, hitPos.z) && hitPos.y < 1.2f;
                 for (int s = 0; s < 5; ++s) {
@@ -5360,15 +6050,26 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
                 if (proj.fromPlayer) {
                     m_hud.hitMarkerTimer = 0.16f;
                     if (m_audio) m_audio->playImpact(0.95f);
-                    if (v.isPolice) addWantedHeat(0.32f, "ATTACKED POLICE VEHICLE");
-                    else addWantedHeat(0.16f, "PROPERTY DESTRUCTION");
+                    if (v.isPolice) {
+                        addWantedHeat(0.32f, "ATTACKED POLICE VEHICLE");
+                        if (m_city && m_city->policeStation().valid && distance(v.pos, m_city->policeStation().center) < 58.0f) {
+                            triggerPoliceStationSwarm("ATTACKED POLICE HQ UNITS!");
+                        }
+                    } else {
+                        addWantedHeat(0.16f, "PROPERTY DESTRUCTION");
+                    }
                 }
                 if (v.health <= 0.0f && !v.wrecked) {
                     v.wrecked = true;
                     v.occupiedByAI = false;
                     v.sirenOn = false;
                     if (proj.fromPlayer) {
-                        m_hud.score += v.isPolice ? 150 : 75;
+                        int bonus = (v.isPolice && v.isHeli) ? 1500 : (v.isPolice ? 150 : 75);
+                        m_hud.score += bonus;
+                        if (v.isPolice && v.isHeli) {
+                            m_hud.statusBanner = "POLICE PURSUIT HELICOPTER SHOT DOWN!  +1500 SCORE";
+                            m_bannerTimer = 4.0f;
+                        }
                         addWantedHeat(v.isPolice ? 0.95f : 0.55f, "VEHICLE DESTROYED");
                     }
                     spawnExplosion(v.pos + Vec3{0.0f, 0.95f, 0.0f});
@@ -5415,6 +6116,10 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
                         }
                     } else {
                         addWantedHeat(ped.isCop ? 0.45f : (ped.isGuard ? 0.35f : 0.24f), ped.isCop ? "SHOT AT POLICE" : "ASSAULT");
+                    }
+                    if (ped.isCop && m_city && m_city->policeStation().valid &&
+                        distance(ped.pos, m_city->policeStation().center) < 58.0f) {
+                        triggerPoliceStationSwarm("OFFICER ATTACKED AT POLICE HQ!");
                     }
                 }
             } else if (hitKind == 4) {
@@ -6322,11 +7027,17 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
             m_hud.blips.push_back({st.entrancePos.x, st.entrancePos.z, blipKind});
         }
 
-        // Always show Grand Theft City Zoo (11), Emerald Central Park (12) & Enterable Guarded Halls (13) on Minimap!
+        // Always show Grand Theft City Zoo (11), Emerald Central Park (12), Enterable Halls (13), Police HQ (14) & Amusement Park (15)!
         m_hud.blips.push_back({m_city->zooCenter().x, m_city->zooCenter().z, 11u});
         m_hud.blips.push_back({m_city->centralParkCenter().x, m_city->centralParkCenter().z, 12u});
         for (const auto& eb : m_city->enterableBuildings()) {
             m_hud.blips.push_back({eb.doorPos.x, eb.doorPos.z, 13u});
+        }
+        if (m_city->policeStation().valid) {
+            m_hud.blips.push_back({m_city->policeStation().center.x, m_city->policeStation().center.z, 14u});
+        }
+        if (m_city->amusementPark().valid) {
+            m_hud.blips.push_back({m_city->amusementPark().center.x, m_city->amusementPark().center.z, 15u});
         }
     }
 
@@ -6474,7 +7185,7 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
             float maxBlipD = (v.isTank || v.isJet || v.isHeli) ? 760.0f : 260.0f;
             if (distanceXZ(v.pos, m_playerPos) < maxBlipD) {
                 uint32_t kind = 0;
-                if (v.isHeli)      kind = 10u;
+                if (v.isHeli)      kind = v.isPolice ? 16u : 10u;
                 else if (v.isJet)  kind = 9u;
                 else if (v.isTank) kind = 8u;
                 else if (v.isBoat) kind = v.isPolice ? 3u : 2u;
@@ -6607,6 +7318,178 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         m_dynamicInstances.push_back(bi);
     }
 
+    // ---- 4d. Live Beachfront Amusement Park Animated Rides + 54 Seated Passengers! ----
+    if (m_city && m_city->amusementPark().valid) {
+        const auto& ap = m_city->amusementPark();
+        const float distAP = distanceXZ(ap.center, m_camera.position);
+        if (distAP < 560.0f) {
+            // 1. Giant Rotating Ferris Wheel Rim + 14 Upright Colorful Gondolas!
+            const Vec3 axlePos{ap.ferrisCenter.x, ap.ferrisAxleY, ap.ferrisCenter.z};
+            const Mat4 fYawM = Mat4::rotateY(ap.ferrisYaw);
+            RenderInstance rim{};
+            rim.mesh       = MeshID::FerrisWheelRim;
+            rim.model      = Mat4::translate(axlePos) * fYawM * Mat4::rotateZ(m_ferrisAngle);
+            rim.prevModel  = Mat4::translate(axlePos) * fYawM * Mat4::rotateZ(m_prevFerrisAngle);
+            rim.albedoTint = {1.0f, 1.0f, 1.0f, -1.0f};
+            rim.pbrParams  = {0.34f, 0.72f, 0.0f, static_cast<float>(MaterialType::WoodMetal)};
+            rim.castShadow = (distAP < 320.0f);
+            m_dynamicInstances.push_back(rim);
+
+            static constexpr std::array<Vec3, 6> kGondolaCols = {{
+                {0.96f, 0.20f, 0.28f}, {1.00f, 0.78f, 0.16f}, {0.16f, 0.84f, 0.98f},
+                {0.96f, 0.34f, 0.82f}, {0.26f, 0.90f, 0.46f}, {1.00f, 0.54f, 0.14f}
+            }};
+            for (int g = 0; g < 14; ++g) {
+                float a     = m_ferrisAngle     + (TWO_PI * float(g)) / 14.0f;
+                float prevA = m_prevFerrisAngle + (TWO_PI * float(g)) / 14.0f;
+                Vec3 pCur  = axlePos + fYawM.transformPoint({std::cos(a)     * ap.ferrisRadius, std::sin(a)     * ap.ferrisRadius, 0.0f});
+                Vec3 pPrev = axlePos + fYawM.transformPoint({std::cos(prevA) * ap.ferrisRadius, std::sin(prevA) * ap.ferrisRadius, 0.0f});
+                Vec3 gc = kGondolaCols[size_t(g) % kGondolaCols.size()];
+                RenderInstance gi{};
+                gi.mesh       = MeshID::FerrisGondola;
+                gi.model      = Mat4::trs(pCur,  ap.ferrisYaw, 0.0f, 0.0f, Vec3(1.0f));
+                gi.prevModel  = Mat4::trs(pPrev, ap.ferrisYaw, 0.0f, 0.0f, Vec3(1.0f));
+                gi.albedoTint = {gc.x, gc.y, gc.z, -1.0f};
+                gi.pbrParams  = {0.26f, 0.25f, 0.0f, static_cast<float>(MaterialType::CarPaint)};
+                gi.castShadow = (distAP < 240.0f);
+                m_dynamicInstances.push_back(gi);
+
+                // Festive glowing carnival rim bulbs pulsing around the Ferris wheel!
+                if (distAP < 380.0f) {
+                    RenderInstance lb{};
+                    lb.mesh       = MeshID::TrafficSignalBulb;
+                    lb.model      = Mat4::trs(pCur, 0.0f, 0.0f, 0.0f, {1.75f, 1.75f, 1.75f});
+                    lb.prevModel  = Mat4::trs(pPrev, 0.0f, 0.0f, 0.0f, {1.75f, 1.75f, 1.75f});
+                    lb.albedoTint = {gc.x, gc.y, gc.z, -1.0f};
+                    lb.pbrParams  = {0.12f, 0.0f, 4.2f, static_cast<float>(MaterialType::EmissiveNeon)};
+                    lb.castShadow = false;
+                    m_dynamicInstances.push_back(lb);
+                }
+            }
+
+            // 2. Spinning Grand Carousel 10 Bobbing Painted Horses!
+            static constexpr std::array<Vec3, 5> kHorseCols = {{
+                {0.98f, 0.96f, 0.92f}, {0.94f, 0.72f, 0.42f}, {0.96f, 0.44f, 0.66f},
+                {0.46f, 0.84f, 0.98f}, {0.98f, 0.84f, 0.28f}
+            }};
+            for (int h = 0; h < 10; ++h) {
+                float a     = m_carouselAngle     + (TWO_PI * float(h)) / 10.0f;
+                float prevA = m_prevCarouselAngle + (TWO_PI * float(h)) / 10.0f;
+                float bob   = 0.28f * std::sin(m_simTime * 2.8f + float(h) * 1.25f);
+                float rH    = ap.carouselRadius + ((h & 1) ? 0.75f : -0.75f);
+                Vec3 pCur{ap.carouselCenter.x + std::cos(a) * rH, ap.padY + 0.70f + bob, ap.carouselCenter.z + std::sin(a) * rH};
+                Vec3 pPrev{ap.carouselCenter.x + std::cos(prevA) * rH, ap.padY + 0.70f + bob, ap.carouselCenter.z + std::sin(prevA) * rH};
+                Vec3 hc = kHorseCols[size_t(h) % kHorseCols.size()];
+                RenderInstance hi{};
+                hi.mesh       = MeshID::CarouselHorse;
+                hi.model      = Mat4::trs(pCur,  wrapAngle(-a),     0.0f, 0.0f, Vec3(1.0f));
+                hi.prevModel  = Mat4::trs(pPrev, wrapAngle(-prevA), 0.0f, 0.0f, Vec3(1.0f));
+                hi.albedoTint = {hc.x, hc.y, hc.z, -1.0f};
+                hi.pbrParams  = {0.24f, 0.20f, 0.0f, static_cast<float>(MaterialType::CarPaint)};
+                hi.castShadow = (distAP < 200.0f);
+                m_dynamicInstances.push_back(hi);
+            }
+
+            // 3. Oceanfront Cyclone 4-Car Roller Coaster Train speeding along the 3D track!
+            const size_t nTr = ap.coasterTrack.size();
+            if (nTr >= 4) {
+                auto evalCoasterMat = [&](float prog) -> Mat4 {
+                    float p = std::fmod(prog + float(nTr) * 10.0f, float(nTr));
+                    size_t i0 = static_cast<size_t>(std::floor(p)) % nTr;
+                    size_t i1 = (i0 + 1) % nTr;
+                    size_t i2 = (i0 + 2) % nTr;
+                    float f = p - std::floor(p);
+                    Vec3 pos = lerp(ap.coasterTrack[i0], ap.coasterTrack[i1], f);
+                    Vec3 t0 = normalize(ap.coasterTrack[i1] - ap.coasterTrack[i0]);
+                    Vec3 t1 = normalize(ap.coasterTrack[i2] - ap.coasterTrack[i1]);
+                    Vec3 fwd = normalize(lerp(t0, t1, f));
+                    Vec3 right = cross({0.0f, 1.0f, 0.0f}, fwd);
+                    if (right.lengthSq() < 1e-4f) right = {1.0f, 0.0f, 0.0f};
+                    else right = normalize(right);
+                    Vec3 up = normalize(cross(fwd, right));
+                    Mat4 m = Mat4::identity();
+                    m.m[0] = right.x; m.m[1] = right.y; m.m[2]  = right.z;
+                    m.m[4] = up.x;    m.m[5] = up.y;    m.m[6]  = up.z;
+                    m.m[8] = fwd.x;   m.m[9] = fwd.y;   m.m[10] = fwd.z;
+                    m.m[12] = pos.x;  m.m[13] = pos.y;  m.m[14] = pos.z;
+                    return m;
+                };
+                static constexpr std::array<Vec3, 4> kCarCols = {{
+                    {0.96f, 0.16f, 0.22f}, {1.00f, 0.80f, 0.14f}, {0.14f, 0.78f, 0.98f}, {0.96f, 0.32f, 0.78f}
+                }};
+                for (int c = 0; c < 4; ++c) {
+                    RenderInstance ci{};
+                    ci.mesh       = MeshID::CoasterCar;
+                    ci.model      = evalCoasterMat(m_coasterProgress     - float(c) * 0.92f);
+                    ci.prevModel  = evalCoasterMat(m_prevCoasterProgress - float(c) * 0.92f);
+                    Vec3 ccCol    = kCarCols[size_t(c)];
+                    ci.albedoTint = {ccCol.x, ccCol.y, ccCol.z, -1.0f};
+                    ci.pbrParams  = {0.22f, 0.35f, 0.0f, static_cast<float>(MaterialType::CarPaint)};
+                    ci.castShadow = (distAP < 240.0f);
+                    m_dynamicInstances.push_back(ci);
+                }
+            }
+
+            // 4. Sky-Drop Freefall Tower Moving Passenger Ring!
+            {
+                RenderInstance dr{};
+                dr.mesh       = MeshID::DropTowerRing;
+                dr.model      = Mat4::trs(ap.dropTowerCenter + Vec3{0.0f, m_dropTowerY, 0.0f},     0.0f, 0.0f, 0.0f, Vec3(1.0f));
+                dr.prevModel  = Mat4::trs(ap.dropTowerCenter + Vec3{0.0f, m_prevDropTowerY, 0.0f}, 0.0f, 0.0f, 0.0f, Vec3(1.0f));
+                dr.albedoTint = {1.0f, 1.0f, 1.0f, -1.0f};
+                dr.pbrParams  = {0.26f, 0.45f, 0.0f, static_cast<float>(MaterialType::CarPaint)};
+                dr.castShadow = (distAP < 240.0f);
+                m_dynamicInstances.push_back(dr);
+            }
+
+            // 5. All 54 Modular Human Passengers Actively Riding the Ferris Wheel, Carousel, Coaster & Drop Tower!
+            if (distAP < 240.0f) {
+                for (const auto& rr : m_rideRiders) {
+                    // Subtle seated cheer/wave bob; pass pos shifted slightly down (-0.42m) so torso/head sit naturally in the seat!
+                    Vec3 seatPos     = rr.pos     + Vec3{0.0f, -0.42f, 0.0f};
+                    Vec3 prevSeatPos = rr.prevPos + Vec3{0.0f, -0.42f, 0.0f};
+                    appendCharacterInstances(
+                        seatPos, prevSeatPos, rr.yaw, rr.prevYaw,
+                        rr.cheerPhase, (rr.rideType == 2 ? 0.45f : 0.14f), 0.15f, rr.heightScale,
+                        rr.skinColor, rr.shirtColor, rr.pantsColor, rr.hairColor,
+                        rr.hairStyle, rr.torsoStyle, false
+                    );
+                }
+            }
+        }
+    }
+
+    // ---- 4e. Live Tree-Climbing Squirrels & Hanging Bee Hives ----
+    for (const auto& sq : m_squirrels) {
+        const float distToCam = distanceXZ(sq.pos, m_camera.position);
+        if (distToCam > 115.0f) continue;
+        RenderInstance si{};
+        si.mesh       = MeshID::AnimalSquirrel;
+        si.model      = Mat4::trs(sq.pos, sq.yaw, sq.pitch, 0.0f, Vec3(sq.scale));
+        si.prevModel  = Mat4::trs(sq.prevPos, sq.prevYaw, sq.pitch, 0.0f, Vec3(sq.scale));
+        si.albedoTint = {sq.tint.x, sq.tint.y, sq.tint.z, -1.0f};
+        si.pbrParams  = {0.82f, 0.02f, 0.0f, static_cast<float>(MaterialType::FabricSkin)};
+        si.animParams = {sq.walkPhase, sq.strideAmp, 0.0f, 4.0f}; // Articulated scamper & bushy tail twitch!
+        si.castShadow = (distToCam < 65.0f);
+        m_dynamicInstances.push_back(si);
+    }
+    for (const auto& bh : m_beeHives) {
+        if (!bh.intact) continue;
+        const float distToCam = distanceXZ(bh.pos, m_camera.position);
+        if (distToCam > 130.0f) continue;
+        float sway = (bh.shakeTimer > 0.0f)
+            ? (std::sin(m_simTime * 34.0f) * 0.24f * clampf(bh.shakeTimer, 0.0f, 1.0f))
+            : (std::sin(m_simTime * 1.6f + float(bh.id)) * 0.04f);
+        RenderInstance hi{};
+        hi.mesh       = MeshID::BeeHive;
+        hi.model      = Mat4::trs(bh.pos, 0.0f, sway, sway * 0.7f, Vec3(bh.scale));
+        hi.prevModel  = hi.model;
+        hi.albedoTint = bh.angry ? Vec4{1.15f, 0.85f, 0.35f, -1.0f} : Vec4{1.0f, 1.0f, 1.0f, -1.0f};
+        hi.pbrParams  = {0.72f, 0.04f, bh.angry ? 0.25f : 0.0f, static_cast<float>(MaterialType::WoodMetal)};
+        hi.castShadow = (distToCam < 75.0f);
+        m_dynamicInstances.push_back(hi);
+    }
+
     // ---- 5. Dynamic Lights (Strict Budget <= MAX_DYNAMIC_LIGHTS = 64) ----
     auto pushLight = [&](const DynamicLight& dl) {
         if (m_dynamicLights.size() < MAX_DYNAMIC_LIGHTS) {
@@ -6670,7 +7553,35 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         }
     }
 
-    // Priority 3c: Warm Interior Lighting inside nearby Walk-In Enterable Guarded Halls!
+    // Priority 3c: Police Pursuit Helicopter High-Intensity Searchlight Spotlight + Amusement Park Midway + Enterable Halls!
+    if (m_policeHeliIdx >= 0 && m_policeHeliIdx < static_cast<int>(m_vehicles.size())) {
+        const Vehicle& ph = m_vehicles[static_cast<size_t>(m_policeHeliIdx)];
+        if (!ph.wrecked && (ph.sirenOn || ph.playerControlled)) {
+            Vec3 nosePos = ph.pos + forwardFromYaw(ph.yaw) * 3.1f + Vec3{0.0f, 0.55f, 0.0f};
+            Vec3 targetPt = ph.playerControlled ? (ph.pos + forwardFromYaw(ph.yaw) * 35.0f - Vec3{0.0f, 24.0f, 0.0f}) : (m_playerPos + Vec3{0.0f, 0.8f, 0.0f});
+            Vec3 spotDir = normalize(targetPt - nosePos);
+            // Bright crisp overhead police searchlight cone illuminating the player & street below!
+            pushLight({
+                {nosePos.x, nosePos.y, nosePos.z, 170.0f},
+                {0.92f, 0.96f, 1.00f, 88.0f},
+                {spotDir.x, spotDir.y, spotDir.z, 0.90f}
+            });
+            // Glowing searchlight lens halo directly under the helicopter nose!
+            if (m_particleVertices.size() < kMaxParticles) {
+                ParticleVertex sl{};
+                sl.pos = nosePos;
+                sl.size = 1.65f;
+                sl.color = {9.5f, 9.8f, 11.0f, 0.95f};
+                sl.type = 2.0f;
+                m_particleVertices.push_back(sl);
+            }
+        }
+    }
+    if (m_city && m_city->amusementPark().valid && distanceXZ(m_city->amusementPark().center, m_camera.position) < 220.0f) {
+        const auto& ap = m_city->amusementPark();
+        pushLight({{ap.carouselCenter.x, ap.padY + 4.2f, ap.carouselCenter.z, 34.0f}, {1.0f, 0.84f, 0.45f, 24.0f}, {0,0,0,-2.0f}});
+        pushLight({{ap.ferrisCenter.x, ap.ferrisAxleY, ap.ferrisCenter.z, 48.0f}, {0.96f, 0.42f, 0.86f, 22.0f}, {0,0,0,-2.0f}});
+    }
     if (m_city) {
         for (const auto& eb : m_city->enterableBuildings()) {
             if (distanceXZ(eb.center, m_camera.position) < 95.0f) {

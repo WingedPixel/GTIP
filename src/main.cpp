@@ -491,6 +491,27 @@ const char* meshIdToString(gtip::MeshID id) {
         case MeshID::EnterableHall:        return "EnterableHall";
         case MeshID::PineTrunk:            return "PineTrunk";
         case MeshID::PineCanopy:           return "PineCanopy";
+        case MeshID::WillowTrunk:          return "WillowTrunk";
+        case MeshID::WillowCanopy:         return "WillowCanopy";
+        case MeshID::BirchTrunk:           return "BirchTrunk";
+        case MeshID::BirchCanopy:          return "BirchCanopy";
+        case MeshID::CypressTrunk:         return "CypressTrunk";
+        case MeshID::CypressCanopy:        return "CypressCanopy";
+        case MeshID::BlossomTrunk:         return "BlossomTrunk";
+        case MeshID::BlossomCanopy:        return "BlossomCanopy";
+        case MeshID::PoliceStation:        return "PoliceStation";
+        case MeshID::FerrisWheelFrame:     return "FerrisWheelFrame";
+        case MeshID::FerrisWheelRim:       return "FerrisWheelRim";
+        case MeshID::FerrisGondola:        return "FerrisGondola";
+        case MeshID::CarouselCanopy:       return "CarouselCanopy";
+        case MeshID::CarouselHorse:        return "CarouselHorse";
+        case MeshID::CoasterPillar:        return "CoasterPillar";
+        case MeshID::CoasterCar:           return "CoasterCar";
+        case MeshID::DropTowerMast:        return "DropTowerMast";
+        case MeshID::DropTowerRing:        return "DropTowerRing";
+        case MeshID::CarnivalBooth:        return "CarnivalBooth";
+        case MeshID::AnimalSquirrel:       return "AnimalSquirrel";
+        case MeshID::BeeHive:              return "BeeHive";
         case MeshID::ZooFence:             return "ZooFence";
         case MeshID::AnimalElephant:       return "AnimalElephant";
         case MeshID::AnimalGiraffe:        return "AnimalGiraffe";
@@ -556,6 +577,8 @@ bool isBuildingMesh(gtip::MeshID id) {
         case MeshID::BankBuilding:
         case MeshID::JewelryStore:
         case MeshID::CornerStore:
+        case MeshID::PoliceStation:
+        case MeshID::EnterableHall:
             return true;
         default:
             return false;

@@ -4082,6 +4082,517 @@ MeshData buildBirdGull() {
 }
 
 // ============================================================================
+// 11b. Additional Tree Species: Weeping Willow, Silver Birch, Cypress & Blossom
+// ============================================================================
+MeshData buildWillowTrunk() {
+    MeshBuilder mb;
+    const Vec3 bark{0.34f, 0.27f, 0.20f};
+    const Vec3 barkDark{0.25f, 0.20f, 0.15f};
+    // Flared root buttresses + stout gnarled curving trunk + 5 arching main limbs
+    mb.addCylinder({0.0f, 0.0f, 0.0f}, {0.14f, 2.8f, 0.08f}, 0.56f, 0.38f, 10, barkDark, false, false, 0.58f, 0.86f, 2.0f);
+    mb.addCylinder({0.14f, 2.8f, 0.08f}, {0.06f, 5.2f, -0.05f}, 0.38f, 0.24f, 10, bark, false, true, 0.72f, 0.94f, 2.0f);
+    for (int i = 0; i < 5; ++i) {
+        float a = float(i) * (TWO_PI / 5.0f) + 0.3f;
+        Vec3 dir{std::cos(a), 0.0f, std::sin(a)};
+        mb.addCylinder({0.0f, 0.1f, 0.0f}, dir * 0.85f + Vec3{0.0f, 0.0f, 0.0f}, 0.24f, 0.10f, 7, barkDark, false, true, 0.52f, 0.78f);
+        Vec3 limbMid = Vec3{0.08f, 4.4f, 0.0f} + dir * 1.45f + Vec3{0.0f, 1.35f, 0.0f};
+        Vec3 limbTip = limbMid + dir * 1.65f + Vec3{0.0f, 0.35f, 0.0f};
+        mb.addCylinder({0.08f, 4.4f, 0.0f}, limbMid, 0.20f, 0.12f, 8, bark, false, false, 0.76f, 0.92f);
+        mb.addCylinder(limbMid, limbTip, 0.12f, 0.06f, 7, bark * 1.05f, false, true, 0.82f, 0.96f);
+    }
+    return std::move(mb.data);
+}
+
+MeshData buildWillowCanopy() {
+    MeshBuilder mb;
+    const Vec3 willowTop{0.44f, 0.64f, 0.26f};
+    const Vec3 willowMid{0.34f, 0.56f, 0.22f};
+    const Vec3 willowDrape{0.28f, 0.49f, 0.19f};
+    // Lush umbrella crown dome
+    mb.addEllipsoid({0.0f, 6.4f, 0.0f}, {3.35f, 1.85f, 3.35f}, 10, 14, willowTop, 0.14f, 4101, 0.68f, 1.00f);
+    mb.addEllipsoid({0.0f, 5.5f, 0.0f}, {3.85f, 1.40f, 3.85f}, 9, 14, willowMid, 0.12f, 4107, 0.64f, 0.95f);
+    // 12 graceful cascading weeping willow foliage curtains hanging from y=5.8m down to y=1.35m!
+    for (int i = 0; i < 12; ++i) {
+        float a = float(i) * (TWO_PI / 12.0f) + 0.15f;
+        float r = (i % 2 == 0) ? 3.15f : 2.55f;
+        float botY = (i % 3 == 0) ? 1.25f : ((i % 3 == 1) ? 1.75f : 2.15f);
+        Vec3 topP{std::cos(a) * r, 5.75f, std::sin(a) * r};
+        Vec3 botP{std::cos(a) * (r + 0.42f), botY, std::sin(a) * (r + 0.42f)};
+        mb.addCylinder(botP, topP, 0.48f, 0.82f, 7, (i & 1) ? willowDrape : willowMid, true, true, 0.60f, 0.94f);
+    }
+    return std::move(mb.data);
+}
+
+MeshData buildBirchTrunk() {
+    MeshBuilder mb;
+    const Vec3 whiteBark{0.88f, 0.86f, 0.81f};
+    const Vec3 darkBand{0.24f, 0.22f, 0.20f};
+    // Twin slender papery white birch stems with dark horizontal bark knots/lenticels
+    mb.addCylinder({-0.08f, 0.0f, 0.0f}, {-0.26f, 4.6f, 0.14f}, 0.21f, 0.12f, 10, whiteBark, false, false, 0.72f, 0.96f, 2.0f);
+    mb.addCylinder({-0.26f, 4.6f, 0.14f}, {-0.38f, 8.6f, 0.22f}, 0.12f, 0.04f, 8, whiteBark, false, true, 0.82f, 1.00f, 2.0f);
+    mb.addCylinder({0.14f, 0.0f, -0.04f}, {0.42f, 4.2f, -0.18f}, 0.17f, 0.09f, 9, whiteBark * 0.96f, false, false, 0.72f, 0.95f, 2.0f);
+    mb.addCylinder({0.42f, 4.2f, -0.18f}, {0.58f, 7.6f, -0.28f}, 0.09f, 0.035f, 7, whiteBark, false, true, 0.82f, 0.98f, 2.0f);
+    // Signature dark charcoal bark rings at base & knots
+    for (float y : {0.35f, 1.45f, 2.85f, 4.15f}) {
+        float t = y / 4.6f;
+        Vec3 c{-0.08f - 0.18f * t, y, 0.14f * t};
+        float r = lerpf(0.22f, 0.13f, t);
+        mb.addCylinder(c - Vec3{0.0f, 0.07f, 0.0f}, c + Vec3{0.0f, 0.07f, 0.0f}, r, r, 9, darkBand, false, false, 0.68f, 0.84f);
+    }
+    return std::move(mb.data);
+}
+
+MeshData buildBirchCanopy() {
+    MeshBuilder mb;
+    const Vec3 leafLight{0.78f, 0.76f, 0.28f}; // Warm sunlit golden-birch leaves (modulates with tint!)
+    const Vec3 leafRich{0.66f, 0.68f, 0.24f};
+    // Airy multi-cluster delicate layered birch crown
+    mb.addEllipsoid({-0.35f, 8.2f,  0.20f}, {1.65f, 1.45f, 1.55f}, 9, 12, leafLight, 0.18f, 4201, 0.70f, 1.00f);
+    mb.addEllipsoid({ 0.55f, 7.2f, -0.28f}, {1.55f, 1.35f, 1.48f}, 9, 12, leafRich,  0.18f, 4211, 0.66f, 0.98f);
+    mb.addEllipsoid({-0.85f, 6.2f,  0.65f}, {1.45f, 1.15f, 1.35f}, 8, 11, leafLight * 0.94f, 0.16f, 4219, 0.62f, 0.94f);
+    mb.addEllipsoid({ 0.85f, 5.6f,  0.48f}, {1.35f, 1.10f, 1.30f}, 8, 11, leafRich * 0.92f,  0.16f, 4229, 0.60f, 0.92f);
+    mb.addEllipsoid({ 0.05f, 5.1f, -0.82f}, {1.40f, 1.05f, 1.25f}, 8, 11, leafLight * 0.90f, 0.16f, 4241, 0.58f, 0.90f);
+    return std::move(mb.data);
+}
+
+MeshData buildCypressTrunk() {
+    MeshBuilder mb;
+    const Vec3 bark{0.36f, 0.26f, 0.19f};
+    mb.addCylinder({0.0f, 0.0f, 0.0f}, {0.0f, 3.2f, 0.0f}, 0.24f, 0.16f, 9, bark, false, true, 0.64f, 0.90f, 1.8f);
+    return std::move(mb.data);
+}
+
+MeshData buildCypressCanopy() {
+    MeshBuilder mb;
+    const Vec3 deepGreen{0.14f, 0.34f, 0.16f};
+    const Vec3 midGreen{0.18f, 0.42f, 0.20f};
+    const Vec3 tipGreen{0.24f, 0.49f, 0.24f};
+    // Tall slender Mediterranean/Tuscan columnar spire (y = 1.4m .. 11.8m, narrow radius ~1.15m!)
+    mb.addEllipsoid({0.0f, 3.4f, 0.0f}, {1.12f, 2.25f, 1.12f}, 9, 12, deepGreen, 0.10f, 4301, 0.60f, 0.92f);
+    mb.addEllipsoid({0.0f, 6.2f, 0.0f}, {0.98f, 2.55f, 0.98f}, 9, 12, midGreen,  0.10f, 4313, 0.68f, 0.96f);
+    mb.addEllipsoid({0.0f, 8.9f, 0.0f}, {0.72f, 2.20f, 0.72f}, 9, 11, midGreen * 1.06f, 0.10f, 4327, 0.76f, 0.98f);
+    mb.addCylinder({0.0f, 9.6f, 0.0f}, {0.0f, 12.1f, 0.0f}, 0.56f, 0.05f, 9, tipGreen, false, true, 0.84f, 1.00f);
+    return std::move(mb.data);
+}
+
+MeshData buildBlossomTrunk() {
+    MeshBuilder mb;
+    const Vec3 cherryBark{0.34f, 0.23f, 0.20f};
+    // Sculpted wide-spreading ornamental cherry/jacaranda/maple trunk & 4 angled boughs
+    mb.addCylinder({0.0f, 0.0f, 0.0f}, {0.10f, 2.7f, 0.05f}, 0.38f, 0.26f, 10, cherryBark, false, false, 0.62f, 0.88f, 2.0f);
+    for (int i = 0; i < 4; ++i) {
+        float a = float(i) * HALF_PI + 0.42f;
+        Vec3 d{std::cos(a), 0.0f, std::sin(a)};
+        Vec3 pMid = Vec3{0.10f, 2.55f, 0.05f} + d * 1.15f + Vec3{0.0f, 1.35f, 0.0f};
+        Vec3 pTip = pMid + d * 1.15f + Vec3{0.0f, 0.75f, 0.0f};
+        mb.addCylinder({0.10f, 2.55f, 0.05f}, pMid, 0.20f, 0.11f, 8, cherryBark, false, false, 0.74f, 0.92f);
+        mb.addCylinder(pMid, pTip, 0.11f, 0.05f, 7, cherryBark * 1.06f, false, true, 0.82f, 0.96f);
+    }
+    return std::move(mb.data);
+}
+
+MeshData buildBlossomCanopy() {
+    MeshBuilder mb;
+    // Neutral bright floral/autumn foliage base so per-instance tint creates pink sakura, lilac jacaranda, or crimson maple!
+    const Vec3 petalTop{0.96f, 0.88f, 0.92f};
+    const Vec3 petalMid{0.88f, 0.78f, 0.84f};
+    mb.addEllipsoid({ 0.00f, 5.75f,  0.00f}, {2.45f, 1.45f, 2.45f}, 10, 14, petalTop, 0.15f, 4401, 0.72f, 1.00f);
+    mb.addEllipsoid({ 1.65f, 4.75f,  1.15f}, {1.85f, 1.15f, 1.75f}, 9, 12, petalMid, 0.15f, 4409, 0.66f, 0.96f);
+    mb.addEllipsoid({-1.65f, 4.85f,  1.10f}, {1.80f, 1.15f, 1.80f}, 9, 12, petalTop * 0.96f, 0.15f, 4421, 0.66f, 0.96f);
+    mb.addEllipsoid({-1.25f, 4.70f, -1.55f}, {1.85f, 1.15f, 1.75f}, 9, 12, petalMid, 0.15f, 4441, 0.64f, 0.95f);
+    mb.addEllipsoid({ 1.35f, 4.80f, -1.45f}, {1.80f, 1.15f, 1.80f}, 9, 12, petalTop * 0.95f, 0.15f, 4451, 0.66f, 0.96f);
+    return std::move(mb.data);
+}
+
+// ============================================================================
+// 11c. Grand Theft City Police Precinct HQ (Unit-normalized [-0.5..+0.5] XZ, [0..1] Y)
+//      Limestone civic facade, dark-navy police frieze & badge crest, grand portico,
+//      side sally-port garage bays, and flat rooftop 'H' Helipad!
+// ============================================================================
+MeshData buildPoliceStation() {
+    MeshBuilder mb;
+    const Vec3 stoneLight{0.84f, 0.85f, 0.87f};
+    const Vec3 stoneBase{0.58f, 0.60f, 0.64f};
+    const Vec3 policeNavy{0.10f, 0.22f, 0.44f};
+    const Vec3 policeBlue{0.14f, 0.44f, 0.88f};
+    const Vec3 goldBadge{0.96f, 0.78f, 0.22f};
+    const Vec3 darkSteel{0.16f, 0.19f, 0.24f};
+    const Vec3 helipadDeck{0.26f, 0.28f, 0.32f};
+    const Vec3 padWhite{0.94f, 0.95f, 0.97f};
+    const Vec4 trim = solidTrimBone();
+
+    // 1. Granite civic plinth base + recessed main 3-story precinct block (with window material on upper walls!)
+    mb.addBox({-0.50f, 0.00f, -0.50f}, {0.50f, 0.12f, 0.50f}, stoneBase, 3.0f, 0.6f, 0.68f, 0.92f, false, trim);
+    mb.addArchitecturalBox({-0.48f, 0.12f, -0.46f}, {0.48f, 0.84f, 0.42f}, stoneLight, 3.0f, 2.0f, 0.76f, 0.98f, false);
+
+    // 2. Iconic dark-navy Police Precinct frieze band & overhanging civic cornice around entire roofline
+    mb.addBox({-0.50f, 0.83f, -0.49f}, {0.50f, 0.93f, 0.45f}, policeNavy, 4.0f, 0.5f, 0.80f, 0.98f, true, trim);
+    mb.addBox({-0.51f, 0.93f, -0.50f}, {0.51f, 0.98f, 0.46f}, stoneLight * 0.95f, 4.0f, 0.3f, 0.84f, 1.00f, true, trim);
+    // Crisp bright cobalt-blue police stripe running along the upper fascia
+    mb.addBox({-0.505f, 0.865f, -0.495f}, {0.505f, 0.895f, 0.455f}, policeBlue, 4.0f, 0.2f, 0.92f, 1.00f, true, trim);
+
+    // 3. Grand Front Portico (+Z face): wide concrete steps, 4 fluted civic columns, portico canopy & golden star shield crest!
+    mb.addBox({-0.28f, 0.00f, 0.42f}, {0.28f, 0.04f, 0.54f}, stoneBase * 1.12f, 2.0f, 0.3f, 0.74f, 0.96f, false, trim);
+    mb.addBox({-0.25f, 0.04f, 0.42f}, {0.25f, 0.08f, 0.51f}, stoneBase * 1.18f, 2.0f, 0.3f, 0.78f, 0.98f, false, trim);
+    mb.addBox({-0.22f, 0.08f, 0.42f}, {0.22f, 0.12f, 0.48f}, stoneLight * 0.96f, 2.0f, 0.3f, 0.82f, 1.00f, false, trim);
+    // Double glass precinct entry doors & frame
+    mb.addBox({-0.14f, 0.12f, 0.415f}, {0.14f, 0.44f, 0.445f}, darkSteel, 1.0f, 1.0f, 0.70f, 0.92f, false, trim);
+    mb.addBox({-0.11f, 0.14f, 0.440f}, {-0.01f, 0.41f, 0.452f}, {0.14f, 0.24f, 0.36f}, 0.5f, 1.0f, 0.80f, 0.96f, false, trim);
+    mb.addBox({ 0.01f, 0.14f, 0.440f}, { 0.11f, 0.41f, 0.452f}, {0.14f, 0.24f, 0.36f}, 0.5f, 1.0f, 0.80f, 0.96f, false, trim);
+    // 4 Civic Portico Columns + Blue-trimmed Portico Roof + Gold Shield Crest
+    for (float cx : {-0.23f, -0.13f, 0.13f, 0.23f}) {
+        mb.addCylinder({cx, 0.12f, 0.475f}, {cx, 0.52f, 0.475f}, 0.022f, 0.019f, 10, stoneLight, false, false, 0.80f, 0.98f, 1.0f, trim, trim);
+    }
+    mb.addBox({-0.27f, 0.51f, 0.41f}, {0.27f, 0.60f, 0.52f}, policeNavy, 2.0f, 0.4f, 0.84f, 1.00f, true, trim);
+    mb.addBox({-0.28f, 0.59f, 0.405f}, {0.28f, 0.625f, 0.53f}, stoneLight, 2.0f, 0.2f, 0.88f, 1.00f, true, trim);
+    // Golden 5-point Police Shield Emblem centered on portico fascia
+    mb.addBox({-0.048f, 0.525f, 0.515f}, {0.048f, 0.585f, 0.536f}, goldBadge, 0.4f, 0.4f, 0.94f, 1.00f, true, trim);
+
+    // 4. Side Sally-Port Tactical Garage Bays (+X and -X ground floor roll-up doors)
+    for (float sx : {-1.0f, 1.0f}) {
+        float xOuter = sx * 0.485f;
+        float xInner = sx * 0.472f;
+        for (float bz : {-0.22f, 0.12f}) {
+            mb.addBox({std::min(xInner, xOuter), 0.02f, bz - 0.10f}, {std::max(xInner, xOuter), 0.34f, bz + 0.10f}, darkSteel, 1.0f, 1.5f, 0.72f, 0.90f, false, trim);
+        }
+    }
+
+    // 5. Flat Rooftop Helipad Deck (y = 0.98..1.00) with crisp painted White Circle & 'H' Marking!
+    mb.addBox({-0.46f, 0.975f, -0.44f}, {0.46f, 1.00f, 0.40f}, helipadDeck, 3.0f, 3.0f, 0.88f, 1.00f, false, trim);
+    // Circular painted helipad ring (16 segments around center (0, 1.003, -0.02), radius 0.28)
+    constexpr int kRingSegs = 20;
+    const float rIn = 0.255f, rOut = 0.295f, py = 1.004f, pcz = -0.02f;
+    for (int i = 0; i < kRingSegs; ++i) {
+        float a0 = (TWO_PI * float(i)) / float(kRingSegs);
+        float a1 = (TWO_PI * float(i + 1)) / float(kRingSegs);
+        Vec3 p0{std::cos(a0) * rIn,  py, pcz + std::sin(a0) * rIn};
+        Vec3 p1{std::cos(a0) * rOut, py, pcz + std::sin(a0) * rOut};
+        Vec3 p2{std::cos(a1) * rOut, py, pcz + std::sin(a1) * rOut};
+        Vec3 p3{std::cos(a1) * rIn,  py, pcz + std::sin(a1) * rIn};
+        mb.addQuad(p0, p1, p2, p3, {0,0}, {1,0}, {1,1}, {0,1}, goldBadge, 0.95f, 0.95f, 0.95f, 0.95f, {0,1,0}, trim);
+    }
+    // Crisp bold white 'H' in center of helipad
+    mb.addBox({-0.115f, 1.001f, pcz - 0.145f}, {-0.068f, 1.006f, pcz + 0.145f}, padWhite, 0.4f, 1.0f, 0.96f, 1.00f, false, trim);
+    mb.addBox({ 0.068f, 1.001f, pcz - 0.145f}, { 0.115f, 1.006f, pcz + 0.145f}, padWhite, 0.4f, 1.0f, 0.96f, 1.00f, false, trim);
+    mb.addBox({-0.075f, 1.001f, pcz - 0.028f}, { 0.075f, 1.006f, pcz + 0.028f}, padWhite, 0.8f, 0.3f, 0.96f, 1.00f, false, trim);
+    // Rooftop comms antenna & HVAC equipment tucked at rear corner
+    mb.addCylinder({-0.38f, 0.98f, -0.36f}, {-0.38f, 1.32f, -0.36f}, 0.014f, 0.004f, 8, darkSteel, false, true, 0.85f, 1.00f, 1.0f, trim, trim);
+    mb.addBox({0.26f, 0.98f, -0.40f}, {0.42f, 1.07f, -0.28f}, stoneBase, 0.6f, 0.4f, 0.82f, 0.96f, true, trim);
+    return std::move(mb.data);
+}
+
+// ============================================================================
+// 11d. Beachfront Amusement Park Rides: Ferris Wheel, Carousel, Coaster, Drop Tower & Booths
+// ============================================================================
+MeshData buildFerrisWheelFrame() {
+    MeshBuilder mb;
+    const Vec3 steelWhite{0.90f, 0.92f, 0.95f};
+    const Vec3 steelRed{0.84f, 0.16f, 0.18f};
+    const Vec3 deckWood{0.58f, 0.42f, 0.28f};
+    const Vec3 concrete{0.66f, 0.66f, 0.68f};
+    const Vec4 trim = solidTrimBone();
+    // Axle sits at (0, 20.5m, 0) in local mesh meters! Twin heavy A-frames at Z = +/- 2.85m
+    const float axleY = 20.5f;
+    for (float sz : {-2.85f, 2.85f}) {
+        // Concrete footing pads
+        mb.addBox({-11.2f, 0.0f, sz - 1.3f}, {-8.2f, 0.75f, sz + 1.3f}, concrete, 1.0f, 0.5f, 0.72f, 0.94f, false, trim);
+        mb.addBox({  8.2f, 0.0f, sz - 1.3f}, {11.2f, 0.75f, sz + 1.3f}, concrete, 1.0f, 0.5f, 0.72f, 0.94f, false, trim);
+        // Slanted heavy steel A-frame legs
+        mb.addCylinder({-9.6f, 0.6f, sz}, {0.0f, axleY, sz}, 0.56f, 0.36f, 10, steelWhite, false, true, 0.78f, 0.98f, 1.0f, trim, trim);
+        mb.addCylinder({ 9.6f, 0.6f, sz}, {0.0f, axleY, sz}, 0.56f, 0.36f, 10, steelWhite, false, true, 0.78f, 0.98f, 1.0f, trim, trim);
+        // Mid horizontal tie beam
+        mb.addCylinder({-5.2f, 9.8f, sz}, {5.2f, 9.8f, sz}, 0.24f, 0.24f, 8, steelRed, false, false, 0.80f, 0.96f, 1.0f, trim, trim);
+    }
+    // Central main steel axle & hub housing
+    mb.addCylinder({0.0f, axleY, -3.4f}, {0.0f, axleY, 3.4f}, 0.62f, 0.62f, 14, steelRed, true, true, 0.84f, 1.00f, 1.0f, trim, trim);
+    // Raised boardwalk loading deck & entry stairs beneath the wheel
+    mb.addBox({-6.5f, 0.0f, -4.4f}, {6.5f, 1.15f, 4.4f}, deckWood, 3.0f, 2.0f, 0.74f, 0.96f, false, trim);
+    mb.addBox({-4.2f, 0.0f,  4.4f}, {4.2f, 0.55f, 6.2f}, deckWood * 0.94f, 2.0f, 0.8f, 0.76f, 0.96f, false, trim);
+    return std::move(mb.data);
+}
+
+MeshData buildFerrisWheelRim() {
+    MeshBuilder mb;
+    const Vec3 rimWhite{0.94f, 0.95f, 0.98f};
+    const Vec3 spokeCyan{0.18f, 0.74f, 0.96f};
+    const Vec3 hubGold{0.96f, 0.78f, 0.22f};
+    const Vec4 trim = solidTrimBone();
+    // Centered at origin (axle at 0,0,0), rotates in XY plane around Z axis! Radius = 16.5m!
+    constexpr int kSpokes = 14;
+    const float rOuter = 16.5f;
+    const float rInner = 12.2f;
+    // Hub star disc
+    mb.addCylinder({0.0f, 0.0f, -1.6f}, {0.0f, 0.0f, 1.6f}, 1.85f, 1.85f, 16, hubGold, true, true, 0.86f, 1.00f, 1.0f, trim, trim);
+    for (int i = 0; i < kSpokes; ++i) {
+        float a0 = (TWO_PI * float(i)) / float(kSpokes);
+        float a1 = (TWO_PI * float(i + 1)) / float(kSpokes);
+        Vec3 o0{std::cos(a0) * rOuter, std::sin(a0) * rOuter, 0.0f};
+        Vec3 o1{std::cos(a1) * rOuter, std::sin(a1) * rOuter, 0.0f};
+        Vec3 in0{std::cos(a0) * rInner, std::sin(a0) * rInner, 0.0f};
+        Vec3 in1{std::cos(a1) * rInner, std::sin(a1) * rInner, 0.0f};
+        for (float sz : {-1.45f, 1.45f}) {
+            Vec3 zOff{0.0f, 0.0f, sz};
+            // Radial steel spokes
+            mb.addCylinder(zOff, o0 + zOff, 0.14f, 0.11f, 7, spokeCyan, false, false, 0.82f, 0.98f, 1.0f, trim, trim);
+            // Outer & inner rim chords
+            mb.addCylinder(o0 + zOff, o1 + zOff, 0.24f, 0.24f, 8, rimWhite, false, false, 0.86f, 1.00f, 1.0f, trim, trim);
+            mb.addCylinder(in0 + zOff, in1 + zOff, 0.16f, 0.16f, 7, hubGold, false, false, 0.84f, 0.98f, 1.0f, trim, trim);
+        }
+        // Horizontal gondola pivot bar bridging front & back rims at outer radius!
+        mb.addCylinder(o0 + Vec3{0.0f, 0.0f, -1.45f}, o0 + Vec3{0.0f, 0.0f, 1.45f}, 0.10f, 0.10f, 7, hubGold, false, false, 0.85f, 1.00f, 1.0f, trim, trim);
+    }
+    return std::move(mb.data);
+}
+
+MeshData buildFerrisGondola() {
+    MeshBuilder mb;
+    // Pivot point is at (0, 0, 0) (the rim crossbar); cabin hangs down to y = -2.45m so riders sit upright at y = -2.15m!
+    const Vec3 bodyPaint{0.96f, 0.96f, 0.96f}; // Tinted brightly per gondola instance!
+    const Vec3 metalBar{0.82f, 0.84f, 0.88f};
+    const Vec3 seatPad{0.26f, 0.22f, 0.24f};
+    const Vec4 trim = solidTrimBone();
+    // Twin vertical hanger arms + small canopy roof
+    for (float sz : {-0.92f, 0.92f}) {
+        mb.addCylinder({0.0f, 0.0f, sz}, {0.0f, -1.35f, sz}, 0.06f, 0.06f, 7, metalBar, true, false, 0.84f, 0.98f, 1.0f, trim, trim);
+    }
+    mb.addBox({-0.88f, -0.45f, -1.02f}, {0.88f, -0.32f, 1.02f}, bodyPaint * 0.92f, 1.0f, 1.0f, 0.86f, 1.00f, true, trim);
+    // Open-sided carnival gondola tub (low walls so seated riders are clearly visible!)
+    mb.addBox({-0.84f, -2.45f, -0.96f}, {0.84f, -2.28f, 0.96f}, seatPad, 1.0f, 1.0f, 0.72f, 0.92f, true, trim);
+    mb.addBox({-0.86f, -2.30f, -0.98f}, {0.86f, -1.62f, -0.84f}, bodyPaint, 1.0f, 0.6f, 0.80f, 0.98f, true, trim);
+    mb.addBox({-0.86f, -2.30f,  0.84f}, {0.86f, -1.62f,  0.98f}, bodyPaint, 1.0f, 0.6f, 0.80f, 0.98f, true, trim);
+    mb.addBox({-0.86f, -2.30f, -0.84f}, {-0.74f, -1.68f, 0.84f}, bodyPaint * 0.94f, 1.0f, 0.6f, 0.80f, 0.98f, true, trim);
+    mb.addBox({ 0.74f, -2.30f, -0.84f}, { 0.86f, -1.68f, 0.84f}, bodyPaint * 0.94f, 1.0f, 0.6f, 0.80f, 0.98f, true, trim);
+    // Bench seat & corner roof posts
+    mb.addBox({-0.68f, -2.28f, -0.62f}, {0.68f, -2.02f, 0.62f}, seatPad * 1.25f, 1.0f, 0.6f, 0.78f, 0.94f, true, trim);
+    for (float sx : {-0.78f, 0.78f}) {
+        for (float sz : {-0.88f, 0.88f}) {
+            mb.addCylinder({sx, -1.68f, sz}, {sx, -0.44f, sz}, 0.04f, 0.04f, 6, metalBar, false, false, 0.84f, 0.98f, 1.0f, trim, trim);
+        }
+    }
+    return std::move(mb.data);
+}
+
+MeshData buildCarouselCanopy() {
+    MeshBuilder mb;
+    const Vec3 tentRed{0.88f, 0.14f, 0.18f};
+    const Vec3 tentCream{0.98f, 0.95f, 0.86f};
+    const Vec3 goldTrim{0.96f, 0.78f, 0.22f};
+    const Vec3 deckWood{0.62f, 0.44f, 0.26f};
+    const Vec4 trim = solidTrimBone();
+    // Raised circular carousel platform (R = 9.0m, y = 0..0.65m) + ornate central mirror column + striped conical tent (y = 4.6..8.8m)
+    mb.addCylinder({0.0f, 0.0f, 0.0f}, {0.0f, 0.62f, 0.0f}, 9.2f, 9.0f, 24, deckWood, false, true, 0.74f, 0.96f, 3.0f, trim, trim);
+    mb.addCylinder({0.0f, 0.62f, 0.0f}, {0.0f, 4.85f, 0.0f}, 1.95f, 1.75f, 16, goldTrim, false, false, 0.82f, 0.98f, 2.0f, trim, trim);
+    // 16 alternating red & cream tent roof wedges + scalloped cornice rim
+    constexpr int kWedges = 16;
+    const float rRoof = 9.4f, yBase = 4.65f, yPeak = 8.95f;
+    for (int i = 0; i < kWedges; ++i) {
+        float a0 = (TWO_PI * float(i)) / float(kWedges);
+        float a1 = (TWO_PI * float(i + 1)) / float(kWedges);
+        Vec3 c0{std::cos(a0) * rRoof, yBase, std::sin(a0) * rRoof};
+        Vec3 c1{std::cos(a1) * rRoof, yBase, std::sin(a1) * rRoof};
+        Vec3 pk{0.0f, yPeak, 0.0f};
+        Vec3 col = (i & 1) ? tentCream : tentRed;
+        mb.addTri(c0, pk, c1, {0,0}, {0.5f,1}, {1,0}, col, 0.84f, 1.00f, 0.84f, Vec3(0.0f), trim);
+        // Underside ceiling & vertical decorative scalloped valance band
+        mb.addTri(c1, pk, c0, {1,0}, {0.5f,1}, {0,0}, tentCream * 0.85f, 0.72f, 0.88f, 0.72f, Vec3(0.0f), trim);
+        Vec3 v0 = c0 - Vec3{0.0f, 0.62f, 0.0f};
+        Vec3 v1 = c1 - Vec3{0.0f, 0.62f, 0.0f};
+        mb.addQuad(v0, c0, c1, v1, {0,0}, {0,1}, {1,1}, {1,0}, (i & 1) ? goldTrim : tentRed, 0.84f, 0.96f, 0.96f, 0.84f, Vec3(0.0f), trim);
+    }
+    // Golden crown spire at top of tent
+    mb.addCylinder({0.0f, yPeak - 0.1f, 0.0f}, {0.0f, yPeak + 1.85f, 0.0f}, 0.24f, 0.04f, 10, goldTrim, false, true, 0.90f, 1.00f, 1.0f, trim, trim);
+    return std::move(mb.data);
+}
+
+MeshData buildCarouselHorse() {
+    MeshBuilder mb;
+    const Vec3 horsePaint{0.96f, 0.95f, 0.94f}; // Tinted brightly per horse!
+    const Vec3 saddleCol{0.82f, 0.16f, 0.20f};
+    const Vec3 brassPole{0.94f, 0.76f, 0.24f};
+    const Vec4 trim = solidTrimBone();
+    // Vertical brass pole spanning y = -0.6..+3.8m so it stays anchored between floor & canopy while bobbing!
+    mb.addCylinder({0.0f, -0.65f, 0.0f}, {0.0f, 3.85f, 0.0f}, 0.045f, 0.045f, 8, brassPole, false, false, 0.84f, 0.98f, 1.0f, trim, trim);
+    // Sculpted prancing wooden horse centered at y = 1.05m facing +Z
+    mb.addEllipsoid({0.0f, 1.08f, 0.0f}, {0.28f, 0.30f, 0.68f}, 8, 10, horsePaint, 0.0f, 4501, 0.80f, 0.98f, trim);
+    mb.addBox({-0.27f, 1.24f, -0.22f}, {0.27f, 1.40f, 0.22f}, saddleCol, 0.5f, 0.5f, 0.84f, 1.00f, true, trim);
+    // Arched neck & head + flowing mane + tail
+    mb.addCylinder({0.0f, 1.18f, 0.48f}, {0.0f, 1.72f, 0.76f}, 0.19f, 0.13f, 8, horsePaint, false, true, 0.82f, 0.98f, 1.0f, trim, trim);
+    mb.addCylinder({0.0f, 1.70f, 0.72f}, {0.0f, 1.56f, 1.12f}, 0.14f, 0.08f, 8, horsePaint, false, true, 0.84f, 1.00f, 1.0f, trim, trim);
+    mb.addCylinder({0.0f, 1.08f, -0.62f}, {0.0f, 0.62f, -0.96f}, 0.09f, 0.04f, 7, brassPole, false, true, 0.78f, 0.95f, 1.0f, trim, trim);
+    // 4 prancing legs
+    mb.addCylinder({-0.16f, 0.95f,  0.42f}, {-0.18f, 0.42f,  0.76f}, 0.065f, 0.045f, 7, horsePaint * 0.94f, false, true, 0.78f, 0.94f, 1.0f, trim, trim);
+    mb.addCylinder({ 0.16f, 0.95f,  0.42f}, { 0.18f, 0.36f,  0.64f}, 0.065f, 0.045f, 7, horsePaint * 0.94f, false, true, 0.78f, 0.94f, 1.0f, trim, trim);
+    mb.addCylinder({-0.16f, 0.95f, -0.44f}, {-0.18f, 0.32f, -0.68f}, 0.070f, 0.045f, 7, horsePaint * 0.94f, false, true, 0.78f, 0.94f, 1.0f, trim, trim);
+    mb.addCylinder({ 0.16f, 0.95f, -0.44f}, { 0.18f, 0.35f, -0.74f}, 0.070f, 0.045f, 7, horsePaint * 0.94f, false, true, 0.78f, 0.94f, 1.0f, trim, trim);
+    return std::move(mb.data);
+}
+
+MeshData buildCoasterPillar() {
+    MeshBuilder mb;
+    // Unit-normalized [0..1] Y steel tube / cross-tie segment (scaled freely for both track spine & vertical supports!)
+    const Vec3 steel{0.94f, 0.94f, 0.96f};
+    const Vec4 trim = solidTrimBone();
+    mb.addCylinder({0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, 0.50f, 0.50f, 10, steel, true, true, 0.80f, 0.98f, 1.0f, trim, trim);
+    return std::move(mb.data);
+}
+
+MeshData buildCoasterCar() {
+    MeshBuilder mb;
+    const Vec3 shellCol{0.96f, 0.96f, 0.98f}; // Tinted brightly per car!
+    const Vec3 seatDark{0.18f, 0.18f, 0.22f};
+    const Vec3 chromeBar{0.84f, 0.86f, 0.90f};
+    const Vec4 trim = solidTrimBone();
+    // Sleek open-top 2-seat coaster car (length 2.5m along Z, width 1.65m along X, sits above rails at y=0..1.1m)
+    mb.addBox({-0.80f, 0.14f, -1.18f}, {0.80f, 0.32f, 1.18f}, seatDark, 1.0f, 1.0f, 0.72f, 0.92f, true, trim);
+    // Aerodynamic front nose fairing & rear backrest
+    mb.addFrustum(0.0f, 1.08f, 0.22f, 0.92f, 0.82f, 0.36f, 0.64f, 0.18f, shellCol, 1.0f, 0.6f, 0.84f, 1.00f, true, true, trim);
+    mb.addBox({-0.82f, 0.26f, -1.20f}, {0.82f, 1.05f, -0.96f}, shellCol, 1.0f, 0.6f, 0.82f, 0.98f, true, trim);
+    // Low contoured side skirts so both riders sit prominently visible!
+    mb.addBox({-0.82f, 0.26f, -0.98f}, {-0.68f, 0.78f, 0.96f}, shellCol * 0.94f, 1.0f, 0.5f, 0.80f, 0.98f, true, trim);
+    mb.addBox({ 0.68f, 0.26f, -0.98f}, { 0.82f, 0.78f, 0.96f}, shellCol * 0.94f, 1.0f, 0.5f, 0.80f, 0.98f, true, trim);
+    // Bench seat & chrome safety lap bar + under-track bogie wheels
+    mb.addBox({-0.66f, 0.32f, -0.82f}, {0.66f, 0.56f, 0.18f}, seatDark * 1.3f, 0.8f, 0.6f, 0.78f, 0.94f, true, trim);
+    mb.addCylinder({-0.68f, 0.86f, 0.36f}, {0.68f, 0.86f, 0.36f}, 0.045f, 0.045f, 8, chromeBar, true, true, 0.88f, 1.00f, 1.0f, trim, trim);
+    for (float sx : {-0.56f, 0.56f}) {
+        for (float sz : {-0.75f, 0.75f}) {
+            mb.addCylinder({sx - 0.08f, 0.08f, sz}, {sx + 0.08f, 0.08f, sz}, 0.14f, 0.14f, 8, seatDark, true, true, 0.74f, 0.92f, 1.0f, trim, trim);
+        }
+    }
+    return std::move(mb.data);
+}
+
+MeshData buildDropTowerMast() {
+    MeshBuilder mb;
+    const Vec3 mastRed{0.88f, 0.16f, 0.18f};
+    const Vec3 mastWhite{0.94f, 0.95f, 0.98f};
+    const Vec3 baseSteel{0.34f, 0.36f, 0.40f};
+    const Vec3 crownGold{0.98f, 0.80f, 0.22f};
+    const Vec4 trim = solidTrimBone();
+    // Base circular boarding pad + 34m tall striped steel drop tower column + magnetic brake fins + top crown
+    mb.addCylinder({0.0f, 0.0f, 0.0f}, {0.0f, 0.65f, 0.0f}, 5.6f, 5.4f, 20, baseSteel, false, true, 0.72f, 0.94f, 2.0f, trim, trim);
+    for (int seg = 0; seg < 8; ++seg) {
+        float y0 = 0.65f + float(seg) * 4.1f;
+        float y1 = y0 + 4.1f;
+        mb.addCylinder({0.0f, y0, 0.0f}, {0.0f, y1, 0.0f}, 1.25f, 1.25f, 12, (seg & 1) ? mastWhite : mastRed, false, false, 0.80f, 0.98f, 1.0f, trim, trim);
+    }
+    // 4 vertical steel guide rails + top pulley crown cap
+    for (int i = 0; i < 4; ++i) {
+        float a = float(i) * HALF_PI + 0.7854f;
+        Vec3 rOff{std::cos(a) * 1.32f, 0.0f, std::sin(a) * 1.32f};
+        mb.addCylinder(rOff + Vec3{0.0f, 0.65f, 0.0f}, rOff + Vec3{0.0f, 33.8f, 0.0f}, 0.11f, 0.11f, 6, baseSteel * 1.3f, false, false, 0.84f, 0.98f, 1.0f, trim, trim);
+    }
+    mb.addCylinder({0.0f, 33.4f, 0.0f}, {0.0f, 35.4f, 0.0f}, 2.45f, 0.35f, 12, crownGold, true, true, 0.88f, 1.00f, 1.0f, trim, trim);
+    return std::move(mb.data);
+}
+
+MeshData buildDropTowerRing() {
+    MeshBuilder mb;
+    const Vec3 ringCyan{0.12f, 0.78f, 0.98f};
+    const Vec3 seatDark{0.18f, 0.20f, 0.24f};
+    const Vec3 safetyYellow{0.98f, 0.82f, 0.16f};
+    const Vec4 trim = solidTrimBone();
+    // Circular 8-seat outward-facing gondola collar around the 1.35m mast (R = 1.45..2.85m!)
+    mb.addCylinder({0.0f, 0.0f, 0.0f}, {0.0f, 0.55f, 0.0f}, 2.75f, 2.75f, 16, ringCyan, true, true, 0.82f, 0.98f, 1.0f, trim, trim);
+    for (int i = 0; i < 8; ++i) {
+        float a = (TWO_PI * float(i)) / 8.0f;
+        Vec3 out{std::cos(a), 0.0f, std::sin(a)};
+        Vec3 cSeat = out * 2.35f;
+        // Seat backrest + over-shoulder yellow harness frame
+        mb.addCylinder(cSeat + Vec3{0.0f, 0.45f, 0.0f}, cSeat + Vec3{0.0f, 1.55f, 0.0f}, 0.34f, 0.28f, 7, seatDark, true, true, 0.78f, 0.94f, 1.0f, trim, trim);
+        mb.addCylinder(cSeat + out * 0.22f + Vec3{0.0f, 1.45f, 0.0f}, cSeat + out * 0.42f + Vec3{0.0f, 0.78f, 0.0f}, 0.06f, 0.06f, 6, safetyYellow, true, true, 0.88f, 1.00f, 1.0f, trim, trim);
+    }
+    return std::move(mb.data);
+}
+
+MeshData buildCarnivalBooth() {
+    MeshBuilder mb;
+    const Vec3 boothWood{0.94f, 0.92f, 0.88f};
+    const Vec3 stripePaint{0.92f, 0.22f, 0.26f}; // Modulated by instance tint!
+    const Vec3 counterTop{0.58f, 0.38f, 0.22f};
+    const Vec4 trim = solidTrimBone();
+    // Classic boardwalk midway stall (4.6m wide x 3.5m tall x 3.2m deep)
+    mb.addBox({-2.30f, 0.00f, -1.60f}, {2.30f, 1.10f, 1.60f}, boothWood, 2.0f, 0.8f, 0.74f, 0.96f, false, trim);
+    mb.addBox({-2.42f, 1.08f, -1.70f}, {2.42f, 1.22f, 1.72f}, counterTop, 2.0f, 1.0f, 0.80f, 0.98f, true, trim);
+    mb.addBox({-2.30f, 1.10f, -1.60f}, {2.30f, 2.95f, -1.42f}, boothWood * 0.92f, 2.0f, 1.2f, 0.76f, 0.95f, false, trim);
+    for (float sx : {-2.18f, 2.18f}) {
+        for (float sz : {-1.48f, 1.48f}) {
+            mb.addBox({sx - 0.09f, 1.15f, sz - 0.09f}, {sx + 0.09f, 2.95f, sz + 0.09f}, counterTop, 0.3f, 1.0f, 0.78f, 0.96f, false, trim);
+        }
+    }
+    // Sloped festive striped awning roof
+    for (int s = 0; s < 6; ++s) {
+        float x0 = -2.55f + float(s) * (5.10f / 6.0f);
+        float x1 = x0 + (5.10f / 6.0f);
+        Vec3 col = (s & 1) ? boothWood : stripePaint;
+        mb.addQuad({x0, 2.82f, 1.98f}, {x1, 2.82f, 1.98f}, {x1, 3.55f, 0.0f}, {x0, 3.55f, 0.0f}, {0,0}, {1,0}, {1,1}, {0,1}, col, 0.86f, 0.86f, 1.0f, 1.0f, Vec3(0.0f), trim);
+        mb.addQuad({x1, 2.82f, -1.92f}, {x0, 2.82f, -1.92f}, {x0, 3.55f, 0.0f}, {x1, 3.55f, 0.0f}, {0,0}, {1,0}, {1,1}, {0,1}, col, 0.84f, 0.84f, 1.0f, 1.0f, Vec3(0.0f), trim);
+    }
+    return std::move(mb.data);
+}
+
+// ============================================================================
+// 11e. Tree Wildlife & Hazards: Sculpted Squirrel & Hanging Bee Hive
+// ============================================================================
+MeshData buildAnimalSquirrel() {
+    MeshBuilder mb;
+    const Vec3 furMain{0.62f, 0.38f, 0.20f};
+    const Vec3 furBelly{0.84f, 0.74f, 0.62f};
+    const Vec3 furTail{0.56f, 0.33f, 0.17f};
+    const Vec3 noseDark{0.10f, 0.08f, 0.07f};
+    const Vec4 bBody = animalBone(0, 0.0f, 0.0f, 0.0f);
+    const Vec4 bHead = animalBone(5, 0.22f, 0.14f, 0.85f);
+    const Vec4 bTail = animalBone(6, 0.16f, -0.18f, 0.95f);
+
+    // Compact crouched arched squirrel body (0.45m long, 0.42m tall w/ plumed tail — clearly legible on tree trunks!)
+    mb.addEllipsoid({0.0f, 0.16f, 0.00f}, {0.11f, 0.11f, 0.21f}, 8, 10, furMain, 0.04f, 4601, 0.72f, 0.96f, bBody);
+    mb.addEllipsoid({0.0f, 0.11f, 0.02f}, {0.08f, 0.06f, 0.16f}, 6, 8,  furBelly, 0.0f, 4603, 0.76f, 0.92f, bBody);
+    // Alert squirrel head, rounded ears, bright dark eyes & dark nose
+    mb.addEllipsoid({0.0f, 0.25f, 0.21f}, {0.085f, 0.078f, 0.105f}, 7, 9, furMain * 1.04f, 0.0f, 4607, 0.78f, 0.98f, bHead);
+    mb.addEllipsoid({0.0f, 0.24f, 0.31f}, {0.026f, 0.024f, 0.024f}, 5, 6, noseDark, 0.0f, 4609, 0.80f, 0.95f, bHead);
+    for (float sx : {-1.0f, 1.0f}) {
+        mb.addCylinder({sx * 0.055f, 0.31f, 0.18f}, {sx * 0.072f, 0.38f, 0.17f}, 0.024f, 0.008f, 6, furMain * 0.92f, false, true, 0.80f, 0.98f, 1.0f, bHead, bHead);
+        mb.addEllipsoid({sx * 0.068f, 0.265f, 0.255f}, {0.018f, 0.018f, 0.018f}, 5, 6, noseDark, 0.0f, 4613, 0.85f, 1.00f, bHead);
+    }
+    // Signature big bushy S-curved plumed tail arching high over its back!
+    mb.addCylinder({0.0f, 0.17f, -0.17f}, {0.0f, 0.35f, -0.32f}, 0.062f, 0.095f, 8, furTail, false, true, 0.76f, 0.96f, 1.0f, bTail, bTail);
+    mb.addEllipsoid({0.0f, 0.42f, -0.25f}, {0.088f, 0.135f, 0.115f}, 7, 9, furTail * 1.08f, 0.08f, 4621, 0.80f, 1.00f, bTail);
+    mb.addEllipsoid({0.0f, 0.48f, -0.14f}, {0.075f, 0.085f, 0.095f}, 6, 8, furBelly * 0.82f, 0.06f, 4631, 0.84f, 1.00f, bTail);
+    // 4 quick scampering squirrel legs
+    addOrganicLeg(mb, 1, -0.075f, 0.13f,  0.11f, 0.032f, 0.024f, 0.018f,  0.025f, furMain, furMain * 0.9f, noseDark, 0.024f, 0.02f);
+    addOrganicLeg(mb, 2,  0.075f, 0.13f,  0.11f, 0.032f, 0.024f, 0.018f,  0.025f, furMain, furMain * 0.9f, noseDark, 0.024f, 0.02f);
+    addOrganicLeg(mb, 3, -0.085f, 0.14f, -0.11f, 0.045f, 0.030f, 0.020f, -0.030f, furMain, furMain * 0.9f, noseDark, 0.028f, 0.02f);
+    addOrganicLeg(mb, 4,  0.085f, 0.14f, -0.11f, 0.045f, 0.030f, 0.020f, -0.030f, furMain, furMain * 0.9f, noseDark, 0.028f, 0.02f);
+    return std::move(mb.data);
+}
+
+MeshData buildBeeHive() {
+    MeshBuilder mb;
+    const Vec3 honeyGold{0.92f, 0.72f, 0.22f};
+    const Vec3 honeyWarm{0.82f, 0.58f, 0.16f};
+    const Vec3 twigDark{0.32f, 0.22f, 0.14f};
+    const Vec3 holeDark{0.08f, 0.05f, 0.03f};
+    const Vec4 trim = solidTrimBone();
+    // Hanging origin at (0, 0, 0) (branch attachment stem), ribbed teardrop hive hangs down to y = -0.82m!
+    mb.addCylinder({0.0f, 0.12f, 0.0f}, {0.0f, -0.08f, 0.0f}, 0.045f, 0.065f, 7, twigDark, true, true, 0.72f, 0.90f, 1.0f, trim, trim);
+    // 5 stacked horizontal ribbed honeycomb rings forming classic cartoon-meets-realistic teardrop silhouette
+    struct HiveRing { float y, rx, ry; bool alt; };
+    const HiveRing rings[5] = {
+        {-0.16f, 0.20f, 0.095f, false},
+        {-0.30f, 0.30f, 0.115f, true},
+        {-0.46f, 0.34f, 0.125f, false},
+        {-0.62f, 0.28f, 0.110f, true},
+        {-0.75f, 0.17f, 0.090f, false}
+    };
+    for (int i = 0; i < 5; ++i) {
+        mb.addEllipsoid({0.0f, rings[i].y, 0.0f}, {rings[i].rx, rings[i].ry, rings[i].rx}, 7, 12,
+                        rings[i].alt ? honeyWarm : honeyGold, 0.04f, 4700u + uint32_t(i * 17), 0.74f, 0.98f, trim);
+    }
+    // Dark bee entrance hole on the lower front rim
+    mb.addEllipsoid({0.0f, -0.50f, 0.31f}, {0.085f, 0.095f, 0.05f}, 6, 8, holeDark, 0.0f, 4799, 0.40f, 0.55f, trim);
+    return std::move(mb.data);
+}
+
+// ============================================================================
 // 12. Centered Unit Cube [-0.5..+0.5]^3 for Deferred OBB Decal Projection
 // ============================================================================
 MeshData buildDecalCube() {
@@ -4154,6 +4665,27 @@ std::vector<MeshData> MeshGenerator::generateAllMeshes() {
     meshes[size_t(MeshID::EnterableHall)]     = buildEnterableHall();
     meshes[size_t(MeshID::PineTrunk)]         = buildPineTrunk();
     meshes[size_t(MeshID::PineCanopy)]        = buildPineCanopy();
+    meshes[size_t(MeshID::WillowTrunk)]       = buildWillowTrunk();
+    meshes[size_t(MeshID::WillowCanopy)]      = buildWillowCanopy();
+    meshes[size_t(MeshID::BirchTrunk)]        = buildBirchTrunk();
+    meshes[size_t(MeshID::BirchCanopy)]       = buildBirchCanopy();
+    meshes[size_t(MeshID::CypressTrunk)]      = buildCypressTrunk();
+    meshes[size_t(MeshID::CypressCanopy)]     = buildCypressCanopy();
+    meshes[size_t(MeshID::BlossomTrunk)]      = buildBlossomTrunk();
+    meshes[size_t(MeshID::BlossomCanopy)]     = buildBlossomCanopy();
+    meshes[size_t(MeshID::PoliceStation)]     = buildPoliceStation();
+    meshes[size_t(MeshID::FerrisWheelFrame)]  = buildFerrisWheelFrame();
+    meshes[size_t(MeshID::FerrisWheelRim)]    = buildFerrisWheelRim();
+    meshes[size_t(MeshID::FerrisGondola)]     = buildFerrisGondola();
+    meshes[size_t(MeshID::CarouselCanopy)]    = buildCarouselCanopy();
+    meshes[size_t(MeshID::CarouselHorse)]     = buildCarouselHorse();
+    meshes[size_t(MeshID::CoasterPillar)]     = buildCoasterPillar();
+    meshes[size_t(MeshID::CoasterCar)]        = buildCoasterCar();
+    meshes[size_t(MeshID::DropTowerMast)]     = buildDropTowerMast();
+    meshes[size_t(MeshID::DropTowerRing)]     = buildDropTowerRing();
+    meshes[size_t(MeshID::CarnivalBooth)]     = buildCarnivalBooth();
+    meshes[size_t(MeshID::AnimalSquirrel)]    = buildAnimalSquirrel();
+    meshes[size_t(MeshID::BeeHive)]           = buildBeeHive();
     meshes[size_t(MeshID::ZooFence)]          = buildZooFence();
     meshes[size_t(MeshID::AnimalElephant)]    = buildAnimalElephant();
     meshes[size_t(MeshID::AnimalGiraffe)]     = buildAnimalGiraffe();

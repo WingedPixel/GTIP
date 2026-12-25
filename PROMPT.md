@@ -1712,6 +1712,61 @@ Fixed all three issues captured in the latest bug reports (`bug_20261225_095923`
 
 ---
 
+### Prompt #47 — Beachfront Amusement Park with Animated Rides & Riders, Police Station HQ with Officer Swarm & Police Helicopter, Tree Squirrels, Swarming Bee Hives & 4 New Tree Species
+- **Timestamp (Start)**: `2026-12-25T13:19:23-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-25T15:52:00-05:00`
+- **Duration**: `~2h 32m` (Includes user pause to close running `GTIP.exe` for `LNK1104`; built 21 new procedural PBR meshes, Sunset Pier Beachfront Amusement Park near the Warehouse District with 4 live rides + 54 animated seated riders + 36 strolling visitors, Downtown Police Precinct HQ with rooftop `H` helipad + 36-officer wave swarm + rooftop Police Helicopter, ~75 tree-climbing squirrels, ~45 hanging bee hives with pursuing/stinging angry bee swarms + synthesized buzz audio, and 4 new destructible tree variations — Weeping Willow, Silver/Golden Birch, Mediterranean Cypress, and Sakura/Jacaranda/Maple Blossom; visually verified Amusement Park, riders, Police HQ & trees in headless captures)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `325 chars` / `61 words` (`~82 est. input tokens`)
+
+#### Exact Prompt
+```text
+add an amusment park by the beach near the warehouses, also add a police station. give the police a helicopter that shoots a machine gun.  if you attack the police station dozens of police swarm out and attack you. add squirrels to the trees and bee hives that swarm bees if you touch them.  people should be riding the rides in the amusement park. add a few more tree variations.
+```
+
+#### Assistant Response
+```text
+Implemented the beachfront **Sunset Pier Amusement Park** near the Warehouse District with 4 live animated rides and 54 actively riding guests, the Downtown **Police Precinct HQ** with a rooftop helipad, 36-officer precinct swarm response, and Police Helicopter, **~75 tree-climbing squirrels**, **~45 hanging bee hives** that unleash pursuing, stinging bee swarms with synthesized buzz audio, and **4 new destructible tree species** (Weeping Willow, Birch, Mediterranean Cypress, and Blossom/Autumn Maple). Visually verified the beachfront Amusement Park & riders (`v2_amusement_aerial.png`, `v2_amusement_riders.png`), diverse park trees (`v2_trees_park.png`), and Police HQ (`v2_police_hq.png`), before incorporating the immediate follow-up change in Prompt #48 to make the Police Helicopter unarmed with a tracking spotlight only.
+```
+
+---
+
+### Prompt #48 — Make Police Helicopter Unarmed (Tracking Spotlight Only) & Final Polish/Validation
+- **Timestamp (Start)**: `2026-12-25T15:52:30-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-25T16:01:00-05:00`
+- **Duration**: `~8m 30s` (Removed all machine gun / cannon / bomb weapons from the Police Pursuit Helicopter in both AI pursuit and player-hijack flight so it strictly tracks the player with a bright aerial searchlight spotlight; fixed Police HQ rooftop helicopter physics exclusion in `updateTrafficAI`, raised Police HQ plaza pad to eliminate side trench and snapped parked HQ cruisers to `getGroundHeight()`; rebuilt Release x64 with 0 warnings/errors, visually verified `v3_police_hq.png`, passed 6/6 headless Vulkan validation scenarios, updated `PROMPT.md`, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `72 chars` / `13 words` (`~18 est. input tokens`)
+
+#### Exact Prompt
+```text
+remove weapons from the police helicopter, it just follows with a spotlight
+```
+
+#### Assistant Response
+```text
+Removed all weapons from the **Police Pursuit Helicopter** so it strictly orbits and follows the player with a high-intensity **tracking searchlight spotlight** (no machine gun bursts, no rockets, and no bombs even if hijacked), completed visual polish on the **Police Precinct HQ** rooftop helipad & front cruiser apron, and verified everything from Prompt #47 + Prompt #48 cleanly.
+
+### 1. Unarmed Police Pursuit Helicopter (`src/game/game_world.cpp`)
+- **Spotlight-Only Pursuit (`updatePoliceHeliAI`)**: Stripped the nose machine-gun firing timers, projectile bursts, and tracer/gunshot audio from the Police Helicopter. Once scrambled (at 3+ Wanted stars or when Police HQ is attacked), it lifts off from the Police Station rooftop `H` helipad, orbits smoothly overhead while maintaining aerial police line-of-sight, and projects a bright tracking searchlight cone + glowing nose searchlight onto the player.
+- **Unarmed Even If Hijacked (`updateHeliPhysics`)**: Disabled bombs and chin autocannon whenever `h.isPolice` is true, and updated HUD banners/messages to reflect the unarmed pursuit spotlight helicopter.
+- **Rooftop Helipad & Precinct Apron Polish (`src/game/game_world.cpp`, `src/world/city.cpp`)**: Excluded `v.isHeli || v.isJet || v.isTank` from road traffic physics in `updateTrafficAI()` so the parked Police Helicopter rests cleanly on top of the rooftop `H` helipad (`v3_police_hq.png`), matched the Police HQ terrace pad elevation to the surrounding Downtown streets (removing the recessed side trenches), and snapped all 3 parked HQ Police Cruisers to `getGroundHeight()`.
+
+### 2. Full Prompt #47 + #48 Feature Summary Included in This Push
+- **Sunset Pier Beachfront Amusement Park** (hot-pink **`A`** minimap icon, right on the low sandy beach south of the Industrial Warehouse District): 4 live animated rides (**Ferris Wheel** with 14 gondolas, **Carousel** with bobbing horses, **96-point Catmull-Rom Roller Coaster** with 4-car train, and **35m Sky-Drop Tower**), wooden ocean pier, glowing entrance arch, 6 carnival booths, 36 strolling guests, and **54 modular human riders actively riding all 4 rides**.
+- **Downtown Police Station HQ** (blue **`P`** minimap icon) & **Massive Police Swarm**: Limestone precinct building with glowing blue globe lamps, illuminated roof sign, rooftop `H` helipad, 3 parked Police Cruisers, 6 precinct guards, and a **36-officer wave swarm** (`14` immediate + `22` wave reinforcements) plus instant Police Helicopter scramble if you attack Police HQ or nearby officers.
+- **Tree-Climbing Squirrels & Swarming Bee Hives**: ~75 animated squirrels climbing trunks and perching on branches across Central Park, Whispering Pines Forest, Zoo & Hills; ~45 hanging bee hives that unleash an angry pursuing, stinging bee swarm with synthesized 3-oscillator stereo buzzing audio (`AudioEngine::setBeeBuzzState`) when touched, brushed, or shot (escaped by diving into water).
+- **4 New Destructible Tree Variations**: **Weeping Willow**, **Silver/Golden Birch**, **Mediterranean Cypress**, and **Flowering Blossom / Autumn Maple** (Sakura Pink, Purple Jacaranda, Crimson & Golden Maple).
+
+### 3. Build & Verification
+- Rebuilt all 47 shaders + Release x64 `GTIP.exe` via `build.ps1 -Config Release` (`0` warnings, `0` errors).
+- Visually verified all features in headless captures: beachfront Amusement Park & animated riders (`v2_amusement_aerial.png`, `v2_amusement_riders.png`), 4 new tree species (`v2_trees_park.png`), and the polished Police HQ with the Police Helicopter perched cleanly on the rooftop `H` helipad and all 3 cruisers aligned on the front plaza (`v3_police_hq.png`).
+- Ran full 6-scenario headless Vulkan validation (`validate_headless.ps1`, 1280×720, 30 frames/case): **6/6 PASS** (`city_clear`, `ocean_waves`, `rainy_city`, `wire_overlay`, `rvt_pages`, `debug_dropdown`), `ValErrors=0`, `ValWarnings=0`, `ExitCode=0`, `76.1–116.9 FPS` on RTX 3060 (`StaticInst=11971`, `Peds=795`, `Police=43`, `Traffic=57`).
+- Logged Prompts #47 and #48 in `PROMPT.md`, committed, and pushed to `origin main`.
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

@@ -75,6 +75,27 @@ enum class MeshID : uint32_t {
     EnterableHall,
     PineTrunk,
     PineCanopy,
+    WillowTrunk,
+    WillowCanopy,
+    BirchTrunk,
+    BirchCanopy,
+    CypressTrunk,
+    CypressCanopy,
+    BlossomTrunk,
+    BlossomCanopy,
+    PoliceStation,
+    FerrisWheelFrame,
+    FerrisWheelRim,
+    FerrisGondola,
+    CarouselCanopy,
+    CarouselHorse,
+    CoasterPillar,
+    CoasterCar,
+    DropTowerMast,
+    DropTowerRing,
+    CarnivalBooth,
+    AnimalSquirrel,
+    BeeHive,
     ZooFence,
     AnimalElephant,
     AnimalGiraffe,
@@ -289,7 +310,7 @@ enum class WeaponType : uint32_t {
 struct MinimapBlip {
     float worldX = 0.0f;
     float worldZ = 0.0f;
-    uint32_t kind = 0; // 0=car, 1=police, 2=boat, 3=policeBoat, 4=ped, 5=Bank, 6=Jewelry, 7=Store, 8=Tank, 9=Jet, 10=Helicopter, 11=Zoo, 12=Park, 13=Enterable
+    uint32_t kind = 0; // 0=car, 1=police, 2=boat, 3=policeBoat, 4=ped, 5=Bank, 6=Jewelry, 7=Store, 8=Tank, 9=Jet, 10=Helicopter, 11=Zoo, 12=Park, 13=Enterable, 14=PoliceStation, 15=AmusementPark, 16=PoliceHeli
 };
 
 struct HUDState {

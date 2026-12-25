@@ -160,6 +160,62 @@ struct Bird {
     Vec3 tint{1.0f, 1.0f, 1.0f};
 };
 
+struct Squirrel {
+    uint32_t id = 0;
+    Vec3 treePos;
+    float trunkRadius = 0.34f;
+    float trunkHeight = 4.2f;
+    float branchRadius = 1.8f;
+    Vec3 pos;
+    Vec3 prevPos;
+    float yaw = 0.0f;
+    float prevYaw = 0.0f;
+    float pitch = 0.0f;
+    float trunkAngle = 0.0f;
+    float climbH = 2.0f;
+    float targetH = 3.2f;
+    float branchFrac = 0.0f;
+    float walkPhase = 0.0f;
+    float strideAmp = 0.0f;
+    float stateTimer = 0.0f;
+    uint8_t mode = 0; // 0=climbing trunk, 1=perched twitching on branch, 2=scampering high
+    Vec3 tint{1.0f, 1.0f, 1.0f};
+    float scale = 1.0f;
+};
+
+struct BeeHiveEntity {
+    uint32_t id = 0;
+    Vec3 pos;        // Branch attachment point
+    Vec3 hiveCenter; // Center of hanging teardrop (pos.y - 0.45)
+    float scale = 1.0f;
+    bool intact = true;
+    bool angry = false;
+    float swarmTimer = 0.0f;
+    Vec3 swarmPos{};
+    Vec3 swarmVel{};
+    float stingTimer = 0.0f;
+    float calmCooldown = 0.0f;
+    float shakeTimer = 0.0f;
+};
+
+struct RideRider {
+    uint8_t rideType = 0; // 0=FerrisWheel, 1=Carousel, 2=RollerCoaster, 3=DropTower
+    uint8_t slotIndex = 0;
+    uint8_t subSeat = 0;
+    Vec3 pos;
+    Vec3 prevPos;
+    float yaw = 0.0f;
+    float prevYaw = 0.0f;
+    float cheerPhase = 0.0f;
+    float heightScale = 0.96f;
+    Vec3 skinColor{0.84f, 0.65f, 0.52f};
+    Vec3 shirtColor{0.92f, 0.30f, 0.34f};
+    Vec3 pantsColor{0.18f, 0.28f, 0.48f};
+    Vec3 hairColor{0.14f, 0.10f, 0.08f};
+    uint8_t hairStyle = 0;
+    uint8_t torsoStyle = 0;
+};
+
 struct FallingProp {
     Vec3 pos;
     Vec3 prevPos;
@@ -281,11 +337,39 @@ private:
     float m_policeSpawnTimer = 0.0f;
     float m_bannerTimer = 0.0f;
 
+    // Police Station HQ Swarm & Police Attack Helicopter Gunship state
+    bool  m_policeStationAlerted = false;
+    int   m_policeSwarmRemaining = 0;
+    float m_policeSwarmWaveTimer = 0.0f;
+    float m_policeSwarmCooldown  = 0.0f;
+    int   m_policeHeliIdx        = -1;
+    float m_policeHeliRespawnTimer = 0.0f;
+    float m_policeHeliOrbitAngle = 0.0f;
+    float m_policeHeliBurstTimer = 0.0f;
+    float m_policeHeliBurstCooldown = 1.5f;
+    float m_policeHeliShotTimer  = 0.0f;
+
+    // Amusement Park Live Ride Animation State
+    float m_ferrisAngle = 0.0f;
+    float m_prevFerrisAngle = 0.0f;
+    float m_carouselAngle = 0.0f;
+    float m_prevCarouselAngle = 0.0f;
+    float m_coasterProgress = 0.0f; // 0..trackCount continuous spline index
+    float m_prevCoasterProgress = 0.0f;
+    float m_coasterSpeed = 8.0f;
+    float m_dropTowerY = 0.7f;
+    float m_prevDropTowerY = 0.7f;
+    float m_dropTowerTimer = 0.0f;
+    uint8_t m_dropTowerPhase = 0; // 0=boarding, 1=climb, 2=pauseTop, 3=freefall, 4=brake
+
     // Entities
     std::vector<Vehicle> m_vehicles;
     std::vector<Pedestrian> m_peds;
     std::vector<Animal> m_animals;
     std::vector<Bird> m_birds;
+    std::vector<Squirrel> m_squirrels;
+    std::vector<BeeHiveEntity> m_beeHives;
+    std::vector<RideRider> m_rideRiders;
     std::vector<Projectile> m_projectiles;
     std::vector<Particle> m_particles;
     std::vector<FallingProp> m_fallingProps;
@@ -317,6 +401,11 @@ private:
     void updateHeliPhysics(Vehicle& h, float dt, const InputState& input);
     void updateAnimals(float dt);
     void updateBirds(float dt);
+    void updateSquirrels(float dt);
+    void updateBeeHives(float dt);
+    void updateAmusementPark(float dt);
+    void triggerPoliceStationSwarm(const char* reason);
+    void updatePoliceHeliAI(Vehicle& h, float dt, bool& anyPoliceHasLOS);
     void updateBoatPhysics(Vehicle& b, float dt, float throttle, float steer);
     void updateDestructibles(float dt);
     void damageEnvironmentAt(const Vec3& pos, float radius, float maxDamage, bool fromPlayer);

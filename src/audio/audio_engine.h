@@ -18,6 +18,7 @@ public:
     void setSirenState(bool active, float proximity01);
     void setOceanState(float proximity01);
     void setWeatherState(float rainIntensity01);
+    void setBeeBuzzState(float intensity01);
 
     // One-shot sound triggers
     void playGunshot(int weaponType); // 0=pistol, 1=rifle, 2=shotgun, 3=rocket launcher, 4=tank cannon, 5=jet missile, 6=bomb whistle/drop

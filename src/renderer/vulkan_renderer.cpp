@@ -4215,8 +4215,8 @@ struct VulkanRenderer::Impl {
                 const float dist = rp.length();
                 const float maxR = radarR - 7.0f;
                 if (dist > maxR) {
-                    if (b.kind == 5 || b.kind == 6 || b.kind == 8 || b.kind == 9 || b.kind == 10 || b.kind == 11 || b.kind == 12 || b.kind == 13) {
-                        // Clamp Banks, Jewelry Stores, Heavy Military Vehicles, Park, Zoo & Enterable Halls to radar rim!
+                    if (b.kind == 5 || b.kind == 6 || b.kind == 8 || b.kind == 9 || b.kind == 10 || b.kind == 11 || b.kind == 12 || b.kind == 13 || b.kind == 14 || b.kind == 15 || b.kind == 16) {
+                        // Clamp Landmarks, Heavy Military Vehicles, Police HQ, Police Heli & Amusement Park to radar rim!
                         rp = rp * (maxR / dist);
                     } else {
                         continue;
@@ -4270,6 +4270,22 @@ struct VulkanRenderer::Impl {
                     hb.addRect(bx - 6.0f, by - 6.0f, 12.0f, 12.0f, Vec4{0.10f, 0.03f, 0.10f, 0.92f});
                     hb.addRect(bx - 4.8f, by - 4.8f, 9.6f, 9.6f, Vec4{0.96f, 0.36f, 0.86f, 0.96f});
                     hb.addText(bx - 2.6f, by - 3.5f, 1.0f, "E", Vec4{0.08f, 0.02f, 0.08f, 1.0f}, false);
+                } else if (b.kind == 14) {
+                    // Police Station HQ: cobalt-blue police shield diamond + crisp white HQ 'S' / badge
+                    hb.addDiamond(bx, by, 8.8f, Vec4{0.03f, 0.07f, 0.16f, 0.95f});
+                    hb.addDiamond(bx, by, 7.2f, Vec4{0.14f, 0.52f, 1.00f, 0.98f});
+                    hb.addText(bx - 2.7f, by - 3.6f, 1.05f, "P", Vec4{0.98f, 0.98f, 1.00f, 1.0f}, false);
+                } else if (b.kind == 15) {
+                    // Beachfront Amusement Park: festive carnival hot-pink & gold circle + A glyph
+                    hb.addCircle(bx, by, 8.2f, 12, Vec4{0.14f, 0.03f, 0.09f, 0.95f});
+                    hb.addCircle(bx, by, 6.6f, 12, Vec4{1.00f, 0.30f, 0.68f, 0.98f});
+                    hb.addText(bx - 2.7f, by - 3.6f, 1.05f, "A", Vec4{1.00f, 0.92f, 0.30f, 1.0f}, false);
+                } else if (b.kind == 16) {
+                    // Police Attack Helicopter: flashing red/blue diamond + H glyph
+                    bool flashRed = ((frameCounter / 10u) & 1u) == 0u;
+                    hb.addDiamond(bx, by, 8.2f, Vec4{0.04f, 0.04f, 0.08f, 0.95f});
+                    hb.addDiamond(bx, by, 6.6f, flashRed ? Vec4{1.00f, 0.18f, 0.20f, 0.98f} : Vec4{0.18f, 0.54f, 1.00f, 0.98f});
+                    hb.addText(bx - 2.7f, by - 3.6f, 1.0f, "H", Vec4{1.0f, 1.0f, 1.0f, 1.0f}, false);
                 }
             }
 
