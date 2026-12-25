@@ -1539,6 +1539,44 @@ Added pilotable bomb-dropping AH-64 attack helicopters, 4 walk-in enterable guar
 
 ---
 
+### Prompt #43 — Debug Fly Mode (Noclip 3D Free-Camera)
+- **Timestamp (Start)**: `2026-12-24T19:15:20-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-24T19:17:45-05:00`
+- **Duration**: `~2m 25s` (Noclip 3D free-flight camera toggle on `[N]`, variable scroll-wheel speed + Shift turbo / Alt precision slow, invulnerability & safe ground exit clamping, cyan Debug Fly telemetry HUD & bottom control strip, Release x64 build, 6-scenario headless Vulkan validation, commit & push)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `20 chars` / `5 words` (`~5 est. input tokens`)
+
+#### Exact Prompt
+```text
+add a debug fly mode
+```
+
+#### Assistant Response
+```text
+Added a full 3D noclip **Debug Fly Mode** toggled with **`[N]`**, complete with variable scroll-wheel speed, turbo/precision modifiers, unobstructed free-camera movement through walls/interiors/sky, invulnerability while inspecting, safe ground exit clamping, and a live cyan Debug Fly telemetry HUD. Rebuilt Release x64 `GTIP.exe` (`0` warnings, `0` errors), passed all 6 headless Vulkan validation scenarios (`ValErrors=0`, `ValWarnings=0`), updated `PROMPT.md`, and pushed to `origin main`.
+
+### Controls & Features
+- **Toggle**: Press **`[N]`** at any time (on foot or inside any vehicle — seamlessly detaches from the exact current camera position with zero viewpoint jump).
+- **3D Noclip Movement (`GameWorld::updateDebugFly` in `src/game/game_world.cpp`)**:
+  - **`[W/S]`**: Fly forward / backward along the full 3D camera look direction (pitch range expanded to `±85°`).
+  - **`[A/D]`**: Strafe left / right.
+  - **`[Space]` / `[E]`**: Fly straight up (`+Y`).
+  - **`[Ctrl]` / `[C]` / `[Q]`**: Fly straight down (`-Y`, down to `-25m` underwater ocean floor and up to `+650m` above the clouds).
+  - **`[Shift]`**: **3.5× Turbo** speed boost; **`[Alt]`**: **0.25× Precision Slow** for close-up mesh/interior inspection.
+  - **Mouse Wheel**: Dynamically scales base fly speed (`4 m/s` to `320 m/s`, default `36 m/s`) without switching weapons.
+- **Safety & Inspection Comfort**:
+  - Zero wall pushback, zero gravity, player mesh & weapon hidden for an unobstructed camera view, invulnerable to gunfire & explosions while flying, and **`[B]`** bug-report logging / **`[F12]`** debug views / **`[Z]`** wireframe all work mid-flight.
+  - Pressing **`[N]`** again to exit safely clamps the player above the ground/bridge/water surface if currently underground and zeroes velocity.
+- **HUD Telemetry (`src/renderer/vulkan_renderer.cpp`)**:
+  - Displays a cyan **`DEBUG FLY [N]`** bottom-right panel with live base speed (`SPD XXX M/S`), altitude (`ALT XXXM`), and exact world coordinates (`XYZ`), a minimalist 4px cyan center inspection dot, and a compact bottom control hint strip.
+
+### Build & Verification
+- Rebuilt all 47 shaders + Release x64 `GTIP.exe` via `build.ps1 -Config Release` (`0` warnings, `0` errors).
+- Ran all 6 scenarios in `validate_headless.ps1` (`city_clear`, `ocean_waves`, `rainy_city`, `wire_overlay`, `rvt_pages`, `debug_dropdown`): **6/6 PASS**, `ValErrors=0`, `ValWarnings=0`, `ExitCode=0` (`69.0–117.4 FPS` on RTX 3060).
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

@@ -4264,17 +4264,31 @@ struct VulkanRenderer::Impl {
             hb.addRectOutline(barX, armY, barW, 11.0f, 1.2f, Vec4{0.6f, 0.8f, 1.0f, 0.45f});
         }
 
-        // 4. Bottom-Right: Speedometer / Flight Altimeter & Time-of-Day Clock
+        // 4. Bottom-Right: Speedometer / Flight Altimeter / Debug Fly Telemetry & Time-of-Day Clock
         {
-            const float panelW = 228.0f;
-            const float panelH = (hud.inJet || hud.inHeli) ? 116.0f : ((hud.inVehicle || hud.inBoat) ? 92.0f : 42.0f);
+            const float panelW = hud.debugFlyMode ? 274.0f : 228.0f;
+            const float panelH = hud.debugFlyMode ? 116.0f : ((hud.inJet || hud.inHeli) ? 116.0f : ((hud.inVehicle || hud.inBoat) ? 92.0f : 42.0f));
             const float px = W - panelW - 22.0f;
             const float py = H - panelH - 22.0f;
             hb.addRect(px, py, panelW, panelH, colBgDark);
-            hb.addRect(px, py, panelW, 2.5f, (hud.inBoat || hud.inJet) ? colCyan : ((hud.inTank || hud.inHeli) ? colGreen : colGold));
+            hb.addRect(px, py, panelW, 2.5f, (hud.debugFlyMode || hud.inBoat || hud.inJet) ? colCyan : ((hud.inTank || hud.inHeli) ? colGreen : colGold));
 
             float yCur = py + 12.0f;
-            if (hud.inVehicle || hud.inBoat) {
+            if (hud.debugFlyMode) {
+                hb.addText(px + 14.0f, yCur, 2.0f, "DEBUG FLY  [N]", colCyan);
+                yCur += 24.0f;
+                char flySpdBuf[64];
+                std::snprintf(flySpdBuf, sizeof(flySpdBuf), "SPD %3d M/S | ALT %3dM",
+                              static_cast<int>(std::round(hud.debugFlySpeed)),
+                              static_cast<int>(std::round(hud.altitudeM)));
+                hb.addText(px + 14.0f, yCur, 1.55f, flySpdBuf, colGreen);
+                yCur += 22.0f;
+                char posBuf[64];
+                std::snprintf(posBuf, sizeof(posBuf), "XYZ %+.0f, %+.0f, %+.0f",
+                              hud.playerPos.x, hud.playerPos.y + 1.62f, hud.playerPos.z);
+                hb.addText(px + 14.0f, yCur, 1.50f, posBuf, colWhite);
+                yCur += 24.0f;
+            } else if (hud.inVehicle || hud.inBoat) {
                 const bool useKnots = hud.inBoat || hud.inJet || hud.inHeli;
                 const float spdVal = useKnots ? (hud.speedKmh * 0.539957f) : hud.speedKmh;
                 const char* unit = useKnots ? "KTS" : "KM/H";
@@ -4316,7 +4330,19 @@ struct VulkanRenderer::Impl {
         {
             const float cx = W * 0.5f;
             const float cy = H * 0.5f;
-            if (!hud.inVehicle && !hud.inBoat) {
+            if (hud.debugFlyMode) {
+                // Minimalist cyan inspection center dot + unobtrusive bottom-center control strip
+                hb.addRect(cx - 2.0f, cy - 2.0f, 4.0f, 4.0f, colCyan);
+                const std::string flyHint = "DEBUG FLY  |  WASD: MOVE  |  SPACE/CTRL: UP/DN  |  SHIFT/ALT: FAST/SLOW  |  WHEEL: SPEED  |  N: EXIT";
+                const float hsc = 1.45f;
+                const float htw = hb.measureText(flyHint, hsc);
+                const float hbw = htw + 24.0f;
+                const float hbx = cx - hbw * 0.5f;
+                const float hby = H - 36.0f;
+                hb.addRect(hbx, hby, hbw, 24.0f, Vec4{0.03f, 0.06f, 0.09f, 0.78f});
+                hb.addRect(hbx, hby, hbw, 2.0f, colCyan);
+                hb.addText(hbx + 12.0f, hby + 7.0f, hsc, flyHint, colCyan);
+            } else if (!hud.inVehicle && !hud.inBoat) {
                 const float gap = hud.aiming ? 4.5f : 9.0f;
                 const float len = hud.aiming ? 7.5f : 10.0f;
                 const float th = 2.0f;

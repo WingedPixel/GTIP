@@ -301,6 +301,8 @@ struct HUDState {
     bool inTank = false;
     bool inJet = false;
     bool inHeli = false;
+    bool debugFlyMode = false;
+    float debugFlySpeed = 36.0f;
     float speedKmh = 0.0f;
     float altitudeM = 0.0f;
     float vehicleWeaponReady = 1.0f; // 0..1 reload bar for tank cannon / jet missiles

@@ -510,6 +510,8 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
 
     m_simTime = 0.0f;
     m_activeVehicleIdx = -1;
+    m_debugFlyMode = false;
+    m_debugFlySpeed = 36.0f;
     m_playerGrounded = true;
     m_playerVel = {0.0f, 0.0f, 0.0f};
     m_playerWalkPhase = 0.0f;
@@ -556,7 +558,7 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
     m_hud.weapon = m_weapon;
     m_hud.ammoInMag = m_magAmmo[static_cast<int>(m_weapon)];
     m_hud.ammoReserve = m_reserveAmmo[static_cast<int>(m_weapon)];
-    m_hud.statusBanner = "GTIP  |  [1-4] RPG  |  [F] CAR/TANK/JET/HELI  |  [E] ROB  |  [F12] DEBUG  |  [B] LOG BUG";
+    m_hud.statusBanner = "GTIP  |  [1-4] RPG  |  [F] CAR/TANK/JET/HELI  |  [N] FLY  |  [F12] DEBUG  |  [B] LOG BUG";
 
     // Clear & reserve containers for massive living city scale
     m_vehicles.clear();
@@ -1435,16 +1437,52 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
         m_bannerTimer = 1.8f;
     }
 
-    // Enter / Exit nearest vehicle or boat
-    if (input.wasPressed('F')) {
+    // Debug Fly Mode (Free-Cam / Noclip) toggle on [N]
+    if (input.wasPressed('N')) {
+        m_debugFlyMode = !m_debugFlyMode;
+        if (m_debugFlyMode) {
+            if (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) {
+                m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].playerControlled = false;
+                m_activeVehicleIdx = -1;
+            }
+            // Start seamlessly from exact current camera position so the viewpoint never jumps!
+            m_playerPos = m_camera.position - Vec3{0.0f, 1.62f, 0.0f};
+            m_playerPrevPos = m_playerPos;
+            m_playerVel = {0.0f, 0.0f, 0.0f};
+            g_aux.playerSwimming = false;
+            m_playerGrounded = false;
+            m_hud.statusBanner = "DEBUG FLY MODE: ON  |  [WASD] FLY  [SPACE/CTRL] UP/DOWN  [SHIFT/ALT] FAST/SLOW  [WHEEL] SPEED  [N] EXIT";
+            m_bannerTimer = 5.0f;
+        } else {
+            // Safely clamp player above ground/water when exiting noclip so player never falls under terrain
+            if (m_city) {
+                float surfY = CityWorld::GROUND_LEVEL;
+                if (m_city->sampleSupportSurface(m_playerPos.x, m_playerPos.z, m_playerPos.y + 4.0f, surfY)) {
+                    if (m_playerPos.y < surfY) m_playerPos.y = surfY + 0.10f;
+                } else {
+                    float gh = m_city->getGroundHeight(m_playerPos.x, m_playerPos.z);
+                    if (m_playerPos.y < gh) m_playerPos.y = gh + 0.10f;
+                }
+            }
+            m_playerPrevPos = m_playerPos;
+            m_playerVel = {0.0f, 0.0f, 0.0f};
+            m_hud.statusBanner = "DEBUG FLY MODE: OFF";
+            m_bannerTimer = 2.2f;
+        }
+    }
+
+    // Enter / Exit nearest vehicle or boat (disabled while in Debug Fly Mode)
+    if (!m_debugFlyMode && input.wasPressed('F')) {
         tryEnterOrExitVehicle();
     }
 
-    // ---- Player Movement / Vehicle / Boat Control ----
+    // ---- Player Movement / Debug Fly / Vehicle / Boat Control ----
     g_aux.playerBraking = false;
     g_aux.playerBoosting = false;
 
-    if (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) {
+    if (m_debugFlyMode) {
+        updateDebugFly(dt, gfx.debugMenuOpen ? InputState{} : input);
+    } else if (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) {
         Vehicle& veh = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
         if (veh.wrecked) {
             tryEnterOrExitVehicle();
@@ -1609,7 +1647,7 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
 
     // ---- Update Interact Prompt (Store Robbery prompt takes priority when at storefront) ----
     m_hud.interactPrompt.clear();
-    if (m_activeVehicleIdx < 0) {
+    if (m_activeVehicleIdx < 0 && !m_debugFlyMode) {
         if (!g_aux.storeInteractPrompt.empty()) {
             m_hud.interactPrompt = g_aux.storeInteractPrompt;
         } else {
@@ -2058,6 +2096,55 @@ void GameWorld::updatePlayerOnFoot(float dt, const InputState& input) {
         m_playerWalkPhase += horizSpeed * dt * 2.15f;
         if (m_playerWalkPhase > TWO_PI * 100.0f) m_playerWalkPhase -= TWO_PI * 100.0f;
     }
+}
+
+// ============================================================================
+// GameWorld::updateDebugFly (Noclip 3D Free-Flight Camera for World Inspection)
+// ============================================================================
+void GameWorld::updateDebugFly(float dt, const InputState& input) {
+    // Scroll wheel dynamically scales base fly speed (4 .. 320 m/s)
+    const float wheel = input.mouseWheel();
+    if (std::abs(wheel) > 0.05f) {
+        const float factor = (wheel > 0.0f) ? 1.25f : 0.80f;
+        m_debugFlySpeed = clampf(m_debugFlySpeed * factor, 4.0f, 320.0f);
+    }
+
+    // Full 3D camera-relative directional vectors
+    const Vec3 fwd3D = m_camera.forward;
+    const Vec3 right3D = m_camera.right;
+    const Vec3 upWorld{0.0f, 1.0f, 0.0f};
+
+    Vec3 moveDir{0.0f, 0.0f, 0.0f};
+    if (input.isDown('W')) moveDir += fwd3D;
+    if (input.isDown('S')) moveDir -= fwd3D;
+    if (input.isDown('D')) moveDir += right3D;
+    if (input.isDown('A')) moveDir -= right3D;
+    if (input.isDown(VK_SPACE) || input.isDown('E')) moveDir += upWorld;
+    if (input.isDown(VK_CONTROL) || input.isDown('C') || input.isDown('Q')) moveDir -= upWorld;
+
+    if (moveDir.lengthSq() > 1e-4f) {
+        moveDir = normalize(moveDir);
+    }
+
+    float speedMult = 1.0f;
+    if (input.isDown(VK_SHIFT)) speedMult = 3.5f;      // Turbo fly across island in seconds
+    else if (input.isDown(VK_MENU)) speedMult = 0.25f; // Alt = precision slow inspection
+
+    const Vec3 desiredVel = moveDir * (m_debugFlySpeed * speedMult);
+    const float smoothK = clampf(dt * 12.0f, 0.0f, 1.0f);
+    m_playerVel = m_playerVel + (desiredVel - m_playerVel) * smoothK;
+    m_playerPos += m_playerVel * dt;
+
+    // Wide noclip world bounds (allows underwater ocean floor & high volumetric cloud inspection!)
+    constexpr float kFlyLimitXZ = CityWorld::CITY_HALF_EXTENT + 420.0f;
+    m_playerPos.x = clampf(m_playerPos.x, -kFlyLimitXZ, kFlyLimitXZ);
+    m_playerPos.z = clampf(m_playerPos.z, -kFlyLimitXZ, kFlyLimitXZ);
+    m_playerPos.y = clampf(m_playerPos.y, -25.0f, 650.0f);
+
+    m_playerYaw = m_camera.yaw;
+    m_playerGrounded = false;
+    m_playerStrideAmp = 0.0f;
+    g_aux.playerSwimming = false;
 }
 
 // ============================================================================
@@ -4581,14 +4668,16 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
             m_bannerTimer = 1.6f;
         }
     };
-    if (input.wasPressed('1')) selectWeapon(WeaponType::Pistol);
-    if (input.wasPressed('2')) selectWeapon(WeaponType::AssaultRifle);
-    if (input.wasPressed('3')) selectWeapon(WeaponType::Shotgun);
-    if (input.wasPressed('4')) selectWeapon(WeaponType::RocketLauncher);
-    if (std::abs(input.mouseWheel()) > 0.1f) {
-        int idx = static_cast<int>(m_weapon);
-        idx = (idx + (input.mouseWheel() > 0.0f ? 3 : 1)) % 4;
-        selectWeapon(static_cast<WeaponType>(idx));
+    if (!m_debugFlyMode) {
+        if (input.wasPressed('1')) selectWeapon(WeaponType::Pistol);
+        if (input.wasPressed('2')) selectWeapon(WeaponType::AssaultRifle);
+        if (input.wasPressed('3')) selectWeapon(WeaponType::Shotgun);
+        if (input.wasPressed('4')) selectWeapon(WeaponType::RocketLauncher);
+        if (std::abs(input.mouseWheel()) > 0.1f) {
+            int idx = static_cast<int>(m_weapon);
+            idx = (idx + (input.mouseWheel() > 0.0f ? 3 : 1)) % 4;
+            selectWeapon(static_cast<WeaponType>(idx));
+        }
     }
 
     const int wIdx = static_cast<int>(m_weapon);
@@ -4611,14 +4700,14 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
         (m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isTank ||
          m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isJet ||
          m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isHeli);
-    const bool aiming = (m_activeVehicleIdx < 0) && !g_aux.playerSwimming && input.mouseDown(1);
+    const bool aiming = !m_debugFlyMode && (m_activeVehicleIdx < 0) && !g_aux.playerSwimming && input.mouseDown(1);
     m_hud.aiming = aiming;
 
     const bool triggerDown = input.mouseDown(0);
     const bool triggerPressed = input.mousePressed(0) || (triggerDown && !g_aux.prevMouse0);
     g_aux.prevMouse0 = triggerDown;
 
-    const bool wantsFire = !inHeavyWeaponVeh && (spec.fullAuto ? triggerDown : triggerPressed);
+    const bool wantsFire = !m_debugFlyMode && !inHeavyWeaponVeh && (spec.fullAuto ? triggerDown : triggerPressed);
     if (wantsFire && !g_aux.playerSwimming && m_reloadTimer <= 0.0f && m_fireTimer <= 0.0f) {
         if (m_magAmmo[wIdx] <= 0) {
             if (m_reserveAmmo[wIdx] > 0) {
@@ -4904,15 +4993,17 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
                     }
                 }
             } else if (hitKind == 4) {
-                float dmg = proj.damage * 0.45f;
-                if (m_hud.armor > 0.0f) {
-                    float absorb = std::min(m_hud.armor, dmg * 0.72f);
-                    m_hud.armor -= absorb;
-                    dmg -= absorb;
+                if (!m_debugFlyMode) {
+                    float dmg = proj.damage * 0.45f;
+                    if (m_hud.armor > 0.0f) {
+                        float absorb = std::min(m_hud.armor, dmg * 0.72f);
+                        m_hud.armor -= absorb;
+                        dmg -= absorb;
+                    }
+                    m_hud.health = std::max(0.0f, m_hud.health - dmg);
+                    m_hud.damageFlashTimer = 0.26f;
+                    if (m_audio) m_audio->playImpact(0.9f);
                 }
-                m_hud.health = std::max(0.0f, m_hud.health - dmg);
-                m_hud.damageFlashTimer = 0.26f;
-                if (m_audio) m_audio->playImpact(0.9f);
             }
 
             m_projectiles[i] = m_projectiles.back();
@@ -5365,7 +5456,7 @@ void GameWorld::spawnExplosion(const Vec3& pos, float scale, bool fromPlayer) {
     }
     float playerD = distance(m_playerPos, pos);
     bool inTankArmor = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isTank);
-    if (playerD < kBlastRadius && !inTankArmor) {
+    if (playerD < kBlastRadius && !inTankArmor && !m_debugFlyMode) {
         float dmg = (1.0f - playerD / kBlastRadius) * 48.0f;
         m_hud.health = std::max(0.0f, m_hud.health - dmg);
         m_hud.damageFlashTimer = 0.35f;
@@ -5417,10 +5508,12 @@ void GameWorld::updateCamera(float dt, const InputState& input) {
     }
     const float sens = m_hud.aiming ? 0.0017f : 0.0024f;
     const bool allowLook = input.cursorLocked || input.mouseDown(1);
+    const float pitchMin = m_debugFlyMode ? -1.48f : -1.15f;
+    const float pitchMax = m_debugFlyMode ?  1.48f :  0.92f;
     if (allowLook) {
         if (std::abs(input.mouseDX()) > 0.01f || std::abs(input.mouseDY()) > 0.01f) {
             m_camera.yaw = wrapAngle(m_camera.yaw - input.mouseDX() * sens);
-            m_camera.pitch = clampf(m_camera.pitch - input.mouseDY() * sens, -1.15f, 0.92f);
+            m_camera.pitch = clampf(m_camera.pitch - input.mouseDY() * sens, pitchMin, pitchMax);
             g_aux.camManualLookCooldown = 1.6f;
         }
     }
@@ -5444,7 +5537,9 @@ void GameWorld::updateCamera(float dt, const InputState& input) {
         }
     }
 
-    const float effectivePitch = clampf(m_camera.pitch + m_recoilPitch, -1.25f, 1.15f);
+    const float effectivePitch = m_debugFlyMode
+        ? clampf(m_camera.pitch, -1.48f, 1.48f)
+        : clampf(m_camera.pitch + m_recoilPitch, -1.25f, 1.15f);
     const Vec3 lookFwd = normalize(Vec3{
         std::sin(m_camera.yaw) * std::cos(effectivePitch),
         std::sin(effectivePitch),
@@ -5463,7 +5558,10 @@ void GameWorld::updateCamera(float dt, const InputState& input) {
     }
     m_camera.fovY = lerpf(m_camera.fovY, targetFovDeg * DEG2RAD, clampf(dt * 8.0f, 0.0f, 1.0f));
 
-    if (m_camera.firstPerson) {
+    if (m_debugFlyMode) {
+        // Pure unobstructed noclip free-camera (no wall pushback or ground clamp!)
+        m_camera.position = m_playerPos + Vec3{0.0f, 1.62f, 0.0f};
+    } else if (m_camera.firstPerson) {
         if (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) {
             const Vehicle& v = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
             if (v.isHeli) {
@@ -5674,7 +5772,7 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
     }
 
     // ---- 1. Player Modular GPU-Skinned Character & Equipped Weapon ----
-    if (m_activeVehicleIdx < 0) {
+    if (m_activeVehicleIdx < 0 && !m_debugFlyMode) {
         if (!m_camera.firstPerson) {
             const float playerAimPitch = (m_hud.aiming || m_muzzleFlashTimer > 0.0f) ? clampf(m_camera.pitch, -0.75f, 0.75f) : 0.0f;
             const bool useDefaultRifle = (!g_aux.playerSwimming && m_weapon == WeaponType::AssaultRifle);
@@ -6265,9 +6363,12 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
     m_hud.inTank = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isTank);
     m_hud.inJet  = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isJet);
     m_hud.inHeli = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isHeli);
+    m_hud.debugFlyMode  = m_debugFlyMode;
+    m_hud.debugFlySpeed = m_debugFlySpeed;
     m_hud.speedKmh = (m_activeVehicleIdx >= 0)
         ? (std::abs(m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].speed) * 3.6f)
-        : (std::sqrt(m_playerVel.x * m_playerVel.x + m_playerVel.z * m_playerVel.z) * 3.6f);
+        : (m_debugFlyMode ? (m_playerVel.length() * 3.6f)
+                          : (std::sqrt(m_playerVel.x * m_playerVel.x + m_playerVel.z * m_playerVel.z) * 3.6f));
     {
         float gH = m_city ? std::max(0.0f, m_city->getGroundHeight(m_playerPos.x, m_playerPos.z)) : 0.0f;
         m_hud.altitudeM = std::max(0.0f, m_playerPos.y - gH);

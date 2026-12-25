@@ -226,6 +226,8 @@ private:
     float m_playerStrideAmp = 0.0f;
     bool m_playerGrounded = true;
     int m_activeVehicleIdx = -1; // index into m_vehicles (-1 if on foot)
+    bool m_debugFlyMode = false;
+    float m_debugFlySpeed = 36.0f;
 
     // Heist & Robbery state
     int m_playerCash = 500;
@@ -278,6 +280,7 @@ private:
 
     void spawnInitialWorldEntities();
     void updatePlayerOnFoot(float dt, const InputState& input);
+    void updateDebugFly(float dt, const InputState& input);
     void updateStoreRobberies(float dt, const InputState& input);
     void updateVehiclePhysics(Vehicle& v, float dt, float throttle, float steer, bool handbrake, bool boost);
     void updateTankPhysics(Vehicle& t, float dt, float throttle, float steer, const InputState& input);
