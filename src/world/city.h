@@ -127,10 +127,26 @@ struct DestructibleProp {
 };
 
 struct RoadNode {
-    Vec2 pos;          // XZ intersection center
-    int neighbors[4] = {-1, -1, -1, -1}; // +X, -X, +Z, -Z
+    Vec2 pos;          // XZ intersection or curve waypoint center
+    int neighbors[4] = {-1, -1, -1, -1}; // Grid: +X,-X,+Z,-Z; Winding: up to 4 connected nodes
     bool hasTrafficLight = true;
+    bool isGridNode = true;
+    float roadHalfWidth = 8.0f;
     float lightPhaseOffset = 0.0f;
+};
+
+struct RoadEdge {
+    int u = -1;
+    int v = -1;
+    float halfWidth = 8.0f;
+    bool isGrid = true;
+    bool hasSidewalks = true;
+};
+
+struct DirtTrailSegment {
+    Vec2 a;
+    Vec2 b;
+    float halfWidth = 2.6f;
 };
 
 struct StreetLampInfo {
@@ -167,7 +183,7 @@ public:
         float yaw = 0.0f;
         float targetY = GROUND_LEVEL;
         float skirtMargin = 6.0f;
-        float biomeValue = 0.66f; // 0.66 = urban paved terrace, 0.95 = park lawn
+        float biomeValue = 0.46f; // 0.46 = urban paved terrace, 0.74 = park/hillside lawn, 1.00 = dirt trail
     };
 
     void generate(uint32_t seed = 2026);
@@ -202,6 +218,8 @@ public:
     bool raycastBuildings(const Vec3& origin, const Vec3& dir, float maxDist, float& outHitDist, Vec3& outNormal) const;
     bool isOnRoad(float x, float z) const;
     bool isOnSidewalk(float x, float z) const;
+    bool isOnDirtTrail(float x, float z) const;
+    bool isInDowntownGrid(float x, float z) const;
 
     // Traffic signals:
     // getTrafficPhase: 0 = X Green / Z Red, 1 = X Yellow / Z Red, 2 = X Red / Z Green, 3 = X Red / Z Yellow
@@ -222,6 +240,8 @@ public:
         return signalIdx < m_trafficSignalDisabled.size() && m_trafficSignalDisabled[signalIdx];
     }
     const std::vector<RoadNode>& roadNodes() const { return m_roadNodes; }
+    const std::vector<RoadEdge>& roadEdges() const { return m_roadEdges; }
+    const std::vector<DirtTrailSegment>& dirtTrails() const { return m_dirtTrails; }
     const std::vector<StreetLampInfo>& streetLamps() const { return m_streetLamps; }
     const std::vector<DockSpawn>& dockSpawns() const { return m_dockSpawns; }
     const std::vector<Vec3>& parkedCarSpawns() const { return m_parkedCarSpawns; }
@@ -239,6 +259,8 @@ private:
     std::vector<RenderInstance> m_staticInstances;
     std::vector<BuildingCollider> m_colliders;
     std::vector<RoadNode> m_roadNodes;
+    std::vector<RoadEdge> m_roadEdges;
+    std::vector<DirtTrailSegment> m_dirtTrails;
     std::vector<StreetLampInfo> m_streetLamps;
     std::vector<DockSpawn> m_dockSpawns;
     std::vector<Vec3> m_parkedCarSpawns;
@@ -284,7 +306,7 @@ private:
     std::vector<float> m_heightmap;              // Visual GPU heightmap (roadbeds recessed -0.35m so roads NEVER clip!)
     std::vector<float> m_physHeightmap;          // Exact physical surface heightmap (flush on roads/pads/hills)
     std::vector<float> m_biomeMap;               // Surface biome mask (cleared after GPU bake)
-    std::vector<uint8_t> m_featureMask;          // bit 0 = building pad, bit 1 = road asphalt, bit 2 = sidewalk
+    std::vector<uint8_t> m_featureMask;          // bit 0 = building pad, bit 1 = road asphalt, bit 2 = sidewalk, bit 3 = dirt trail
     std::vector<float> m_roadSurfaceMap;         // Exact analytical road/intersection elevation inside road corridors
     std::vector<float> m_roadWeightMap;          // Smooth corridor mask (1.0 on asphalt, fades across shoulder)
     std::vector<uint16_t> m_heightmapGpuRgba16f; // 4 * HEIGHTMAP_RES * HEIGHTMAP_RES (IEEE fp16)

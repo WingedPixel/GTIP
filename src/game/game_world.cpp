@@ -1014,9 +1014,10 @@ void GameWorld::spawnInitialWorldEntities() {
 
         auto makePed = [&](const Vec3& pt, bool isCop) -> bool {
             Vec2 pxz{pt.x, pt.z};
+            const bool inDowntown = m_city && m_city->isInDowntownGrid(pxz.x, pxz.y);
             if (m_city) {
-                // Keep urban street pedestrians spawning strictly ON concrete sidewalks (never mid-road!)
-                if (!inOpenPedZone(pxz.x, pxz.y) && m_city->isOnRoad(pxz.x, pxz.y)) {
+                // Keep urban Downtown pedestrians spawning strictly ON concrete sidewalks (never mid-road!)
+                if (inDowntown && !inOpenPedZone(pxz.x, pxz.y) && m_city->isOnRoad(pxz.x, pxz.y)) {
                     float gx = std::round(pxz.x / CityWorld::BLOCK_SIZE) * CityWorld::BLOCK_SIZE;
                     float gz = std::round(pxz.y / CityWorld::BLOCK_SIZE) * CityWorld::BLOCK_SIZE;
                     float dx = pxz.x - gx;
@@ -1026,6 +1027,8 @@ void GameWorld::spawnInitialWorldEntities() {
                     } else {
                         pxz.y = gz + ((dz >= 0.0f) ? 9.75f : -9.75f);
                     }
+                } else if (!inDowntown && m_city->isOnRoad(pxz.x, pxz.y)) {
+                    return false; // Skip outskirt spawn if it landed on curved winding asphalt
                 }
                 m_city->resolveCircleCollision(pxz, 0.55f, pt.y, 1.8f);
                 if (m_city->isWater(pxz.x, pxz.y)) return false;
@@ -1043,8 +1046,8 @@ void GameWorld::spawnInitialWorldEntities() {
             p.alive = true;
             configurePedAppearance(p, isCop);
             p.stateTimer = randRange(2.5f, 8.0f);
-            // Align initial walking target straight along the current sidewalk corridor!
-            if (inOpenPedZone(pxz.x, pxz.y)) {
+            // Align initial walking target straight along the Downtown sidewalk corridor (or free stroll in outskirts/parks/zoo!)
+            if (!inDowntown || inOpenPedZone(pxz.x, pxz.y)) {
                 float ang = randRange(0.0f, TWO_PI);
                 float dist = randRange(12.0f, 32.0f);
                 p.patrolTarget = {pxz.x + std::sin(ang) * dist, pxz.y + std::cos(ang) * dist};
@@ -4148,18 +4151,21 @@ void GameWorld::updateTrafficAI(float dt) {
         else edgeDir = {std::sin(v.yaw), std::cos(v.yaw)};
 
         Vec2 rightLane{-edgeDir.y, edgeDir.x};
-        Vec2 targetXZ = tgtNode.pos + rightLane * 3.6f;
+        const float laneOff = tgtNode.isGridNode ? 3.6f : (tgtNode.roadHalfWidth * 0.45f);
+        Vec2 targetXZ = tgtNode.pos + rightLane * laneOff;
 
         Vec2 toTarget = targetXZ - Vec2{v.pos.x, v.pos.z};
         float distToTarget = toTarget.length();
 
-        // Advance to next intersection node when close
-        if (distToTarget < 6.8f) {
+        // Advance smoothly to next intersection or winding curve waypoint
+        const float advanceDist = tgtNode.isGridNode ? 6.8f : 9.5f;
+        if (distToTarget < advanceDist) {
             int prev = v.currentNode;
             v.currentNode = v.targetNode;
             const RoadNode& here = nodes[static_cast<size_t>(v.currentNode)];
             int candidates[4];
             int straightCandidate = -1;
+            float bestDot = here.isGridNode ? 0.70f : 0.45f;
             int candCount = 0;
             for (int d = 0; d < 4; ++d) {
                 int nb = here.neighbors[d];
@@ -4168,12 +4174,17 @@ void GameWorld::updateTrafficAI(float dt) {
                 candidates[candCount++] = nb;
                 Vec2 nd = nodes[static_cast<size_t>(nb)].pos - here.pos;
                 float nlen = nd.length();
-                if (nlen > 1e-3f && dot(nd / nlen, edgeDir) > 0.7f) {
-                    straightCandidate = nb;
+                if (nlen > 1e-3f) {
+                    float dp = dot(nd / nlen, edgeDir);
+                    if (dp > bestDot) {
+                        bestDot = dp;
+                        straightCandidate = nb;
+                    }
                 }
             }
             if (candCount > 0) {
-                if (straightCandidate >= 0 && rand01() < 0.62f) {
+                float straightBias = here.isGridNode ? 0.62f : 0.85f;
+                if (straightCandidate >= 0 && rand01() < straightBias) {
                     v.targetNode = straightCandidate;
                 } else {
                     v.targetNode = candidates[randInt(0, candCount - 1)];
@@ -4555,8 +4566,10 @@ void GameWorld::updatePedestrians(float dt) {
                 p.stateTimer = randRange(4.0f, 9.0f);
             }
         } else {
-            // Sidewalk-locked urban navigation: calm pedestrians stay on concrete sidewalks & cross cleanly at crosswalks!
+            // Sidewalk-locked urban navigation inside Central Downtown Grid; organic strolling (with road curb guard!)
+            // across winding outskirts, Central Park, Grand Theft City Zoo & Harbor Promenade!
             const bool inOpenZone =
+                !(m_city && m_city->isInDowntownGrid(p.pos.x, p.pos.z)) ||
                 (p.pos.x >= -206.0f && p.pos.x <= -82.0f && p.pos.z >= -134.0f && p.pos.z <= -10.0f) || // Central Park
                 (p.pos.x >=  154.0f && p.pos.x <= 350.0f && p.pos.z >= -278.0f && p.pos.z <= -82.0f) || // City Zoo
                 (p.pos.x >= -112.0f && p.pos.x <= 188.0f && p.pos.z >=  152.0f && p.pos.z <= 182.0f);   // Harbor Promenade

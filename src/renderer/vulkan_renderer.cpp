@@ -4002,7 +4002,7 @@ struct VulkanRenderer::Impl {
     // ========================================================================
     // Crisp 2D Vector + 5x7 Bitmap HUD Generation
     // ========================================================================
-    uint32_t buildHudGeometry(const HUDState& hud, const GraphicsSettings& settings, float simTime, FrameData& frame) {
+    uint32_t buildHudGeometry(const CityWorld& city, const HUDState& hud, const GraphicsSettings& settings, float simTime, FrameData& frame) {
         cpuHudVerts.clear();
         const float W = static_cast<float>(swapchainExtent.width);
         const float H = static_cast<float>(swapchainExtent.height);
@@ -4131,6 +4131,40 @@ struct VulkanRenderer::Impl {
                     if (rp.length() < radarR - 10.0f) {
                         hb.addRect(cx + rp.x - 6.0f, cy + rp.y - 6.0f, 12.0f, 12.0f, Vec4{0.18f, 0.23f, 0.27f, 0.42f});
                     }
+                }
+            }
+
+            // Live GTA-style road & forest dirt-trail network directly on the circular minimap radar!
+            {
+                const float clipR = radarR - 5.0f;
+                const auto& rNodes = city.roadNodes();
+                const auto& rEdges = city.roadEdges();
+                const Vec4 colGridRoad{0.44f, 0.48f, 0.54f, 0.72f};
+                const Vec4 colWindRoad{0.40f, 0.44f, 0.48f, 0.66f};
+                const Vec4 colDirtTrail{0.62f, 0.46f, 0.28f, 0.64f};
+
+                for (const auto& e : rEdges) {
+                    if (e.u < 0 || e.v < 0) continue;
+                    Vec2 ra = worldToRadar(rNodes[size_t(e.u)].pos.x, rNodes[size_t(e.u)].pos.y);
+                    Vec2 rb = worldToRadar(rNodes[size_t(e.v)].pos.x, rNodes[size_t(e.v)].pos.y);
+                    if (ra.length() > clipR + 28.0f && rb.length() > clipR + 28.0f) continue;
+                    float la = ra.length();
+                    float lb = rb.length();
+                    if (la > clipR) ra = ra * (clipR / la);
+                    if (lb > clipR) rb = rb * (clipR / lb);
+                    hb.addLine({cx + ra.x, cy + ra.y}, {cx + rb.x, cy + rb.y},
+                               e.isGrid ? 3.0f : 2.2f, e.isGrid ? colGridRoad : colWindRoad);
+                }
+
+                for (const auto& dtSeg : city.dirtTrails()) {
+                    Vec2 ra = worldToRadar(dtSeg.a.x, dtSeg.a.y);
+                    Vec2 rb = worldToRadar(dtSeg.b.x, dtSeg.b.y);
+                    if (ra.length() > clipR + 18.0f && rb.length() > clipR + 18.0f) continue;
+                    float la = ra.length();
+                    float lb = rb.length();
+                    if (la > clipR) ra = ra * (clipR / la);
+                    if (lb > clipR) rb = rb * (clipR / lb);
+                    hb.addLine({cx + ra.x, cy + ra.y}, {cx + rb.x, cy + rb.y}, 1.6f, colDirtTrail);
                 }
             }
 
@@ -4697,7 +4731,7 @@ struct VulkanRenderer::Impl {
         uint32_t waterInstCount = 0;
         uint32_t particleCount = 0;
         updateFrameUniformsAndInstances(city, game, settings, dt, frame, waterInstOffset, waterInstCount, particleCount);
-        const uint32_t hudVertCount = buildHudGeometry(hudOut, settings, game.simTime(), frame);
+        const uint32_t hudVertCount = buildHudGeometry(city, hudOut, settings, game.simTime(), frame);
 
         VkCommandBuffer cmd = frame.cmd;
         vkResetCommandBuffer(cmd, 0);

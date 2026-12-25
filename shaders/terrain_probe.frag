@@ -15,15 +15,17 @@ void main() {
     float slope = 1.0 - clamp(N.y, 0.0, 1.0);
 
     vec3 sandCol  = vec3(0.76, 0.69, 0.54);
+    vec3 dirtCol  = vec3(0.43, 0.32, 0.21);
     vec3 urbanCol = vec3(0.56, 0.56, 0.55);
     vec3 grassCol = vec3(0.32, 0.44, 0.22);
     vec3 rockCol  = vec3(0.42, 0.39, 0.35);
 
-    float wSand  = 1.0 - smoothstep(0.25, 0.52, vBiome);
-    float wGrass = smoothstep(0.74, 0.94, vBiome);
-    float wUrban = clamp(1.0 - wSand - wGrass, 0.0, 1.0);
+    float wSand  = 1.0 - smoothstep(0.24, 0.36, vBiome);
+    float wUrban = smoothstep(0.24, 0.36, vBiome) * (1.0 - smoothstep(0.54, 0.66, vBiome));
+    float wGrass = smoothstep(0.54, 0.66, vBiome) * (1.0 - smoothstep(0.80, 0.94, vBiome));
+    float wDirt  = smoothstep(0.80, 0.94, vBiome);
 
-    vec3 albedo = sandCol * wSand + urbanCol * wUrban + grassCol * wGrass;
+    vec3 albedo = sandCol * wSand + dirtCol * wDirt + urbanCol * wUrban + grassCol * wGrass;
     albedo = mix(albedo, rockCol, smoothstep(0.10, 0.26, slope) * smoothstep(0.5, 2.0, vWorldPos.y));
 
     float NdotL = max(dot(N, sunDir), 0.0);

@@ -1624,6 +1624,50 @@ Upgraded the living world with **organic sculpted GPU-animated animals**, expand
 
 ---
 
+### Prompt #45 — Hybrid City Layout: Central Downtown Grid, Winding Outskirts Roads & Forest Dirt Trails
+- **Timestamp (Start)**: `2026-12-24T21:41:48-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-24T21:59:00-05:00`
+- **Duration**: `~17m 12s` (Hybrid road architecture restricting the orthogonal grid to Central Downtown, 7 smooth Catmull-Rom winding outskirts routes, 2 sparse forest mountain roads, 6 terrain-graded RVT packed-earth forest dirt trails with artifact-free 5-band biome shader, organic curve-aligned roadside villas/apartments/warehouses, dense trail-clear Whispering Pines groves, generalized `O(1)` feature-mask road/sidewalk/trail queries, smooth curved AI traffic & live minimap road/trail rendering, Release x64 build, aerial/forest visual verification & refinement pass, 6-scenario headless Vulkan validation, commit & push)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `150 chars` / `28 words` (`~34 est. input tokens`)
+
+#### Exact Prompt
+```text
+the city structure is too grid like, make only the central downtown use a grid pattern, the outskirts should have windy roads, also have dirt trails in the forrest and few roads.
+```
+
+#### Assistant Response
+```text
+Redesigned the open-world city layout into a **hybrid Los Santos–style road and district network**: only the **Central Downtown core** uses an orthogonal city-block grid, while all **outskirts flow along smooth curved winding roads** with curve-aligned hillside/coastal development, and **Whispering Pines Forest** is now dense evergreen wilderness crossed by **only 2 sparse winding mountain roads** and **6 packed-earth dirt trails**. Rebuilt all 47 shaders + Release x64 `GTIP.exe` (`0` warnings, `0` errors), visually verified aerial and close-up headless captures, passed all 6 Vulkan validation scenarios (`ValErrors=0`, `ValWarnings=0`), updated `PROMPT.md`, and pushed to `origin main`.
+
+### 1. Central Downtown Grid Only (`src/world/city.cpp`, `src/world/city.h`)
+- Restricted the `72m` orthogonal grid strictly to **Central Downtown** (`gx ∈ [-3..+3], gz ∈ [-3..+2]`, `x ∈ [-216, +216], z ∈ [-216, +144]`), keeping **Emerald Central Park** and **Grand Theft City Zoo** interior-road-free and preserving all skyscrapers, 4 walk-in enterable guarded halls, 12 robbable banks/jewelry/corner stores, traffic signals, bus stops, crosswalks, and concrete sidewalk corridors.
+
+### 2. Smooth Winding Outskirts Roads & Curve-Aligned Development
+- Replaced the outer grid across all outskirts with **7 Catmull-Rom spline winding 2-lane roads** (`12m` wide, sampled every `15m` with zero-gap miter-extended Hermite strips & alternating 7mm anti-Z-fighting bias):
+  - **West Hills Scenic Parkway**, **West Midtown Winding Connector**, and **Southwest Industrial Waterfront Drive**.
+  - **East Hills & Coastal Boulevard**, **East Midtown Winding Crossroad**, and **East Hills Scenic Link** feeding cleanly into both **Twin Coastal Arch Bridges**.
+  - **South Beach Peninsula Winding Loop** curving along the southern ocean dunes.
+- Replaced grid-aligned outskirts blocks with **organic curve-facing placement** (`PHASE 3B`): villas, hillside homes, midrise apartments, industrial warehouses, and container yards are placed at natural setbacks rotated to face each curve's local tangent, guarded by `m_featureMask` and `m_carvedPads` so zero buildings overlap roads, dirt trails, or each other.
+
+### 3. Sparse Forest Mountain Roads & 6 Packed-Earth Dirt Trails (`shaders/rvt_bake_tile.comp`, `shaders/terrain_probe.frag`, `shaders/weather_wetness_gen.comp`)
+- Replaced the old forest road grid with **only 2 sparse winding mountain roads** (**North Mountain Pass** and **Northwest Timber Spur**) plus **6 winding packed-earth Forest Dirt Trails** (`Northern Summit Pine Ridge`, `Central Park -> Whispering Pines`, `Zoo North Wilderness Loop`, `Western Timber Creek`, `Deer Glade Cross-Forest`, and `Pine Valley Connector`).
+- Added an **artifact-free 5-band terrain biome encoding** (`0.00` seabed, `0.22` beach sand, `0.46` urban concrete, `0.74` grass/forest floor, `1.00` forest dirt trail) in `rvt_bake_tile.comp`, `terrain_probe.frag`, and `weather_wetness_gen.comp` so dirt trails grade smoothly into mountain slopes and feather purely from forest grass into rich textured earth & pebbles with zero concrete halo seams.
+- Populated Whispering Pines Forest with **dense organic multi-pine groves, bushes, mossy boulders, and trailside wooden benches**, strictly respecting `m_featureMask` bit `8u` so zero trees or boulders block roads or dirt trails.
+
+### 4. Generalized Queries, Curved Traffic AI & Live Minimap Roads (`src/game/game_world.cpp`, `src/renderer/vulkan_renderer.cpp`)
+- Kept `m_featureMask` (`4096×4096`) resident for exact `O(1)` runtime `isOnRoad()`, `isOnSidewalk()`, `isOnDirtTrail()`, and `isInDowntownGrid()` queries across both straight Downtown streets and curved winding roads.
+- Updated `GameWorld::updateTrafficAI()` with per-road lane widths and smooth bend-chaining so AI traffic and police cruisers flow naturally along winding hillside and mountain routes, and updated `GameWorld::updatePedestrians()` to keep Downtown pedestrians on sidewalk corridors while preserving the curb guard across the winding outskirts.
+- Rendered the live **Downtown grid streets, winding outskirt curves, and tan forest dirt trails** directly onto the circular HUD minimap radar.
+
+### 5. Build & Verification
+- Rebuilt all 47 shaders + Release x64 `GTIP.exe` via `build.ps1 -Config Release` (`0` warnings, `0` errors).
+- Visually verified aerial and close-up headless captures (`aerial_city_hybrid2.png`, `winding_east_hills2.png`, `forest_dirt_trails2.png`, `city_clear.png`) confirming the central Downtown grid, smooth curved outskirt neighborhoods, dense pine groves, clean dirt trails, and live road/trail minimap.
+- Ran all 6 scenarios in `validate_headless.ps1` (`city_clear`, `ocean_waves`, `rainy_city`, `wire_overlay`, `rvt_pages`, `debug_dropdown`): **6/6 PASS**, `ValErrors=0`, `ValWarnings=0`, `ExitCode=0`, `83.9–114.5 FPS` on RTX 3060 (`StaticInst=11579`, `Peds=795`, `Police=33`, `Traffic=57`).
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

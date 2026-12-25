@@ -15,6 +15,49 @@ namespace {
 constexpr float PIER_DECK_Y   = 1.75f;
 constexpr float BRIDGE_DECK_Y = CityWorld::GROUND_LEVEL + 7.6f; // 10.0m -> ~8.3m+ clearance above ocean waves & coastal road
 
+// 5-band artifact-free terrain biome encoding (matches shaders/rvt_bake_tile.comp & terrain_probe.frag):
+//   0.00 = seabed, 0.22 = beach sand, 0.46 = urban concrete, 0.74 = grass/forest floor, 1.00 = forest dirt trail
+constexpr float kBiomeSeabed = 0.00f;
+constexpr float kBiomeSand   = 0.22f;
+constexpr float kBiomeUrban  = 0.46f;
+constexpr float kBiomeGrass  = 0.74f;
+constexpr float kBiomeDirt   = 1.00f;
+
+// Smooth Catmull-Rom 2D spline evaluation for organic winding outskirt roads & forest dirt trails
+inline Vec2 evalCatmullRom2D(const Vec2& p0, const Vec2& p1, const Vec2& p2, const Vec2& p3, float t) {
+    float t2 = t * t;
+    float t3 = t2 * t;
+    Vec2 r;
+    r.x = 0.5f * ((2.0f * p1.x) +
+                  (-p0.x + p2.x) * t +
+                  (2.0f * p0.x - 5.0f * p1.x + 4.0f * p2.x - p3.x) * t2 +
+                  (-p0.x + 3.0f * p1.x - 3.0f * p2.x + p3.x) * t3);
+    r.y = 0.5f * ((2.0f * p1.y) +
+                  (-p0.y + p2.y) * t +
+                  (2.0f * p0.y - 5.0f * p1.y + 4.0f * p2.y - p3.y) * t2 +
+                  (-p0.y + 3.0f * p1.y - 3.0f * p2.y + p3.y) * t3);
+    return r;
+}
+
+inline std::vector<Vec2> sampleSplinePolyline(const std::vector<Vec2>& ctrl, float targetStep) {
+    std::vector<Vec2> out;
+    if (ctrl.size() < 2) return ctrl;
+    out.push_back(ctrl.front());
+    for (size_t i = 0; i + 1 < ctrl.size(); ++i) {
+        Vec2 p0 = (i == 0) ? (ctrl[0] * 2.0f - ctrl[1]) : ctrl[i - 1];
+        Vec2 p1 = ctrl[i];
+        Vec2 p2 = ctrl[i + 1];
+        Vec2 p3 = (i + 2 >= ctrl.size()) ? (ctrl.back() * 2.0f - ctrl[ctrl.size() - 2]) : ctrl[i + 2];
+        float chord = (p2 - p1).length();
+        int segs = std::max(2, int(std::round(chord / std::max(targetStep, 4.0f))));
+        for (int s = 1; s <= segs; ++s) {
+            float t = float(s) / float(segs);
+            out.push_back(evalCatmullRom2D(p0, p1, p2, p3, t));
+        }
+    }
+    return out;
+}
+
 // IEEE-754 float32 -> float16 conversion for RGBA16F GPU heightmap upload
 inline uint16_t floatToHalf(float f) {
     if (!std::isfinite(f)) return 0;
@@ -524,7 +567,7 @@ DistrictType CityWorld::getDistrict(float x, float z) const {
 void CityWorld::buildBaseHeightmap(uint32_t seed) {
     const size_t totalTexels = size_t(HEIGHTMAP_RES) * size_t(HEIGHTMAP_RES);
     m_heightmap.assign(totalTexels, GROUND_LEVEL);
-    m_biomeMap.assign(totalTexels, 0.66f);
+    m_biomeMap.assign(totalTexels, kBiomeUrban);
     m_featureMask.assign(totalTexels, 0u);
     m_roadSurfaceMap.assign(totalTexels, 0.0f);
     m_roadWeightMap.assign(totalTexels, 0.0f);
@@ -532,7 +575,7 @@ void CityWorld::buildBaseHeightmap(uint32_t seed) {
     // Step 1: Evaluate smooth macro topography on a 513x513 coarse grid (~5ms)
     constexpr int COARSE_N = 513;
     std::vector<float> coarseH(size_t(COARSE_N) * COARSE_N, GROUND_LEVEL);
-    std::vector<float> coarseBiome(size_t(COARSE_N) * COARSE_N, 0.66f);
+    std::vector<float> coarseBiome(size_t(COARSE_N) * COARSE_N, kBiomeUrban);
 
     parallelForRows(COARSE_N, [&](int r0, int r1) {
         for (int iz = r0; iz < r1; ++iz) {
@@ -597,16 +640,22 @@ void CityWorld::buildBaseHeightmap(uint32_t seed) {
 
                 coarseH[idx] = clampf(h, -18.0f, 96.0f);
 
-                float biome = 0.66f;
+                float biome = kBiomeGrass; // Natural green hills & outskirts by default; only Downtown Core & Quays are urban concrete!
+                bool inDowntownUrban = (wx >= -224.0f && wx <= 224.0f && wz >= -224.0f && wz <= 185.0f) ||
+                                       (wx >= -220.0f && wx <= -105.0f && wz >= 140.0f && wz <= 410.0f);
                 bool inParkOrZoo = (wx >= -220.0f && wx <= -68.0f && wz >= -148.0f && wz <= 4.0f) ||
                                    (wx >= 140.0f && wx <= 364.0f && wz >= -292.0f && wz <= -68.0f);
                 bool inPineForest = (wz < -355.0f) || (wx < -355.0f && wz < 145.0f);
                 if (!nearConcreteQuay && (sd < 34.0f || (wx > 175.0f && wz > 335.0f))) {
-                    biome = 0.33f;
-                } else if (inParkOrZoo || inPineForest || hillZone > 0.28f || wz < -240.0f || (wx < -270.0f && wz < 130.0f) || eastRidge > 0.55f) {
-                    biome = 1.0f;
+                    biome = kBiomeSand;
+                } else if (inParkOrZoo || inPineForest) {
+                    biome = kBiomeGrass;
+                } else if (inDowntownUrban) {
+                    biome = kBiomeUrban;
                 } else if (wx < -640.0f || wx > 640.0f || wz < -660.0f || wz > 575.0f) {
-                    biome = 0.33f;
+                    biome = kBiomeSand;
+                } else {
+                    biome = kBiomeGrass;
                 }
                 coarseBiome[idx] = biome;
             }
@@ -642,7 +691,7 @@ void CityWorld::buildBaseHeightmap(uint32_t seed) {
                                 lerpf(coarseBiome[i01], coarseBiome[i11], tx), tz);
 
                 // Subtle 0.14m natural micro-undulation on grassy hills (zero on flat urban quay/water)
-                if (b > 0.72f && h > 4.0f) {
+                if (b > 0.62f && h > 4.0f) {
                     float wx = TERRAIN_MIN + (float(ix) + 0.5f) * cellSize;
                     float micro = (valueNoise2D(wx * 0.08f, wz * 0.08f, seed + 997u) - 0.5f) * 0.28f;
                     h += micro;
@@ -662,24 +711,26 @@ void CityWorld::smoothRoadCorridorsOnHeightmap() {
     const float cellSize = TERRAIN_SPAN / float(HEIGHTMAP_RES);
     const float invCell  = 1.0f / cellSize;
 
-    // Precompute smooth elevation at every intersection node
+    // Precompute smooth elevation at every road node (grid intersection or winding curve waypoint)
     std::vector<float> nodeElev(m_roadNodes.size(), GROUND_LEVEL);
     for (size_t i = 0; i < m_roadNodes.size(); ++i) {
         const Vec2& p = m_roadNodes[i].pos;
+        float rSample = m_roadNodes[i].isGridNode ? 8.0f : 5.5f;
         float sum = sampleHeightGridBilinear(m_heightmap, p.x, p.y) * 2.0f
-                  + sampleHeightGridBilinear(m_heightmap, p.x + 8.0f, p.y)
-                  + sampleHeightGridBilinear(m_heightmap, p.x - 8.0f, p.y)
-                  + sampleHeightGridBilinear(m_heightmap, p.x, p.y + 8.0f)
-                  + sampleHeightGridBilinear(m_heightmap, p.x, p.y - 8.0f);
+                  + sampleHeightGridBilinear(m_heightmap, p.x + rSample, p.y)
+                  + sampleHeightGridBilinear(m_heightmap, p.x - rSample, p.y)
+                  + sampleHeightGridBilinear(m_heightmap, p.x, p.y + rSample)
+                  + sampleHeightGridBilinear(m_heightmap, p.x, p.y - rSample);
         nodeElev[i] = std::max(GROUND_LEVEL, sum / 6.0f);
     }
 
-    // Two Laplacian relaxation passes so steep hills maintain smooth, realistic San Francisco grades
-    for (int iter = 0; iter < 2; ++iter) {
+    // Three Laplacian relaxation passes so steep hillside & winding mountain roads have silky-smooth grades
+    for (int iter = 0; iter < 3; ++iter) {
         std::vector<float> nextElev = nodeElev;
         for (size_t i = 0; i < m_roadNodes.size(); ++i) {
-            float sum = nodeElev[i] * 2.5f;
-            float w = 2.5f;
+            float selfW = m_roadNodes[i].isGridNode ? 2.5f : 1.6f;
+            float sum = nodeElev[i] * selfW;
+            float w = selfW;
             for (int d = 0; d < 4; ++d) {
                 int nb = m_roadNodes[i].neighbors[d];
                 if (nb >= 0) {
@@ -695,15 +746,18 @@ void CityWorld::smoothRoadCorridorsOnHeightmap() {
     const size_t totalTexels = size_t(HEIGHTMAP_RES) * size_t(HEIGHTMAP_RES);
     std::vector<float> accumH(totalTexels, 0.0f);
     std::vector<float> accumW(totalTexels, 0.0f);
+    std::vector<float> roadSumH(totalTexels, 0.0f);
+    std::vector<float> roadSumW(totalTexels, 0.0f);
 
-    const float asphaltHalfW  = ROAD_WIDTH * 0.5f + 0.35f;                 // 8.35m (strict asphalt corridor)
-    const float sidewalkOuter = ROAD_WIDTH * 0.5f + SIDEWALK_WIDTH + 0.35f; // 11.85m (road + sidewalk)
-    const float maxBand       = sidewalkOuter + 5.5f;                       // 17.35m (smooth shoulder blend)
-
-    // 1. Flat Intersection Landings (16.7m x 16.7m dead-flat landing at each intersection node!)
+    // 1. Node Landings (square dead-flat pad for Downtown Grid intersections; smooth circular landing for winding curves!)
     for (size_t i = 0; i < m_roadNodes.size(); ++i) {
-        const Vec2& p = m_roadNodes[i].pos;
+        const auto& n = m_roadNodes[i];
+        const Vec2& p = n.pos;
         const float hNode = nodeElev[i];
+        const float asphaltHalfW  = n.roadHalfWidth + 0.35f;
+        const float sidewalkOuter = n.isGridNode ? (n.roadHalfWidth + SIDEWALK_WIDTH + 0.35f) : (n.roadHalfWidth + 1.2f);
+        const float maxBand       = sidewalkOuter + 5.5f;
+
         int ix0 = std::clamp(int(std::floor((p.x - maxBand - TERRAIN_MIN) * invCell)), 0, HEIGHTMAP_RES - 1);
         int ix1 = std::clamp(int(std::ceil((p.x + maxBand - TERRAIN_MIN) * invCell)),  0, HEIGHTMAP_RES - 1);
         int iz0 = std::clamp(int(std::floor((p.y - maxBand - TERRAIN_MIN) * invCell)), 0, HEIGHTMAP_RES - 1);
@@ -715,35 +769,48 @@ void CityWorld::smoothRoadCorridorsOnHeightmap() {
             for (int ix = ix0; ix <= ix1; ++ix) {
                 float wx = TERRAIN_MIN + (float(ix) + 0.5f) * cellSize;
                 float ax = std::abs(wx - p.x);
-                float cheb = std::max(ax, az);
-                if (cheb >= maxBand) continue;
+                float metric = n.isGridNode ? std::max(ax, az) : std::sqrt(ax * ax + az * az);
+                if (metric >= maxBand) continue;
 
                 size_t idx = size_t(iz) * HEIGHTMAP_RES + size_t(ix);
-                if (cheb <= asphaltHalfW) {
-                    m_roadSurfaceMap[idx] = hNode;
+                if (metric <= asphaltHalfW) {
+                    float wCore = n.isGridNode ? 4.0f : 2.0f;
+                    roadSumH[idx] += hNode * wCore;
+                    roadSumW[idx] += wCore;
                     m_roadWeightMap[idx]  = 1.0f;
                     m_featureMask[idx]   |= 2u; // Road asphalt lock
                 } else {
-                    float w = (cheb <= sidewalkOuter) ? 1.0f : (1.0f - smoothstep(sidewalkOuter, maxBand, cheb));
+                    float w = (metric <= sidewalkOuter) ? 1.0f : (1.0f - smoothstep(sidewalkOuter, maxBand, metric));
                     accumH[idx] += hNode * w;
                     accumW[idx] += w;
                     m_roadWeightMap[idx] = std::max(m_roadWeightMap[idx], w);
-                    if (cheb <= sidewalkOuter) m_featureMask[idx] |= 4u; // Sidewalk band
+                    if (n.isGridNode && metric <= sidewalkOuter) m_featureMask[idx] |= 4u; // Concrete sidewalk band
                 }
             }
         }
     }
 
-    // 2. Smooth C1 Hermite Road Arms between flat intersection edges
-    auto stampRoadArm = [&](Vec2 a, float ha, Vec2 b, float hb) {
+    // 2. Smooth C1 Hermite Road Arms for ALL Grid & Winding Outskirt RoadEdges!
+    for (const auto& edge : m_roadEdges) {
+        if (edge.u < 0 || edge.v < 0) continue;
+        Vec2 a = m_roadNodes[size_t(edge.u)].pos;
+        Vec2 b = m_roadNodes[size_t(edge.v)].pos;
+        float ha = nodeElev[size_t(edge.u)];
+        float hb = nodeElev[size_t(edge.v)];
+
         Vec2 ab = b - a;
         float totalLen = ab.length();
-        if (totalLen <= ROAD_WIDTH + 1.0f) return;
+        if (totalLen <= 2.0f) continue;
         Vec2 dir = ab / totalLen;
         Vec2 perp{-dir.y, dir.x};
 
-        float startD = ROAD_WIDTH * 0.5f;
-        float endD   = totalLen - ROAD_WIDTH * 0.5f;
+        float asphaltHalfW  = edge.halfWidth + 0.35f;
+        float sidewalkOuter = edge.hasSidewalks ? (edge.halfWidth + SIDEWALK_WIDTH + 0.35f) : (edge.halfWidth + 1.15f);
+        float maxBand       = sidewalkOuter + 5.5f;
+
+        float startD = edge.isGrid ? edge.halfWidth : 0.0f;
+        float endD   = edge.isGrid ? (totalLen - edge.halfWidth) : totalLen;
+        if (endD <= startD + 0.5f) continue;
         float span   = std::max(endD - startD, 1.0f);
 
         float minX = std::min(a.x, b.x) - maxBand;
@@ -771,7 +838,9 @@ void CityWorld::smoothRoadCorridorsOnHeightmap() {
 
                 size_t idx = size_t(iz) * HEIGHTMAP_RES + size_t(ix);
                 if (lat <= asphaltHalfW && along >= startD && along <= endD) {
-                    m_roadSurfaceMap[idx] = targetH;
+                    float wEdge = 1.0f + (1.0f - clampf(lat / asphaltHalfW, 0.0f, 1.0f));
+                    roadSumH[idx] += targetH * wEdge;
+                    roadSumW[idx] += wEdge;
                     m_roadWeightMap[idx]  = 1.0f;
                     m_featureMask[idx]   |= 2u; // Road asphalt lock
                 } else {
@@ -779,34 +848,27 @@ void CityWorld::smoothRoadCorridorsOnHeightmap() {
                     accumH[idx] += targetH * w;
                     accumW[idx] += w;
                     m_roadWeightMap[idx] = std::max(m_roadWeightMap[idx], w);
-                    if (lat <= sidewalkOuter) m_featureMask[idx] |= 4u; // Sidewalk band
+                    if (edge.hasSidewalks && lat <= sidewalkOuter) m_featureMask[idx] |= 4u; // Sidewalk band
                 }
             }
         }
-    };
-
-    for (size_t i = 0; i < m_roadNodes.size(); ++i) {
-        const auto& n = m_roadNodes[i];
-        int nbX = n.neighbors[0];
-        if (nbX >= 0) stampRoadArm(n.pos, nodeElev[i], m_roadNodes[size_t(nbX)].pos, nodeElev[size_t(nbX)]);
-        int nbZ = n.neighbors[2];
-        if (nbZ >= 0) stampRoadArm(n.pos, nodeElev[i], m_roadNodes[size_t(nbZ)].pos, nodeElev[size_t(nbZ)]);
     }
 
-    // Apply road corridor grading onto m_heightmap in parallel
+    // Apply paved road corridor grading onto m_heightmap in parallel
     parallelForRows(HEIGHTMAP_RES, [&](int r0, int r1) {
         for (int iz = r0; iz < r1; ++iz) {
             size_t row = size_t(iz) * HEIGHTMAP_RES;
             for (int ix = 0; ix < HEIGHTMAP_RES; ++ix) {
                 size_t idx = row + size_t(ix);
                 if (m_heightmap[idx] <= 0.25f) continue; // Keep ocean seabed intact
-                if (m_featureMask[idx] & 2u) {
-                    m_heightmap[idx] = m_roadSurfaceMap[idx];
+                if ((m_featureMask[idx] & 2u) && roadSumW[idx] > 1e-4f) {
+                    float rH = roadSumH[idx] / roadSumW[idx];
+                    m_roadSurfaceMap[idx] = rH;
+                    m_heightmap[idx]      = rH;
                 } else if (accumW[idx] > 1e-4f) {
                     float roadTarget = accumH[idx] / accumW[idx];
                     float blend = clampf(accumW[idx], 0.0f, 1.0f);
                     m_heightmap[idx] = lerpf(m_heightmap[idx], roadTarget, blend);
-                    // Record sidewalk exact elevation as well for seamless curb transitions
                     if (m_featureMask[idx] & 4u) {
                         m_roadSurfaceMap[idx] = roadTarget;
                     }
@@ -814,6 +876,85 @@ void CityWorld::smoothRoadCorridorsOnHeightmap() {
             }
         }
     });
+
+    // 3. Smooth Graded Forest Dirt Trails (packed-earth biome 1.00 + gentle hillside flattening + feature bit 8u!)
+    if (!m_dirtTrails.empty()) {
+        std::vector<float> trailSumH(totalTexels, 0.0f);
+        std::vector<float> trailSumW(totalTexels, 0.0f);
+        std::vector<float> trailBiomeW(totalTexels, 0.0f);
+
+        for (const auto& seg : m_dirtTrails) {
+            Vec2 ab = seg.b - seg.a;
+            float len = ab.length();
+            if (len < 0.5f) continue;
+            Vec2 dir = ab / len;
+            Vec2 perp{-dir.y, dir.x};
+
+            float ha = std::max(GROUND_LEVEL + 0.5f, sampleHeightGridBilinear(m_heightmap, seg.a.x, seg.a.y));
+            float hb = std::max(GROUND_LEVEL + 0.5f, sampleHeightGridBilinear(m_heightmap, seg.b.x, seg.b.y));
+
+            float trailHalfW = seg.halfWidth;          // ~2.6m packed earth core
+            float gradeBand  = trailHalfW + 4.4f;      // Gentle 7m hillside blend so trails feel carved into slopes
+
+            float minX = std::min(seg.a.x, seg.b.x) - gradeBand;
+            float maxX = std::max(seg.a.x, seg.b.x) + gradeBand;
+            float minZ = std::min(seg.a.y, seg.b.y) - gradeBand;
+            float maxZ = std::max(seg.a.y, seg.b.y) + gradeBand;
+
+            int ix0 = std::clamp(int(std::floor((minX - TERRAIN_MIN) * invCell)), 0, HEIGHTMAP_RES - 1);
+            int ix1 = std::clamp(int(std::ceil((maxX - TERRAIN_MIN) * invCell)),  0, HEIGHTMAP_RES - 1);
+            int iz0 = std::clamp(int(std::floor((minZ - TERRAIN_MIN) * invCell)), 0, HEIGHTMAP_RES - 1);
+            int iz1 = std::clamp(int(std::ceil((maxZ - TERRAIN_MIN) * invCell)),  0, HEIGHTMAP_RES - 1);
+
+            for (int iz = iz0; iz <= iz1; ++iz) {
+                float wz = TERRAIN_MIN + (float(iz) + 0.5f) * cellSize;
+                size_t row = size_t(iz) * HEIGHTMAP_RES;
+                for (int ix = ix0; ix <= ix1; ++ix) {
+                    size_t idx = row + size_t(ix);
+                    if (m_featureMask[idx] & (2u | 4u)) continue; // Paved roads take precedence at trail crossings
+
+                    float wx = TERRAIN_MIN + (float(ix) + 0.5f) * cellSize;
+                    Vec2 ap{wx - seg.a.x, wz - seg.a.y};
+                    float t = clampf(dot(ap, dir) / len, 0.0f, 1.0f);
+                    Vec2 closest = seg.a + ab * t;
+                    float dist = (Vec2{wx, wz} - closest).length();
+                    if (dist >= gradeBand) continue;
+
+                    float targetH = lerpf(ha, hb, t);
+                    float wGrade = (dist <= trailHalfW) ? 0.85f : (0.85f * (1.0f - smoothstep(trailHalfW, gradeBand, dist)));
+                    trailSumH[idx] += targetH * wGrade;
+                    trailSumW[idx] += wGrade;
+
+                    // Organic jittered dirt trail border so edges blend naturally into pine needles & grass!
+                    float edgeNoise = (valueNoise2D(wx * 0.28f, wz * 0.28f, 4409u) - 0.5f) * 1.15f;
+                    float dNoisy = dist + edgeNoise;
+                    float wDirt = 1.0f - smoothstep(trailHalfW * 0.72f, trailHalfW + 1.35f, dNoisy);
+                    if (wDirt > trailBiomeW[idx]) trailBiomeW[idx] = wDirt;
+                    if (dist <= trailHalfW + 1.8f) {
+                        m_featureMask[idx] |= 8u; // Forest dirt trail clearance bit (blocks trees/boulders!)
+                    }
+                }
+            }
+        }
+
+        parallelForRows(HEIGHTMAP_RES, [&](int r0, int r1) {
+            for (int iz = r0; iz < r1; ++iz) {
+                size_t row = size_t(iz) * HEIGHTMAP_RES;
+                for (int ix = 0; ix < HEIGHTMAP_RES; ++ix) {
+                    size_t idx = row + size_t(ix);
+                    if (m_heightmap[idx] <= 1.2f || (m_featureMask[idx] & (2u | 4u))) continue;
+                    if (trailSumW[idx] > 1e-4f) {
+                        float tH = trailSumH[idx] / trailSumW[idx];
+                        float blend = clampf(trailSumW[idx], 0.0f, 0.88f);
+                        m_heightmap[idx] = lerpf(m_heightmap[idx], tH, blend);
+                    }
+                    if (trailBiomeW[idx] > 0.01f && m_biomeMap[idx] >= 0.56f) {
+                        m_biomeMap[idx] = lerpf(m_biomeMap[idx], kBiomeDirt, trailBiomeW[idx]);
+                    }
+                }
+            }
+        });
+    }
 }
 
 void CityWorld::carveBuildingPadsIntoHeightmap() {
@@ -851,8 +992,8 @@ void CityWorld::carveBuildingPadsIntoHeightmap() {
             size_t row = size_t(iz) * HEIGHTMAP_RES;
             for (int ix = ix0; ix <= ix1; ++ix) {
                 size_t idx = row + size_t(ix);
-                // NEVER allow a building pad or embankment skirt to corrupt road asphalt!
-                if (m_featureMask[idx] & 2u) continue;
+                // NEVER allow a building pad or embankment skirt to corrupt road asphalt or forest dirt trails!
+                if (m_featureMask[idx] & (2u | 8u)) continue;
 
                 float wx = TERRAIN_MIN + (float(ix) + 0.5f) * cellSize;
                 float dx = wx - pad.cx;
@@ -884,7 +1025,7 @@ void CityWorld::carveBuildingPadsIntoHeightmap() {
                         if (distOut < pad.skirtMargin * 0.85f) {
                             m_featureMask[idx] |= 1u; // Force high Quadtree LOD along retaining cut slopes too!
                         }
-                        if (distOut < 1.5f && m_biomeMap[idx] > 0.4f) {
+                        if (distOut < 1.5f && m_biomeMap[idx] > 0.34f && !(m_featureMask[idx] & 8u)) {
                             m_biomeMap[idx] = lerpf(m_biomeMap[idx], pad.biomeValue, 1.0f - distOut / 1.5f);
                         }
                     }
@@ -898,8 +1039,8 @@ void CityWorld::carveBuildingPadsIntoHeightmap() {
             size_t row = size_t(iz) * HEIGHTMAP_RES;
             for (int ix = 0; ix < HEIGHTMAP_RES; ++ix) {
                 size_t idx = row + size_t(ix);
-                // Skip locked building interior flats, road asphalt, and sidewalk curbs
-                if (m_featureMask[idx] & (2u | 4u)) continue;
+                // Skip locked building interior flats, road asphalt, sidewalk curbs & dirt trails
+                if (m_featureMask[idx] & (2u | 4u | 8u)) continue;
                 if (skirtSumW[idx] > 1e-4f && m_heightmap[idx] > 0.25f) {
                     float avgPadH = skirtSumH[idx] / skirtSumW[idx];
                     float blend = clampf(skirtSumW[idx], 0.0f, 1.0f);
@@ -927,14 +1068,14 @@ void CityWorld::applyRoadbedRecessionAndSyncPhysics() {
                     float rH = m_roadSurfaceMap[idx];
                     m_physHeightmap[idx] = rH;
                     m_heightmap[idx]     = rH - 0.38f;
-                    m_biomeMap[idx]      = 0.66f;
+                    m_biomeMap[idx]      = kBiomeUrban;
                 } else if (fm & 4u) {
                     // Under solid 1.2m-thick concrete sidewalks: recess 18cm below sidewalk base
                     float sH = m_roadSurfaceMap[idx];
                     if (sH > 0.5f) {
                         m_physHeightmap[idx] = sH + 0.14f;
                         m_heightmap[idx]     = sH - 0.18f;
-                        m_biomeMap[idx]      = 0.66f;
+                        m_biomeMap[idx]      = kBiomeUrban;
                     }
                 }
             }
@@ -1086,10 +1227,9 @@ void CityWorld::bakeHeightmapGpuAndQuadtree() {
     }
 
     // Release temporary CPU build maps to keep runtime RAM footprint lean
+    // (Keep m_featureMask [16 MB] resident for O(1) runtime isOnRoad / isOnSidewalk / isOnDirtTrail queries!)
     m_biomeMap.clear();
     m_biomeMap.shrink_to_fit();
-    m_featureMask.clear();
-    m_featureMask.shrink_to_fit();
     m_roadSurfaceMap.clear();
     m_roadSurfaceMap.shrink_to_fit();
     m_roadWeightMap.clear();
@@ -1221,41 +1361,45 @@ void CityWorld::selectTerrainNodes(
     }
 }
 
+bool CityWorld::isInDowntownGrid(float x, float z) const {
+    if (x < -228.0f || x > 228.0f || z < -228.0f || z > 156.0f) return false;
+    // Exclude Central Park interior & Grand Theft City Zoo campus
+    if (x > -204.0f && x < -84.0f && z > -132.0f && z < -12.0f) return false;
+    if (x > 148.0f && x < 356.0f && z > -284.0f && z < -76.0f) return false;
+    return true;
+}
+
 bool CityWorld::isOnRoad(float x, float z) const {
     float dummyY = 0.0f;
     if (sampleBridgeSurface(x, z, dummyY)) return true;
-    if (evaluateSolidLandSignedDist(x, z) < 2.0f) return false;
-    if (std::abs(x) > 660.0f || std::abs(z) > 660.0f) return false;
-    // Unified Central Park & Grand Theft City Zoo campuses have no bisecting highways
-    if (x > -204.0f && x < -84.0f && z > -132.0f && z < -12.0f) return false;
-    if (x > 156.0f && x < 348.0f && z > -276.0f && z < -84.0f) return false;
-
-    float gx = std::round(x / BLOCK_SIZE) * BLOCK_SIZE;
-    float gz = std::round(z / BLOCK_SIZE) * BLOCK_SIZE;
-    float dx = std::abs(x - gx);
-    float dz = std::abs(z - gz);
-    float halfR = ROAD_WIDTH * 0.5f;
-
-    bool nearRoadX = (dx <= halfR) && (std::abs(gx) <= 648.0f);
-    bool nearRoadZ = (dz <= halfR) && (std::abs(gz) <= 648.0f);
-    return nearRoadX || nearRoadZ;
+    if (m_featureMask.size() == size_t(HEIGHTMAP_RES) * size_t(HEIGHTMAP_RES)) {
+        int ix = int(std::floor(((x - TERRAIN_MIN) / TERRAIN_SPAN) * float(HEIGHTMAP_RES)));
+        int iz = int(std::floor(((z - TERRAIN_MIN) / TERRAIN_SPAN) * float(HEIGHTMAP_RES)));
+        if (ix < 0 || ix >= HEIGHTMAP_RES || iz < 0 || iz >= HEIGHTMAP_RES) return false;
+        return (m_featureMask[size_t(iz) * HEIGHTMAP_RES + size_t(ix)] & 2u) != 0u;
+    }
+    return false;
 }
 
 bool CityWorld::isOnSidewalk(float x, float z) const {
-    if (evaluateSolidLandSignedDist(x, z) < 2.0f) return false;
-    if (std::abs(x) > 664.0f || std::abs(z) > 664.0f) return false;
-    if (x > -204.0f && x < -84.0f && z > -132.0f && z < -12.0f) return false;
-    if (x > 156.0f && x < 348.0f && z > -276.0f && z < -84.0f) return false;
     if (isOnRoad(x, z)) return false;
+    if (m_featureMask.size() == size_t(HEIGHTMAP_RES) * size_t(HEIGHTMAP_RES)) {
+        int ix = int(std::floor(((x - TERRAIN_MIN) / TERRAIN_SPAN) * float(HEIGHTMAP_RES)));
+        int iz = int(std::floor(((z - TERRAIN_MIN) / TERRAIN_SPAN) * float(HEIGHTMAP_RES)));
+        if (ix < 0 || ix >= HEIGHTMAP_RES || iz < 0 || iz >= HEIGHTMAP_RES) return false;
+        return (m_featureMask[size_t(iz) * HEIGHTMAP_RES + size_t(ix)] & 4u) != 0u;
+    }
+    return false;
+}
 
-    float gx = std::round(x / BLOCK_SIZE) * BLOCK_SIZE;
-    float gz = std::round(z / BLOCK_SIZE) * BLOCK_SIZE;
-    float dx = std::abs(x - gx);
-    float dz = std::abs(z - gz);
-    float outerSW = ROAD_WIDTH * 0.5f + SIDEWALK_WIDTH;
-
-    return (dx <= outerSW && std::abs(gx) <= 648.0f) ||
-           (dz <= outerSW && std::abs(gz) <= 648.0f);
+bool CityWorld::isOnDirtTrail(float x, float z) const {
+    if (m_featureMask.size() == size_t(HEIGHTMAP_RES) * size_t(HEIGHTMAP_RES)) {
+        int ix = int(std::floor(((x - TERRAIN_MIN) / TERRAIN_SPAN) * float(HEIGHTMAP_RES)));
+        int iz = int(std::floor(((z - TERRAIN_MIN) / TERRAIN_SPAN) * float(HEIGHTMAP_RES)));
+        if (ix < 0 || ix >= HEIGHTMAP_RES || iz < 0 || iz >= HEIGHTMAP_RES) return false;
+        return (m_featureMask[size_t(iz) * HEIGHTMAP_RES + size_t(ix)] & 8u) != 0u;
+    }
+    return false;
 }
 
 // ============================================================================
@@ -1481,6 +1625,8 @@ void CityWorld::generate(uint32_t seed) {
     m_staticInstances.clear();
     m_colliders.clear();
     m_roadNodes.clear();
+    m_roadEdges.clear();
+    m_dirtTrails.clear();
     m_streetLamps.clear();
     m_dockSpawns.clear();
     m_parkedCarSpawns.clear();
@@ -1506,29 +1652,55 @@ void CityWorld::generate(uint32_t seed) {
     Rng rng(seed);
 
     // ------------------------------------------------------------------------
-    // PHASE 1: Road Intersection Graph (m_roadNodes on 72m grid, [-9..+9])
+    // PHASE 1: Hybrid Road Network
+    //   1A. Central Downtown Grid ONLY (gx in [-3..+3], gz in [-3..+2], 72m blocks)
+    //   1B. Organic Winding Outskirts Paved Roads (Catmull-Rom curves: Hills, Coast, Industrial, Bridges)
+    //   1C. Only 2 Sparse Winding Mountain Roads through Whispering Pines Forest
+    //   1D. 6 Winding Packed-Earth Dirt Trails weaving through Whispering Pines Forest!
     // ------------------------------------------------------------------------
-    constexpr int GMIN = -9;
-    constexpr int GMAX =  9;
-    constexpr int GSPAN = GMAX - GMIN + 1;
-    std::array<int, GSPAN * GSPAN> nodeGrid{};
+    constexpr int GMIN = -3;
+    constexpr int GMAX =  3;
+    constexpr int ZMIN = -3;
+    constexpr int ZMAX =  2;
+    constexpr int GXSPAN = GMAX - GMIN + 1; // 7
+    constexpr int GZSPAN = ZMAX - ZMIN + 1; // 6
+    std::array<int, GXSPAN * GZSPAN> nodeGrid{};
     nodeGrid.fill(-1);
 
     auto gridIdx = [&](int gx, int gz) -> int {
-        return (gz - GMIN) * GSPAN + (gx - GMIN);
+        return (gz - ZMIN) * GXSPAN + (gx - GMIN);
     };
 
-    for (int gz = GMIN; gz <= GMAX; ++gz) {
+    auto edgeIsDryLand = [](const Vec2& a, const Vec2& b, float margin = 6.0f) -> bool {
+        for (int s = 1; s <= 5; ++s) {
+            float t = float(s) / 6.0f;
+            float mx = lerpf(a.x, b.x, t);
+            float mz = lerpf(a.y, b.y, t);
+            if (evaluateSolidLandSignedDist(mx, mz) < margin) return false;
+        }
+        return true;
+    };
+
+    auto pointInsideParkOrZoo = [](float x, float z) -> bool {
+        if (x > -206.0f && x < -82.0f && z > -134.0f && z < -10.0f) return true; // Emerald Central Park
+        if (x >  154.0f && x < 350.0f && z > -278.0f && z < -82.0f) return true; // Grand Theft City Zoo
+        return false;
+    };
+
+    // 1A. Central Downtown Orthogonal Grid ([-216..+216] x [-216..+144])
+    for (int gz = ZMIN; gz <= ZMAX; ++gz) {
         for (int gx = GMIN; gx <= GMAX; ++gx) {
-            // Leave Central Park interior & Grand Theft City Zoo interior road-free!
+            // Keep Central Park interior & Grand Theft City Zoo interior road-free!
             if (gx == -2 && gz == -1) continue;
-            if (gx >= 3 && gx <= 4 && gz >= -3 && gz <= -2) continue;
+            if (gx ==  3 && (gz == -3 || gz == -2)) continue;
             float wx = float(gx) * BLOCK_SIZE;
             float wz = float(gz) * BLOCK_SIZE;
             if (evaluateSolidLandSignedDist(wx, wz) > 10.0f) {
                 RoadNode node;
                 node.pos = Vec2(wx, wz);
-                node.hasTrafficLight = (std::abs(gx) <= 5 && std::abs(gz) <= 4);
+                node.hasTrafficLight = (std::abs(gx) <= 3 && std::abs(gz) <= 2);
+                node.isGridNode = true;
+                node.roadHalfWidth = ROAD_WIDTH * 0.5f; // 8.0m (16m Downtown boulevard)
                 node.lightPhaseOffset = float(((gx * 3 + gz * 5) & 7)) * 1.5f;
                 int id = static_cast<int>(m_roadNodes.size());
                 m_roadNodes.push_back(node);
@@ -1537,35 +1709,202 @@ void CityWorld::generate(uint32_t seed) {
         }
     }
 
-    auto edgeIsDryLand = [](const Vec2& a, const Vec2& b) -> bool {
-        for (int s = 1; s <= 5; ++s) {
-            float t = float(s) / 6.0f;
-            float mx = lerpf(a.x, b.x, t);
-            float mz = lerpf(a.y, b.y, t);
-            if (evaluateSolidLandSignedDist(mx, mz) < 6.0f) return false;
-        }
-        return true;
-    };
-
     constexpr int dx4[4] = { 1, -1,  0,  0 };
     constexpr int dz4[4] = { 0,  0,  1, -1 };
 
-    for (int gz = GMIN; gz <= GMAX; ++gz) {
+    for (int gz = ZMIN; gz <= ZMAX; ++gz) {
         for (int gx = GMIN; gx <= GMAX; ++gx) {
             int u = nodeGrid[static_cast<size_t>(gridIdx(gx, gz))];
             if (u < 0) continue;
             for (int d = 0; d < 4; ++d) {
                 int nx = gx + dx4[d];
                 int nz = gz + dz4[d];
-                if (nx < GMIN || nx > GMAX || nz < GMIN || nz > GMAX) continue;
+                if (nx < GMIN || nx > GMAX || nz < ZMIN || nz > ZMAX) continue;
                 int v = nodeGrid[static_cast<size_t>(gridIdx(nx, nz))];
                 if (v < 0) continue;
                 if (edgeIsDryLand(m_roadNodes[size_t(u)].pos, m_roadNodes[size_t(v)].pos)) {
                     m_roadNodes[size_t(u)].neighbors[d] = v;
+                    if (d == 0 || d == 2) {
+                        m_roadEdges.push_back(RoadEdge{u, v, ROAD_WIDTH * 0.5f, true, true});
+                    }
                 }
             }
         }
     }
+
+    // Helpers for building smooth Catmull-Rom winding outskirts roads & linking into the graph
+    auto findNearestNode = [&](const Vec2& p, float maxDist) -> int {
+        int best = -1;
+        float bestD2 = maxDist * maxDist;
+        for (size_t i = 0; i < m_roadNodes.size(); ++i) {
+            float d2 = (m_roadNodes[i].pos - p).lengthSq();
+            if (d2 < bestD2) {
+                bestD2 = d2;
+                best = static_cast<int>(i);
+            }
+        }
+        return best;
+    };
+
+    auto connectRoadNodes = [&](int u, int v, float halfW, bool hasSidewalks) -> bool {
+        if (u < 0 || v < 0 || u == v) return false;
+        auto& nu = m_roadNodes[size_t(u)];
+        auto& nv = m_roadNodes[size_t(v)];
+        for (int d = 0; d < 4; ++d) {
+            if (nu.neighbors[d] == v) return true; // Already connected
+        }
+        int su = -1, sv = -1;
+        for (int d = 0; d < 4; ++d) {
+            if (su < 0 && nu.neighbors[d] < 0) su = d;
+            if (sv < 0 && nv.neighbors[d] < 0) sv = d;
+        }
+        if (su < 0 || sv < 0) return false;
+        nu.neighbors[su] = v;
+        nv.neighbors[sv] = u;
+        m_roadEdges.push_back(RoadEdge{u, v, halfW, false, hasSidewalks});
+        return true;
+    };
+
+    auto addWindingRoad = [&](const std::vector<Vec2>& ctrlPts, float halfW, float stepLen, bool hasSidewalks) {
+        std::vector<Vec2> poly = sampleSplinePolyline(ctrlPts, stepLen);
+        int prevId = -1;
+        for (size_t i = 0; i < poly.size(); ++i) {
+            Vec2 pt = poly[i];
+            if (evaluateSolidLandSignedDist(pt.x, pt.y) < 10.0f) {
+                prevId = -1;
+                continue;
+            }
+            if (pointInsideParkOrZoo(pt.x, pt.y)) {
+                prevId = -1;
+                continue;
+            }
+            bool isEndpoint = (i == 0 || i + 1 == poly.size());
+            float snapR = isEndpoint ? 18.0f : 9.5f;
+            int id = findNearestNode(pt, snapR);
+            if (id < 0) {
+                RoadNode node;
+                node.pos = pt;
+                node.hasTrafficLight = false;
+                node.isGridNode = false;
+                node.roadHalfWidth = halfW;
+                node.lightPhaseOffset = 0.0f;
+                id = static_cast<int>(m_roadNodes.size());
+                m_roadNodes.push_back(node);
+            }
+            if (prevId >= 0 && prevId != id) {
+                if (edgeIsDryLand(m_roadNodes[size_t(prevId)].pos, m_roadNodes[size_t(id)].pos, 5.0f)) {
+                    connectRoadNodes(prevId, id, halfW, hasSidewalks);
+                }
+            }
+            prevId = id;
+        }
+    };
+
+    // 1B. Organic Winding Outskirts Paved Roads (12m silky-smooth 2-lane curves — ZERO grid outside Downtown!)
+    constexpr float kWindingHalfW = 6.0f;
+    // Route 1: West Hills Scenic Parkway (sweeps from Downtown NW through West Hills & SW Coast back to Downtown SW)
+    addWindingRoad({
+        {-216.0f, -216.0f}, {-278.0f, -196.0f}, {-338.0f, -142.0f}, {-392.0f, -62.0f},
+        {-448.0f,   24.0f}, {-504.0f,  118.0f}, {-528.0f,  218.0f}, {-478.0f, 326.0f},
+        {-388.0f,  412.0f}, {-282.0f,  448.0f}, {-204.0f,  396.0f}, {-172.0f, 304.0f},
+        {-182.0f,  218.0f}, {-216.0f,  144.0f}
+    }, kWindingHalfW, 15.0f, false);
+
+    // Route 2: West Midtown Winding Connector (Downtown West -> West Hills Parkway)
+    addWindingRoad({
+        {-216.0f, 0.0f}, {-282.0f, 18.0f}, {-356.0f, -6.0f}, {-448.0f, 24.0f}
+    }, kWindingHalfW, 15.0f, true);
+
+    // Route 3: Southwest Industrial Waterfront Drive (Downtown Harbor SW -> Industrial Piers Quay)
+    addWindingRoad({
+        {-144.0f, 144.0f}, {-146.0f, 234.0f}, {-148.0f, 326.0f}, {-166.0f, 404.0f}, {-204.0f, 396.0f}
+    }, kWindingHalfW, 15.0f, false);
+
+    // Route 4: East Hills & Coastal Boulevard (Zoo South Entrance -> East Hills -> East Coast -> Twin Arch Bridges -> Downtown SE)
+    addWindingRoad({
+        {216.0f, -72.0f}, {268.0f, -66.0f}, {348.0f, -62.0f}, {410.0f, -94.0f},
+        {458.0f, -168.0f}, {516.0f, -212.0f}, {574.0f, -144.0f}, {594.0f, -42.0f},
+        {578.0f,  66.0f}, {532.0f,  146.0f}, {482.0f,  182.0f}, {432.0f, 186.0f},
+        {362.0f, 178.0f}, {288.0f,  186.0f}, {236.0f,  172.0f}, {216.0f, 144.0f}
+    }, kWindingHalfW, 15.0f, false);
+
+    // Route 5: East Midtown Winding Crossroad (Downtown East -> curving through East Midtown -> East Coastal Blvd)
+    addWindingRoad({
+        {216.0f, 72.0f}, {288.0f, 52.0f}, {366.0f, 84.0f}, {448.0f, 58.0f}, {524.0f, 92.0f}, {578.0f, 66.0f}
+    }, kWindingHalfW, 15.0f, true);
+
+    // Route 6: East Hills Scenic Link (Zoo South East -> East Midtown Crossroad)
+    addWindingRoad({
+        {348.0f, -62.0f}, {382.0f, 12.0f}, {366.0f, 84.0f}
+    }, kWindingHalfW, 15.0f, false);
+
+    // Route 7: South Beach Peninsula Winding Loop (connects West & East Arch Bridge South Ramps along scenic dunes!)
+    addWindingRoad({
+        {288.0f, 390.0f}, {252.0f, 452.0f}, {292.0f, 516.0f}, {384.0f, 536.0f},
+        {482.0f, 508.0f}, {552.0f, 446.0f}, {516.0f, 394.0f}, {432.0f, 390.0f}
+    }, kWindingHalfW, 15.0f, false);
+    addWindingRoad({
+        {288.0f, 390.0f}, {360.0f, 408.0f}, {432.0f, 390.0f}
+    }, kWindingHalfW, 15.0f, false);
+
+    // 1C. ONLY 2 Sparse Winding Mountain Roads through Whispering Pines Forest!
+    // Mountain Road A: North Mountain Pass (skirts north of Zoo, climbs northern pine ridge, descends western foothills)
+    addWindingRoad({
+        {  0.0f, -216.0f}, {  44.0f, -286.0f}, { 112.0f, -346.0f}, { 216.0f, -378.0f},
+        {334.0f, -388.0f}, { 408.0f, -448.0f}, { 346.0f, -522.0f}, { 206.0f, -552.0f},
+        { 52.0f, -522.0f}, {-118.0f, -542.0f}, {-276.0f, -502.0f}, {-418.0f, -442.0f},
+        {-496.0f, -334.0f}, {-522.0f, -206.0f}, {-484.0f, -82.0f}, {-448.0f,   24.0f}
+    }, 5.5f, 16.0f, false);
+
+    // Mountain Road B: Northwest Timber Spur (Downtown North-West -> joins North Mountain Pass)
+    addWindingRoad({
+        {-72.0f, -216.0f}, {-122.0f, -294.0f}, {-196.0f, -368.0f}, {-256.0f, -444.0f}, {-276.0f, -502.0f}
+    }, 5.5f, 16.0f, false);
+
+    // 1D. 6 Winding Packed-Earth Dirt Trails weaving through Whispering Pines Forest!
+    auto addDirtTrail = [&](const std::vector<Vec2>& ctrlPts, float halfW) {
+        std::vector<Vec2> poly = sampleSplinePolyline(ctrlPts, 11.0f);
+        for (size_t i = 0; i + 1 < poly.size(); ++i) {
+            if (evaluateSolidLandSignedDist(poly[i].x, poly[i].y) < 12.0f ||
+                evaluateSolidLandSignedDist(poly[i + 1].x, poly[i + 1].y) < 12.0f) {
+                continue;
+            }
+            if (pointInsideParkOrZoo(poly[i].x, poly[i].y) || pointInsideParkOrZoo(poly[i + 1].x, poly[i + 1].y)) {
+                continue;
+            }
+            m_dirtTrails.push_back(DirtTrailSegment{poly[i], poly[i + 1], halfW});
+        }
+    };
+
+    // Trail 1: Northern Summit Pine Ridge Trail (scenic high-mountain dirt track across north woods)
+    addDirtTrail({
+        {-512.0f, -488.0f}, {-392.0f, -582.0f}, {-218.0f, -618.0f}, { -28.0f, -606.0f},
+        { 158.0f, -622.0f}, { 334.0f, -586.0f}, { 476.0f, -504.0f}
+    }, 3.2f);
+    // Trail 2: Emerald Central Park -> Whispering Pines Forest Hiking Trail
+    addDirtTrail({
+        {-144.0f, -152.0f}, {-186.0f, -224.0f}, {-258.0f, -288.0f}, {-338.0f, -354.0f},
+        {-394.0f, -424.0f}, {-352.0f, -522.0f}, {-392.0f, -582.0f}
+    }, 3.0f);
+    // Trail 3: Zoo North Wilderness Loop (starts behind Zoo north border -> eastern pines)
+    addDirtTrail({
+        {252.0f, -296.0f}, {284.0f, -348.0f}, {366.0f, -366.0f}, {462.0f, -396.0f},
+        {534.0f, -456.0f}, {476.0f, -504.0f}
+    }, 3.0f);
+    // Trail 4: Western Timber Creek Trail (rugged western mountain forest trail)
+    addDirtTrail({
+        {-566.0f,   62.0f}, {-596.0f,  -48.0f}, {-578.0f, -172.0f}, {-604.0f, -292.0f},
+        {-572.0f, -408.0f}, {-512.0f, -488.0f}
+    }, 3.1f);
+    // Trail 5: Deer Glade Cross-Forest Trail (cuts through wildlife clearings & pine groves)
+    addDirtTrail({
+        {-412.0f, -342.0f}, {-284.0f, -374.0f}, {-146.0f, -416.0f}, {  16.0f, -428.0f},
+        { 168.0f, -454.0f}, { 296.0f, -476.0f}, { 418.0f, -428.0f}
+    }, 2.9f);
+    // Trail 6: Pine Valley Connector Trail (links North Mountain Pass to Summit Ridge Trail)
+    addDirtTrail({
+        {-52.0f, -346.0f}, {-14.0f, -428.0f}, {44.0f, -506.0f}, {18.0f, -604.0f}
+    }, 2.8f);
 
     // ------------------------------------------------------------------------
     // PHASE 2: Generate 4096x4096 Base Heightmap & Flat-Intersection Road Corridors
@@ -1652,7 +1991,7 @@ void CityWorld::generate(uint32_t seed) {
         }
         b.padY = baseH;
         m_carvedPads.push_back(BuildingPad{
-            b.cx, b.cz, b.w * 0.5f, b.d * 0.5f, b.yaw, b.padY, skirtMargin, 0.66f
+            b.cx, b.cz, b.w * 0.5f, b.d * 0.5f, b.yaw, b.padY, skirtMargin, kBiomeUrban
         });
         pendingBuildings.push_back(b);
     };
@@ -1708,28 +2047,13 @@ void CityWorld::generate(uint32_t seed) {
             if (evaluateSolidLandSignedDist(slabCX, slabCZ) < 2.0f) continue;
 
             DistrictType dist = getDistrict(slabCX, slabCZ);
-            bool insideRoadGrid = (bx >= -9 && bx <= 8 && bz >= -9 && bz <= 8);
-            if (!insideRoadGrid) {
-                if (evaluateSolidLandSignedDist(slabCX, slabCZ) > 12.0f) {
-                    if (dist == DistrictType::BeachCoast) {
-                        queuePalm(slabCX + rng.range(-14.0f, 14.0f), slabCZ + rng.range(-14.0f, 14.0f),
-                                  rng.range(0.95f, 1.30f), rng.range(0.0f, TWO_PI));
-                        if (rng.next01() < 0.65f) {
-                            queuePalm(slabCX + rng.range(-16.0f, 16.0f), slabCZ + rng.range(-16.0f, 16.0f),
-                                      rng.range(0.85f, 1.20f), rng.range(0.0f, TWO_PI));
-                        }
-                    } else if (dist == DistrictType::PineForest) {
-                        for (int k = 0; k < 5; ++k) {
-                            queuePine(slabCX + rng.range(-26.0f, 26.0f), slabCZ + rng.range(-26.0f, 26.0f), rng.range(1.00f, 1.68f));
-                        }
-                        queueBoulder(slabCX + rng.range(-18.0f, 18.0f), slabCZ + rng.range(-18.0f, 18.0f), rng.range(1.3f, 2.5f));
-                    } else if (rng.next01() < 0.78f) {
-                        queueTree(slabCX + rng.range(-12.0f, 12.0f), slabCZ + rng.range(-12.0f, 12.0f), rng.range(0.95f, 1.45f));
-                        if (rng.next01() < 0.55f) {
-                            queueTree(slabCX + rng.range(-18.0f, 18.0f), slabCZ + rng.range(-18.0f, 18.0f), rng.range(0.85f, 1.35f));
-                        }
-                    }
-                }
+            // Only the Central Downtown Core (+ Central Park, Zoo, Harbor Promenade & east-edge store block (3,0))
+            // uses the orthogonal 72m city-block grid! All outskirts & forest use organic winding-road & grove placement.
+            bool inDowntownGridBlock = (bx >= -3 && bx <= 2 && bz >= -3 && bz <= 1) || (bx == 3 && bz == 0);
+            bool isParkBlockArea     = (bx >= -3 && bx <= -2 && bz >= -2 && bz <= -1);
+            bool isZooBlockArea      = (bx >=  2 && bx <=  4 && bz >= -4 && bz <= -2);
+            bool isPromenadeArea     = (bz ==  2 && bx >= -2 && bx <=  2);
+            if (!inDowntownGridBlock && !isParkBlockArea && !isZooBlockArea && !isPromenadeArea) {
                 continue;
             }
 
@@ -1741,9 +2065,9 @@ void CityWorld::generate(uint32_t seed) {
                     centralParkBuilt = true;
                     float pcx = -144.0f, pcz = -72.0f;
                     centralParkY = std::max(GROUND_LEVEL + 0.5f, sampleHeightGridBilinear(m_heightmap, pcx, pcz));
-                    m_carvedPads.push_back(BuildingPad{pcx, pcz, 58.0f, 58.0f, 0.0f, centralParkY, 18.0f, 1.0f});
+                    m_carvedPads.push_back(BuildingPad{pcx, pcz, 58.0f, 58.0f, 0.0f, centralParkY, 18.0f, kBiomeGrass});
                     // Concrete Central Park Helipad terrace in SE corner of Central Park (-108, -28)
-                    m_carvedPads.push_back(BuildingPad{-108.0f, -28.0f, 11.5f, 11.5f, 0.0f, centralParkY, 3.0f, 0.66f});
+                    m_carvedPads.push_back(BuildingPad{-108.0f, -28.0f, 11.5f, 11.5f, 0.0f, centralParkY, 3.0f, kBiomeUrban});
                     m_centralParkCenter = {pcx, centralParkY, pcz};
 
                     // Scatter 42 lush deciduous & pine park trees avoiding helipad (-108,-28) & pond (-166,-92)
@@ -1779,7 +2103,7 @@ void CityWorld::generate(uint32_t seed) {
                     zooBuilt = true;
                     float zcx = 252.0f, zcz = -180.0f;
                     zooCampusY = std::max(GROUND_LEVEL + 0.5f, sampleHeightGridBilinear(m_heightmap, zcx, zcz));
-                    m_carvedPads.push_back(BuildingPad{zcx, zcz, 94.0f, 94.0f, 0.0f, zooCampusY, 24.0f, 1.0f});
+                    m_carvedPads.push_back(BuildingPad{zcx, zcz, 94.0f, 94.0f, 0.0f, zooCampusY, 24.0f, kBiomeGrass});
                     m_zooCenter = {zcx, zooCampusY, zcz};
 
                     // Trees & habitat props inside the 6 Zoo enclosures (placed cleanly around viewing paths)
@@ -1816,7 +2140,7 @@ void CityWorld::generate(uint32_t seed) {
                     float px = (promMinX + promMaxX) * 0.5f;
                     float pz = (152.5f + 181.5f) * 0.5f;
                     promenades.push_back({px, pz, pw, pd});
-                    m_carvedPads.push_back(BuildingPad{px, pz, pw * 0.5f, pd * 0.5f, 0.0f, GROUND_LEVEL, 3.5f, 0.66f});
+                    m_carvedPads.push_back(BuildingPad{px, pz, pw * 0.5f, pd * 0.5f, 0.0f, GROUND_LEVEL, 3.5f, kBiomeUrban});
                 }
                 continue;
             }
@@ -1847,7 +2171,7 @@ void CityWorld::generate(uint32_t seed) {
                 float frontH  = sampleHeightGridBilinear(m_heightmap, eh.cx, eh.cz + eh.d * 0.5f + 2.5f);
                 float midH    = sampleHeightGridBilinear(m_heightmap, eh.cx, eh.cz);
                 eh.padY       = std::max(GROUND_LEVEL + 0.15f, 0.5f * (frontH + midH));
-                m_carvedPads.push_back(BuildingPad{eh.cx, eh.cz, eh.w * 0.5f + 2.0f, eh.d * 0.5f + 2.0f, 0.0f, eh.padY, 5.0f, 0.66f});
+                m_carvedPads.push_back(BuildingPad{eh.cx, eh.cz, eh.w * 0.5f + 2.0f, eh.d * 0.5f + 2.0f, 0.0f, eh.padY, 5.0f, kBiomeUrban});
                 pendingEnterables.push_back(eh);
 
                 // Companion tower behind the enterable hall so the city skyline stays dense!
@@ -2020,7 +2344,7 @@ void CityWorld::generate(uint32_t seed) {
                 bool isParkBlock = (bx == 3 && bz == -1) || (bx == -4 && bz == 0) || (bx == -2 && bz == 1);
                 if (isParkBlock) {
                     float parkY = std::max(GROUND_LEVEL + 0.2f, sampleHeightGridBilinear(m_heightmap, cx, cz));
-                    m_carvedPads.push_back(BuildingPad{cx, cz, 21.0f, 21.0f, 0.0f, parkY, 5.5f, 1.0f});
+                    m_carvedPads.push_back(BuildingPad{cx, cz, 21.0f, 21.0f, 0.0f, parkY, 5.5f, kBiomeGrass});
                     pendingParks.push_back({cx, cz, parkY, dist});
                     for (float tx : {-15.0f, 0.0f, 15.0f}) {
                         for (float tz : {-15.0f, 15.0f}) {
@@ -2076,7 +2400,7 @@ void CityWorld::generate(uint32_t seed) {
                 bool containerYard = ((bx + bz) & 1) == 0;
                 if (containerYard) {
                     float yardY = std::max(GROUND_LEVEL + 0.1f, sampleHeightGridBilinear(m_heightmap, cx, cz));
-                    m_carvedPads.push_back(BuildingPad{cx, cz, 21.0f, 17.5f, 0.0f, yardY, 5.0f, 0.66f});
+                    m_carvedPads.push_back(BuildingPad{cx, cz, 21.0f, 17.5f, 0.0f, yardY, 5.0f, kBiomeUrban});
                     for (int row : {-1, 1}) {
                         for (int col = -1; col <= 1; ++col) {
                             PendingCrateStack cs;
@@ -2148,6 +2472,268 @@ void CityWorld::generate(uint32_t seed) {
     }
 
     // ------------------------------------------------------------------------
+    // PHASE 3B: Organic Winding-Roadside Outskirts Development (ZERO Grid!)
+    //   Places hillside villas, coastal homes, curved-frontage midrises & industrial
+    //   warehouses organically along the winding outskirt roads facing each curve!
+    // ------------------------------------------------------------------------
+    auto sampleFeatureMask = [&](float x, float z) -> uint8_t {
+        if (m_featureMask.size() != size_t(HEIGHTMAP_RES) * size_t(HEIGHTMAP_RES)) return 0u;
+        int ix = int(std::floor(((x - TERRAIN_MIN) / TERRAIN_SPAN) * float(HEIGHTMAP_RES)));
+        int iz = int(std::floor(((z - TERRAIN_MIN) / TERRAIN_SPAN) * float(HEIGHTMAP_RES)));
+        if (ix < 0 || ix >= HEIGHTMAP_RES || iz < 0 || iz >= HEIGHTMAP_RES) return 0u;
+        return m_featureMask[size_t(iz) * HEIGHTMAP_RES + size_t(ix)];
+    };
+
+    auto isClearOfRoadsAndTrails = [&](float cx, float cz, float radius) -> bool {
+        if (evaluateSolidLandSignedDist(cx, cz) < radius + 5.0f) return false;
+        // Keep Twin Coastal Arch Bridge ramp footprints completely unobstructed
+        if (cz >= 168.0f && cz <= 408.0f && (std::abs(cx - 288.0f) < 22.0f + radius || std::abs(cx - 432.0f) < 22.0f + radius)) {
+            return false;
+        }
+        // Check 9 points across footprint against road asphalt (2u), sidewalk (4u), dirt trail (8u)
+        const float r = radius + 2.6f;
+        const float rDiag = r * 0.72f;
+        const std::array<Vec2, 9> pts = {{
+            {cx, cz},
+            {cx + r, cz}, {cx - r, cz}, {cx, cz + r}, {cx, cz - r},
+            {cx + rDiag, cz + rDiag}, {cx - rDiag, cz + rDiag},
+            {cx + rDiag, cz - rDiag}, {cx - rDiag, cz - rDiag}
+        }};
+        for (const auto& pt : pts) {
+            if ((sampleFeatureMask(pt.x, pt.y) & (2u | 4u | 8u)) != 0u) return false;
+        }
+        return true;
+    };
+
+    auto isClearForOutskirtLot = [&](float cx, float cz, float halfExtent) -> bool {
+        // Stay outside Central Downtown Grid, Emerald Central Park & Grand Theft City Zoo
+        if (cx > -226.0f && cx < 226.0f && cz > -226.0f && cz < 186.0f) return false;
+        if (cx >  136.0f && cx < 370.0f && cz > -298.0f && cz < -62.0f) return false;
+        if (!isClearOfRoadsAndTrails(cx, cz, halfExtent)) return false;
+        // Ensure zero overlap with any existing carved building pad
+        for (const auto& pad : m_carvedPads) {
+            float padR = std::max(pad.halfW, pad.halfD);
+            float minSep = padR + halfExtent + 3.2f;
+            float dx = cx - pad.cx;
+            float dz = cz - pad.cz;
+            if (dx * dx + dz * dz < minSep * minSep) return false;
+        }
+        return true;
+    };
+
+    for (size_t ei = 0; ei < m_roadEdges.size(); ++ei) {
+        const auto& edge = m_roadEdges[ei];
+        if (edge.isGrid) continue;
+        Vec2 a = m_roadNodes[size_t(edge.u)].pos;
+        Vec2 b = m_roadNodes[size_t(edge.v)].pos;
+        Vec2 ab = b - a;
+        float len = ab.length();
+        if (len < 8.0f) continue;
+        Vec2 dir = ab / len;
+        Vec2 perp{-dir.y, dir.x};
+        float roadYaw = std::atan2(dir.x, dir.y);
+        Vec2 mid = (a + b) * 0.5f;
+
+        for (float side : {-1.0f, 1.0f}) {
+            float setback = edge.halfWidth + rng.range(13.5f, 20.5f);
+            Vec2 lotPos = mid + perp * (side * setback) + dir * rng.range(-4.5f, 4.5f);
+            DistrictType dist = getDistrict(lotPos.x, lotPos.y);
+            if (dist == DistrictType::Ocean || dist == DistrictType::CentralPark || dist == DistrictType::Zoo) continue;
+
+            // Facing inward toward the winding road curve!
+            float faceYaw = roadYaw + (side > 0.0f ? -HALF_PI : HALF_PI) + rng.range(-0.10f, 0.10f);
+
+            if (dist == DistrictType::PineForest) {
+                // Keep Whispering Pines Forest 92% wild! Only rare secluded mountain cabins along the 2 forest roads.
+                if (rng.next01() < 0.08f && isClearForOutskirtLot(lotPos.x, lotPos.y, 10.5f)) {
+                    PendingBuilding b;
+                    b.mesh = MeshID::VillaBuilding;
+                    b.cx = lotPos.x; b.cz = lotPos.y; b.yaw = faceYaw;
+                    b.w = rng.range(11.0f, 14.0f); b.d = rng.range(10.0f, 13.0f); b.h = rng.range(7.2f, 9.6f);
+                    b.tint = {0.72f, 0.54f, 0.38f}; // Warm rustic timber lodge
+                    b.mat = MaterialType::WoodMetal;
+                    b.rough = 0.84f; b.metal = 0.0f; b.emissive = 0.35f;
+                    b.dist = dist;
+                    b.colliderScale = 0.46f;
+                    registerBuildingWithPad(b, 5.5f);
+                }
+                continue;
+            }
+
+            if (dist == DistrictType::IndustrialDocks) {
+                if (rng.next01() < 0.52f && isClearForOutskirtLot(lotPos.x, lotPos.y, 18.5f)) {
+                    PendingBuilding b;
+                    b.mesh = MeshID::WarehouseBuilding;
+                    b.cx = lotPos.x; b.cz = lotPos.y; b.yaw = faceYaw;
+                    b.w = rng.range(26.0f, 34.0f); b.d = rng.range(18.0f, 24.0f); b.h = rng.range(11.5f, 16.5f);
+                    b.tint = {0.78f, 0.80f, 0.83f};
+                    b.mat = MaterialType::WoodMetal;
+                    b.rough = 0.62f; b.metal = 0.42f; b.emissive = 0.0f;
+                    b.dist = dist;
+                    b.colliderScale = 0.49f;
+                    registerBuildingWithPad(b, 5.2f);
+                } else if (rng.next01() < 0.45f && isClearForOutskirtLot(lotPos.x, lotPos.y, 12.0f)) {
+                    float yardY = std::max(GROUND_LEVEL + 0.1f, sampleHeightGridBilinear(m_heightmap, lotPos.x, lotPos.y));
+                    m_carvedPads.push_back(BuildingPad{lotPos.x, lotPos.y, 11.0f, 9.0f, 0.0f, yardY, 4.5f, kBiomeUrban});
+                    for (float rz : {-4.2f, 4.2f}) {
+                        PendingCrateStack cs;
+                        cs.px = lotPos.x; cs.pz = lotPos.y + rz; cs.padY = yardY;
+                        cs.stackH = 1 + int(rng.nextU32() % 2);
+                        cs.colors[0] = containerColors[rng.nextU32() % containerColors.size()];
+                        cs.colors[1] = containerColors[rng.nextU32() % containerColors.size()];
+                        cs.dist = dist;
+                        pendingCrates.push_back(cs);
+                    }
+                }
+                continue;
+            }
+
+            float distToDowntown = std::sqrt(lotPos.x * lotPos.x + lotPos.y * lotPos.y);
+            if (dist == DistrictType::Midtown && distToDowntown < 385.0f && rng.next01() < 0.68f) {
+                float w = rng.range(16.0f, 21.0f);
+                float d = rng.range(15.0f, 19.0f);
+                if (isClearForOutskirtLot(lotPos.x, lotPos.y, std::max(w, d) * 0.58f)) {
+                    bool modernGlass = rng.next01() < 0.35f;
+                    PendingBuilding b;
+                    b.mesh = MeshID::MidriseBuilding;
+                    b.cx = lotPos.x; b.cz = lotPos.y; b.yaw = faceYaw;
+                    b.w = w; b.d = d; b.h = rng.range(16.0f, 34.0f);
+                    b.tint = modernGlass ? glassTints[rng.nextU32() % glassTints.size()]
+                                         : midriseTints[rng.nextU32() % midriseTints.size()];
+                    b.mat = modernGlass ? MaterialType::GlassFacade : MaterialType::BrickFacade;
+                    b.rough = modernGlass ? 0.22f : 0.78f;
+                    b.metal = modernGlass ? 0.28f : 0.04f;
+                    b.emissive = modernGlass ? 0.82f : 0.58f;
+                    b.dist = dist;
+                    registerBuildingWithPad(b, 4.8f);
+                }
+            } else {
+                // Scenic winding-roadside Residential Hills & Beach Coast Villas + lush yards!
+                float w = rng.range(12.0f, 16.5f);
+                float d = rng.range(11.5f, 15.5f);
+                if (rng.next01() < 0.74f && isClearForOutskirtLot(lotPos.x, lotPos.y, std::max(w, d) * 0.62f)) {
+                    PendingBuilding b;
+                    b.mesh = MeshID::VillaBuilding;
+                    b.cx = lotPos.x; b.cz = lotPos.y; b.yaw = faceYaw;
+                    b.w = w; b.d = d; b.h = rng.range(8.0f, 12.2f);
+                    b.tint = villaTints[rng.nextU32() % villaTints.size()];
+                    b.mat = MaterialType::BrickFacade;
+                    b.rough = 0.80f; b.metal = 0.0f; b.emissive = 0.40f;
+                    b.dist = dist;
+                    b.colliderScale = 0.46f;
+                    registerBuildingWithPad(b, 5.6f);
+
+                    // Yard palms/trees & bushes framing the winding neighborhood road
+                    Vec2 yardTree = lotPos + dir * rng.range(-8.5f, 8.5f) - perp * (side * rng.range(6.0f, 8.5f));
+                    if (isClearOfRoadsAndTrails(yardTree.x, yardTree.y, 2.2f)) {
+                        if (dist == DistrictType::BeachCoast) {
+                            queuePalm(yardTree.x, yardTree.y, rng.range(0.92f, 1.25f), rng.range(0.0f, TWO_PI));
+                        } else {
+                            queueTree(yardTree.x, yardTree.y, rng.range(0.88f, 1.20f));
+                        }
+                        queueBush(yardTree.x + rng.range(-2.2f, 2.2f), yardTree.y + rng.range(-2.2f, 2.2f), rng.range(0.85f, 1.15f));
+                    }
+                } else if (isClearOfRoadsAndTrails(lotPos.x, lotPos.y, 2.5f)) {
+                    if (dist == DistrictType::BeachCoast) {
+                        queuePalm(lotPos.x, lotPos.y, rng.range(0.95f, 1.32f), rng.range(0.0f, TWO_PI));
+                    } else {
+                        queueTree(lotPos.x, lotPos.y, rng.range(0.95f, 1.35f));
+                    }
+                    queueBush(lotPos.x + rng.range(-3.0f, 3.0f), lotPos.y + rng.range(-3.0f, 3.0f), 1.0f);
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // PHASE 3C: Dense Organic Whispering Pines Forest + Trailside Nature Props
+    //   Strictly respects m_featureMask so ZERO trees/boulders block dirt trails or roads!
+    // ------------------------------------------------------------------------
+    for (int t = 0; t < 2400; ++t) {
+        float px = rng.range(-690.0f, 690.0f);
+        float pz = rng.range(-710.0f, 610.0f);
+        if (evaluateSolidLandSignedDist(px, pz) < 12.0f) continue;
+        // Skip Downtown Grid, Central Park & Zoo (already landscaped above)
+        if (px > -224.0f && px < 224.0f && pz > -224.0f && pz < 188.0f) continue;
+        if (px >  140.0f && px < 364.0f && pz > -292.0f && pz < -68.0f) continue;
+        if (!isClearOfRoadsAndTrails(px, pz, 2.6f)) continue;
+
+        // Avoid placing trees inside any carved building pad
+        bool hitsPad = false;
+        for (const auto& pad : m_carvedPads) {
+            float pr = std::max(pad.halfW, pad.halfD) + 2.8f;
+            float dx = px - pad.cx;
+            float dz = pz - pad.cz;
+            if (dx * dx + dz * dz < pr * pr) { hitsPad = true; break; }
+        }
+        if (hitsPad) continue;
+
+        DistrictType dist = getDistrict(px, pz);
+        if (dist == DistrictType::PineForest) {
+            // Spawn natural dense pine groves (1 hero pine + 1-2 companion pines!) around clearings & dirt trails
+            queuePine(px, pz, rng.range(0.98f, 1.82f));
+            int companions = 1 + int(rng.nextU32() % 2);
+            for (int c = 0; c < companions; ++c) {
+                float cx2 = px + rng.range(-9.5f, 9.5f);
+                float cz2 = pz + rng.range(-9.5f, 9.5f);
+                if (isClearOfRoadsAndTrails(cx2, cz2, 2.2f)) {
+                    queuePine(cx2, cz2, rng.range(0.88f, 1.56f));
+                }
+            }
+            if (rng.next01() < 0.48f) {
+                float bx = px + rng.range(-4.2f, 4.2f);
+                float bz = pz + rng.range(-4.2f, 4.2f);
+                if (isClearOfRoadsAndTrails(bx, bz, 1.6f)) {
+                    queueBush(bx, bz, rng.range(0.85f, 1.42f));
+                }
+            }
+            if (rng.next01() < 0.16f) {
+                float rx = px + rng.range(-6.5f, 6.5f);
+                float rz = pz + rng.range(-6.5f, 6.5f);
+                if (isClearOfRoadsAndTrails(rx, rz, 2.4f)) {
+                    queueBoulder(rx, rz, rng.range(1.2f, 2.5f));
+                }
+            }
+        } else if (dist == DistrictType::BeachCoast) {
+            if (rng.next01() < 0.42f) {
+                queuePalm(px, pz, rng.range(0.90f, 1.32f), rng.range(0.0f, TWO_PI));
+            }
+        } else if (dist == DistrictType::ResidentialHills || dist == DistrictType::Midtown) {
+            if (rng.next01() < 0.36f) {
+                if (rng.next01() < 0.28f) queuePine(px, pz, rng.range(0.92f, 1.35f));
+                else                      queueTree(px, pz, rng.range(0.92f, 1.38f));
+                if (rng.next01() < 0.30f) {
+                    queueBush(px + rng.range(-3.2f, 3.2f), pz + rng.range(-3.2f, 3.2f), rng.range(0.85f, 1.25f));
+                }
+            }
+        }
+    }
+
+    // Place rustic wooden benches & trailside pine clusters framing the 6 Forest Dirt Trails!
+    for (size_t ti = 0; ti < m_dirtTrails.size(); ti += 5) {
+        const auto& seg = m_dirtTrails[ti];
+        Vec2 ab = seg.b - seg.a;
+        float len = ab.length();
+        if (len < 2.0f) continue;
+        Vec2 dir = ab / len;
+        Vec2 perp{-dir.y, dir.x};
+        Vec2 mid = (seg.a + seg.b) * 0.5f;
+        float trailYaw = std::atan2(dir.x, dir.y);
+        float side = ((ti / 5) & 1) ? 1.0f : -1.0f;
+        Vec2 benchPos = mid + perp * (side * (seg.halfWidth + 2.4f));
+        if (evaluateSolidLandSignedDist(benchPos.x, benchPos.y) > 10.0f &&
+            (sampleFeatureMask(benchPos.x, benchPos.y) & (2u | 4u)) == 0u) {
+            queueBench(benchPos.x, benchPos.y, trailYaw + (side > 0.0f ? -HALF_PI : HALF_PI));
+            if ((ti % 10) == 0) {
+                Vec2 rockPos = mid - perp * (side * (seg.halfWidth + 3.4f));
+                if (isClearOfRoadsAndTrails(rockPos.x, rockPos.y, 1.4f)) {
+                    queueBoulder(rockPos.x, rockPos.y, rng.range(1.0f, 1.8f));
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------
     // PHASE 4: Carve Building Pads, Recess Roadbeds (-0.38m) & Bake 8-Level Quadtree!
     // ------------------------------------------------------------------------
     carveBuildingPadsIntoHeightmap();
@@ -2190,18 +2776,23 @@ void CityWorld::generate(uint32_t seed) {
         m_destructibleProps.push_back(dp);
     };
 
-    // High-density 12-strip Hermite road arm (~4.65m per strip) matching recessed roadbed to <1cm!
-    auto emitSlopedRoadArm = [&](Vec2 a, float ha, Vec2 b, float hb, float yaw, bool emitSidewalks) {
-        constexpr int SUBDIV = 12;
+    // Subdivided Hermite road arm matching recessed roadbed to <1cm (handles BOTH grid boulevards & curved winding roads!)
+    auto emitSlopedRoadArm = [&](Vec2 a, float ha, Vec2 b, float hb, float yaw, float roadWidth, bool isGrid, bool emitSidewalks, float yBias) {
+        const int SUBDIV = isGrid ? 12 : 6;
         Vec2 ab = b - a;
         float totalLen = ab.length();
-        if (totalLen <= ROAD_WIDTH + 1.0f) return;
+        float halfW = roadWidth * 0.5f;
+        if (isGrid && totalLen <= roadWidth + 1.0f) return;
+        if (totalLen <= 2.0f) return;
         Vec2 dir = ab / totalLen;
         Vec2 perp{-dir.y, dir.x};
 
-        float startD = ROAD_WIDTH * 0.5f;
-        float endD   = totalLen - ROAD_WIDTH * 0.5f;
+        // For Downtown Grid arms: stop flush at the 16m flat intersection pad.
+        // For Winding Outskirts curves: extend +/- 0.36*halfW over the bend vertex so curved turns have ZERO corner gaps!
+        float startD = isGrid ? halfW : (-halfW * 0.36f);
+        float endD   = isGrid ? (totalLen - halfW) : (totalLen + halfW * 0.36f);
         float span   = endD - startD;
+        if (span <= 0.5f) return;
         float step   = span / float(SUBDIV);
 
         for (int s = 0; s < SUBDIV; ++s) {
@@ -2211,24 +2802,29 @@ void CityWorld::generate(uint32_t seed) {
             float d1 = startD + t1 * span;
             Vec2 pm  = a + dir * ((d0 + d1) * 0.5f);
 
-            float h0 = evalRoadHermite(ha, hb, t0);
-            float h1 = evalRoadHermite(ha, hb, t1);
-            float hm = 0.5f * (h0 + h1) + 0.02f;
+            float s0 = clampf(d0 / totalLen, 0.0f, 1.0f);
+            float s1 = clampf(d1 / totalLen, 0.0f, 1.0f);
+            float h0 = evalRoadHermite(ha, hb, s0);
+            float h1 = evalRoadHermite(ha, hb, s1);
+            float hm = 0.5f * (h0 + h1) + yBias;
             float dh = h1 - h0;
             float pitch = -std::atan2(dh, step);
             float len3D = std::sqrt(step * step + dh * dh) + 0.14f;
 
             m_staticInstances.push_back(makeStaticInst(
                 MeshID::RoadSegment,
-                Mat4::trs({pm.x, hm, pm.y}, yaw, pitch, 0.0f, {ROAD_WIDTH, 1.8f, len3D}),
-                {1.0f, 1.0f, 1.0f}, MaterialType::Asphalt, 0.76f, 0.0f, 0.0f, false
+                Mat4::trs({pm.x, hm, pm.y}, yaw, pitch, 0.0f, {roadWidth, 1.8f, len3D}),
+                isGrid ? Vec3{1.0f, 1.0f, 1.0f} : Vec3{0.92f, 0.91f, 0.90f},
+                MaterialType::Asphalt, isGrid ? 0.76f : 0.80f, 0.0f, 0.0f, false
             ));
 
             if (emitSidewalks) {
-                float swOff = ROAD_WIDTH * 0.5f + SIDEWALK_WIDTH * 0.5f + 0.04f;
+                float swOff = halfW + SIDEWALK_WIDTH * 0.5f + 0.04f;
                 for (float side : {-1.0f, 1.0f}) {
                     Vec2 sp = pm + perp * (side * swOff);
                     if (evaluateSolidLandSignedDist(sp.x, sp.y) < 3.5f) continue;
+                    // Avoid placing sidewalk slabs across intersecting asphalt on curved transitions
+                    if (!isGrid && (sampleFeatureMask(sp.x, sp.y) & 2u) != 0u) continue;
                     float swH = 2.8f;
                     float swTop = hm + 0.14f;
                     m_staticInstances.push_back(makeStaticInst(
@@ -2241,220 +2837,205 @@ void CityWorld::generate(uint32_t seed) {
         }
     };
 
+    // 5A. Node Intersection Pads, Downtown Signals & Street Furniture
     for (size_t i = 0; i < m_roadNodes.size(); ++i) {
         const auto& n = m_roadNodes[i];
-        int gx = int(std::round(n.pos.x / BLOCK_SIZE));
-        int gz = int(std::round(n.pos.y / BLOCK_SIZE));
-
-        // Dead-flat intersection asphalt pad matching the flat intersection landing at nodeElev[i]!
         float hNode = getGroundHeight(n.pos.x, n.pos.y);
-        m_staticInstances.push_back(makeStaticInst(
-            MeshID::RoadSegment,
-            Mat4::trs({n.pos.x, hNode + 0.02f, n.pos.y}, 0.0f, 0.0f, 0.0f, {ROAD_WIDTH + 0.18f, 1.0f, ROAD_WIDTH + 0.18f}),
-            {0.84f, 0.84f, 0.86f}, MaterialType::Asphalt, 0.78f, 0.0f, 0.0f, false
-        ));
 
         int deg = 0;
         for (int d = 0; d < 4; ++d) {
             if (n.neighbors[d] >= 0) ++deg;
         }
 
-        bool inSignalCore = (std::abs(gx) <= 3 && std::abs(gz) <= 2) ||
-                            (std::abs(gx) <= 4 && std::abs(gz) <= 3 && ((gx + gz) & 1) == 0);
-        if (n.hasTrafficLight && deg >= 3 && inSignalCore) {
-            float off = ROAD_WIDTH * 0.5f + 1.35f;
-            if (evaluateSolidLandSignedDist(n.pos.x + off, n.pos.y + off) > 3.0f) {
-                placeTrafficGantry(static_cast<int>(i), n.pos.x + off, n.pos.y + off, PI, true);
-            }
-            if (evaluateSolidLandSignedDist(n.pos.x - off, n.pos.y - off) > 3.0f) {
-                placeTrafficGantry(static_cast<int>(i), n.pos.x - off, n.pos.y - off, HALF_PI, false);
-            }
-        }
+        if (n.isGridNode) {
+            int gx = int(std::round(n.pos.x / BLOCK_SIZE));
+            int gz = int(std::round(n.pos.y / BLOCK_SIZE));
 
-        if (std::abs(gx) <= 4 && std::abs(gz) <= 3 && deg >= 3) {
-            float curbOff = ROAD_WIDTH * 0.5f + 0.95f;
-            float hx = n.pos.x - curbOff;
-            float hz = n.pos.y + curbOff + 3.2f;
-            if (evaluateSolidLandSignedDist(hx, hz) > 4.0f) {
-                m_staticInstances.push_back(makeStaticInst(
-                    MeshID::FireHydrant,
-                    Mat4::trs({hx, getGroundHeight(hx, hz) + 0.04f, hz}, HALF_PI, 0.0f, 0.0f, Vec3(1.0f)),
-                    {0.88f, 0.14f, 0.10f}, MaterialType::CarPaint, 0.24f, 0.45f, 0.0f, true
-                ));
-            }
-            if (((gx + gz) & 1) == 0) {
-                float mx = n.pos.x + curbOff + 0.6f;
-                float mz = n.pos.y - curbOff - 3.6f;
-                if (evaluateSolidLandSignedDist(mx, mz) > 4.0f) {
-                    m_staticInstances.push_back(makeStaticInst(
-                        MeshID::Mailbox,
-                        Mat4::trs({mx, getGroundHeight(mx, mz) + 0.04f, mz}, -HALF_PI, 0.0f, 0.0f, Vec3(1.0f)),
-                        {0.14f, 0.30f, 0.66f}, MaterialType::CarPaint, 0.26f, 0.42f, 0.0f, true
-                    ));
+            // Dead-flat intersection asphalt pad matching the flat intersection landing at nodeElev[i]!
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::RoadSegment,
+                Mat4::trs({n.pos.x, hNode + 0.020f, n.pos.y}, 0.0f, 0.0f, 0.0f, {ROAD_WIDTH + 0.18f, 1.0f, ROAD_WIDTH + 0.18f}),
+                {0.84f, 0.84f, 0.86f}, MaterialType::Asphalt, 0.78f, 0.0f, 0.0f, false
+            ));
+
+            if (n.hasTrafficLight && deg >= 3) {
+                float off = ROAD_WIDTH * 0.5f + 1.35f;
+                if (evaluateSolidLandSignedDist(n.pos.x + off, n.pos.y + off) > 3.0f) {
+                    placeTrafficGantry(static_cast<int>(i), n.pos.x + off, n.pos.y + off, PI, true);
+                }
+                if (evaluateSolidLandSignedDist(n.pos.x - off, n.pos.y - off) > 3.0f) {
+                    placeTrafficGantry(static_cast<int>(i), n.pos.x - off, n.pos.y - off, HALF_PI, false);
                 }
             }
-            if (((gx * 3 + gz) & 1) == 0) {
-                float tx = n.pos.x + curbOff + 0.5f;
-                float tz = n.pos.y + curbOff + 3.4f;
-                if (evaluateSolidLandSignedDist(tx, tz) > 4.0f) {
+
+            if (deg >= 3) {
+                float curbOff = ROAD_WIDTH * 0.5f + 0.95f;
+                float hx = n.pos.x - curbOff;
+                float hz = n.pos.y + curbOff + 3.2f;
+                if (evaluateSolidLandSignedDist(hx, hz) > 4.0f) {
                     m_staticInstances.push_back(makeStaticInst(
-                        MeshID::TrashBin,
-                        Mat4::trs({tx, getGroundHeight(tx, tz) + 0.04f, tz}, 0.0f, 0.0f, 0.0f, Vec3(1.0f)),
-                        {0.24f, 0.36f, 0.30f}, MaterialType::WoodMetal, 0.52f, 0.48f, 0.0f, true
+                        MeshID::FireHydrant,
+                        Mat4::trs({hx, getGroundHeight(hx, hz) + 0.04f, hz}, HALF_PI, 0.0f, 0.0f, Vec3(1.0f)),
+                        {0.88f, 0.14f, 0.10f}, MaterialType::CarPaint, 0.24f, 0.45f, 0.0f, true
                     ));
                 }
-            }
-        }
-
-        // +X Road Arm (dir 0)
-        int nbX = n.neighbors[0];
-        if (nbX >= 0) {
-            const auto& m = m_roadNodes[size_t(nbX)];
-            float hNbX = getGroundHeight(m.pos.x, m.pos.y);
-            float midX = (n.pos.x + m.pos.x) * 0.5f;
-            bool urbanSW = (std::abs(gx) <= 4 && std::abs(gz) <= 4);
-            emitSlopedRoadArm(n.pos, hNode, m.pos, hNbX, HALF_PI, urbanSW);
-
-            bool placeLamp = (std::abs(n.pos.x) <= 440.0f && std::abs(n.pos.y) <= 440.0f) && ((gz & 1) == 0);
-            if (placeLamp) {
-                float lz = n.pos.y - (ROAD_WIDTH * 0.5f + 1.25f);
-                float ly = getGroundHeight(midX, lz) + 0.04f;
-                m_staticInstances.push_back(makeStaticInst(
-                    MeshID::StreetLamp,
-                    Mat4::trs({midX, ly, lz}, 0.0f, 0.0f, 0.0f, Vec3(1.0f)),
-                    {0.92f, 0.94f, 0.96f}, MaterialType::WoodMetal, 0.36f, 0.78f, 0.0f, true
-                ));
-                m_streetLamps.push_back(StreetLampInfo{{midX, ly + 7.15f, lz + 2.15f}, 0.0f});
-            }
-
-            if (std::abs(gx) <= 4 && std::abs(gz) <= 3) {
-                float swZ = n.pos.y - (ROAD_WIDTH * 0.5f + 1.85f);
-                bool coastalAv = (gz >= 2 || std::abs(gx) >= 4);
-                for (float dxOff : {-14.0f, 14.0f}) {
-                    float tx = midX + dxOff;
-                    if (evaluateSolidLandSignedDist(tx, swZ) > 5.0f) {
-                        float ty = getGroundHeight(tx, swZ) + 0.04f;
-                        if (coastalAv) {
-                            Mat4 pm = Mat4::trs({tx, ty, swZ}, rng.range(0.0f, TWO_PI), 0.0f, 0.0f, Vec3(rng.range(0.88f, 1.08f)));
-                            m_staticInstances.push_back(makeStaticInst(MeshID::PalmTrunk, pm, {0.92f, 0.84f, 0.74f}, MaterialType::WoodMetal, 0.88f, 0.0f, 0.0f, true));
-                            m_staticInstances.push_back(makeStaticInst(MeshID::PalmFronds, pm, {0.88f, 1.00f, 0.84f}, MaterialType::Foliage, 0.74f, 0.0f, 0.0f, true));
-                        } else if (((gx + gz) & 1) == 0) {
-                            Mat4 tm = Mat4::trs({tx, ty, swZ}, rng.range(0.0f, TWO_PI), 0.0f, 0.0f, Vec3(rng.range(0.76f, 0.94f)));
-                            m_staticInstances.push_back(makeStaticInst(MeshID::TreeTrunk, tm, {0.92f, 0.84f, 0.76f}, MaterialType::WoodMetal, 0.90f, 0.0f, 0.0f, true));
-                            m_staticInstances.push_back(makeStaticInst(MeshID::TreeCanopy, tm, {0.88f, 1.00f, 0.86f}, MaterialType::Foliage, 0.76f, 0.0f, 0.0f, true));
-                        }
+                if (((gx + gz) & 1) == 0) {
+                    float mx = n.pos.x + curbOff + 0.6f;
+                    float mz = n.pos.y - curbOff - 3.6f;
+                    if (evaluateSolidLandSignedDist(mx, mz) > 4.0f) {
                         m_staticInstances.push_back(makeStaticInst(
-                            MeshID::BushCluster,
-                            Mat4::trs({tx, ty, swZ}, rng.range(0.0f, TWO_PI), 0.0f, 0.0f, Vec3(0.72f)),
-                            {0.86f, 0.98f, 0.84f}, MaterialType::Foliage, 0.78f, 0.0f, 0.0f, false
+                            MeshID::Mailbox,
+                            Mat4::trs({mx, getGroundHeight(mx, mz) + 0.04f, mz}, -HALF_PI, 0.0f, 0.0f, Vec3(1.0f)),
+                            {0.14f, 0.30f, 0.66f}, MaterialType::CarPaint, 0.26f, 0.42f, 0.0f, true
+                        ));
+                    }
+                }
+                if (((gx * 3 + gz) & 1) == 0) {
+                    float tx = n.pos.x + curbOff + 0.5f;
+                    float tz = n.pos.y + curbOff + 3.4f;
+                    if (evaluateSolidLandSignedDist(tx, tz) > 4.0f) {
+                        m_staticInstances.push_back(makeStaticInst(
+                            MeshID::TrashBin,
+                            Mat4::trs({tx, getGroundHeight(tx, tz) + 0.04f, tz}, 0.0f, 0.0f, 0.0f, Vec3(1.0f)),
+                            {0.24f, 0.36f, 0.30f}, MaterialType::WoodMetal, 0.52f, 0.48f, 0.0f, true
                         ));
                     }
                 }
             }
-
-            if (std::abs(gx) <= 3 && (gz == 0 || gz == 2 || gz == -2) && ((gx & 1) == 0)) {
-                float bsz = n.pos.y + (ROAD_WIDTH * 0.5f + 2.1f);
-                if (evaluateSolidLandSignedDist(midX + 6.0f, bsz) > 4.0f) {
-                    float bsy = getGroundHeight(midX + 6.0f, bsz) + 0.04f;
-                    m_staticInstances.push_back(makeStaticInst(
-                        MeshID::BusStop,
-                        Mat4::trs({midX + 6.0f, bsy, bsz}, PI, 0.0f, 0.0f, Vec3(1.0f)),
-                        {0.94f, 0.96f, 0.98f}, MaterialType::WoodMetal, 0.34f, 0.65f, 0.0f, true
-                    ));
-                    m_staticInstances.push_back(makeStaticInst(
-                        MeshID::TrashBin,
-                        Mat4::trs({midX + 8.9f, getGroundHeight(midX + 8.9f, bsz) + 0.04f, bsz}, 0.0f, 0.0f, 0.0f, Vec3(1.0f)),
-                        {0.24f, 0.36f, 0.30f}, MaterialType::WoodMetal, 0.52f, 0.48f, 0.0f, true
-                    ));
-                    m_pedSpawnPoints.push_back({midX + 5.2f, getGroundHeight(midX + 5.2f, bsz - 1.0f), bsz - 1.0f});
-                    m_pedSpawnPoints.push_back({midX + 7.0f, getGroundHeight(midX + 7.0f, bsz - 1.0f), bsz - 1.0f});
+        } else if (deg >= 3) {
+            // Winding 3-way T/Y-junction solid asphalt cap aligned to the first incident road arm!
+            float jYaw = 0.0f;
+            for (int d = 0; d < 4; ++d) {
+                if (n.neighbors[d] >= 0) {
+                    Vec2 dv = m_roadNodes[size_t(n.neighbors[d])].pos - n.pos;
+                    jYaw = std::atan2(dv.x, dv.y);
+                    break;
                 }
             }
-
-            if (std::abs(n.pos.x) <= 360.0f && std::abs(n.pos.y) <= 220.0f && m_parkedCarSpawns.size() < 56) {
-                if (rng.next01() < 0.40f || (std::abs(n.pos.x) <= 72.0f && std::abs(n.pos.y) <= 72.0f)) {
-                    float cxCar = midX - 10.0f;
-                    float czCar = n.pos.y + 5.6f;
-                    bool inBridgeApproach = (czCar >= 180.0f && czCar <= 396.0f) &&
-                        (std::abs(cxCar - 288.0f) < 12.0f || std::abs(cxCar - 432.0f) < 12.0f);
-                    if (!inBridgeApproach) {
-                        m_parkedCarSpawns.push_back({cxCar, getGroundHeight(cxCar, czCar), czCar});
-                    }
-                }
-            }
+            float padW = n.roadHalfWidth * 2.15f;
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::RoadSegment,
+                Mat4::trs({n.pos.x, hNode + 0.013f, n.pos.y}, jYaw, 0.0f, 0.0f, {padW, 1.2f, padW}),
+                {0.86f, 0.85f, 0.86f}, MaterialType::Asphalt, 0.80f, 0.0f, 0.0f, false
+            ));
         }
+    }
 
-        // +Z Road Arm (dir 2)
-        int nbZ = n.neighbors[2];
-        if (nbZ >= 0) {
-            const auto& m = m_roadNodes[size_t(nbZ)];
-            float hNbZ = getGroundHeight(m.pos.x, m.pos.y);
-            float midZ = (n.pos.y + m.pos.y) * 0.5f;
-            bool urbanSW = (std::abs(gx) <= 4 && std::abs(gz) <= 4);
-            emitSlopedRoadArm(n.pos, hNode, m.pos, hNbZ, 0.0f, urbanSW);
+    // 5B. Emit All Road Arms (Downtown Grid Boulevards + Organic Curved Outskirts & Mountain Roads!)
+    for (size_t ei = 0; ei < m_roadEdges.size(); ++ei) {
+        const auto& edge = m_roadEdges[ei];
+        const auto& n = m_roadNodes[size_t(edge.u)];
+        const auto& m = m_roadNodes[size_t(edge.v)];
+        float hU = getGroundHeight(n.pos.x, n.pos.y);
+        float hV = getGroundHeight(m.pos.x, m.pos.y);
+        Vec2 ab = m.pos - n.pos;
+        float len = ab.length();
+        if (len < 2.0f) continue;
+        Vec2 dir = ab / len;
+        Vec2 perp{-dir.y, dir.x};
+        Vec2 mid = (n.pos + m.pos) * 0.5f;
+        float armYaw = std::atan2(dir.x, dir.y);
+        float roadW = edge.halfWidth * 2.0f;
+        // 7mm alternating offset on curved segments prevents any coplanar Z-fighting at bend overlaps!
+        float yBias = edge.isGrid ? 0.020f : ((ei & 1u) ? 0.025f : 0.018f);
 
-            bool placeLamp = (std::abs(n.pos.x) <= 440.0f && std::abs(n.pos.y) <= 440.0f) && ((gx & 1) == 0);
-            if (placeLamp) {
-                float lx = n.pos.x - (ROAD_WIDTH * 0.5f + 1.25f);
-                float ly = getGroundHeight(lx, midZ) + 0.04f;
+        emitSlopedRoadArm(n.pos, hU, m.pos, hV, armYaw, roadW, edge.isGrid, edge.hasSidewalks, yBias);
+
+        if (edge.isGrid) {
+            int gx = int(std::round(n.pos.x / BLOCK_SIZE));
+            int gz = int(std::round(n.pos.y / BLOCK_SIZE));
+            bool alongX = std::abs(dir.x) > std::abs(dir.y);
+
+            if ((alongX && ((gz & 1) == 0)) || (!alongX && ((gx & 1) == 0))) {
+                Vec2 lampP = mid + (alongX ? Vec2{0.0f, -(ROAD_WIDTH * 0.5f + 1.25f)}
+                                           : Vec2{-(ROAD_WIDTH * 0.5f + 1.25f), 0.0f});
+                float ly = getGroundHeight(lampP.x, lampP.y) + 0.04f;
+                float lYaw = alongX ? 0.0f : HALF_PI;
                 m_staticInstances.push_back(makeStaticInst(
                     MeshID::StreetLamp,
-                    Mat4::trs({lx, ly, midZ}, HALF_PI, 0.0f, 0.0f, Vec3(1.0f)),
+                    Mat4::trs({lampP.x, ly, lampP.y}, lYaw, 0.0f, 0.0f, Vec3(1.0f)),
                     {0.92f, 0.94f, 0.96f}, MaterialType::WoodMetal, 0.36f, 0.78f, 0.0f, true
                 ));
-                m_streetLamps.push_back(StreetLampInfo{{lx + 2.15f, ly + 7.15f, midZ}, HALF_PI});
+                Vec3 bulbOff = alongX ? Vec3{0.0f, 7.15f, 2.15f} : Vec3{2.15f, 7.15f, 0.0f};
+                m_streetLamps.push_back(StreetLampInfo{{lampP.x + bulbOff.x, ly + bulbOff.y, lampP.y + bulbOff.z}, lYaw});
             }
 
-            if (std::abs(gx) <= 4 && std::abs(gz) <= 3) {
-                float swX = n.pos.x - (ROAD_WIDTH * 0.5f + 1.85f);
-                bool coastalAv = (gz >= 1 || std::abs(gx) >= 4);
-                for (float dzOff : {-14.0f, 14.0f}) {
-                    float tz = midZ + dzOff;
-                    if (evaluateSolidLandSignedDist(swX, tz) > 5.0f) {
-                        float ty = getGroundHeight(swX, tz) + 0.04f;
-                        if (coastalAv || gx == 0) {
-                            Mat4 pm = Mat4::trs({swX, ty, tz}, rng.range(0.0f, TWO_PI), 0.0f, 0.0f, Vec3(rng.range(0.88f, 1.08f)));
-                            m_staticInstances.push_back(makeStaticInst(MeshID::PalmTrunk, pm, {0.92f, 0.84f, 0.74f}, MaterialType::WoodMetal, 0.88f, 0.0f, 0.0f, true));
-                            m_staticInstances.push_back(makeStaticInst(MeshID::PalmFronds, pm, {0.88f, 1.00f, 0.84f}, MaterialType::Foliage, 0.74f, 0.0f, 0.0f, true));
-                        } else if (((gx + gz) & 1) == 1) {
-                            Mat4 tm = Mat4::trs({swX, ty, tz}, rng.range(0.0f, TWO_PI), 0.0f, 0.0f, Vec3(rng.range(0.78f, 0.96f)));
-                            m_staticInstances.push_back(makeStaticInst(MeshID::TreeTrunk, tm, {0.92f, 0.84f, 0.76f}, MaterialType::WoodMetal, 0.90f, 0.0f, 0.0f, true));
-                            m_staticInstances.push_back(makeStaticInst(MeshID::TreeCanopy, tm, {0.88f, 1.00f, 0.86f}, MaterialType::Foliage, 0.76f, 0.0f, 0.0f, true));
-                        }
-                        if (gx == 0 || ((gx + gz) & 1) == 0) {
-                            float by = getGroundHeight(swX - 0.5f, midZ) + 0.04f;
-                            m_staticInstances.push_back(makeStaticInst(
-                                MeshID::BenchProp,
-                                Mat4::trs({swX - 0.5f, by, midZ}, HALF_PI, 0.0f, 0.0f, Vec3(1.0f)),
-                                {0.86f, 0.68f, 0.48f}, MaterialType::WoodMetal, 0.68f, 0.15f, 0.0f, true
-                            ));
-                        }
+            // Downtown sidewalk trees, palms & benches
+            bool coastalAv = (gz >= 1);
+            for (float dOff : {-14.0f, 14.0f}) {
+                Vec2 tp = mid + dir * dOff + (alongX ? Vec2{0.0f, -(ROAD_WIDTH * 0.5f + 1.85f)}
+                                                     : Vec2{-(ROAD_WIDTH * 0.5f + 1.85f), 0.0f});
+                if (evaluateSolidLandSignedDist(tp.x, tp.y) > 5.0f && (sampleFeatureMask(tp.x, tp.y) & 2u) == 0u) {
+                    float ty = getGroundHeight(tp.x, tp.y) + 0.04f;
+                    if (coastalAv || (!alongX && gx == 0)) {
+                        Mat4 pm = Mat4::trs({tp.x, ty, tp.y}, rng.range(0.0f, TWO_PI), 0.0f, 0.0f, Vec3(rng.range(0.88f, 1.08f)));
+                        m_staticInstances.push_back(makeStaticInst(MeshID::PalmTrunk, pm, {0.92f, 0.84f, 0.74f}, MaterialType::WoodMetal, 0.88f, 0.0f, 0.0f, true));
+                        m_staticInstances.push_back(makeStaticInst(MeshID::PalmFronds, pm, {0.88f, 1.00f, 0.84f}, MaterialType::Foliage, 0.74f, 0.0f, 0.0f, true));
+                    } else if (((gx + gz) & 1) == (alongX ? 0 : 1)) {
+                        Mat4 tm = Mat4::trs({tp.x, ty, tp.y}, rng.range(0.0f, TWO_PI), 0.0f, 0.0f, Vec3(rng.range(0.76f, 0.94f)));
+                        m_staticInstances.push_back(makeStaticInst(MeshID::TreeTrunk, tm, {0.92f, 0.84f, 0.76f}, MaterialType::WoodMetal, 0.90f, 0.0f, 0.0f, true));
+                        m_staticInstances.push_back(makeStaticInst(MeshID::TreeCanopy, tm, {0.88f, 1.00f, 0.86f}, MaterialType::Foliage, 0.76f, 0.0f, 0.0f, true));
                     }
+                    m_staticInstances.push_back(makeStaticInst(
+                        MeshID::BushCluster,
+                        Mat4::trs({tp.x, ty, tp.y}, rng.range(0.0f, TWO_PI), 0.0f, 0.0f, Vec3(0.72f)),
+                        {0.86f, 0.98f, 0.84f}, MaterialType::Foliage, 0.78f, 0.0f, 0.0f, false
+                    ));
                 }
             }
 
-            if (std::abs(gz) <= 2 && (gx == 0 || gx == -2 || gx == 2) && ((gz & 1) == 0)) {
-                float bsx = n.pos.x + (ROAD_WIDTH * 0.5f + 2.1f);
-                if (evaluateSolidLandSignedDist(bsx, midZ - 6.0f) > 4.0f) {
-                    float bsy = getGroundHeight(bsx, midZ - 6.0f) + 0.04f;
+            if ((alongX && (gz == 0 || gz == 2 || gz == -2) && ((gx & 1) == 0)) ||
+                (!alongX && (gx == 0 || gx == -2 || gx == 2) && ((gz & 1) == 0))) {
+                Vec2 bsp = alongX ? Vec2{mid.x + 6.0f, n.pos.y + ROAD_WIDTH * 0.5f + 2.1f}
+                                  : Vec2{n.pos.x + ROAD_WIDTH * 0.5f + 2.1f, mid.y - 6.0f};
+                if (evaluateSolidLandSignedDist(bsp.x, bsp.y) > 4.0f && (sampleFeatureMask(bsp.x, bsp.y) & 2u) == 0u) {
+                    float bsy = getGroundHeight(bsp.x, bsp.y) + 0.04f;
                     m_staticInstances.push_back(makeStaticInst(
                         MeshID::BusStop,
-                        Mat4::trs({bsx, bsy, midZ - 6.0f}, -HALF_PI, 0.0f, 0.0f, Vec3(1.0f)),
+                        Mat4::trs({bsp.x, bsy, bsp.y}, alongX ? PI : -HALF_PI, 0.0f, 0.0f, Vec3(1.0f)),
                         {0.94f, 0.96f, 0.98f}, MaterialType::WoodMetal, 0.34f, 0.65f, 0.0f, true
                     ));
-                    m_pedSpawnPoints.push_back({bsx - 1.0f, getGroundHeight(bsx - 1.0f, midZ - 6.0f), midZ - 6.0f});
+                    Vec2 pedSpot = alongX ? Vec2{bsp.x, bsp.y - 1.0f} : Vec2{bsp.x - 1.0f, bsp.y};
+                    m_pedSpawnPoints.push_back({pedSpot.x, getGroundHeight(pedSpot.x, pedSpot.y), pedSpot.y});
                 }
             }
 
-            if (std::abs(n.pos.x) <= 360.0f && std::abs(n.pos.y) <= 220.0f && m_parkedCarSpawns.size() < 56) {
-                if (rng.next01() < 0.38f || (std::abs(n.pos.x) <= 72.0f && std::abs(n.pos.y) <= 72.0f)) {
-                    float cxCar = n.pos.x + 5.6f;
-                    float czCar = midZ + 8.0f;
-                    bool inBridgeApproach = (czCar >= 180.0f && czCar <= 396.0f) &&
-                        (std::abs(cxCar - 288.0f) < 12.0f || std::abs(cxCar - 432.0f) < 12.0f);
-                    if (!inBridgeApproach) {
-                        m_parkedCarSpawns.push_back({cxCar, getGroundHeight(cxCar, czCar), czCar});
-                    }
+            if (m_parkedCarSpawns.size() < 42 && (rng.next01() < 0.45f || (std::abs(n.pos.x) <= 72.0f && std::abs(n.pos.y) <= 72.0f))) {
+                Vec2 cp = mid + perp * 5.6f - dir * 8.0f;
+                m_parkedCarSpawns.push_back({cp.x, getGroundHeight(cp.x, cp.y), cp.y});
+            }
+        } else {
+            // Winding Outskirts & Scenic Mountain Roads: spaced roadside lamps, coastal palms & shoulder walkers!
+            DistrictType dist = getDistrict(mid.x, mid.y);
+            if ((ei % 3u) == 0u && dist != DistrictType::PineForest) {
+                Vec2 lp = mid + perp * (edge.halfWidth + 1.45f);
+                if (evaluateSolidLandSignedDist(lp.x, lp.y) > 4.0f && (sampleFeatureMask(lp.x, lp.y) & 2u) == 0u) {
+                    float ly = getGroundHeight(lp.x, lp.y) + 0.04f;
+                    float lYaw = armYaw - HALF_PI;
+                    m_staticInstances.push_back(makeStaticInst(
+                        MeshID::StreetLamp,
+                        Mat4::trs({lp.x, ly, lp.y}, lYaw, 0.0f, 0.0f, Vec3(1.0f)),
+                        {0.90f, 0.92f, 0.95f}, MaterialType::WoodMetal, 0.38f, 0.76f, 0.0f, true
+                    ));
+                    Vec2 armIn = perp * (-2.0f);
+                    m_streetLamps.push_back(StreetLampInfo{{lp.x + armIn.x, ly + 7.15f, lp.y + armIn.y}, lYaw});
+                }
+            }
+            // Add suburban & coastal sidewalk/shoulder ped spawns along winding Midtown, Hills & Beach roads!
+            if ((ei % 2u) == 0u && dist != DistrictType::PineForest) {
+                float side = (ei & 2u) ? 1.0f : -1.0f;
+                Vec2 pp = mid + perp * (side * (edge.halfWidth + 1.85f));
+                if (evaluateSolidLandSignedDist(pp.x, pp.y) > 5.0f && (sampleFeatureMask(pp.x, pp.y) & 2u) == 0u) {
+                    m_pedSpawnPoints.push_back({pp.x, getGroundHeight(pp.x, pp.y) + 0.04f, pp.y});
+                }
+            }
+            // Occasional parked cars tucked along suburban & beach winding roads
+            if (m_parkedCarSpawns.size() < 56 && (ei % 7u) == 0u && dist != DistrictType::PineForest) {
+                Vec2 cp = mid + perp * (edge.halfWidth - 1.9f);
+                bool inBridgeApproach = (cp.y >= 176.0f && cp.y <= 400.0f) &&
+                    (std::abs(cp.x - 288.0f) < 16.0f || std::abs(cp.x - 432.0f) < 16.0f);
+                if (!inBridgeApproach && evaluateSolidLandSignedDist(cp.x, cp.y) > 6.0f) {
+                    m_parkedCarSpawns.push_back({cp.x, getGroundHeight(cp.x, cp.y), cp.y});
                 }
             }
         }
@@ -2497,46 +3078,32 @@ void CityWorld::generate(uint32_t seed) {
         m_pedSpawnPoints.push_back({pr.px - 2.0f,  swTop, 160.0f});
     }
 
+    // Dense Downtown Grid Sidewalk Ped Spawns (strictly inside Central Downtown Grid blocks!)
     float pedOff = (BLOCK_SIZE - ROAD_WIDTH - 0.08f) * 0.5f - 1.8f;
-    for (int bz = -8; bz <= 7; ++bz) {
-        for (int bx = -8; bx <= 7; ++bx) {
-            if (bz == 2 && bx >= -2 && bx <= 2) continue;
+    for (int bz = -3; bz <= 1; ++bz) {
+        for (int bx = -3; bx <= 2; ++bx) {
             float cx = (float(bx) + 0.5f) * BLOCK_SIZE;
             float cz = (float(bz) + 0.5f) * BLOCK_SIZE;
             if (evaluateSolidLandSignedDist(cx, cz) < 20.0f) continue;
             DistrictType dist = getDistrict(cx, cz);
             if (dist == DistrictType::CentralPark || dist == DistrictType::Zoo || dist == DistrictType::PineForest) continue;
             auto pushPed = [&](float px, float pz) {
-                if (evaluateSolidLandSignedDist(px, pz) > 4.0f) {
+                if (evaluateSolidLandSignedDist(px, pz) > 4.0f && (sampleFeatureMask(px, pz) & 2u) == 0u) {
                     m_pedSpawnPoints.push_back({px, getGroundHeight(px, pz) + 0.04f, pz});
                 }
             };
-            if (dist == DistrictType::Downtown) {
-                pushPed(cx - pedOff, cz - 18.0f);
-                pushPed(cx - pedOff, cz -  4.0f);
-                pushPed(cx - pedOff, cz + 14.0f);
-                pushPed(cx + pedOff, cz - 14.0f);
-                pushPed(cx + pedOff, cz +  4.0f);
-                pushPed(cx + pedOff, cz + 18.0f);
-                pushPed(cx - 16.0f, cz - pedOff);
-                pushPed(cx +  2.0f, cz - pedOff);
-                pushPed(cx + 18.0f, cz - pedOff);
-                pushPed(cx - 18.0f, cz + pedOff);
-                pushPed(cx -  2.0f, cz + pedOff);
-                pushPed(cx + 16.0f, cz + pedOff);
-            } else if (dist == DistrictType::Midtown || dist == DistrictType::HarborMarina) {
-                pushPed(cx - pedOff, cz - 12.0f);
-                pushPed(cx - pedOff, cz + 12.0f);
-                pushPed(cx + pedOff, cz - 12.0f);
-                pushPed(cx + pedOff, cz + 12.0f);
-                pushPed(cx - 12.0f, cz - pedOff);
-                pushPed(cx + 12.0f, cz - pedOff);
-                pushPed(cx - 12.0f, cz + pedOff);
-                pushPed(cx + 12.0f, cz + pedOff);
-            } else {
-                pushPed(cx - pedOff, cz + rng.range(-14.0f, 14.0f));
-                pushPed(cx + pedOff, cz + rng.range(-14.0f, 14.0f));
-            }
+            pushPed(cx - pedOff, cz - 18.0f);
+            pushPed(cx - pedOff, cz -  4.0f);
+            pushPed(cx - pedOff, cz + 14.0f);
+            pushPed(cx + pedOff, cz - 14.0f);
+            pushPed(cx + pedOff, cz +  4.0f);
+            pushPed(cx + pedOff, cz + 18.0f);
+            pushPed(cx - 16.0f, cz - pedOff);
+            pushPed(cx +  2.0f, cz - pedOff);
+            pushPed(cx + 18.0f, cz - pedOff);
+            pushPed(cx - 18.0f, cz + pedOff);
+            pushPed(cx -  2.0f, cz + pedOff);
+            pushPed(cx + 16.0f, cz + pedOff);
         }
     }
 
@@ -2918,6 +3485,8 @@ void CityWorld::generate(uint32_t seed) {
     for (const auto& pr : pendingProps) {
         float gy = getGroundHeight(pr.x, pr.z);
         if (gy < 0.35f) continue;
+        // Final safety net: NEVER emit trees, pines, bushes, or boulders on paved road asphalt or forest dirt trails!
+        if ((sampleFeatureMask(pr.x, pr.z) & (2u | 8u)) != 0u) continue;
         if (pr.kind == PendingProp::Kind::Tree) {
             Mat4 m = Mat4::trs({pr.x, gy - 0.10f, pr.z}, pr.yaw, 0.0f, 0.0f, Vec3(pr.scale));
             m_staticInstances.push_back(makeStaticInst(MeshID::TreeTrunk, m, {0.92f, 0.84f, 0.76f}, MaterialType::WoodMetal, 0.90f, 0.0f, 0.0f, true));
@@ -3213,44 +3782,39 @@ void CityWorld::generate(uint32_t seed) {
 
     for (size_t i = 0; i < m_roadNodes.size(); ++i) {
         const auto& n = m_roadNodes[i];
+        if (!n.isGridNode) continue; // Crosswalks, stop-bars & cast-iron manholes belong to the Downtown Grid!
         int gx = int(std::round(n.pos.x / BLOCK_SIZE));
         int gz = int(std::round(n.pos.y / BLOCK_SIZE));
-        bool inUrbanCore = (std::abs(gx) <= 4 && std::abs(gz) <= 4);
 
-        // 1. Crosswalk Zebra Stripes + Stop Bars & Lane Arrows on all connected intersection arms
-        if (inUrbanCore) {
-            constexpr float dirX[4] = { 1.0f, -1.0f, 0.0f,  0.0f };
-            constexpr float dirZ[4] = { 0.0f,  0.0f, 1.0f, -1.0f };
-            constexpr float yawDir[4] = { HALF_PI, -HALF_PI, 0.0f, PI };
+        // 1. Crosswalk Zebra Stripes + Stop Bars & Lane Arrows on all connected Downtown Grid arms
+        constexpr float dirX[4] = { 1.0f, -1.0f, 0.0f,  0.0f };
+        constexpr float dirZ[4] = { 0.0f,  0.0f, 1.0f, -1.0f };
+        constexpr float yawDir[4] = { HALF_PI, -HALF_PI, 0.0f, PI };
 
-            for (int d = 0; d < 4; ++d) {
-                if (n.neighbors[d] < 0) continue;
-                float cxw = n.pos.x + dirX[d] * (ROAD_WIDTH * 0.5f + 2.1f);
-                float czw = n.pos.y + dirZ[d] * (ROAD_WIDTH * 0.5f + 2.1f);
-                pushGroundDecal(
-                    DecalType::CrosswalkZebra, cxw, czw,
-                    ROAD_WIDTH - 2.2f, 3.3f, yawDir[d],
-                    {0.92f, 0.91f, 0.87f, 0.84f}, 0.54f, 0.25f, float(i * 7 + d)
-                );
+        for (int d = 0; d < 4; ++d) {
+            int nb = n.neighbors[d];
+            if (nb < 0 || !m_roadNodes[size_t(nb)].isGridNode) continue;
+            float cxw = n.pos.x + dirX[d] * (ROAD_WIDTH * 0.5f + 2.1f);
+            float czw = n.pos.y + dirZ[d] * (ROAD_WIDTH * 0.5f + 2.1f);
+            pushGroundDecal(
+                DecalType::CrosswalkZebra, cxw, czw,
+                ROAD_WIDTH - 2.2f, 3.3f, yawDir[d],
+                {0.92f, 0.91f, 0.87f, 0.84f}, 0.54f, 0.25f, float(i * 7 + d)
+            );
 
-                // Stop bar + turn/straight arrow on right-hand approach lane
-                float sbx = n.pos.x + dirX[d] * (ROAD_WIDTH * 0.5f + 6.4f);
-                float sbz = n.pos.y + dirZ[d] * (ROAD_WIDTH * 0.5f + 6.4f);
-                // Right-hand lane offset relative to traffic approaching intersection
-                float rx = -dirZ[d] * 3.8f;
-                float rz =  dirX[d] * 3.8f;
-                if (std::abs(gx) <= 3 && std::abs(gz) <= 3) {
-                    pushGroundDecal(
-                        DecalType::StopLineArrow, sbx + rx, sbz + rz,
-                        3.6f, 5.2f, yawDir[d] + PI,
-                        {0.90f, 0.89f, 0.85f, 0.78f}, 0.56f, 0.20f, float(i * 11 + d)
-                    );
-                }
-            }
+            float sbx = n.pos.x + dirX[d] * (ROAD_WIDTH * 0.5f + 6.4f);
+            float sbz = n.pos.y + dirZ[d] * (ROAD_WIDTH * 0.5f + 6.4f);
+            float rx = -dirZ[d] * 3.8f;
+            float rz =  dirX[d] * 3.8f;
+            pushGroundDecal(
+                DecalType::StopLineArrow, sbx + rx, sbz + rz,
+                3.6f, 5.2f, yawDir[d] + PI,
+                {0.90f, 0.89f, 0.85f, 0.78f}, 0.56f, 0.20f, float(i * 11 + d)
+            );
         }
 
-        // 2. Cast-iron Manhole Cover near major intersections
-        if (std::abs(gx) <= 5 && std::abs(gz) <= 5 && ((gx + gz * 3) & 1) == 0) {
+        // 2. Cast-iron Manhole Cover near Downtown intersections
+        if (((gx + gz * 3) & 1) == 0) {
             pushGroundDecal(
                 DecalType::ManholeCover,
                 n.pos.x + rng.range(-3.2f, 3.2f), n.pos.y + rng.range(-3.2f, 3.2f),
@@ -3258,58 +3822,50 @@ void CityWorld::generate(uint32_t seed) {
                 {0.34f, 0.35f, 0.37f, 0.95f}, 0.38f, 0.95f, rng.range(0.0f, 100.0f)
             );
         }
+    }
 
-        // 3. Roadside Storm Drains, Glossy Rainwater/Oil Puddles & Asphalt Tar Cracks along road arms
-        for (int dirIdx : {0, 2}) {
-            int nb = n.neighbors[dirIdx];
-            if (nb < 0) continue;
-            const auto& m = m_roadNodes[size_t(nb)];
-            float midX = (n.pos.x + m.pos.x) * 0.5f;
-            float midZ = (n.pos.y + m.pos.y) * 0.5f;
-            float armYaw = (dirIdx == 0) ? HALF_PI : 0.0f;
-            float perpX  = (dirIdx == 0) ? 0.0f : 1.0f;
-            float perpZ  = (dirIdx == 0) ? 1.0f : 0.0f;
+    // 3. Roadside Storm Drains, Glossy Puddles & Asphalt Tar Cracks along ALL Grid & Winding RoadEdges!
+    for (size_t ei = 0; ei < m_roadEdges.size(); ++ei) {
+        const auto& edge = m_roadEdges[ei];
+        Vec2 a = m_roadNodes[size_t(edge.u)].pos;
+        Vec2 b = m_roadNodes[size_t(edge.v)].pos;
+        Vec2 ab = b - a;
+        float len = ab.length();
+        if (len < 6.0f) continue;
+        Vec2 dir = ab / len;
+        Vec2 perp{-dir.y, dir.x};
+        Vec2 mid = (a + b) * 0.5f;
+        float armYaw = std::atan2(dir.x, dir.y);
 
-            // Cast-iron storm sewer grate tucked neatly along the street curb
-            if (std::abs(gx) <= 4 && std::abs(gz) <= 4) {
-                float side = ((gx + gz + dirIdx) & 1) ? 1.0f : -1.0f;
-                float gDist = ROAD_WIDTH * 0.5f - 0.65f;
-                pushGroundDecal(
-                    DecalType::StormDrain,
-                    midX + perpX * side * gDist + (dirIdx == 0 ? 11.0f : 0.0f),
-                    midZ + perpZ * side * gDist + (dirIdx == 2 ? 11.0f : 0.0f),
-                    1.05f, 1.85f, armYaw,
-                    {0.28f, 0.29f, 0.31f, 0.94f}, 0.42f, 0.98f, rng.range(0.0f, 100.0f)
-                );
-            }
+        if (edge.isGrid) {
+            float side = (ei & 1u) ? 1.0f : -1.0f;
+            Vec2 sp = mid + perp * (side * (edge.halfWidth - 0.65f)) + dir * 11.0f;
+            pushGroundDecal(
+                DecalType::StormDrain, sp.x, sp.y,
+                1.05f, 1.85f, armYaw,
+                {0.28f, 0.29f, 0.31f, 0.94f}, 0.42f, 0.98f, rng.range(0.0f, 100.0f)
+            );
+        }
 
-            // Glossy street rainwater puddle / oil slick reflecting skyscrapers & neon lights!
-            if (rng.next01() < 0.62f) {
-                float side = (rng.next01() < 0.5f) ? 1.0f : -1.0f;
-                float offAlong = rng.range(-16.0f, 16.0f);
-                float offLat   = side * rng.range(2.6f, 6.2f);
-                float px = midX + (dirIdx == 0 ? offAlong : offLat);
-                float pz = midZ + (dirIdx == 2 ? offAlong : offLat);
-                float pw = rng.range(3.2f, 6.2f);
-                float pd = rng.range(3.6f, 7.2f);
-                pushGroundDecal(
-                    DecalType::OilPuddle, px, pz, pw, pd, rng.range(0.0f, TWO_PI),
-                    {0.10f, 0.12f, 0.15f, rng.range(0.68f, 0.88f)}, 0.06f, 0.15f, rng.range(0.0f, 100.0f)
-                );
-            }
+        float alongLim = std::max(2.0f, len * 0.26f);
+        float latLim   = std::max(1.8f, edge.halfWidth - 2.2f);
+        if (rng.next01() < (edge.isGrid ? 0.62f : 0.32f)) {
+            float side = (rng.next01() < 0.5f) ? 1.0f : -1.0f;
+            Vec2 pp = mid + dir * rng.range(-alongLim, alongLim) + perp * (side * rng.range(1.4f, latLim));
+            pushGroundDecal(
+                DecalType::OilPuddle, pp.x, pp.y,
+                rng.range(3.0f, 5.8f), rng.range(3.2f, 6.4f), rng.range(0.0f, TWO_PI),
+                {0.10f, 0.12f, 0.15f, rng.range(0.68f, 0.88f)}, 0.06f, 0.15f, rng.range(0.0f, 100.0f)
+            );
+        }
 
-            // Asphalt crack network & dark tar road repair patches
-            if (rng.next01() < 0.58f) {
-                float offAlong = rng.range(-15.0f, 15.0f);
-                float offLat   = rng.range(-4.2f, 4.2f);
-                float cx = midX + (dirIdx == 0 ? offAlong : offLat);
-                float cz = midZ + (dirIdx == 2 ? offAlong : offLat);
-                pushGroundDecal(
-                    DecalType::AsphaltCrackPatch, cx, cz,
-                    rng.range(3.8f, 6.8f), rng.range(3.8f, 6.8f), rng.range(0.0f, TWO_PI),
-                    {0.12f, 0.12f, 0.13f, rng.range(0.70f, 0.90f)}, 0.26f, 0.72f, rng.range(0.0f, 100.0f)
-                );
-            }
+        if (rng.next01() < (edge.isGrid ? 0.58f : 0.38f)) {
+            Vec2 cp = mid + dir * rng.range(-alongLim, alongLim) + perp * rng.range(-latLim * 0.7f, latLim * 0.7f);
+            pushGroundDecal(
+                DecalType::AsphaltCrackPatch, cp.x, cp.y,
+                rng.range(3.4f, 6.2f), rng.range(3.4f, 6.2f), rng.range(0.0f, TWO_PI),
+                {0.12f, 0.12f, 0.13f, rng.range(0.70f, 0.90f)}, 0.26f, 0.72f, rng.range(0.0f, 100.0f)
+            );
         }
     }
 

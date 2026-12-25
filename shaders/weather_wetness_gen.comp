@@ -123,8 +123,8 @@ void main() {
         float puddleMid   = fbm2DTile(fract(uv + vec2(0.17, 0.41)), 64.0, 3);
         float puddleMicro = worley2DTile(uv, 96.0);
 
-        // Urban paved areas (biome ~ 0.66) collect sleek street puddles; grass/hills collect smaller damp hollows
-        float urbanBoost = 1.0 - smoothstep(0.75, 0.96, hmC.a);
+        // Urban paved areas (biome ~ 0.46) collect sleek street puddles; grass/dirt trails collect damp hollows
+        float urbanBoost = smoothstep(0.28, 0.40, hmC.a) * (1.0 - smoothstep(0.56, 0.68, hmC.a));
         float rawPuddle = puddleMacro * 0.52 + puddleMid * 0.32 + puddleMicro * 0.16;
         rawPuddle = mix(rawPuddle, rawPuddle * 0.72 + concavity * 0.34, 0.45);
         float puddleDepth = clamp(rawPuddle * flatness * mix(0.72, 1.15, urbanBoost), 0.0, 1.0);
