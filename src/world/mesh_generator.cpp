@@ -3627,126 +3627,408 @@ MeshData buildZooFence() {
     return std::move(mb.data);
 }
 
+inline Vec4 animalBone(int partId, float pivotY, float pivotZ, float weight = 1.0f) {
+    return Vec4(static_cast<float>(partId), pivotY, pivotZ, weight);
+}
+
+// Helper for tapered organic limb with upper joint, knee/elbow, lower shin & paw/hoof
+inline void addOrganicLeg(MeshBuilder& mb, int legBoneId, float lx, float hipY, float lz,
+                          float upperR, float midR, float ankleR, float kneeOffsetZ,
+                          const Vec3& upperCol, const Vec3& lowerCol, const Vec3& footCol,
+                          float footRad, float footH) {
+    const Vec4 bHip  = animalBone(legBoneId, hipY, lz, 0.35f);
+    const Vec4 bKnee = animalBone(legBoneId, hipY, lz, 0.78f);
+    const Vec4 bFoot = animalBone(legBoneId, hipY, lz, 1.00f);
+    const float kneeY = hipY * 0.48f;
+    mb.addCylinder({lx, hipY, lz}, {lx, kneeY, lz + kneeOffsetZ}, upperR, midR, 10, upperCol, false, true, 0.78f, 0.90f, 1.0f, bHip, bKnee);
+    mb.addCylinder({lx, kneeY, lz + kneeOffsetZ}, {lx, footH, lz}, midR * 0.95f, ankleR, 10, lowerCol, false, false, 0.72f, 0.86f, 1.0f, bKnee, bFoot);
+    mb.addCylinder({lx, 0.0f, lz + footRad * 0.15f}, {lx, footH, lz}, footRad, ankleR * 1.05f, 10, footCol, true, true, 0.62f, 0.78f, 1.0f, bFoot, bFoot);
+}
+
 MeshData buildAnimalElephant() {
     MeshBuilder mb;
-    const Vec3 hideGrey{0.48f, 0.47f, 0.46f};
-    const Vec3 hideDark{0.38f, 0.37f, 0.36f};
-    const Vec3 ivory{0.96f, 0.94f, 0.86f};
-    // Massive body, 4 pillar legs, big head, sweeping ears, curved trunk & ivory tusks (+Z forward!)
-    mb.addBox({-0.95f, 1.35f, -1.45f}, {0.95f, 2.95f, 1.25f}, hideGrey, 1.2f, 1.0f, 0.74f, 0.98f, true);
-    for (float lx : {-0.62f, 0.62f}) {
-        for (float lz : {-1.05f, 0.88f}) {
-            mb.addCylinder({lx, 0.0f, lz}, {lx, 1.48f, lz}, 0.28f, 0.32f, 10, hideDark, true, false, 0.65f, 0.88f);
-        }
+    const Vec3 hideGrey{0.47f, 0.46f, 0.45f};
+    const Vec3 hideLight{0.54f, 0.52f, 0.50f};
+    const Vec3 hideDark{0.37f, 0.36f, 0.35f};
+    const Vec3 earInner{0.44f, 0.39f, 0.38f};
+    const Vec3 ivory{0.96f, 0.93f, 0.84f};
+    const Vec3 eyeDark{0.06f, 0.06f, 0.07f};
+    const Vec4 bodyB = animalBone(0, 0.0f, 0.0f, 0.0f);
+    const Vec4 headB = animalBone(5, 2.38f, 1.15f, 0.85f);
+    const Vec4 tailB = animalBone(6, 2.18f, -1.42f, 1.0f);
+
+    // Sculpted organic ribcage, broad shoulders & sloped hindquarters
+    mb.addEllipsoid({0.0f, 2.22f, -0.10f}, {0.96f, 0.94f, 1.48f}, 12, 16, hideGrey, 0.035f, 101u, 0.68f, 0.98f, bodyB);
+    mb.addEllipsoid({0.0f, 2.42f,  0.72f}, {0.86f, 0.82f, 0.76f}, 10, 14, hideLight, 0.03f, 102u, 0.74f, 1.0f, bodyB);
+    mb.addEllipsoid({0.0f, 2.08f, -1.02f}, {0.82f, 0.78f, 0.72f}, 10, 14, hideGrey * 0.95f, 0.03f, 103u, 0.68f, 0.96f, bodyB);
+
+    // 4 Articulated pillar legs with rounded padded feet & toenails
+    addOrganicLeg(mb, 1, -0.58f, 1.62f,  0.86f, 0.36f, 0.28f, 0.27f,  0.04f, hideGrey, hideDark, hideDark * 0.92f, 0.30f, 0.22f);
+    addOrganicLeg(mb, 2,  0.58f, 1.62f,  0.86f, 0.36f, 0.28f, 0.27f,  0.04f, hideGrey, hideDark, hideDark * 0.92f, 0.30f, 0.22f);
+    addOrganicLeg(mb, 3, -0.56f, 1.56f, -0.96f, 0.35f, 0.27f, 0.26f, -0.05f, hideGrey, hideDark, hideDark * 0.92f, 0.29f, 0.22f);
+    addOrganicLeg(mb, 4,  0.56f, 1.56f, -0.96f, 0.35f, 0.27f, 0.26f, -0.05f, hideGrey, hideDark, hideDark * 0.92f, 0.29f, 0.22f);
+
+    // Domed cranium, twin forehead bosses, glossy eyes & sweeping African ears
+    mb.addEllipsoid({0.0f, 2.48f, 1.62f}, {0.68f, 0.70f, 0.68f}, 10, 14, hideLight, 0.03f, 104u, 0.78f, 1.0f, headB);
+    mb.addEllipsoid({0.0f, 2.94f, 1.52f}, {0.52f, 0.34f, 0.48f},  8, 12, hideLight, 0.02f, 105u, 0.84f, 1.0f, headB);
+    for (float sx : {-1.0f, 1.0f}) {
+        mb.addEllipsoid({sx * 0.56f, 2.44f, 1.96f}, {0.06f, 0.06f, 0.06f}, 6, 8, eyeDark, 0.0f, 1u, 0.9f, 1.0f, headB);
+        // Sculpted large fanned elephant ears
+        mb.addEllipsoid({sx * 0.96f, 2.46f, 1.32f}, {0.54f, 0.68f, 0.11f}, 8, 12, hideDark * 1.06f, 0.04f, 106u, 0.76f, 0.98f, headB);
+        mb.addEllipsoid({sx * 0.92f, 2.38f, 1.38f}, {0.40f, 0.50f, 0.08f}, 6, 10, earInner, 0.02f, 107u, 0.78f, 0.96f, headB);
+        // Sweeping curved ivory tusks (2 segments!)
+        mb.addCylinder({sx * 0.30f, 2.02f, 2.06f}, {sx * 0.40f, 1.72f, 2.66f}, 0.085f, 0.058f, 10, ivory, true, false, 0.90f, 1.0f, 1.0f, headB, headB);
+        mb.addCylinder({sx * 0.40f, 1.72f, 2.66f}, {sx * 0.34f, 1.88f, 3.22f}, 0.058f, 0.014f, 10, ivory, false, true, 0.92f, 1.0f, 1.0f, headB, headB);
     }
-    mb.addBox({-0.68f, 1.75f, 1.15f}, {0.68f, 2.98f, 2.25f}, hideGrey * 1.03f, 0.8f, 0.8f, 0.82f, 0.98f, true);
-    // Floppy fanned ears
-    mb.addBox({-1.35f, 1.78f, 1.28f}, {-0.66f, 2.82f, 1.44f}, hideDark * 1.08f, 0.5f, 0.5f, 0.82f, 0.96f, true);
-    mb.addBox({ 0.66f, 1.78f, 1.28f}, { 1.35f, 2.82f, 1.44f}, hideDark * 1.08f, 0.5f, 0.5f, 0.82f, 0.96f, true);
-    // Curved trunk & twin curved ivory tusks
-    mb.addCylinder({0.0f, 2.15f, 2.15f}, {0.0f, 1.30f, 2.68f}, 0.24f, 0.17f, 10, hideGrey, false, false, 0.80f, 0.96f);
-    mb.addCylinder({0.0f, 1.30f, 2.68f}, {0.0f, 0.68f, 2.48f}, 0.17f, 0.11f, 10, hideDark, false, true,  0.78f, 0.94f);
-    for (float sx : {-0.34f, 0.34f}) {
-        mb.addCylinder({sx, 1.92f, 2.18f}, {sx * 1.18f, 1.62f, 3.05f}, 0.075f, 0.018f, 8, ivory, false, true, 0.92f, 1.0f);
-    }
-    mb.addCylinder({0.0f, 2.15f, -1.45f}, {0.0f, 1.25f, -1.78f}, 0.06f, 0.04f, 6, hideDark, false, true, 0.78f, 0.92f);
+
+    // 4-Segment S-curved prehensile trunk with wrinkled taper
+    mb.addCylinder({0.0f, 2.26f, 2.12f}, {0.0f, 1.74f, 2.58f}, 0.27f, 0.21f, 12, hideGrey, false, false, 0.80f, 0.96f, 1.0f, headB, headB);
+    mb.addCylinder({0.0f, 1.74f, 2.58f}, {0.0f, 1.16f, 2.74f}, 0.21f, 0.15f, 12, hideGrey * 0.96f, false, false, 0.78f, 0.94f, 1.0f, headB, headB);
+    mb.addCylinder({0.0f, 1.16f, 2.74f}, {0.0f, 0.66f, 2.64f}, 0.15f, 0.11f, 10, hideDark * 1.05f, false, false, 0.76f, 0.92f, 1.0f, headB, headB);
+    mb.addCylinder({0.0f, 0.66f, 2.64f}, {0.0f, 0.54f, 2.86f}, 0.11f, 0.08f, 10, hideDark, false, true, 0.74f, 0.90f, 1.0f, headB, headB);
+
+    // Swishing tufted tail
+    mb.addCylinder({0.0f, 2.16f, -1.42f}, {0.0f, 1.24f, -1.78f}, 0.065f, 0.038f, 8, hideDark, false, false, 0.78f, 0.92f, 1.0f, tailB, tailB);
+    mb.addEllipsoid({0.0f, 1.14f, -1.82f}, {0.065f, 0.16f, 0.065f}, 6, 8, eyeDark, 0.05f, 108u, 0.76f, 0.94f, tailB);
     return std::move(mb.data);
 }
 
 MeshData buildAnimalGiraffe() {
     MeshBuilder mb;
-    const Vec3 coatGold{0.92f, 0.72f, 0.34f};
-    const Vec3 spotBrown{0.46f, 0.26f, 0.12f};
-    // Tall slender legs, sloped torso, towering neck & head with ossicones!
-    mb.addBox({-0.44f, 1.78f, -0.95f}, {0.44f, 2.55f, 0.85f}, coatGold, 1.0f, 0.8f, 0.78f, 0.98f, true);
-    mb.addBox({-0.46f, 2.05f, -0.45f}, {0.46f, 2.42f, 0.22f}, spotBrown, 0.6f, 0.4f, 0.82f, 0.96f, true);
-    for (float lx : {-0.28f, 0.28f}) {
-        for (float lz : {-0.75f, 0.65f}) {
-            mb.addCylinder({lx, 0.0f, lz}, {lx, 1.88f, lz}, 0.085f, 0.11f, 8, coatGold * 0.94f, true, false, 0.68f, 0.92f);
-        }
+    const Vec3 coatGold{0.92f, 0.74f, 0.38f};
+    const Vec3 bellyCream{0.95f, 0.88f, 0.72f};
+    const Vec3 spotBrown{0.46f, 0.25f, 0.11f};
+    const Vec3 hoofDark{0.15f, 0.12f, 0.10f};
+    const Vec3 eyeDark{0.06f, 0.05f, 0.05f};
+    const Vec4 bodyB = animalBone(0, 0.0f, 0.0f, 0.0f);
+    const Vec4 neckB = animalBone(5, 2.48f, 0.62f, 0.90f);
+    const Vec4 tailB = animalBone(6, 2.02f, -0.96f, 1.0f);
+
+    // Iconic giraffe sloped body: tall powerful chest, lower hindquarters, warm cream belly
+    mb.addEllipsoid({0.0f, 2.28f,  0.42f}, {0.46f, 0.56f, 0.68f}, 10, 14, coatGold, 0.02f, 201u, 0.76f, 0.98f, bodyB);
+    mb.addEllipsoid({0.0f, 2.10f, -0.44f}, {0.43f, 0.48f, 0.66f}, 10, 14, coatGold * 0.97f, 0.02f, 202u, 0.74f, 0.96f, bodyB);
+    mb.addEllipsoid({0.0f, 1.88f, -0.02f}, {0.34f, 0.24f, 0.74f},  8, 12, bellyCream, 0.01f, 203u, 0.70f, 0.90f, bodyB);
+
+    // Organic reticulated brown giraffe spots wrapping cleanly along flanks & neck
+    const std::array<Vec4, 8> flankSpots = {{
+        { 0.34f, 2.34f,  0.45f, 0.16f}, {-0.34f, 2.34f,  0.45f, 0.16f},
+        { 0.37f, 2.18f,  0.00f, 0.18f}, {-0.37f, 2.18f,  0.00f, 0.18f},
+        { 0.34f, 2.12f, -0.48f, 0.17f}, {-0.34f, 2.12f, -0.48f, 0.17f},
+        { 0.28f, 2.48f, -0.18f, 0.15f}, {-0.28f, 2.48f, -0.18f, 0.15f}
+    }};
+    for (const auto& sp : flankSpots) {
+        mb.addEllipsoid({sp.x, sp.y, sp.z}, {sp.w * 0.78f, sp.w * 1.1f, sp.w * 1.15f}, 6, 8, spotBrown, 0.04f, 204u, 0.80f, 0.98f, bodyB);
     }
-    // Long elegant angled neck (y = 2.35 -> 4.65!)
-    mb.addCylinder({0.0f, 2.35f, 0.65f}, {0.0f, 4.65f, 1.25f}, 0.24f, 0.14f, 10, coatGold, false, false, 0.84f, 0.98f);
-    mb.addBox({-0.16f, 4.55f, 1.12f}, {0.16f, 4.88f, 1.78f}, coatGold * 1.04f, 0.4f, 0.4f, 0.88f, 1.0f, true);
-    for (float ox : {-0.08f, 0.08f}) {
-        mb.addCylinder({ox, 4.86f, 1.24f}, {ox, 5.14f, 1.20f}, 0.03f, 0.025f, 6, spotBrown, false, true, 0.90f, 1.0f);
+
+    // 4 Tall slender articulated giraffe legs with knees & dark hooves
+    addOrganicLeg(mb, 1, -0.26f, 1.98f,  0.66f, 0.125f, 0.088f, 0.068f,  0.04f, coatGold, bellyCream, hoofDark, 0.095f, 0.14f);
+    addOrganicLeg(mb, 2,  0.26f, 1.98f,  0.66f, 0.125f, 0.088f, 0.068f,  0.04f, coatGold, bellyCream, hoofDark, 0.095f, 0.14f);
+    addOrganicLeg(mb, 3, -0.25f, 1.84f, -0.68f, 0.120f, 0.084f, 0.066f, -0.06f, coatGold, bellyCream, hoofDark, 0.095f, 0.14f);
+    addOrganicLeg(mb, 4,  0.25f, 1.84f, -0.68f, 0.120f, 0.084f, 0.066f, -0.06f, coatGold, bellyCream, hoofDark, 0.095f, 0.14f);
+
+    // Graceful towering 2-segment neck with short dorsal mane & neck spots
+    mb.addCylinder({0.0f, 2.42f, 0.62f}, {0.0f, 3.65f, 0.96f}, 0.27f, 0.18f, 12, coatGold, false, false, 0.84f, 0.98f, 1.0f, neckB, neckB);
+    mb.addCylinder({0.0f, 3.65f, 0.96f}, {0.0f, 4.78f, 1.24f}, 0.18f, 0.12f, 12, coatGold, false, true,  0.86f, 1.00f, 1.0f, neckB, neckB);
+    mb.addCylinder({0.0f, 2.58f, 0.44f}, {0.0f, 4.72f, 1.12f}, 0.055f, 0.04f, 8, spotBrown, true, true, 0.82f, 0.96f, 1.0f, neckB, neckB);
+    for (int k = 0; k < 4; ++k) {
+        float t = 0.22f + float(k) * 0.22f;
+        float ny = lerpf(2.55f, 4.55f, t);
+        float nz = lerpf(0.66f, 1.20f, t);
+        float sgn = (k & 1) ? 1.0f : -1.0f;
+        mb.addEllipsoid({sgn * 0.14f, ny, nz + 0.04f}, {0.08f, 0.12f, 0.11f}, 6, 8, spotBrown, 0.02f, 205u + k, 0.84f, 0.98f, neckB);
     }
+
+    // Sculpted delicate head, long tapered muzzle, ears & ossicones
+    mb.addEllipsoid({0.0f, 4.82f, 1.32f}, {0.17f, 0.19f, 0.25f}, 8, 12, coatGold * 1.03f, 0.01f, 210u, 0.86f, 1.0f, neckB);
+    mb.addCylinder({0.0f, 4.78f, 1.44f}, {0.0f, 4.68f, 1.92f}, 0.13f, 0.075f, 10, bellyCream, false, true, 0.88f, 1.0f, 1.0f, neckB, neckB);
+    for (float sx : {-1.0f, 1.0f}) {
+        mb.addEllipsoid({sx * 0.13f, 4.88f, 1.42f}, {0.032f, 0.032f, 0.032f}, 6, 6, eyeDark, 0.0f, 1u, 0.9f, 1.0f, neckB);
+        mb.addCylinder({sx * 0.075f, 4.96f, 1.24f}, {sx * 0.095f, 5.26f, 1.18f}, 0.028f, 0.022f, 8, coatGold, false, false, 0.88f, 1.0f, 1.0f, neckB, neckB);
+        mb.addEllipsoid({sx * 0.095f, 5.28f, 1.18f}, {0.035f, 0.038f, 0.035f}, 6, 6, spotBrown, 0.0f, 1u, 0.88f, 1.0f, neckB);
+        mb.addEllipsoid({sx * 0.22f, 4.90f, 1.14f}, {0.12f, 0.055f, 0.06f}, 6, 8, coatGold, 0.01f, 211u, 0.86f, 1.0f, neckB);
+    }
+
+    // Swishing tufted giraffe tail
+    mb.addCylinder({0.0f, 2.02f, -0.96f}, {0.0f, 1.18f, -1.14f}, 0.042f, 0.022f, 8, coatGold, false, false, 0.78f, 0.92f, 1.0f, tailB, tailB);
+    mb.addEllipsoid({0.0f, 1.08f, -1.16f}, {0.05f, 0.16f, 0.05f}, 6, 8, hoofDark, 0.04f, 212u, 0.76f, 0.94f, tailB);
     return std::move(mb.data);
 }
 
 MeshData buildAnimalLion() {
     MeshBuilder mb;
-    const Vec3 tawny{0.82f, 0.64f, 0.34f};
-    const Vec3 maneCol{0.44f, 0.24f, 0.10f};
-    // Muscular feline body + thick shaggy mane + tufted tail
-    mb.addBox({-0.36f, 0.62f, -0.82f}, {0.36f, 1.24f, 0.68f}, tawny, 0.8f, 0.8f, 0.78f, 0.98f, true);
-    for (float lx : {-0.24f, 0.24f}) {
-        for (float lz : {-0.62f, 0.48f}) {
-            mb.addCylinder({lx, 0.0f, lz}, {lx, 0.68f, lz}, 0.095f, 0.115f, 8, tawny * 0.92f, true, false, 0.68f, 0.90f);
-        }
+    const Vec3 tawny{0.84f, 0.65f, 0.35f};
+    const Vec3 tawnyBelly{0.92f, 0.78f, 0.52f};
+    const Vec3 maneDark{0.38f, 0.20f, 0.08f};
+    const Vec3 maneMid{0.52f, 0.29f, 0.12f};
+    const Vec3 noseDark{0.12f, 0.08f, 0.08f};
+    const Vec4 bodyB = animalBone(0, 0.0f, 0.0f, 0.0f);
+    const Vec4 headB = animalBone(5, 1.06f, 0.56f, 0.92f);
+    const Vec4 tailB = animalBone(6, 1.02f, -0.82f, 1.0f);
+
+    // Muscular feline chest, tucked athletic waist & strong haunches
+    mb.addEllipsoid({0.0f, 0.98f,  0.34f}, {0.36f, 0.35f, 0.52f}, 10, 14, tawny, 0.02f, 301u, 0.76f, 0.98f, bodyB);
+    mb.addEllipsoid({0.0f, 0.95f, -0.44f}, {0.32f, 0.30f, 0.48f}, 10, 14, tawny * 0.96f, 0.02f, 302u, 0.74f, 0.96f, bodyB);
+    mb.addEllipsoid({0.0f, 0.76f, -0.05f}, {0.26f, 0.18f, 0.58f},  8, 10, tawnyBelly, 0.01f, 303u, 0.70f, 0.90f, bodyB);
+
+    // 4 Muscular articulated feline legs with wide paws
+    addOrganicLeg(mb, 1, -0.22f, 0.78f,  0.48f, 0.125f, 0.095f, 0.075f,  0.04f, tawny, tawny * 0.95f, tawnyBelly, 0.105f, 0.11f);
+    addOrganicLeg(mb, 2,  0.22f, 0.78f,  0.48f, 0.125f, 0.095f, 0.075f,  0.04f, tawny, tawny * 0.95f, tawnyBelly, 0.105f, 0.11f);
+    addOrganicLeg(mb, 3, -0.22f, 0.76f, -0.58f, 0.135f, 0.092f, 0.072f, -0.08f, tawny, tawny * 0.95f, tawnyBelly, 0.100f, 0.11f);
+    addOrganicLeg(mb, 4,  0.22f, 0.76f, -0.58f, 0.135f, 0.092f, 0.072f, -0.08f, tawny, tawny * 0.95f, tawnyBelly, 0.100f, 0.11f);
+
+    // Rich layered shaggy lion mane framing a sculpted feline skull, muzzle & rounded ears
+    mb.addEllipsoid({0.0f, 1.08f, 0.74f}, {0.44f, 0.48f, 0.36f}, 10, 14, maneDark, 0.09f, 304u, 0.76f, 0.98f, headB);
+    mb.addEllipsoid({0.0f, 1.06f, 0.88f}, {0.38f, 0.42f, 0.28f}, 10, 14, maneMid,  0.08f, 305u, 0.80f, 0.98f, headB);
+    mb.addEllipsoid({0.0f, 1.06f, 1.04f}, {0.22f, 0.22f, 0.24f},  8, 12, tawny * 1.04f, 0.02f, 306u, 0.86f, 1.0f, headB);
+    mb.addEllipsoid({0.0f, 0.98f, 1.24f}, {0.14f, 0.12f, 0.16f},  8, 10, tawnyBelly, 0.01f, 307u, 0.88f, 1.0f, headB);
+    mb.addEllipsoid({0.0f, 1.02f, 1.38f}, {0.065f, 0.048f, 0.04f}, 6, 8, noseDark, 0.0f, 1u, 0.88f, 1.0f, headB);
+    for (float sx : {-1.0f, 1.0f}) {
+        mb.addEllipsoid({sx * 0.18f, 1.26f, 0.96f}, {0.07f, 0.08f, 0.05f}, 6, 8, tawny, 0.01f, 308u, 0.86f, 1.0f, headB);
+        mb.addEllipsoid({sx * 0.12f, 1.12f, 1.20f}, {0.032f, 0.030f, 0.030f}, 6, 6, noseDark, 0.0f, 1u, 0.90f, 1.0f, headB);
     }
-    // Thick shaggy mane collar & feline head
-    mb.addCylinder({0.0f, 1.02f, 0.58f}, {0.0f, 1.08f, 1.02f}, 0.44f, 0.38f, 10, maneCol, true, true, 0.82f, 0.98f);
-    mb.addBox({-0.22f, 0.88f, 0.92f}, {0.22f, 1.26f, 1.38f}, tawny * 1.04f, 0.4f, 0.4f, 0.86f, 1.0f, true);
-    mb.addCylinder({0.0f, 1.05f, -0.82f}, {0.0f, 0.68f, -1.48f}, 0.045f, 0.035f, 6, tawny, false, false, 0.80f, 0.94f);
-    mb.addCylinder({0.0f, 0.68f, -1.48f}, {0.0f, 0.56f, -1.64f}, 0.08f, 0.03f, 6, maneCol, true, true, 0.84f, 0.96f);
+
+    // Sweeping feline tail with tufted dark tip
+    mb.addCylinder({0.0f, 1.02f, -0.82f}, {0.0f, 0.72f, -1.32f}, 0.044f, 0.034f, 8, tawny, false, false, 0.80f, 0.94f, 1.0f, tailB, tailB);
+    mb.addCylinder({0.0f, 0.72f, -1.32f}, {0.0f, 0.56f, -1.64f}, 0.034f, 0.028f, 8, tawny, false, false, 0.78f, 0.92f, 1.0f, tailB, tailB);
+    mb.addEllipsoid({0.0f, 0.52f, -1.72f}, {0.075f, 0.085f, 0.12f}, 6, 8, maneDark, 0.06f, 309u, 0.82f, 0.96f, tailB);
     return std::move(mb.data);
 }
 
 MeshData buildAnimalBear() {
     MeshBuilder mb;
     const Vec3 furBrown{0.34f, 0.21f, 0.12f};
-    const Vec3 snoutTan{0.48f, 0.34f, 0.22f};
-    // Bulky grizzly bear torso, humped shoulders, 4 sturdy legs & rounded head
-    mb.addBox({-0.54f, 0.62f, -0.98f}, {0.54f, 1.56f, 0.86f}, furBrown, 1.0f, 0.8f, 0.74f, 0.96f, true);
-    mb.addBox({-0.46f, 1.38f, 0.15f}, {0.46f, 1.72f, 0.78f}, furBrown * 1.05f, 0.6f, 0.6f, 0.82f, 0.98f, true);
-    for (float lx : {-0.34f, 0.34f}) {
-        for (float lz : {-0.72f, 0.58f}) {
-            mb.addCylinder({lx, 0.0f, lz}, {lx, 0.72f, lz}, 0.15f, 0.18f, 8, furBrown * 0.88f, true, false, 0.64f, 0.88f);
-        }
+    const Vec3 furDark{0.24f, 0.15f, 0.09f};
+    const Vec3 snoutTan{0.50f, 0.36f, 0.23f};
+    const Vec3 noseBlack{0.07f, 0.06f, 0.06f};
+    const Vec4 bodyB = animalBone(0, 0.0f, 0.0f, 0.0f);
+    const Vec4 headB = animalBone(5, 1.24f, 0.78f, 0.88f);
+    const Vec4 tailB = animalBone(6, 1.12f, -1.04f, 1.0f);
+
+    // Bulky organic grizzly torso + prominent muscular shoulder hump + rounded rump
+    mb.addEllipsoid({0.0f, 1.12f, -0.08f}, {0.58f, 0.54f, 0.96f}, 12, 16, furBrown, 0.045f, 401u, 0.70f, 0.98f, bodyB);
+    mb.addEllipsoid({0.0f, 1.44f,  0.44f}, {0.48f, 0.36f, 0.48f}, 10, 14, furBrown * 1.08f, 0.04f, 402u, 0.80f, 1.0f, bodyB);
+    mb.addEllipsoid({0.0f, 1.08f, -0.78f}, {0.50f, 0.48f, 0.44f}, 10, 14, furDark * 1.15f, 0.04f, 403u, 0.70f, 0.96f, bodyB);
+
+    // 4 Heavy muscular articulated bear limbs with broad dark paws
+    addOrganicLeg(mb, 1, -0.34f, 0.86f,  0.56f, 0.21f, 0.165f, 0.145f,  0.04f, furBrown, furDark, furDark * 0.85f, 0.18f, 0.14f);
+    addOrganicLeg(mb, 2,  0.34f, 0.86f,  0.56f, 0.21f, 0.165f, 0.145f,  0.04f, furBrown, furDark, furDark * 0.85f, 0.18f, 0.14f);
+    addOrganicLeg(mb, 3, -0.34f, 0.84f, -0.68f, 0.22f, 0.165f, 0.145f, -0.05f, furBrown, furDark, furDark * 0.85f, 0.18f, 0.14f);
+    addOrganicLeg(mb, 4,  0.34f, 0.84f, -0.68f, 0.22f, 0.165f, 0.145f, -0.05f, furBrown, furDark, furDark * 0.85f, 0.18f, 0.14f);
+
+    // Rounded grizzly head, tapered tan snout, black nose & alert rounded ears
+    mb.addEllipsoid({0.0f, 1.26f, 1.06f}, {0.34f, 0.33f, 0.36f}, 10, 14, furBrown * 1.05f, 0.03f, 404u, 0.80f, 1.0f, headB);
+    mb.addCylinder({0.0f, 1.16f, 1.28f}, {0.0f, 1.10f, 1.66f}, 0.18f, 0.11f, 10, snoutTan, false, true, 0.84f, 0.98f, 1.0f, headB, headB);
+    mb.addEllipsoid({0.0f, 1.13f, 1.68f}, {0.068f, 0.052f, 0.045f}, 6, 8, noseBlack, 0.0f, 1u, 0.86f, 1.0f, headB);
+    for (float sx : {-1.0f, 1.0f}) {
+        mb.addEllipsoid({sx * 0.24f, 1.54f, 0.98f}, {0.095f, 0.105f, 0.065f}, 6, 8, furDark * 1.2f, 0.02f, 405u, 0.86f, 1.0f, headB);
+        mb.addEllipsoid({sx * 0.16f, 1.32f, 1.34f}, {0.036f, 0.036f, 0.036f}, 6, 6, noseBlack, 0.0f, 1u, 0.90f, 1.0f, headB);
     }
-    mb.addBox({-0.32f, 0.98f, 0.82f}, {0.32f, 1.56f, 1.42f}, furBrown, 0.5f, 0.5f, 0.82f, 0.98f, true);
-    mb.addBox({-0.16f, 1.00f, 1.40f}, {0.16f, 1.28f, 1.68f}, snoutTan, 0.3f, 0.3f, 0.84f, 0.98f, true);
-    for (float ex : {-0.22f, 0.22f}) {
-        mb.addCylinder({ex, 1.54f, 1.02f}, {ex, 1.68f, 1.02f}, 0.08f, 0.06f, 6, furBrown * 1.1f, false, true, 0.86f, 1.0f);
-    }
+
+    // Stubby rounded bear tail
+    mb.addEllipsoid({0.0f, 1.12f, -1.10f}, {0.11f, 0.10f, 0.12f}, 6, 8, furDark, 0.04f, 406u, 0.78f, 0.94f, tailB);
     return std::move(mb.data);
 }
 
 MeshData buildAnimalZebra() {
     MeshBuilder mb;
-    const Vec3 whiteCoat{0.94f, 0.94f, 0.92f};
-    const Vec3 blackStripe{0.12f, 0.12f, 0.14f};
-    // Equine body with crisp alternating dark/light zebra bands (also looks great tinted brown as Forest Deer!)
-    mb.addBox({-0.34f, 0.95f, -0.88f}, {0.34f, 1.58f, 0.76f}, whiteCoat, 1.0f, 0.8f, 0.80f, 0.98f, true);
-    for (float sz : {-0.62f, -0.22f, 0.18f, 0.52f}) {
-        mb.addBox({-0.355f, 0.98f, sz - 0.08f}, {0.355f, 1.59f, sz + 0.08f}, blackStripe, 0.4f, 0.4f, 0.80f, 0.96f, true);
+    const Vec3 whiteCoat{0.94f, 0.94f, 0.91f};
+    const Vec3 blackStripe{0.11f, 0.11f, 0.13f};
+    const Vec3 muzzleDark{0.14f, 0.13f, 0.14f};
+    const Vec4 bodyB = animalBone(0, 0.0f, 0.0f, 0.0f);
+    const Vec4 neckB = animalBone(5, 1.36f, 0.56f, 0.92f);
+    const Vec4 tailB = animalBone(6, 1.36f, -0.88f, 1.0f);
+
+    // Smooth athletic equine barrel chest & rounded hindquarters
+    mb.addEllipsoid({0.0f, 1.26f,  0.22f}, {0.35f, 0.36f, 0.62f}, 10, 14, whiteCoat, 0.015f, 501u, 0.78f, 0.98f, bodyB);
+    mb.addEllipsoid({0.0f, 1.24f, -0.44f}, {0.34f, 0.35f, 0.50f}, 10, 14, whiteCoat * 0.98f, 0.015f, 502u, 0.76f, 0.98f, bodyB);
+
+    // Contoured anatomical zebra stripes wrapping smoothly around the equine barrel!
+    for (float sz : {-0.62f, -0.34f, -0.08f, 0.18f, 0.44f}) {
+        float rx = (std::abs(sz) > 0.45f) ? 0.335f : 0.362f;
+        mb.addEllipsoid({0.0f, 1.27f, sz}, {rx, 0.362f, 0.068f}, 8, 12, blackStripe, 0.01f, 503u, 0.78f, 0.96f, bodyB);
     }
-    for (float lx : {-0.22f, 0.22f}) {
-        for (float lz : {-0.68f, 0.58f}) {
-            mb.addCylinder({lx, 0.0f, lz}, {lx, 1.02f, lz}, 0.065f, 0.085f, 8, whiteCoat * 0.94f, true, false, 0.70f, 0.92f);
-        }
+
+    // 4 Slender articulated equine legs with black hooves
+    addOrganicLeg(mb, 1, -0.21f, 1.04f,  0.54f, 0.095f, 0.068f, 0.052f,  0.03f, whiteCoat, whiteCoat * 0.95f, muzzleDark, 0.072f, 0.11f);
+    addOrganicLeg(mb, 2,  0.21f, 1.04f,  0.54f, 0.095f, 0.068f, 0.052f,  0.03f, whiteCoat, whiteCoat * 0.95f, muzzleDark, 0.072f, 0.11f);
+    addOrganicLeg(mb, 3, -0.21f, 1.02f, -0.62f, 0.105f, 0.068f, 0.052f, -0.07f, whiteCoat, whiteCoat * 0.95f, muzzleDark, 0.072f, 0.11f);
+    addOrganicLeg(mb, 4,  0.21f, 1.02f, -0.62f, 0.105f, 0.068f, 0.052f, -0.07f, whiteCoat, whiteCoat * 0.95f, muzzleDark, 0.072f, 0.11f);
+
+    // Arched striped equine neck, upright brush mane, sculpted head & dark muzzle
+    mb.addCylinder({0.0f, 1.34f, 0.56f}, {0.0f, 1.98f, 1.02f}, 0.22f, 0.14f, 12, whiteCoat, false, true, 0.84f, 0.98f, 1.0f, neckB, neckB);
+    mb.addCylinder({0.0f, 1.50f, 0.44f}, {0.0f, 2.08f, 0.92f}, 0.06f, 0.05f, 8, blackStripe, true, true, 0.84f, 0.98f, 1.0f, neckB, neckB);
+    for (float t : {0.25f, 0.55f, 0.82f}) {
+        mb.addEllipsoid({0.0f, lerpf(1.38f, 1.94f, t), lerpf(0.58f, 1.00f, t)}, {lerpf(0.22f, 0.15f, t), 0.065f, 0.16f}, 6, 10, blackStripe, 0.0f, 1u, 0.84f, 0.98f, neckB);
     }
-    // Arched neck, head & upright ears
-    mb.addCylinder({0.0f, 1.40f, 0.62f}, {0.0f, 2.02f, 1.05f}, 0.20f, 0.14f, 8, whiteCoat, false, false, 0.84f, 0.98f);
-    mb.addBox({-0.14f, 1.88f, 0.95f}, {0.14f, 2.18f, 1.54f}, whiteCoat * 0.96f, 0.4f, 0.4f, 0.86f, 1.0f, true);
-    mb.addBox({-0.05f, 1.55f, 0.52f}, {0.05f, 2.18f, 0.96f}, blackStripe, 0.2f, 0.4f, 0.86f, 0.98f, true);
+    mb.addEllipsoid({0.0f, 2.02f, 1.12f}, {0.14f, 0.16f, 0.22f}, 8, 12, whiteCoat, 0.01f, 504u, 0.86f, 1.0f, neckB);
+    mb.addCylinder({0.0f, 1.96f, 1.24f}, {0.0f, 1.84f, 1.62f}, 0.11f, 0.075f, 10, muzzleDark, false, true, 0.84f, 0.98f, 1.0f, neckB, neckB);
+    for (float sx : {-1.0f, 1.0f}) {
+        mb.addEllipsoid({sx * 0.11f, 2.22f, 1.02f}, {0.042f, 0.12f, 0.05f}, 6, 8, whiteCoat, 0.01f, 505u, 0.86f, 1.0f, neckB);
+    }
+
+    // Swishing black-tufted equine tail
+    mb.addCylinder({0.0f, 1.36f, -0.88f}, {0.0f, 0.72f, -1.06f}, 0.042f, 0.028f, 8, whiteCoat, false, false, 0.80f, 0.94f, 1.0f, tailB, tailB);
+    mb.addEllipsoid({0.0f, 0.62f, -1.08f}, {0.065f, 0.18f, 0.065f}, 6, 8, blackStripe, 0.04f, 506u, 0.78f, 0.94f, tailB);
     return std::move(mb.data);
 }
 
 MeshData buildAnimalPenguin() {
     MeshBuilder mb;
-    const Vec3 tuxBlack{0.10f, 0.12f, 0.15f};
+    const Vec3 tuxBlack{0.10f, 0.12f, 0.16f};
+    const Vec3 slateBack{0.18f, 0.22f, 0.28f};
     const Vec3 bellyWhite{0.96f, 0.97f, 0.98f};
-    const Vec3 orangeBeak{0.96f, 0.52f, 0.10f};
-    // Upright tuxedo penguin with white belly, flippers, orange feet & beak
-    mb.addCylinder({0.0f, 0.12f, 0.0f}, {0.0f, 0.82f, 0.0f}, 0.24f, 0.18f, 10, tuxBlack, true, true, 0.78f, 0.98f);
-    mb.addCylinder({0.0f, 0.16f, 0.08f}, {0.0f, 0.72f, 0.08f}, 0.19f, 0.14f, 10, bellyWhite, true, true, 0.88f, 1.0f);
-    mb.addCylinder({0.0f, 0.80f, 0.02f}, {0.0f, 1.08f, 0.02f}, 0.17f, 0.13f, 10, tuxBlack, false, true, 0.86f, 1.0f);
-    mb.addCylinder({0.0f, 0.92f, 0.14f}, {0.0f, 0.88f, 0.34f}, 0.045f, 0.01f, 6, orangeBeak, false, true, 0.92f, 1.0f);
+    const Vec3 goldCollar{0.96f, 0.74f, 0.20f};
+    const Vec3 orangeBeak{0.95f, 0.48f, 0.08f};
+    const Vec4 bodyB = animalBone(0, 0.0f, 0.0f, 0.0f);
+    const Vec4 headB = animalBone(5, 0.80f, 0.02f, 0.80f);
+    const Vec4 flipL = animalBone(1, 0.66f, 0.02f, 0.65f);
+    const Vec4 flipR = animalBone(2, 0.66f, 0.02f, 0.65f);
+    const Vec4 footL = animalBone(3, 0.14f, 0.02f, 1.0f);
+    const Vec4 footR = animalBone(4, 0.14f, 0.02f, 1.0f);
+
+    // Hydrodynamic smooth Emperor penguin teardrop torso, bright white belly & golden ear-collar
+    mb.addEllipsoid({0.0f, 0.48f, -0.02f}, {0.23f, 0.39f, 0.21f}, 12, 16, slateBack, 0.01f, 601u, 0.78f, 0.98f, bodyB);
+    mb.addEllipsoid({0.0f, 0.46f,  0.07f}, {0.19f, 0.33f, 0.17f}, 10, 14, bellyWhite, 0.005f, 602u, 0.88f, 1.0f, bodyB);
+    mb.addEllipsoid({0.0f, 0.74f,  0.06f}, {0.15f, 0.09f, 0.14f},  8, 12, goldCollar, 0.0f, 1u, 0.90f, 1.0f, headB);
+    mb.addEllipsoid({0.0f, 0.90f,  0.03f}, {0.15f, 0.15f, 0.16f}, 10, 14, tuxBlack, 0.005f, 603u, 0.86f, 1.0f, headB);
+    mb.addCylinder({0.0f, 0.88f, 0.16f}, {0.0f, 0.83f, 0.36f}, 0.042f, 0.008f, 8, orangeBeak, false, true, 0.92f, 1.0f, 1.0f, headB, headB);
+
+    // Swept sculpted flippers & orange webbed feet
+    mb.addEllipsoid({-0.24f, 0.48f, 0.00f}, {0.045f, 0.24f, 0.085f}, 8, 10, tuxBlack, 0.01f, 604u, 0.80f, 0.96f, flipL);
+    mb.addEllipsoid({ 0.24f, 0.48f, 0.00f}, {0.045f, 0.24f, 0.085f}, 8, 10, tuxBlack, 0.01f, 605u, 0.80f, 0.96f, flipR);
+    mb.addEllipsoid({-0.10f, 0.04f, 0.08f}, {0.07f, 0.035f, 0.12f}, 6, 8, orangeBeak, 0.0f, 1u, 0.84f, 0.96f, footL);
+    mb.addEllipsoid({ 0.10f, 0.04f, 0.08f}, {0.07f, 0.035f, 0.12f}, 6, 8, orangeBeak, 0.0f, 1u, 0.84f, 0.96f, footR);
+    mb.addCylinder({0.0f, 0.18f, -0.18f}, {0.0f, 0.10f, -0.32f}, 0.06f, 0.015f, 6, tuxBlack, false, true, 0.78f, 0.92f, 1.0f, bodyB, bodyB);
+    return std::move(mb.data);
+}
+
+MeshData buildAnimalDeer() {
+    MeshBuilder mb;
+    const Vec3 coatRusset{0.58f, 0.37f, 0.20f};
+    const Vec3 bellyCream{0.88f, 0.83f, 0.74f};
+    const Vec3 rumpWhite{0.96f, 0.95f, 0.92f};
+    const Vec3 antlerBone{0.82f, 0.76f, 0.64f};
+    const Vec3 hoofDark{0.14f, 0.11f, 0.09f};
+    const Vec4 bodyB = animalBone(0, 0.0f, 0.0f, 0.0f);
+    const Vec4 neckB = animalBone(5, 1.18f, 0.48f, 0.92f);
+    const Vec4 tailB = animalBone(6, 1.18f, -0.78f, 1.0f);
+
+    // Graceful slender forest stag torso, warm cream belly & iconic white-tailed rump
+    mb.addEllipsoid({0.0f, 1.10f,  0.16f}, {0.28f, 0.30f, 0.54f}, 10, 14, coatRusset, 0.015f, 701u, 0.76f, 0.98f, bodyB);
+    mb.addEllipsoid({0.0f, 1.08f, -0.40f}, {0.27f, 0.29f, 0.44f}, 10, 14, coatRusset * 0.96f, 0.015f, 702u, 0.74f, 0.96f, bodyB);
+    mb.addEllipsoid({0.0f, 0.92f, -0.08f}, {0.21f, 0.15f, 0.56f},  8, 10, bellyCream, 0.01f, 703u, 0.72f, 0.92f, bodyB);
+    mb.addEllipsoid({0.0f, 1.08f, -0.78f}, {0.16f, 0.16f, 0.10f},  6,  8, rumpWhite, 0.01f, 704u, 0.84f, 1.0f, bodyB);
+
+    // 4 Delicate long articulated deer legs with dark hooves
+    addOrganicLeg(mb, 1, -0.17f, 0.92f,  0.46f, 0.075f, 0.050f, 0.036f,  0.03f, coatRusset, coatRusset * 0.92f, hoofDark, 0.052f, 0.09f);
+    addOrganicLeg(mb, 2,  0.17f, 0.92f,  0.46f, 0.075f, 0.050f, 0.036f,  0.03f, coatRusset, coatRusset * 0.92f, hoofDark, 0.052f, 0.09f);
+    addOrganicLeg(mb, 3, -0.17f, 0.90f, -0.54f, 0.082f, 0.048f, 0.036f, -0.07f, coatRusset, coatRusset * 0.92f, hoofDark, 0.052f, 0.09f);
+    addOrganicLeg(mb, 4,  0.17f, 0.90f, -0.54f, 0.082f, 0.048f, 0.036f, -0.07f, coatRusset, coatRusset * 0.92f, hoofDark, 0.052f, 0.09f);
+
+    // Slender upright cervine neck, sculpted head, alert ears & branching multi-tine stag antlers!
+    mb.addCylinder({0.0f, 1.18f, 0.48f}, {0.0f, 1.72f, 0.78f}, 0.15f, 0.095f, 10, coatRusset, false, true, 0.84f, 0.98f, 1.0f, neckB, neckB);
+    mb.addEllipsoid({0.0f, 1.78f, 0.86f}, {0.11f, 0.12f, 0.17f}, 8, 10, coatRusset * 1.04f, 0.01f, 705u, 0.86f, 1.0f, neckB);
+    mb.addCylinder({0.0f, 1.74f, 0.96f}, {0.0f, 1.66f, 1.24f}, 0.075f, 0.042f, 8, bellyCream, false, true, 0.86f, 1.0f, 1.0f, neckB, neckB);
+    mb.addEllipsoid({0.0f, 1.67f, 1.25f}, {0.036f, 0.032f, 0.028f}, 6, 6, hoofDark, 0.0f, 1u, 0.88f, 1.0f, neckB);
     for (float sx : {-1.0f, 1.0f}) {
-        mb.addBox({sx * 0.20f - 0.03f, 0.28f, -0.06f}, {sx * 0.28f + 0.03f, 0.72f, 0.08f}, tuxBlack, 0.2f, 0.4f, 0.82f, 0.96f, true);
-        mb.addBox({sx * 0.10f - 0.06f, 0.00f, -0.04f}, {sx * 0.10f + 0.06f, 0.10f, 0.18f}, orangeBeak, 0.2f, 0.2f, 0.84f, 0.96f, true);
+        mb.addEllipsoid({sx * 0.14f, 1.90f, 0.78f}, {0.09f, 0.05f, 0.04f}, 6, 8, coatRusset, 0.01f, 706u, 0.86f, 1.0f, neckB);
+        // Majestic branching stag antlers (main beam + brow tine + upper fork!)
+        mb.addCylinder({sx * 0.06f, 1.88f, 0.84f}, {sx * 0.26f, 2.22f, 0.76f}, 0.024f, 0.016f, 6, antlerBone, true, false, 0.90f, 1.0f, 1.0f, neckB, neckB);
+        mb.addCylinder({sx * 0.26f, 2.22f, 0.76f}, {sx * 0.36f, 2.52f, 0.92f}, 0.016f, 0.008f, 6, antlerBone, false, true, 0.92f, 1.0f, 1.0f, neckB, neckB);
+        mb.addCylinder({sx * 0.16f, 2.05f, 0.80f}, {sx * 0.20f, 2.26f, 1.02f}, 0.014f, 0.006f, 6, antlerBone, false, true, 0.92f, 1.0f, 1.0f, neckB, neckB);
+        mb.addCylinder({sx * 0.28f, 2.26f, 0.78f}, {sx * 0.18f, 2.48f, 0.72f}, 0.013f, 0.006f, 6, antlerBone, false, true, 0.92f, 1.0f, 1.0f, neckB, neckB);
+    }
+
+    // Fluffy white-tailed deer tail
+    mb.addEllipsoid({0.0f, 1.12f, -0.88f}, {0.065f, 0.13f, 0.055f}, 6, 8, rumpWhite, 0.03f, 707u, 0.84f, 1.0f, tailB);
+    return std::move(mb.data);
+}
+
+// ============================================================================
+// 11b. Articulated GPU-Flapping Birds (City Pigeon & Coastal Seagull!)
+//   boneData = (partId, pivotY, pivotZ, tipWeight):
+//     0 = torso/tail/legs, 1 = left wing (-X), 2 = right wing (+X), 3 = head/neck
+// ============================================================================
+MeshData buildBirdPigeon() {
+    MeshBuilder mb;
+    const Vec3 slateGrey{0.50f, 0.53f, 0.58f};
+    const Vec3 wingPale{0.64f, 0.67f, 0.72f};
+    const Vec3 wingBar{0.14f, 0.15f, 0.18f};
+    const Vec3 neckIridesc{0.20f, 0.44f, 0.38f}; // Iconic iridescent emerald-purple pigeon neck sheen!
+    const Vec3 feetPink{0.78f, 0.34f, 0.32f};
+    const Vec3 beakDark{0.20f, 0.20f, 0.22f};
+    const Vec4 bodyB = animalBone(0, 0.20f, 0.0f, 0.0f);
+    const Vec4 headB = animalBone(3, 0.24f, 0.10f, 1.0f);
+
+    // Plump dove body + tapered fanned dark-tipped tail
+    mb.addEllipsoid({0.0f, 0.19f, 0.00f}, {0.088f, 0.092f, 0.165f}, 8, 12, slateGrey, 0.01f, 801u, 0.80f, 0.98f, bodyB);
+    mb.addQuad({-0.05f, 0.17f, -0.14f}, {0.05f, 0.17f, -0.14f}, {0.08f, 0.15f, -0.32f}, {-0.08f, 0.15f, -0.32f},
+               {0,0}, {1,0}, {1,1}, {0,1}, wingBar, 0.82f, 0.82f, 0.94f, 0.94f, {0,1,0}, bodyB);
+    mb.addQuad({-0.08f, 0.15f, -0.32f}, {0.08f, 0.15f, -0.32f}, {0.05f, 0.17f, -0.14f}, {-0.05f, 0.17f, -0.14f},
+               {0,0}, {1,0}, {1,1}, {0,1}, slateGrey * 0.85f, 0.76f, 0.76f, 0.84f, 0.84f, {0,-1,0}, bodyB);
+
+    // Iridescent neck, rounded dove head & small dark beak (pecks & bobs on ground!)
+    mb.addCylinder({0.0f, 0.22f, 0.10f}, {0.0f, 0.31f, 0.15f}, 0.058f, 0.044f, 10, neckIridesc, false, true, 0.86f, 1.0f, 1.0f, headB, headB);
+    mb.addEllipsoid({0.0f, 0.34f, 0.17f}, {0.048f, 0.048f, 0.058f}, 8, 10, slateGrey * 0.88f, 0.0f, 1u, 0.88f, 1.0f, headB);
+    mb.addCylinder({0.0f, 0.33f, 0.22f}, {0.0f, 0.31f, 0.285f}, 0.016f, 0.004f, 6, beakDark, false, true, 0.90f, 1.0f, 1.0f, headB, headB);
+
+    // Coral-pink legs & feet
+    for (float sx : {-0.032f, 0.032f}) {
+        mb.addCylinder({sx, 0.0f, 0.00f}, {sx, 0.12f, -0.01f}, 0.009f, 0.011f, 6, feetPink, true, false, 0.82f, 0.94f, 1.0f, bodyB, bodyB);
+        mb.addBox({sx - 0.016f, 0.0f, -0.015f}, {sx + 0.016f, 0.012f, 0.045f}, feetPink, 0.2f, 0.2f, 0.84f, 0.96f, true, bodyB);
+    }
+
+    // Spread sculpted double-sided wings with iconic black pigeon wing-bars (left=1, right=2)
+    for (int sideIdx = 0; sideIdx < 2; ++sideIdx) {
+        float s = (sideIdx == 0) ? -1.0f : 1.0f;
+        int bId = (sideIdx == 0) ? 1 : 2;
+        Vec4 bIn  = animalBone(bId, 0.22f, 0.02f, 0.35f);
+        Vec4 bOut = animalBone(bId, 0.22f, 0.02f, 1.00f);
+        // Inner covert wing panel (pale grey + dark bar)
+        Vec3 i0{s * 0.06f, 0.225f,  0.09f}, i1{s * 0.22f, 0.235f,  0.06f};
+        Vec3 i2{s * 0.22f, 0.220f, -0.10f}, i3{s * 0.06f, 0.215f, -0.12f};
+        // Outer primary flight feathers (dark slate tips)
+        Vec3 o1{s * 0.39f, 0.245f, -0.02f}, o2{s * 0.36f, 0.230f, -0.14f};
+        // Top & bottom surfaces for crisp visibility from both ground & sky!
+        mb.addQuad(i0, i1, i2, i3, {0,0}, {1,0}, {1,1}, {0,1}, wingPale, 0.86f, 0.92f, 0.90f, 0.84f, {0,1,0}, bIn);
+        mb.addQuad(i3, i2, i1, i0, {0,0}, {1,0}, {1,1}, {0,1}, slateGrey * 0.88f, 0.78f, 0.84f, 0.84f, 0.78f, {0,-1,0}, bIn);
+        mb.addQuad(i1, o1, o2, i2, {0,0}, {1,0}, {1,1}, {0,1}, wingBar * 1.45f, 0.90f, 0.96f, 0.94f, 0.88f, {0,1,0}, bOut);
+        mb.addQuad(i2, o2, o1, i1, {0,0}, {1,0}, {1,1}, {0,1}, wingBar * 1.15f, 0.82f, 0.88f, 0.88f, 0.82f, {0,-1,0}, bOut);
+    }
+    return std::move(mb.data);
+}
+
+MeshData buildBirdGull() {
+    MeshBuilder mb;
+    const Vec3 gullWhite{0.96f, 0.97f, 0.98f};
+    const Vec3 wingGrey{0.66f, 0.70f, 0.76f};
+    const Vec3 tipBlack{0.12f, 0.13f, 0.16f};
+    const Vec3 beakGold{0.96f, 0.74f, 0.14f};
+    const Vec4 bodyB = animalBone(0, 0.22f, 0.0f, 0.0f);
+    const Vec4 headB = animalBone(3, 0.24f, 0.18f, 1.0f);
+
+    // Sleek streamlined pure-white gull body, tail fan & yellow beak
+    mb.addEllipsoid({0.0f, 0.22f, 0.00f}, {0.095f, 0.088f, 0.24f}, 8, 12, gullWhite, 0.005f, 901u, 0.86f, 1.0f, bodyB);
+    mb.addEllipsoid({0.0f, 0.26f, 0.25f}, {0.062f, 0.060f, 0.082f}, 8, 10, gullWhite, 0.0f, 1u, 0.90f, 1.0f, headB);
+    mb.addCylinder({0.0f, 0.25f, 0.32f}, {0.0f, 0.23f, 0.44f}, 0.022f, 0.005f, 6, beakGold, false, true, 0.94f, 1.0f, 1.0f, headB, headB);
+    mb.addQuad({-0.06f, 0.21f, -0.22f}, {0.06f, 0.21f, -0.22f}, {0.13f, 0.21f, -0.44f}, {-0.13f, 0.21f, -0.44f},
+               {0,0}, {1,0}, {1,1}, {0,1}, gullWhite, 0.88f, 0.88f, 0.96f, 0.96f, {0,1,0}, bodyB);
+    mb.addQuad({-0.13f, 0.21f, -0.44f}, {0.13f, 0.21f, -0.44f}, {0.06f, 0.21f, -0.22f}, {-0.06f, 0.21f, -0.22f},
+               {0,0}, {1,0}, {1,1}, {0,1}, gullWhite * 0.92f, 0.82f, 0.82f, 0.88f, 0.88f, {0,-1,0}, bodyB);
+
+    // Long graceful gull-cambered soaring wings (~1.34m wingspan) with grey mantle & crisp black tips!
+    for (int sideIdx = 0; sideIdx < 2; ++sideIdx) {
+        float s = (sideIdx == 0) ? -1.0f : 1.0f;
+        int bId = (sideIdx == 0) ? 1 : 2;
+        Vec4 bIn  = animalBone(bId, 0.23f, 0.04f, 0.35f);
+        Vec4 bOut = animalBone(bId, 0.23f, 0.04f, 1.00f);
+        Vec3 i0{s * 0.06f, 0.235f,  0.12f}, i1{s * 0.36f, 0.285f,  0.07f};
+        Vec3 i2{s * 0.36f, 0.270f, -0.10f}, i3{s * 0.06f, 0.225f, -0.12f};
+        Vec3 o1{s * 0.68f, 0.245f, -0.05f}, o2{s * 0.62f, 0.235f, -0.16f};
+        mb.addQuad(i0, i1, i2, i3, {0,0}, {1,0}, {1,1}, {0,1}, wingGrey, 0.90f, 0.95f, 0.92f, 0.88f, {0,1,0}, bIn);
+        mb.addQuad(i3, i2, i1, i0, {0,0}, {1,0}, {1,1}, {0,1}, gullWhite * 0.94f, 0.84f, 0.88f, 0.88f, 0.84f, {0,-1,0}, bIn);
+        mb.addQuad(i1, o1, o2, i2, {0,0}, {1,0}, {1,1}, {0,1}, tipBlack, 0.92f, 0.98f, 0.96f, 0.90f, {0,1,0}, bOut);
+        mb.addQuad(i2, o2, o1, i1, {0,0}, {1,0}, {1,1}, {0,1}, tipBlack * 1.2f, 0.86f, 0.90f, 0.90f, 0.86f, {0,-1,0}, bOut);
     }
     return std::move(mb.data);
 }
@@ -3831,6 +4113,9 @@ std::vector<MeshData> MeshGenerator::generateAllMeshes() {
     meshes[size_t(MeshID::AnimalBear)]        = buildAnimalBear();
     meshes[size_t(MeshID::AnimalZebra)]       = buildAnimalZebra();
     meshes[size_t(MeshID::AnimalPenguin)]     = buildAnimalPenguin();
+    meshes[size_t(MeshID::AnimalDeer)]        = buildAnimalDeer();
+    meshes[size_t(MeshID::BirdPigeon)]        = buildBirdPigeon();
+    meshes[size_t(MeshID::BirdGull)]          = buildBirdGull();
     meshes[size_t(MeshID::WaterGrid)]         = buildWaterGrid();
     meshes[size_t(MeshID::TerrainPatch)]      = buildTerrainPatch();
     meshes[size_t(MeshID::DecalCube)]         = buildDecalCube();

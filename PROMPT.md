@@ -1577,6 +1577,53 @@ Added a full 3D noclip **Debug Fly Mode** toggled with **`[N]`**, complete with 
 
 ---
 
+### Prompt #44 — Realistic Articulated Animals, 800+ Sidewalk-Hugging Crowds, City Pigeons & Soaring Seagulls
+- **Timestamp (Start)**: `2026-12-24T20:16:31-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-24T20:32:00-05:00`
+- **Duration**: `~15m 29s` (GPU quadruped 4-leg trot + grazing + tail-swish & avian wing-flap/tuck/peck vertex skinning in `shaders/common.glsl`, organic sculpted multi-ellipsoid PBR meshes for all 7 animal species + City Pigeons + Coastal Seagulls, 828 living city people with sidewalk-corridor navigation + crosswalk crossings + curb guard, 96 urban pigeons + 64 soaring seagulls, Release x64 build, close-up visual verification, 6-scenario headless Vulkan validation, commit & push)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `117 chars` / `22 words` (`~26 est. input tokens`)
+
+#### Exact Prompt
+```text
+add more realistic animals, add more people, they should stay on sidewalks more often, add pidgeons and birds to the world
+```
+
+#### Assistant Response
+```text
+Upgraded the living world with **organic sculpted GPU-animated animals**, expanded the city population to **828 living people** with **sidewalk-hugging pedestrian AI**, and populated the streets, parks, zoo, and harbor skies with **96 urban City Pigeons** and **64 soaring Coastal Seagulls**. Rebuilt all 47 shaders + Release x64 `GTIP.exe` (`0` warnings, `0` errors), visually verified the Zoo habitats, sidewalk crowds, pigeons, and gulls via headless close-up captures, passed all 6 Vulkan validation scenarios (`ValErrors=0`, `ValWarnings=0`), updated `PROMPT.md`, and pushed to `origin main`.
+
+### 1. More Realistic, Articulated GPU-Skinned Animals
+- **Quadruped & Avian GPU Skinning (`shaders/common.glsl`)**: Extended `applyHumanSkinning()` (active in both `gbuffer.vert` with TAA motion vectors and `shadow_csm.vert` for animated shadows) with:
+  - **Mode 4 (`animParams.w >= 3.5`)**: True 4-leg diagonal trot articulation around each animal's shoulder/hip pivots (`boneData.yz`), grazing/nodding head & neck animation (`part == 5`), and tail swishing (`part == 6`).
+  - **Mode 3 (`animParams.w ∈ (2.5, 3.5)`)**: Articulated avian wing-flapping with outer-wingtip phase lag, sleek tucked-wing folding on the ground, and pigeon head-bob/ground-pecking animation.
+- **Organic Sculpted PBR Meshes (`src/world/mesh_generator.cpp`, `src/core/types.h`)**: Replaced boxy animal primitives with smooth multi-ellipsoid torsos/heads/features and tapered 3-segment articulated legs (`addOrganicLeg`) across **7 species** (`114` live animals total: `76` across the 6 Grand Theft City Zoo habitats + `38` free-roaming Whispering Pines Forest wildlife):
+  - **Elephant**: Rounded torso, fanned ears, curved ivory tusks, segmented drooping trunk, and sturdy pillar legs.
+  - **Giraffe**: Sculpted sloped torso, long curved neck, ossicones, and contoured reticulated brown spots.
+  - **Lion**: Muscular tawny body, layered shaggy dark-brown mane, snout, and tufted tail.
+  - **Grizzly Bear**: Heavy shoulder hump, broad rounded body, tapered snout, and rounded ears.
+  - **Zebra**: Graceful arched neck, upright striped mane, and contoured elliptical black-and-white stripes.
+  - **Emperor Penguin**: Streamlined tuxedo silhouette, golden neck collar, flippers, and webbed feet.
+  - **Antlered Deer (`MeshID::AnimalDeer`)**: Brand-new slender woodland deer mesh with branching antlers, white tail flash, and grazing animation roaming Whispering Pines Forest.
+
+### 2. More People (~828 Living Citizens) Staying on Sidewalks
+- **Population Expansion (`src/renderer/gpu_types.h`, `src/world/city.cpp`, `src/game/game_world.cpp`)**: Raised `MAX_INSTANCES` to `65,536`, expanded sidewalk/plaza/park/zoo pedestrian spawn grids (12/block in Downtown, 8/block in Midtown/Harbor, 72 in Zoo), and scaled the living city to **828 active people** (`780` diverse civilians + `22` beat cops + `15` armed interior building guards + patrol cruiser/boat officers; `Peds=795 | Police=33`).
+- **Sidewalk-Hugging Navigation & Crosswalk AI (`GameWorld::updatePedestrians`)**:
+  - Snaps urban street spawns cleanly onto the `3.5m` concrete sidewalks (`±9.75m` from road centerlines).
+  - Calm street pedestrians now walk along straight sidewalk corridors, turning around block corners (`78%`) or making deliberate perpendicular crosswalk crossings (`22%`, `crossingRoad` / `crossGoalXZ`), with an active curb guard preventing idle drift into road asphalt — while Emerald Central Park, Grand Theft City Zoo, and Harbor Promenade visitors stroll freely across open plazas and pathways.
+
+### 3. Urban City Pigeons & Soaring Coastal Seagulls
+- **96 Urban City Pigeons (`MeshID::BirdPigeon`)**: Placed across 16 flocks on Downtown sidewalks (including right beside player spawn), Central Park Fountain & Pond, Harbor Promenade, and Zoo plazas. Sculpted blue-grey/slate/speckled/dove plumage with iridescent neck bands, dark wing-bars, and coral feet. Pigeons waddle and peck on the ground with folded wings, then burst into startled circling flight when players, vehicles, or gunfire get too close before settling back down.
+- **64 Soaring Coastal Seagulls (`MeshID::BirdGull`)**: Pure-white plumage with silver-grey mantles, crisp black wingtips, and yellow beaks gliding and flapping in thermal orbits over Harbor Bay, Marina Piers, Twin Arch Bridges, Downtown Skyline, Central Park, Zoo, and Whispering Pines Forest.
+
+### 4. Build & Verification
+- Rebuilt all 47 shaders + Release x64 `GTIP.exe` via `build.ps1 -Config Release` (`0` warnings, `0` errors).
+- Visually verified headless close-up captures of Downtown sidewalk crowds & pecking pigeons (`downtown_spawn_pigeons.png`), soaring Harbor seagulls (`harbor_gulls_sky.png`), and the upgraded Grand Theft City Zoo Elephants, Grizzly Bears, Zebras, Lions, and Penguins (`zoo_elephants_close.png`, `zoo_east_animals.png`, `zoo_west_animals.png`).
+- Ran all 6 scenarios in `validate_headless.ps1` (`city_clear`, `ocean_waves`, `rainy_city`, `wire_overlay`, `rvt_pages`, `debug_dropdown`): **6/6 PASS**, `ValErrors=0`, `ValWarnings=0`, `ExitCode=0`, `67.6–116.6 FPS` on RTX 3060 (`StaticInst=14863`, `Peds=795`, `Police=33`, `Traffic=57`).
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

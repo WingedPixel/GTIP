@@ -564,6 +564,7 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
     m_vehicles.clear();
     m_peds.clear();
     m_animals.clear();
+    m_birds.clear();
     m_projectiles.clear();
     m_particles.clear();
     m_fallingProps.clear();
@@ -575,11 +576,12 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
     m_particleVertices.clear();
 
     m_vehicles.reserve(140);
-    m_peds.reserve(580);
-    m_animals.reserve(128);
+    m_peds.reserve(860);
+    m_animals.reserve(160);
+    m_birds.reserve(200);
     m_projectiles.reserve(160);
     m_particles.reserve(kMaxParticles);
-    m_dynamicInstances.reserve(4800);
+    m_dynamicInstances.reserve(6400);
     m_dynamicLights.reserve(MAX_DYNAMIC_LIGHTS);
     m_particleVertices.reserve(kMaxParticles);
 
@@ -993,19 +995,38 @@ void GameWorld::spawnInitialWorldEntities() {
         }
     }
 
-    // 6. Spawn 480 Diverse Civilian Pedestrians + 18 Beat Cops + Armed Building Guards (~515+ total!)
+    // 6. Spawn 780 Diverse Civilian Pedestrians + 22 Beat Cops + Armed Building Guards (~817+ total!)
     {
         const auto& pedPts = m_city ? m_city->pedSpawnPoints() : std::vector<Vec3>{};
         const auto& stores = m_city ? m_city->stores() : std::vector<StoreLocation>{};
-        constexpr int kTargetCivPeds = 480;
-        constexpr int kTargetBeatCops = 18;
+        constexpr int kTargetCivPeds = 780;
+        constexpr int kTargetBeatCops = 22;
 
         int civSpawned = 0;
         int copSpawned = 0;
 
+        auto inOpenPedZone = [](float x, float z) -> bool {
+            if (x >= -206.0f && x <= -82.0f && z >= -134.0f && z <= -10.0f) return true; // Emerald Central Park
+            if (x >=  154.0f && x <= 350.0f && z >= -278.0f && z <= -82.0f) return true; // Grand Theft City Zoo
+            if (x >= -112.0f && x <= 188.0f && z >=  152.0f && z <= 182.0f) return true; // Harbor Promenade
+            return false;
+        };
+
         auto makePed = [&](const Vec3& pt, bool isCop) -> bool {
             Vec2 pxz{pt.x, pt.z};
             if (m_city) {
+                // Keep urban street pedestrians spawning strictly ON concrete sidewalks (never mid-road!)
+                if (!inOpenPedZone(pxz.x, pxz.y) && m_city->isOnRoad(pxz.x, pxz.y)) {
+                    float gx = std::round(pxz.x / CityWorld::BLOCK_SIZE) * CityWorld::BLOCK_SIZE;
+                    float gz = std::round(pxz.y / CityWorld::BLOCK_SIZE) * CityWorld::BLOCK_SIZE;
+                    float dx = pxz.x - gx;
+                    float dz = pxz.y - gz;
+                    if (std::abs(dx) < std::abs(dz)) {
+                        pxz.x = gx + ((dx >= 0.0f) ? 9.75f : -9.75f);
+                    } else {
+                        pxz.y = gz + ((dz >= 0.0f) ? 9.75f : -9.75f);
+                    }
+                }
                 m_city->resolveCircleCollision(pxz, 0.55f, pt.y, 1.8f);
                 if (m_city->isWater(pxz.x, pxz.y)) return false;
             }
@@ -1021,11 +1042,23 @@ void GameWorld::spawnInitialWorldEntities() {
             p.strideAmp = randRange(0.45f, 0.85f);
             p.alive = true;
             configurePedAppearance(p, isCop);
-            p.stateTimer = randRange(3.0f, 10.0f);
-            const float baseAngles[4] = {0.0f, HALF_PI, PI, -HALF_PI};
-            float ang = baseAngles[randInt(0, 3)] + randRange(-0.18f, 0.18f);
-            float dist = randRange(16.0f, 38.0f);
-            p.patrolTarget = {pxz.x + std::sin(ang) * dist, pxz.y + std::cos(ang) * dist};
+            p.stateTimer = randRange(2.5f, 8.0f);
+            // Align initial walking target straight along the current sidewalk corridor!
+            if (inOpenPedZone(pxz.x, pxz.y)) {
+                float ang = randRange(0.0f, TWO_PI);
+                float dist = randRange(12.0f, 32.0f);
+                p.patrolTarget = {pxz.x + std::sin(ang) * dist, pxz.y + std::cos(ang) * dist};
+            } else {
+                float gx = std::round(pxz.x / CityWorld::BLOCK_SIZE) * CityWorld::BLOCK_SIZE;
+                float gz = std::round(pxz.y / CityWorld::BLOCK_SIZE) * CityWorld::BLOCK_SIZE;
+                bool alongZ = (std::abs(pxz.x - gx) < std::abs(pxz.y - gz));
+                float dirS = (rand01() < 0.5f) ? 1.0f : -1.0f;
+                if (alongZ) {
+                    p.patrolTarget = {pxz.x, pxz.y + dirS * randRange(20.0f, 48.0f)};
+                } else {
+                    p.patrolTarget = {pxz.x + dirS * randRange(20.0f, 48.0f), pxz.y};
+                }
+            }
             m_peds.push_back(p);
             return true;
         };
@@ -1051,8 +1084,8 @@ void GameWorld::spawnInitialWorldEntities() {
             while (civSpawned < kTargetCivPeds && attempts < kTargetCivPeds * 3) {
                 size_t idx = (static_cast<size_t>(attempts) * 17 + static_cast<size_t>(randInt(0, 11))) % pedPts.size();
                 Vec3 pt = pedPts[idx];
-                pt.x += randRange(-2.6f, 2.6f);
-                pt.z += randRange(-2.6f, 2.6f);
+                pt.x += randRange(-0.95f, 0.95f);
+                pt.z += randRange(-0.95f, 0.95f);
                 if (makePed(pt, false)) ++civSpawned;
                 ++attempts;
             }
@@ -1144,6 +1177,105 @@ void GameWorld::spawnInitialWorldEntities() {
             m_animals.push_back(a);
         }
     }
+
+    // 9. Spawn 96 Urban City Pigeons (Flocks on Sidewalks, Plazas, Park & Zoo) + 64 Soaring Coastal Seagulls/Skybirds!
+    {
+        // A. 16 Pigeon Flock Anchors (including right by player spawn, Central Park fountain, Harbor Promenade & Zoo!)
+        const std::array<Vec2, 16> pigeonFlocks = {{
+            {   9.8f,   8.0f},  // Downtown sidewalk right beside player spawn!
+            {  -9.8f, -14.0f},  // Downtown avenue corner
+            {  62.0f,  10.0f},  // Downtown Financial Plaza
+            { 108.0f, -14.0f},  // First National Vault front steps
+            { -62.0f,  12.0f},  // West Downtown sidewalk
+            {-144.0f, -64.0f},  // Emerald Central Park Fountain Plaza
+            {-152.0f, -78.0f},  // Emerald Central Park Pond shore
+            {-128.0f, -54.0f},  // Central Park East path
+            {   0.0f, 166.0f},  // Harbor Promenade central pier overlook
+            {  56.0f, 168.0f},  // Harbor Promenade east benches
+            { -54.0f, 166.0f},  // Harbor Promenade west overlook
+            { 252.0f, -172.0f}, // Grand Theft City Zoo central plaza
+            { 252.0f, -110.0f}, // Grand Theft City Zoo entrance walkway
+            {   9.8f, -72.0f},  // North Downtown corner
+            { -72.0f,  62.0f},  // South Midtown plaza
+            {  72.0f, -72.0f}   // Northeast Downtown square
+        }};
+        const std::array<Vec3, 4> pigeonTints = {{
+            {0.96f, 0.98f, 1.02f}, // Classic blue-grey rock pigeon
+            {0.84f, 0.86f, 0.90f}, // Darker slate pigeon
+            {1.05f, 0.96f, 0.88f}, // Warm brownish-grey speckled pigeon
+            {1.15f, 1.15f, 1.15f}  // Pale silver-white city dove
+        }};
+        for (size_t f = 0; f < pigeonFlocks.size(); ++f) {
+            const Vec2& anchor = pigeonFlocks[f];
+            for (int k = 0; k < 6; ++k) {
+                float ang = (float(k) / 6.0f) * TWO_PI + randRange(-0.4f, 0.4f);
+                float rad = randRange(0.55f, 3.2f);
+                float bx = anchor.x + std::cos(ang) * rad;
+                float bz = anchor.y + std::sin(ang) * rad;
+                float by = m_city ? std::max(0.20f, m_city->getGroundHeight(bx, bz)) : CityWorld::GROUND_LEVEL;
+                Bird b{};
+                b.id = g_aux.nextEntityId++;
+                b.isPigeon = true;
+                b.pos = {bx, by + 0.02f, bz};
+                b.prevPos = b.pos;
+                b.homePos = b.pos;
+                b.targetPos = b.pos;
+                b.yaw = randRange(-PI, PI);
+                b.prevYaw = b.yaw;
+                b.flapPhase = randRange(0.0f, TWO_PI);
+                b.flapAmp = 0.0f;
+                b.scale = randRange(0.92f, 1.18f);
+                b.stateTimer = randRange(1.2f, 5.5f);
+                b.airborne = false;
+                b.tint = pigeonTints[static_cast<size_t>(randInt(0, 3))];
+                m_birds.push_back(b);
+            }
+        }
+
+        // B. 64 Soaring Coastal Seagulls & Sky Birds over Harbor, Bridges, Downtown, Park, Zoo & Pine Forest!
+        const std::array<Vec3, 12> gullCenters = {{
+            {   0.0f, 34.0f,  210.0f}, // Harbor Bay & Marina piers
+            { -65.0f, 30.0f,  240.0f}, // West Harbor docks
+            { 115.0f, 36.0f,  230.0f}, // East Marina
+            { 288.0f, 44.0f,  288.0f}, // West Arch Bridge
+            { 432.0f, 48.0f,  288.0f}, // East Arch Bridge
+            {   0.0f, 58.0f,    0.0f}, // Downtown Skyline core
+            { -72.0f, 52.0f,  -40.0f}, // Downtown-Park skyline
+            {-144.0f, 42.0f,  -72.0f}, // Emerald Central Park
+            { 252.0f, 54.0f, -180.0f}, // Grand Theft City Zoo
+            {-420.0f, 78.0f, -420.0f}, // Whispering Pines Forest NW
+            {  80.0f, 74.0f, -440.0f}, // Whispering Pines Forest North
+            {  40.0f, 46.0f,  360.0f}  // South Open Ocean bay
+        }};
+        for (int g = 0; g < 64; ++g) {
+            const Vec3& c = gullCenters[static_cast<size_t>(g) % gullCenters.size()];
+            float baseGround = m_city ? std::max(0.0f, m_city->getGroundHeight(c.x, c.z)) : 0.0f;
+            float orbitR = randRange(24.0f, 68.0f);
+            float orbitAng = randRange(0.0f, TWO_PI);
+            float alt = std::max(c.y, baseGround + randRange(16.0f, 44.0f)) + randRange(-5.0f, 12.0f);
+            float dirSign = (g % 2 == 0) ? 1.0f : -1.0f;
+            Vec3 startPos{c.x + std::cos(orbitAng) * orbitR, alt, c.z + std::sin(orbitAng) * orbitR};
+
+            Bird gull{};
+            gull.id = g_aux.nextEntityId++;
+            gull.isPigeon = false;
+            gull.pos = startPos;
+            gull.prevPos = startPos;
+            gull.homePos = {c.x, alt, c.z};
+            gull.orbitRadius = orbitR;
+            gull.orbitAlt = alt;
+            gull.orbitAngle = orbitAng;
+            gull.orbitSpeed = dirSign * randRange(0.24f, 0.44f);
+            gull.yaw = wrapAngle(orbitAng + (dirSign > 0.0f ? HALF_PI : -HALF_PI));
+            gull.prevYaw = gull.yaw;
+            gull.flapPhase = randRange(0.0f, TWO_PI);
+            gull.flapAmp = 0.45f;
+            gull.scale = randRange(0.88f, 1.24f);
+            gull.airborne = true;
+            gull.tint = (g % 5 == 0) ? Vec3{0.92f, 0.90f, 0.86f} : Vec3{1.0f, 1.0f, 1.0f};
+            m_birds.push_back(gull);
+        }
+    }
 }
 
 // ============================================================================
@@ -1167,6 +1299,10 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
     for (auto& a : m_animals) {
         a.prevPos = a.pos;
         a.prevYaw = a.yaw;
+    }
+    for (auto& b : m_birds) {
+        b.prevPos = b.pos;
+        b.prevYaw = b.yaw;
     }
 
     // Decay HUD timers & threat timer
@@ -1528,6 +1664,7 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
     updateTrafficAI(dt);
     updatePedestrians(dt);
     updateAnimals(dt);
+    updateBirds(dt);
     updatePoliceSystem(dt);
     if (gfx.debugMenuOpen) {
         InputState uiSuppressedInput{};
@@ -3151,8 +3288,188 @@ void GameWorld::updateAnimals(float dt) {
                     a.pos.y = std::max(0.10f, m_city->getGroundHeight(a.pos.x, a.pos.z));
                 }
             }
-            a.walkPhase += spd * dt * (a.species == AnimalSpecies::Penguin ? 5.5f : 2.8f);
+            a.walkPhase += spd * dt * (a.species == AnimalSpecies::Penguin ? 5.8f : 3.0f);
             if (a.walkPhase > TWO_PI * 100.0f) a.walkPhase -= TWO_PI * 100.0f;
+        }
+        a.speed = spd;
+        const float targetStride = clampf(spd / std::max(0.8f, baseSpeed), 0.0f, 1.35f);
+        a.strideAmp = lerpf(a.strideAmp, targetStride, clampf(dt * 6.5f, 0.0f, 1.0f));
+        // Grazing head-dip when calmly paused (especially Elephants, Giraffes, Zebras, Deer, Bears!)
+        const bool isGrazing = (spd < 0.15f && !a.panicked && a.species != AnimalSpecies::Penguin);
+        const float targetGraze = isGrazing ? (0.34f + 0.14f * std::sin(m_simTime * 1.4f + static_cast<float>(a.id))) : 0.0f;
+        a.grazePitch = lerpf(a.grazePitch, targetGraze, clampf(dt * 2.4f, 0.0f, 1.0f));
+    }
+}
+
+// ============================================================================
+// GameWorld::updateBirds (City Pigeons with Startle-Flock Takeoffs + Soaring Gulls!)
+// ============================================================================
+void GameWorld::updateBirds(float dt) {
+    for (auto& b : m_birds) {
+        if (!b.isPigeon) {
+            // ---- Soaring Coastal Seagull / Skybird Thermal Flight ----
+            b.orbitAngle = wrapAngle(b.orbitAngle + b.orbitSpeed * dt);
+            const float wobbleR = b.orbitRadius + std::sin(m_simTime * 0.45f + static_cast<float>(b.id)) * 7.5f;
+            const float targetX = b.homePos.x + std::cos(b.orbitAngle) * wobbleR;
+            const float targetZ = b.homePos.z + std::sin(b.orbitAngle) * wobbleR;
+            const float targetY = b.orbitAlt  + std::sin(m_simTime * 0.72f + static_cast<float>(b.id) * 1.3f) * 4.2f;
+
+            Vec3 desiredDir = Vec3{targetX - b.pos.x, targetY - b.pos.y, targetZ - b.pos.z};
+            float dLen = desiredDir.length();
+            if (dLen > 0.1f) desiredDir = desiredDir / dLen;
+            else desiredDir = forwardFromYaw(b.yaw);
+
+            const float cruiseSpd = 12.5f + 2.5f * std::sin(m_simTime * 0.6f + static_cast<float>(b.id));
+            Vec3 desiredVel = desiredDir * cruiseSpd;
+            b.vel = b.vel + (desiredVel - b.vel) * clampf(dt * 3.0f, 0.0f, 1.0f);
+            b.pos += b.vel * dt;
+
+            float horizSpd = std::hypot(b.vel.x, b.vel.z);
+            if (horizSpd > 0.2f) {
+                float targetYaw = std::atan2(b.vel.x, b.vel.z);
+                float yawDelta = wrapAngle(targetYaw - b.yaw);
+                b.yaw = approachAngle(b.yaw, targetYaw, dt * 4.5f);
+                b.roll = lerpf(b.roll, clampf(-yawDelta * 2.2f - b.orbitSpeed * 0.75f, -0.52f, 0.52f), clampf(dt * 4.0f, 0.0f, 1.0f));
+                b.pitch = lerpf(b.pitch, clampf(-std::atan2(b.vel.y, horizSpd), -0.35f, 0.35f), clampf(dt * 4.0f, 0.0f, 1.0f));
+            }
+
+            // Alternate naturally between slow glides (low wingbeat) & active wing strokes (climbing)!
+            const float cycle = std::sin(m_simTime * 0.65f + static_cast<float>(b.id) * 2.1f);
+            const bool flapping = (cycle > -0.15f) || (b.vel.y > 0.35f);
+            const float targetAmp = flapping ? 0.68f : 0.09f;
+            b.flapAmp = lerpf(b.flapAmp, targetAmp, clampf(dt * 4.5f, 0.0f, 1.0f));
+            b.flapPhase += dt * (flapping ? 12.5f : 2.5f);
+            if (b.flapPhase > TWO_PI * 100.0f) b.flapPhase -= TWO_PI * 100.0f;
+            continue;
+        }
+
+        // ---- City Pigeon: Sidewalk/Park Pecking & Startle-Flock Takeoff! ----
+        bool startled = false;
+        Vec3 scareSrc = m_playerPos;
+        if (!b.airborne) {
+            if (distanceXZ(b.pos, m_playerPos) < 8.5f && std::abs(b.pos.y - m_playerPos.y) < 5.0f) {
+                startled = true;
+                scareSrc = m_playerPos;
+            } else if (g_aux.threatTimer > 0.0f && distanceXZ(b.pos, g_aux.lastThreatPos) < 42.0f) {
+                startled = true;
+                scareSrc = g_aux.lastThreatPos;
+            } else {
+                // Fast cars passing right next to sidewalk scatter pigeons!
+                for (const auto& v : m_vehicles) {
+                    if (std::abs(v.speed) > 4.0f && distanceXZ(b.pos, v.pos) < 9.0f) {
+                        startled = true;
+                        scareSrc = v.pos;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (startled) {
+            b.airborne = true;
+            Vec3 away = b.pos - scareSrc;
+            away.y = 0.0f;
+            if (away.lengthSq() < 0.05f) {
+                float a = randRange(0.0f, TWO_PI);
+                away = {std::sin(a), 0.0f, std::cos(a)};
+            } else {
+                away = normalize(away);
+            }
+            float spread = randRange(-0.55f, 0.55f);
+            float cs = std::cos(spread), sn = std::sin(spread);
+            Vec3 launchDir{away.x * cs - away.z * sn, 0.0f, away.x * sn + away.z * cs};
+            b.vel = launchDir * randRange(8.5f, 13.5f) + Vec3{0.0f, randRange(5.5f, 8.8f), 0.0f};
+            // Pick a new dry perch/sidewalk landing target 18..48m away (or circle home)
+            float destAng = randRange(0.0f, TWO_PI);
+            float destR   = randRange(12.0f, 34.0f);
+            Vec3 dest{b.homePos.x + std::cos(destAng) * destR, b.homePos.y + randRange(10.0f, 22.0f), b.homePos.z + std::sin(destAng) * destR};
+            b.targetPos = dest;
+            b.stateTimer = randRange(5.0f, 10.5f);
+            b.flapAmp = 0.88f;
+        }
+
+        b.stateTimer -= dt;
+        if (b.airborne) {
+            // Circling & fluttering back down to land cleanly!
+            float groundY = m_city ? std::max(0.20f, m_city->getGroundHeight(b.pos.x, b.pos.z)) : CityWorld::GROUND_LEVEL;
+            if (b.stateTimer <= 0.0f) {
+                // Descent & landing phase toward home plaza/sidewalk
+                float landX = b.homePos.x + std::cos(static_cast<float>(b.id)) * 2.5f;
+                float landZ = b.homePos.z + std::sin(static_cast<float>(b.id)) * 2.5f;
+                float landY = m_city ? std::max(0.20f, m_city->getGroundHeight(landX, landZ)) : CityWorld::GROUND_LEVEL;
+                Vec3 toLand{landX - b.pos.x, (landY + 0.04f) - b.pos.y, landZ - b.pos.z};
+                float dLand = toLand.length();
+                if (dLand < 1.35f || b.pos.y <= groundY + 0.12f) {
+                    b.airborne = false;
+                    b.pos.y = groundY + 0.02f;
+                    b.vel = {0.0f, 0.0f, 0.0f};
+                    b.pitch = 0.0f;
+                    b.roll = 0.0f;
+                    b.flapAmp = 0.0f;
+                    b.stateTimer = randRange(3.5f, 9.0f);
+                    continue;
+                }
+                Vec3 desiredVel = (toLand / std::max(0.01f, dLand)) * clampf(dLand * 0.75f, 4.5f, 10.5f);
+                b.vel = b.vel + (desiredVel - b.vel) * clampf(dt * 3.8f, 0.0f, 1.0f);
+            } else {
+                // Lively circular flocking flight above the plaza/park!
+                b.orbitAngle = wrapAngle(b.orbitAngle + 1.15f * dt);
+                float r = 14.0f + float(b.id % 7) * 2.5f;
+                float alt = b.homePos.y + 11.0f + float(b.id % 5) * 2.8f;
+                Vec3 goal{b.homePos.x + std::cos(b.orbitAngle) * r, alt, b.homePos.z + std::sin(b.orbitAngle) * r};
+                Vec3 toG = goal - b.pos;
+                float gl = toG.length();
+                Vec3 desiredVel = (gl > 0.1f ? (toG / gl) : forwardFromYaw(b.yaw)) * 12.0f;
+                b.vel = b.vel + (desiredVel - b.vel) * clampf(dt * 3.4f, 0.0f, 1.0f);
+            }
+            b.pos += b.vel * dt;
+            if (b.pos.y < groundY + 0.05f) b.pos.y = groundY + 0.05f;
+            float hSpd = std::hypot(b.vel.x, b.vel.z);
+            if (hSpd > 0.25f) {
+                float tYaw = std::atan2(b.vel.x, b.vel.z);
+                float dYaw = wrapAngle(tYaw - b.yaw);
+                b.yaw = approachAngle(b.yaw, tYaw, dt * 6.5f);
+                b.roll = lerpf(b.roll, clampf(-dYaw * 2.4f, -0.58f, 0.58f), clampf(dt * 5.0f, 0.0f, 1.0f));
+                b.pitch = lerpf(b.pitch, clampf(-std::atan2(b.vel.y, hSpd), -0.48f, 0.48f), clampf(dt * 5.0f, 0.0f, 1.0f));
+            }
+            b.flapAmp = lerpf(b.flapAmp, 0.86f, clampf(dt * 6.0f, 0.0f, 1.0f));
+            b.flapPhase += dt * 24.0f;
+            if (b.flapPhase > TWO_PI * 100.0f) b.flapPhase -= TWO_PI * 100.0f;
+        } else {
+            // Ground pigeon waddling & pecking crumbs on sidewalks & plazas!
+            Vec2 toTgt{b.targetPos.x - b.pos.x, b.targetPos.z - b.pos.z};
+            float distT = toTgt.length();
+            if (b.stateTimer <= 0.0f) {
+                if (rand01() < 0.07f) {
+                    // Occasional spontaneous short flutter flight
+                    b.airborne = true;
+                    b.vel = {randRange(-5.0f, 5.0f), randRange(5.0f, 7.5f), randRange(-5.0f, 5.0f)};
+                    b.stateTimer = randRange(3.5f, 6.5f);
+                    continue;
+                }
+                float a = randRange(0.0f, TWO_PI);
+                float r = randRange(0.4f, 3.8f);
+                b.targetPos = {b.homePos.x + std::cos(a) * r, b.homePos.y, b.homePos.z + std::sin(a) * r};
+                b.stateTimer = randRange(1.8f, 5.2f);
+                toTgt = {b.targetPos.x - b.pos.x, b.targetPos.z - b.pos.z};
+                distT = toTgt.length();
+            }
+            if (distT > 0.25f) {
+                Vec2 d = toTgt / distT;
+                float walkSpd = 0.85f;
+                b.yaw = approachAngle(b.yaw, std::atan2(d.x, d.y), dt * 6.0f);
+                b.pos.x += d.x * walkSpd * dt;
+                b.pos.z += d.y * walkSpd * dt;
+                if (m_city) b.pos.y = std::max(0.15f, m_city->getGroundHeight(b.pos.x, b.pos.z)) + 0.02f;
+                b.flapAmp = 0.85f; // Drives walking head-bob in ground mode!
+                b.flapPhase += dt * 11.0f;
+            } else {
+                b.flapAmp = 0.20f; // Gentle idle pecking rhythm
+                b.flapPhase += dt * 4.5f;
+            }
+            if (b.flapPhase > TWO_PI * 100.0f) b.flapPhase -= TWO_PI * 100.0f;
+            b.pitch = 0.0f;
+            b.roll  = 0.0f;
         }
     }
 }
@@ -4225,6 +4542,7 @@ void GameWorld::updatePedestrians(float dt) {
         float moveSpeed = 1.85f;
 
         if (p.panicked) {
+            p.crossingRoad = false;
             moveSpeed = 5.6f;
             Vec2 away{p.pos.x - threatPos.x, p.pos.z - threatPos.z};
             if (away.lengthSq() > 1e-4f) {
@@ -4237,18 +4555,107 @@ void GameWorld::updatePedestrians(float dt) {
                 p.stateTimer = randRange(4.0f, 9.0f);
             }
         } else {
-            Vec2 toTgt{p.patrolTarget.x - p.pos.x, p.patrolTarget.y - p.pos.z};
-            if (toTgt.lengthSq() < 4.5f || p.stateTimer <= 0.0f) {
-                const float baseAngles[4] = {0.0f, HALF_PI, PI, -HALF_PI};
-                float a = baseAngles[randInt(0, 3)] + randRange(-0.2f, 0.2f);
-                float dist = randRange(18.0f, 44.0f);
-                p.patrolTarget = {p.pos.x + std::sin(a) * dist, p.pos.z + std::cos(a) * dist};
-                p.stateTimer = randRange(5.0f, 12.0f);
-                toTgt = {p.patrolTarget.x - p.pos.x, p.patrolTarget.y - p.pos.z};
+            // Sidewalk-locked urban navigation: calm pedestrians stay on concrete sidewalks & cross cleanly at crosswalks!
+            const bool inOpenZone =
+                (p.pos.x >= -206.0f && p.pos.x <= -82.0f && p.pos.z >= -134.0f && p.pos.z <= -10.0f) || // Central Park
+                (p.pos.x >=  154.0f && p.pos.x <= 350.0f && p.pos.z >= -278.0f && p.pos.z <= -82.0f) || // City Zoo
+                (p.pos.x >= -112.0f && p.pos.x <= 188.0f && p.pos.z >=  152.0f && p.pos.z <= 182.0f);   // Harbor Promenade
+
+            const float kBlock = CityWorld::BLOCK_SIZE;
+            const float kSwOff = 9.75f + (static_cast<float>(p.id % 5) - 2.0f) * 0.30f; // Natural spread across 3.5m sidewalk!
+
+            if (!inOpenZone && p.crossingRoad) {
+                Vec2 toCross{p.crossGoalXZ.x - p.pos.x, p.crossGoalXZ.y - p.pos.z};
+                float cLen = toCross.length();
+                if (cLen < 1.6f || p.stateTimer <= 0.0f) {
+                    p.crossingRoad = false;
+                    p.stateTimer = 0.0f; // Pick fresh sidewalk target on arrival
+                } else {
+                    desiredDir = toCross / cLen;
+                }
+                moveSpeed = p.isCop ? 2.35f : (1.85f + 0.35f * p.heightScale);
+            } else if (!inOpenZone) {
+                // If somehow stranded on road asphalt while calm, immediately step straight onto the nearest sidewalk curb!
+                if (m_city && m_city->isOnRoad(p.pos.x, p.pos.z)) {
+                    float gx = std::round(p.pos.x / kBlock) * kBlock;
+                    float gz = std::round(p.pos.z / kBlock) * kBlock;
+                    float dx = p.pos.x - gx;
+                    float dz = p.pos.z - gz;
+                    Vec2 curbTarget{p.pos.x, p.pos.z};
+                    if (std::abs(dx) < std::abs(dz)) {
+                        curbTarget.x = gx + ((dx >= 0.0f) ? kSwOff : -kSwOff);
+                    } else {
+                        curbTarget.y = gz + ((dz >= 0.0f) ? kSwOff : -kSwOff);
+                    }
+                    Vec2 toCurb{curbTarget.x - p.pos.x, curbTarget.y - p.pos.z};
+                    float len = toCurb.length();
+                    if (len > 1e-3f) desiredDir = toCurb / len;
+                    moveSpeed = 2.4f;
+                } else {
+                    Vec2 toTgt{p.patrolTarget.x - p.pos.x, p.patrolTarget.y - p.pos.z};
+                    if (toTgt.lengthSq() < 3.6f || p.stateTimer <= 0.0f) {
+                        float gx = std::round(p.pos.x / kBlock) * kBlock;
+                        float gz = std::round(p.pos.z / kBlock) * kBlock;
+                        float sx = (p.pos.x >= gx) ? 1.0f : -1.0f;
+                        float sz = (p.pos.z >= gz) ? 1.0f : -1.0f;
+                        float adx = std::abs(p.pos.x - gx);
+                        float adz = std::abs(p.pos.z - gz);
+                        const bool atCorner = (adx < 13.5f && adz < 13.5f);
+                        const float blockWalkSpan = kBlock - 2.0f * kSwOff; // ~52.5m corner-to-corner along same block!
+
+                        if (atCorner && rand01() < 0.22f) {
+                            // Deliberate perpendicular zebra crosswalk crossing to opposite sidewalk!
+                            p.crossingRoad = true;
+                            if (rand01() < 0.5f) {
+                                p.crossGoalXZ = {gx - sx * kSwOff, gz + sz * kSwOff};
+                            } else {
+                                p.crossGoalXZ = {gx + sx * kSwOff, gz - sz * kSwOff};
+                            }
+                            p.patrolTarget = p.crossGoalXZ;
+                            p.stateTimer = 11.0f;
+                        } else if (atCorner) {
+                            // Turn 90 degrees or continue strictly along a concrete sidewalk around the block (ZERO road entry!)
+                            if (rand01() < 0.5f) {
+                                p.patrolTarget = {gx + sx * (kBlock - kSwOff), gz + sz * kSwOff};
+                            } else {
+                                p.patrolTarget = {gx + sx * kSwOff, gz + sz * (kBlock - kSwOff)};
+                            }
+                            p.stateTimer = randRange(12.0f, 24.0f);
+                        } else if (adx < adz) {
+                            // Mid-block along Z-running sidewalk (x ~ gx + sx*kSwOff)
+                            float dirZ = (rand01() < 0.5f) ? 1.0f : -1.0f;
+                            float nextGz = std::round((p.pos.z + dirZ * blockWalkSpan * 0.55f) / kBlock) * kBlock;
+                            float tgtZ = nextGz - dirZ * kSwOff;
+                            p.patrolTarget = {gx + sx * kSwOff, tgtZ};
+                            p.stateTimer = randRange(10.0f, 20.0f);
+                        } else {
+                            // Mid-block along X-running sidewalk (z ~ gz + sz*kSwOff)
+                            float dirX = (rand01() < 0.5f) ? 1.0f : -1.0f;
+                            float nextGx = std::round((p.pos.x + dirX * blockWalkSpan * 0.55f) / kBlock) * kBlock;
+                            float tgtX = nextGx - dirX * kSwOff;
+                            p.patrolTarget = {tgtX, gz + sz * kSwOff};
+                            p.stateTimer = randRange(10.0f, 20.0f);
+                        }
+                        toTgt = {p.patrolTarget.x - p.pos.x, p.patrolTarget.y - p.pos.z};
+                    }
+                    float len = toTgt.length();
+                    if (len > 1e-3f) desiredDir = toTgt / len;
+                    moveSpeed = p.isCop ? 2.15f : (1.55f + 0.40f * p.heightScale);
+                }
+            } else {
+                // Free park / zoo / promenade strolling!
+                Vec2 toTgt{p.patrolTarget.x - p.pos.x, p.patrolTarget.y - p.pos.z};
+                if (toTgt.lengthSq() < 4.5f || p.stateTimer <= 0.0f) {
+                    float a = randRange(0.0f, TWO_PI);
+                    float dist = randRange(12.0f, 34.0f);
+                    p.patrolTarget = {p.pos.x + std::sin(a) * dist, p.pos.z + std::cos(a) * dist};
+                    p.stateTimer = randRange(5.0f, 11.0f);
+                    toTgt = {p.patrolTarget.x - p.pos.x, p.patrolTarget.y - p.pos.z};
+                }
+                float len = toTgt.length();
+                if (len > 1e-3f) desiredDir = toTgt / len;
+                moveSpeed = p.isCop ? 2.15f : (1.45f + 0.38f * p.heightScale);
             }
-            float len = toTgt.length();
-            if (len > 1e-3f) desiredDir = toTgt / len;
-            moveSpeed = p.isCop ? 2.15f : (1.55f + 0.40f * p.heightScale);
         }
 
         p.vel.x = lerpf(p.vel.x, desiredDir.x * moveSpeed, clampf(dt * 8.0f, 0.0f, 1.0f));
@@ -4256,6 +4663,11 @@ void GameWorld::updatePedestrians(float dt) {
 
         Vec2 nextXZ{p.pos.x + p.vel.x * dt, p.pos.z + p.vel.z * dt};
         if (m_city) {
+            // Active Sidewalk Curb Guard: prevent calm pedestrians from drifting off the curb into traffic!
+            if (!p.panicked && !p.crossingRoad && !m_city->isOnRoad(p.pos.x, p.pos.z) && m_city->isOnRoad(nextXZ.x, nextXZ.y)) {
+                nextXZ = {p.pos.x, p.pos.z};
+                p.stateTimer = 0.0f; // Immediately re-target strictly along the sidewalk
+            }
             float pedSurfY = CityWorld::GROUND_LEVEL;
             if (!m_city->sampleSupportSurface(nextXZ.x, nextXZ.y, p.pos.y, pedSurfY)) {
                 p.patrolTarget = {p.pos.x - desiredDir.x * 20.0f, p.pos.z - desiredDir.y * 20.0f};
@@ -4578,7 +4990,7 @@ void GameWorld::updatePoliceSystem(float dt) {
             }
         }
 
-        if (activeFootCops < desiredFootCops && m_city && !playerOnWater && m_peds.size() < 560) {
+        if (activeFootCops < desiredFootCops && m_city && !playerOnWater && m_peds.size() < 840) {
             for (int tries = 0; tries < 20; ++tries) {
                 float ang = randRange(0.0f, TWO_PI);
                 float dist = randRange(42.0f, 82.0f);
@@ -6134,10 +6546,10 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         }
     }
 
-    // ---- 4b. Live Animated Zoo & Forest Wildlife Animals (94+ across 7 species!) ----
+    // ---- 4b. Live GPU-Articulated Zoo & Forest Wildlife Animals (114+ across 7 species!) ----
     for (const auto& a : m_animals) {
         const float distToCam = distanceXZ(a.pos, m_camera.position);
-        if (distToCam > 260.0f) continue;
+        if (distToCam > 270.0f) continue;
 
         MeshID mesh = MeshID::AnimalElephant;
         Vec3 tint{1.0f, 1.0f, 1.0f};
@@ -6149,23 +6561,37 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
             case AnimalSpecies::Bear:     mesh = MeshID::AnimalBear;     break;
             case AnimalSpecies::Zebra:    mesh = MeshID::AnimalZebra;    break;
             case AnimalSpecies::Penguin:  mesh = MeshID::AnimalPenguin;  break;
-            case AnimalSpecies::Deer:
-                mesh = MeshID::AnimalZebra;
-                tint = {0.62f, 0.39f, 0.22f}; // Warm woodland deer coat
-                sc = {a.scale * 0.85f, a.scale * 0.94f, a.scale * 0.94f};
-                break;
+            case AnimalSpecies::Deer:     mesh = MeshID::AnimalDeer;     break;
         }
-        float bob = std::abs(std::sin(a.walkPhase)) * (a.species == AnimalSpecies::Penguin ? 0.06f : 0.09f);
-        float waddle = std::sin(a.walkPhase) * (a.species == AnimalSpecies::Penguin ? 0.14f : 0.045f);
+        float bob = std::abs(std::sin(a.walkPhase)) * a.strideAmp * (a.species == AnimalSpecies::Penguin ? 0.045f : 0.055f);
+        float waddle = std::sin(a.walkPhase) * a.strideAmp * (a.species == AnimalSpecies::Penguin ? 0.14f : 0.032f);
         RenderInstance ai{};
         ai.mesh = mesh;
         ai.model     = Mat4::trs(a.pos + Vec3{0.0f, bob, 0.0f}, a.yaw, 0.0f, waddle, sc);
         ai.prevModel = Mat4::trs(a.prevPos + Vec3{0.0f, bob, 0.0f}, a.prevYaw, 0.0f, waddle, sc);
         ai.albedoTint = {tint.x, tint.y, tint.z, -1.0f};
-        ai.pbrParams  = {0.82f, 0.02f, 0.0f, static_cast<float>(MaterialType::FabricSkin)};
-        ai.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
+        ai.pbrParams  = {0.80f, 0.02f, 0.0f, static_cast<float>(MaterialType::FabricSkin)};
+        // animParams.w = 4.0f activates articulated 4-leg quadruped walk, head grazing & tail swish in common.glsl!
+        ai.animParams = {a.walkPhase, a.strideAmp, a.grazePitch, 4.0f};
         ai.castShadow = (distToCam < 160.0f);
         m_dynamicInstances.push_back(ai);
+    }
+
+    // ---- 4c. Live GPU-Flapping City Pigeons & Coastal Seagulls / Sky Birds (160 birds!) ----
+    for (const auto& b : m_birds) {
+        const float distToCam = distanceXZ(b.pos, m_camera.position);
+        if (distToCam > (b.isPigeon ? 165.0f : 340.0f)) continue;
+
+        RenderInstance bi{};
+        bi.mesh       = b.isPigeon ? MeshID::BirdPigeon : MeshID::BirdGull;
+        bi.model      = Mat4::trs(b.pos, b.yaw, b.pitch, b.roll, Vec3{b.scale, b.scale, b.scale});
+        bi.prevModel  = Mat4::trs(b.prevPos, b.prevYaw, b.pitch, b.roll, Vec3{b.scale, b.scale, b.scale});
+        bi.albedoTint = {b.tint.x, b.tint.y, b.tint.z, -1.0f};
+        bi.pbrParams  = {0.72f, 0.04f, 0.0f, static_cast<float>(MaterialType::FabricSkin)};
+        // animParams.w = 3.0f activates articulated avian wing-flapping (airborne) & wing-tuck + head pecking (ground)!
+        bi.animParams = {b.flapPhase, b.flapAmp, b.airborne ? 0.0f : 1.0f, 3.0f};
+        bi.castShadow = (distToCam < 95.0f);
+        m_dynamicInstances.push_back(bi);
     }
 
     // ---- 5. Dynamic Lights (Strict Budget <= MAX_DYNAMIC_LIGHTS = 64) ----

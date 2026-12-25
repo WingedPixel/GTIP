@@ -440,6 +440,80 @@ void evalRagdollBone(int boneId, vec3 p, vec3 n, float flailPhase, float flailAm
 
 void applyHumanSkinning(inout vec3 pos, inout vec3 nrm, vec4 boneData, vec4 animParams) {
     if (animParams.w < 0.5) return;
+
+    // Mode 3 (animParams.w ~ 3.0): Articulated Avian Wing-Flap, Ground Tuck & Head Bob/Peck!
+    if (animParams.w > 2.5 && animParams.w < 3.5) {
+        int part = int(boneData.x + 0.5);
+        float pivotY = boneData.y;
+        float pivotZ = boneData.z;
+        float tipW   = boneData.w;
+        float phase  = animParams.x;
+        float amp    = animParams.y;
+        float groundTuck = animParams.z; // 0 = flying, 1 = perched/walking on ground
+
+        if (part == 1 || part == 2) {
+            float side = (part == 1) ? -1.0 : 1.0;
+            vec3 shoulder = vec3(side * 0.06, pivotY, pivotZ);
+            if (groundTuck > 0.5) {
+                // Sleekly fold wings back along the bird's body flanks while walking/pecking on sidewalks!
+                vec3 q = pos - shoulder;
+                float foldX = q.x * 0.14;
+                float foldZ = q.z - abs(q.x) * 0.58;
+                float foldY = q.y - abs(q.x) * 0.16;
+                pos = shoulder + vec3(foldX, foldY, foldZ);
+                nrm = normalize(vec3(nrm.x * 0.7 + side * 0.45, nrm.y * 0.5, nrm.z));
+            } else {
+                // Full dynamic wingbeat with outer wingtip phase lag for natural avian flight!
+                float flapAng = side * (sin(phase) * amp + sin(phase - 0.58) * amp * 0.38 * tipW);
+                pos = rotZAround(pos, shoulder, flapAng);
+                nrm = normalize(rotZDir(nrm, flapAng));
+            }
+        } else if (part == 3) {
+            vec3 neck = vec3(0.0, pivotY, pivotZ);
+            if (groundTuck > 0.5) {
+                // Classic pigeon walking head-bob + periodic ground pecking dip!
+                float peckWave = pow(max(0.0, sin(phase * 0.38)), 6.0);
+                float bobZ = sin(phase * 2.0) * 0.022 * clamp(amp, 0.0, 1.0);
+                float peckPitch = peckWave * 0.68;
+                pos = rotXAround(pos, neck, peckPitch) + vec3(0.0, 0.0, bobZ);
+                nrm = normalize(rotXDir(nrm, peckPitch));
+            }
+        }
+        return;
+    }
+
+    // Mode 4 (animParams.w ~ 4.0): Articulated Quadruped 4-Leg Trot, Head Grazing & Tail Swish!
+    if (animParams.w >= 3.5) {
+        int part = int(boneData.x + 0.5);
+        float pivotY = boneData.y;
+        float pivotZ = boneData.z;
+        float w = boneData.w;
+        float phase  = animParams.x;
+        float stride = clamp(animParams.y, 0.0, 1.4);
+        float graze  = clamp(animParams.z, 0.0, 0.85);
+
+        if (part >= 1 && part <= 4 && w > 0.001) {
+            // Diagonal quadruped gait: FL(1) & BR(4) move together, FR(2) & BL(3) opposite!
+            float diagSign = (part == 1 || part == 4) ? 1.0 : -1.0;
+            float swing = sin(phase) * 0.38 * stride * diagSign * w;
+            vec3 pivot = vec3(pos.x, pivotY, pivotZ);
+            pos = rotXAround(pos, pivot, swing);
+            nrm = normalize(rotXDir(nrm, swing));
+        } else if (part == 5 && w > 0.001) {
+            vec3 neckPiv = vec3(0.0, pivotY, pivotZ);
+            float headPitch = (graze + sin(phase * 0.5) * 0.05 * stride) * w;
+            float headYaw   = sin(phase * 0.35 + 1.2) * 0.10 * w;
+            pos = rotYAround(rotXAround(pos, neckPiv, headPitch), neckPiv, headYaw);
+            nrm = normalize(rotYDir(rotXDir(nrm, headPitch), headYaw));
+        } else if (part == 6 && w > 0.001) {
+            vec3 tailPiv = vec3(0.0, pivotY, pivotZ);
+            float swish = sin(phase * 1.3 + 0.7) * 0.24 * w;
+            pos = rotYAround(pos, tailPiv, swish);
+            nrm = normalize(rotYDir(nrm, swish));
+        }
+        return;
+    }
+
     float wA = boneData.y;
     float wB = boneData.w;
     float wSum = wA + wB;

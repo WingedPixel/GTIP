@@ -76,6 +76,8 @@ struct Pedestrian {
     bool isGuard = false;
     int  guardBuildingId = -1;
     Vec3 guardHomePos{};
+    bool crossingRoad = false;
+    Vec2 crossGoalXZ{};
     bool alive = true;
     bool panicked = false;
     float stateTimer = 0.0f;
@@ -123,6 +125,8 @@ struct Animal {
     float prevYaw = 0.0f;
     float speed = 0.0f;
     float walkPhase = 0.0f;
+    float strideAmp = 0.0f;
+    float grazePitch = 0.0f;
     float stateTimer = 0.0f;
     float scale = 1.0f;
     Vec3 tint{1.0f, 1.0f, 1.0f};
@@ -130,6 +134,30 @@ struct Animal {
     bool wandering = true;
     bool panicked = false;
     bool inZoo = true;
+};
+
+struct Bird {
+    uint32_t id = 0;
+    bool isPigeon = true; // true = City Pigeon (sidewalk/park forager + startle takeoff), false = Soaring Seagull/Skybird
+    Vec3 pos;
+    Vec3 prevPos;
+    Vec3 vel;
+    Vec3 homePos;
+    Vec3 targetPos;
+    float yaw = 0.0f;
+    float prevYaw = 0.0f;
+    float pitch = 0.0f;
+    float roll = 0.0f;
+    float flapPhase = 0.0f;
+    float flapAmp = 0.0f;
+    float scale = 1.0f;
+    float stateTimer = 0.0f;
+    float orbitRadius = 35.0f;
+    float orbitAlt = 26.0f;
+    float orbitAngle = 0.0f;
+    float orbitSpeed = 0.45f;
+    bool airborne = false;
+    Vec3 tint{1.0f, 1.0f, 1.0f};
 };
 
 struct FallingProp {
@@ -257,6 +285,7 @@ private:
     std::vector<Vehicle> m_vehicles;
     std::vector<Pedestrian> m_peds;
     std::vector<Animal> m_animals;
+    std::vector<Bird> m_birds;
     std::vector<Projectile> m_projectiles;
     std::vector<Particle> m_particles;
     std::vector<FallingProp> m_fallingProps;
@@ -287,6 +316,7 @@ private:
     void updateJetPhysics(Vehicle& j, float dt, const InputState& input);
     void updateHeliPhysics(Vehicle& h, float dt, const InputState& input);
     void updateAnimals(float dt);
+    void updateBirds(float dt);
     void updateBoatPhysics(Vehicle& b, float dt, float throttle, float steer);
     void updateDestructibles(float dt);
     void damageEnvironmentAt(const Vec3& pos, float radius, float maxDamage, bool fromPlayer);

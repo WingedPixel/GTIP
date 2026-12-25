@@ -498,6 +498,9 @@ const char* meshIdToString(gtip::MeshID id) {
         case MeshID::AnimalBear:           return "AnimalBear";
         case MeshID::AnimalZebra:          return "AnimalZebra";
         case MeshID::AnimalPenguin:        return "AnimalPenguin";
+        case MeshID::AnimalDeer:           return "AnimalDeer";
+        case MeshID::BirdPigeon:           return "BirdPigeon";
+        case MeshID::BirdGull:             return "BirdGull";
         case MeshID::WaterGrid:            return "WaterGrid";
         case MeshID::TerrainPatch:      return "TerrainPatch";
         case MeshID::DecalCube:         return "DecalCube";

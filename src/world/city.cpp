@@ -1499,7 +1499,7 @@ void CityWorld::generate(uint32_t seed) {
 
     m_staticInstances.reserve(28000);
     m_colliders.reserve(3200);
-    m_pedSpawnPoints.reserve(900);
+    m_pedSpawnPoints.reserve(1400);
     m_trafficSignals.reserve(320);
     m_carvedPads.reserve(1100);
 
@@ -2512,24 +2512,30 @@ void CityWorld::generate(uint32_t seed) {
                 }
             };
             if (dist == DistrictType::Downtown) {
-                pushPed(cx - pedOff, cz - 14.0f);
+                pushPed(cx - pedOff, cz - 18.0f);
+                pushPed(cx - pedOff, cz -  4.0f);
+                pushPed(cx - pedOff, cz + 14.0f);
+                pushPed(cx + pedOff, cz - 14.0f);
+                pushPed(cx + pedOff, cz +  4.0f);
+                pushPed(cx + pedOff, cz + 18.0f);
+                pushPed(cx - 16.0f, cz - pedOff);
+                pushPed(cx +  2.0f, cz - pedOff);
+                pushPed(cx + 18.0f, cz - pedOff);
+                pushPed(cx - 18.0f, cz + pedOff);
+                pushPed(cx -  2.0f, cz + pedOff);
+                pushPed(cx + 16.0f, cz + pedOff);
+            } else if (dist == DistrictType::Midtown || dist == DistrictType::HarborMarina) {
+                pushPed(cx - pedOff, cz - 12.0f);
                 pushPed(cx - pedOff, cz + 12.0f);
                 pushPed(cx + pedOff, cz - 12.0f);
-                pushPed(cx + pedOff, cz + 14.0f);
-                pushPed(cx - 10.0f, cz - pedOff);
+                pushPed(cx + pedOff, cz + 12.0f);
+                pushPed(cx - 12.0f, cz - pedOff);
                 pushPed(cx + 12.0f, cz - pedOff);
                 pushPed(cx - 12.0f, cz + pedOff);
-                pushPed(cx + 10.0f, cz + pedOff);
-            } else if (dist == DistrictType::Midtown || dist == DistrictType::HarborMarina) {
-                pushPed(cx - pedOff, cz + rng.range(-18.0f, 18.0f));
-                pushPed(cx + pedOff, cz + rng.range(-18.0f, 18.0f));
-                pushPed(cx + rng.range(-18.0f, 18.0f), cz - pedOff);
-                pushPed(cx + rng.range(-18.0f, 18.0f), cz + pedOff);
+                pushPed(cx + 12.0f, cz + pedOff);
             } else {
                 pushPed(cx - pedOff, cz + rng.range(-14.0f, 14.0f));
-                if (((bx + bz) & 1) == 0) {
-                    pushPed(cx + pedOff, cz + rng.range(-14.0f, 14.0f));
-                }
+                pushPed(cx + pedOff, cz + rng.range(-14.0f, 14.0f));
             }
         }
     }
@@ -2696,21 +2702,21 @@ void CityWorld::generate(uint32_t seed) {
             }
         };
 
-        // 6 Themed Zoo Habitats = 68 Live Animals!
-        emitZooEnclosure(196.0f, -238.0f, 54.0f, 44.0f, AnimalSpecies::Elephant,  8, 0.92f, 1.20f);
-        emitZooEnclosure(308.0f, -238.0f, 54.0f, 44.0f, AnimalSpecies::Giraffe,  10, 0.92f, 1.18f);
+        // 6 Themed Zoo Habitats = 76 Live Articulated Animals!
+        emitZooEnclosure(196.0f, -238.0f, 54.0f, 44.0f, AnimalSpecies::Elephant, 10, 0.92f, 1.20f);
+        emitZooEnclosure(308.0f, -238.0f, 54.0f, 44.0f, AnimalSpecies::Giraffe,  12, 0.92f, 1.18f);
         emitZooEnclosure(196.0f, -180.0f, 54.0f, 36.0f, AnimalSpecies::Bear,     10, 0.90f, 1.16f);
-        emitZooEnclosure(308.0f, -180.0f, 54.0f, 36.0f, AnimalSpecies::Penguin,  16, 0.88f, 1.18f);
+        emitZooEnclosure(308.0f, -180.0f, 54.0f, 36.0f, AnimalSpecies::Penguin,  18, 0.88f, 1.18f);
         emitZooEnclosure(196.0f, -122.0f, 54.0f, 44.0f, AnimalSpecies::Zebra,    14, 0.90f, 1.12f);
-        emitZooEnclosure(308.0f, -122.0f, 54.0f, 44.0f, AnimalSpecies::Lion,     10, 0.92f, 1.15f);
+        emitZooEnclosure(308.0f, -122.0f, 54.0f, 44.0f, AnimalSpecies::Lion,     12, 0.92f, 1.15f);
 
-        // Zoo visitor crowds strolling along the promenades (56 spawn points)
-        for (int p = 0; p < 28; ++p) {
+        // Zoo visitor crowds strolling along the promenades (72 spawn points)
+        for (int p = 0; p < 36; ++p) {
             float px = zcx + rng.range(-5.2f, 5.2f);
             float pz = zcz + rng.range(-86.0f, 86.0f);
             m_pedSpawnPoints.push_back({px, getGroundHeight(px, pz) + 0.04f, pz});
         }
-        for (int p = 0; p < 28; ++p) {
+        for (int p = 0; p < 36; ++p) {
             float px = zcx + rng.range(-86.0f, 86.0f);
             float pz = zcz + rng.range(-5.2f, 5.2f);
             m_pedSpawnPoints.push_back({px, getGroundHeight(px, pz) + 0.04f, pz});
@@ -2718,22 +2724,22 @@ void CityWorld::generate(uint32_t seed) {
     }
 
     // ------------------------------------------------------------------------
-    // Whispering Pines Forest Center + 26 Free-Roaming Forest Wildlife Animals!
+    // Whispering Pines Forest Center + 38 Free-Roaming Forest Deer & Bears!
     // ------------------------------------------------------------------------
     m_forestCenter = {-440.0f, getGroundHeight(-440.0f, -440.0f), -440.0f};
-    for (int w = 0; w < 26; ++w) {
-        bool northWoods = (w < 16);
+    for (int w = 0; w < 38; ++w) {
+        bool northWoods = (w < 24);
         float wx = northWoods ? rng.range(-480.0f, 480.0f) : rng.range(-580.0f, -385.0f);
         float wz = northWoods ? rng.range(-580.0f, -385.0f) : rng.range(-360.0f, 95.0f);
         if (evaluateSolidLandSignedDist(wx, wz) < 28.0f) continue;
-        AnimalSpecies sp = (w % 3 == 0) ? AnimalSpecies::Bear : AnimalSpecies::Deer;
+        AnimalSpecies sp = (w % 4 == 0) ? AnimalSpecies::Bear : AnimalSpecies::Deer;
         float wy = getGroundHeight(wx, wz);
         m_animalSpawns.push_back(AnimalSpawn{
             sp,
             {wx, wy, wz},
             {wx, wy, wz},
-            26.0f,
-            (sp == AnimalSpecies::Bear) ? rng.range(0.95f, 1.22f) : rng.range(0.84f, 1.05f),
+            28.0f,
+            (sp == AnimalSpecies::Bear) ? rng.range(0.95f, 1.22f) : rng.range(0.92f, 1.14f),
             rng.range(0.0f, TWO_PI)
         });
     }
