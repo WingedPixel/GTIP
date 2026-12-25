@@ -1668,6 +1668,50 @@ Redesigned the open-world city layout into a **hybrid Los Santos–style road an
 
 ---
 
+### Prompt #46 — Bug Report Fixes (House Lighting, Ground Tiling Seams, Distant High-Rise Windows) & Proper Industrial Warehouse District
+- **Timestamp (Start)**: `2026-12-25T10:01:32-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-25T12:29:00-05:00`
+- **Duration**: `~2h 27m` (Diagnosed and fixed all 3 bug reports `bug_20261225_095923`, `bug_20261225_095945`, and `bug_20261225_100023`; eliminated full-house emissive glow on forest cabins; isolated and fixed NVIDIA FMA float-hash discontinuity in `rvtNoise2D` plus Nyquist band-limiting, RVT gradient/streaming upgrades, and Catmull-Rom bicubic heightmap upsampling; preserved crisp individual lit skyscraper windows at 700m+ distance; rebuilt `WarehouseBuilding` mesh and Industrial Warehouse District with straight freight avenues & open paved concrete logistics yards; replayed all 3 bug reports visually, ran 6-scenario headless Vulkan validation, updated `PROMPT.md`, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `293 chars` / `50 words` (`~74 est. input tokens`)
+
+#### Exact Prompt
+```text
+see the latest few bug reports, houses aren't lit properly, ground texture don't tile properly, hirise buildings don't look right at a distance they fade to white/gray not individual windows. the warehouse district can have a few straight roads and larger open paved areas with proper warehouses.
+```
+
+#### Assistant Response
+```text
+Fixed all three issues captured in the latest bug reports (`bug_20261225_095923`, `bug_20261225_095945`, `bug_20261225_100023`) and upgraded the **Industrial Warehouse District** with straight freight avenues, wide open paved concrete logistics yards, and detailed loading-dock warehouses. Rebuilt all 47 shaders + Release x64 `GTIP.exe` (`0` warnings, `0` errors), visually replayed and verified all 3 bug reports plus aerial/close-up warehouse captures, passed all 6 headless Vulkan validation scenarios (`ValErrors=0`, `ValWarnings=0`), updated `PROMPT.md`, and pushed to `origin main`.
+
+### 1. Fixed Unnaturally Glowing Houses (`bug_20261225_095923` — `src/world/city.cpp`, `shaders/gbuffer.frag`)
+- **Root cause**: Forest `VillaBuilding` cabins were spawned with `MaterialType::WoodMetal` (`matType == 5`) and `emissive = 0.35f`, which caused `gbuffer.frag` to add constant self-emission across the entire roof and exterior timber walls at dusk/night instead of only through windows.
+- **Fix**: Switched forest cabins in `city.cpp` to `MaterialType::BrickFacade` with `emissive = 0.0f` so roofs and walls shade naturally under twilight/night lighting while only individual interior rooms glow warmly through windows, and hardened `gbuffer.frag` so `matType == 5` (`WoodMetal`) never emits self-illumination unless explicitly flagged (`emissive >= 1.0`).
+
+### 2. Eliminated Ground Texture Tiling Seams (`bug_20261225_095945` & `bug_20261225_095923` — `shaders/rvt_bake_tile.comp`, `shaders/terrain.frag`, `shaders/post_fx.frag`, `src/world/city.cpp`, `src/renderer/vulkan_renderer.cpp`)
+- **Root cause**: Two compounding artifacts caused the visible square tiling seams across hillside grass and forest dirt trails:
+  1. **GPU FMA Hash Discontinuity in `rvtNoise2D()`**: `rvtHash21(vec2 p)` used `fract(p * vec2(123.34, 456.21))` on float lattice corners `i` vs `i + vec2(1, 0)`. Under SPIR-V / GPU FMA contraction, `floor(p) * c + c` differed by 1 ULP from `(floor(p) + 1) * c`, wrapping `fract()` from `0.0` to `0.9999` and creating razor-sharp `~14.7m` and `~71m` checkerboard step discontinuities in `midVar` and `macroVar` across both grass and dirt trails.
+  2. **RVT Mip/Filter & Heightmap Faceting**: Coarse RVT mip levels lacked Nyquist band-limiting for high-frequency noise/pebbles, `terrain.frag` computed `dFdx(continuousTile)` across mip boundaries, RVT feedback capped streaming at 128 slots / 8 tiles per frame, and `buildBaseHeightmap()` upsampled `513×513 -> 4096×4096` bilinearly.
+- **Fix**:
+  - Replaced `rvtHash21` / `rvtNoise2D` with a bit-exact integer PCG hash (`ivec2` -> `uvec2` bit-mixing) + `f = p - fl` + $C^2$ quintic smoothstep (`6f^5 - 15f^4 + 10f^3`) — completely eliminating every square seam in both G-Buffer Albedo and lit views.
+  - Added Nyquist band-limiting (`fineBand`, `pebbleBand`, `detailFade`) in `rvt_bake_tile.comp`, switched `terrain.frag` to continuous `dFdx(vUV) * gradScale` derivatives with `+0.45` mip bias, raised RVT streaming budget (`24` tiles/frame + parent-mip streaming + look-ahead warmup) in `vulkan_renderer.cpp`, upgraded heightmap upsampling in `city.cpp` to $C^1$-smooth Catmull-Rom bicubic interpolation, and raised the Mode 18 RVT inspector ceiling in `post_fx.frag` to `140m`.
+
+### 3. Crisp Distant High-Rise Windows Instead of White/Gray Fade (`bug_20261225_100023` — `shaders/gbuffer.frag`)
+- **Root cause**: At `700m+` distance, `gbuffer.frag` faded out both interior mapping and per-room night lights (`roomFootprint` cutoff), while mipmapped `GlassFacade` averaged bright aluminum mullions/spandrels into a pale uniform gray monolith.
+- **Fix**: Decoupled close-range parallax (`parallaxWeight`) from long-range multi-scale per-room/suite/floor night lighting (`windowPatternWeight`, active out to `roomFootprint = 2.60`), added band-limited analytical mullion/spandrel `winMask` for `matType == 2` (`GlassFacade`) over `70m–260m`, darkened distant curtain-wall framing (`* vec3(0.54, 0.58, 0.64)`) and unlit glass (`vec3(0.025, 0.045, 0.075)`), so the distant Downtown skyline reads as crisp dark towers speckled with distinct individual lit office windows.
+
+### 4. Upgraded Industrial Warehouse District (`src/world/city.cpp`, `src/world/mesh_generator.cpp`)
+- **Straight Freight Avenues & Large Open Paved Yards (`city.cpp`)**: Added straight `14m`-wide industrial freight avenues (`x = -144, -276, -408`; `z = 216, 296, 384`), expanded the urban concrete biome across `x ∈ [-418, -105], z ∈ [142, 425]`, carved 6 dead-flat open paved concrete logistics yards (`PHASE 3B-IND`), and placed 5 full-scale `40–54m` warehouses with wide truck loading aprons alongside 2 organized shipping container yards.
+- **Detailed Loading-Dock Warehouse Architecture (`mesh_generator.cpp`)**: Rebuilt `buildWarehouseBuilding()` with a poured-concrete foundation, front & rear raised loading dock platforms with yellow safety stripes & side stairs, black rubber truck bumpers, 4 recessed ribbed dark-steel roll-up bay doors per side, cantilevered steel rain canopies, external I-beam pilasters, upper clerestory strip windows, 3-bay sawtooth skylight roof, and rooftop HVAC chiller units & turbine vents.
+
+### 5. Verification
+- Compiled all 47 GLSL 460 shaders (`build_shaders.ps1`) + Release x64 `GTIP.exe` (`0` warnings, `0` errors).
+- Visually verified all 3 exact bug report replays (`bug_20261225_095923` house & albedo, `bug_20261225_095945` dirt trails & grass, `bug_20261225_100023` 700m night skyline) plus aerial & close-up Warehouse District captures.
+- Ran full 6-scenario headless Vulkan validation (`validate_headless.ps1`, 1280×720, 30 frames/case): **6/6 PASS** (`city_clear`, `ocean_waves`, `rainy_city`, `wire_overlay`, `rvt_pages`, `debug_dropdown`), `ValErrors=0`, `ValWarnings=0`, `ExitCode=0`, `56.6–115.3 FPS` on RTX 3060 (`StaticInst=11308`, `Peds=795`, `Police=33`, `Traffic=57`).
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

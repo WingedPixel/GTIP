@@ -821,38 +821,86 @@ MeshData buildVillaBuilding() {
 
 MeshData buildWarehouseBuilding() {
     MeshBuilder mb;
-    const Vec3 concBase{0.68f, 0.69f, 0.70f};
-    const Vec3 wallCol{0.96f, 0.96f, 0.96f};
-    const Vec3 steelRib{0.46f, 0.50f, 0.54f};
-    const Vec3 bayDoor{0.24f, 0.26f, 0.30f};
-    const Vec3 roofMetal{0.58f, 0.62f, 0.66f};
+    const Vec3 concBase{0.64f, 0.65f, 0.67f};
+    const Vec3 concDock{0.72f, 0.72f, 0.70f};
+    const Vec3 wallCol{0.88f, 0.90f, 0.92f};
+    const Vec3 wallBand{0.34f, 0.42f, 0.50f};
+    const Vec3 steelRib{0.38f, 0.42f, 0.46f};
+    const Vec3 bayDoor{0.20f, 0.22f, 0.26f};
+    const Vec3 bumperCol{0.14f, 0.14f, 0.15f};
+    const Vec3 safetyYellow{0.88f, 0.68f, 0.14f};
+    const Vec3 clerestoryGlass{0.22f, 0.32f, 0.40f};
+    const Vec3 roofMetal{0.52f, 0.56f, 0.60f};
+    const Vec3 hvacGrey{0.66f, 0.68f, 0.70f};
 
-    mb.addBox({-0.50f, 0.00f, -0.50f}, {0.50f, 0.11f, 0.50f}, concBase, 2.0f, 0.4f, 0.65f, 0.90f, false);
-    mb.addBox({-0.48f, 0.11f, -0.46f}, {0.48f, 0.72f, 0.46f}, wallCol, 3.0f, 1.5f, 0.74f, 0.96f, false);
+    // Heavy poured-concrete foundation slab + raised front & rear truck loading dock platforms
+    mb.addBox({-0.50f, 0.00f, -0.50f}, {0.50f, 0.11f, 0.50f}, concBase, 3.0f, 0.4f, 0.64f, 0.90f, false);
+    mb.addBox({-0.46f, 0.00f,  0.46f}, {0.46f, 0.12f, 0.55f}, concDock, 3.0f, 0.3f, 0.68f, 0.92f, false); // Front loading dock
+    mb.addBox({-0.46f, 0.00f, -0.55f}, {0.46f, 0.12f, -0.46f}, concDock, 3.0f, 0.3f, 0.68f, 0.92f, false); // Rear loading dock
 
-    for (float z : {-0.44f, -0.15f, 0.15f, 0.44f}) {
-        mb.addBox({-0.505f, 0.11f, z - 0.025f}, {-0.475f, 0.73f, z + 0.025f}, steelRib, 0.2f, 1.5f, 0.72f, 0.96f, false);
-        mb.addBox({ 0.475f, 0.11f, z - 0.025f}, { 0.505f, 0.73f, z + 0.025f}, steelRib, 0.2f, 1.5f, 0.72f, 0.96f, false);
+    // Yellow safety dock lip stripe + concrete side access stairs
+    mb.addBox({-0.46f, 0.10f,  0.542f}, {0.46f, 0.125f,  0.556f}, safetyYellow, 4.0f, 0.1f, 0.85f, 0.96f, false);
+    mb.addBox({-0.46f, 0.10f, -0.556f}, {0.46f, 0.125f, -0.542f}, safetyYellow, 4.0f, 0.1f, 0.85f, 0.96f, false);
+    mb.addBox({ 0.46f, 0.00f,  0.47f}, {0.52f, 0.06f,  0.54f}, concDock * 0.92f, 0.5f, 0.2f, 0.72f, 0.90f, false);
+    mb.addBox({-0.52f, 0.00f,  0.47f}, {-0.46f, 0.06f, 0.54f}, concDock * 0.92f, 0.5f, 0.2f, 0.72f, 0.90f, false);
+
+    // Main corrugated steel warehouse hall + lower concrete kick-wall & industrial blue-steel accent band
+    mb.addBox({-0.485f, 0.11f, -0.46f}, {0.485f, 0.22f, 0.46f}, concBase * 1.04f, 4.0f, 0.5f, 0.72f, 0.94f, false);
+    mb.addBox({-0.48f,  0.22f, -0.46f}, {0.48f,  0.74f, 0.46f}, wallCol, 5.0f, 2.0f, 0.76f, 0.97f, false);
+    mb.addBox({-0.488f, 0.60f, -0.468f}, {0.488f, 0.66f, 0.468f}, wallBand, 5.0f, 0.3f, 0.78f, 0.96f, false);
+
+    // Upper clerestory industrial strip windows along side walls
+    mb.addBox({-0.490f, 0.67f, -0.38f}, {-0.478f, 0.73f, 0.38f}, clerestoryGlass, 4.0f, 0.3f, 0.82f, 0.98f, false);
+    mb.addBox({ 0.478f, 0.67f, -0.38f}, { 0.490f, 0.73f, 0.38f}, clerestoryGlass, 4.0f, 0.3f, 0.82f, 0.98f, false);
+
+    // Heavy external structural steel I-beam pilasters along all 4 sides
+    for (float z : {-0.44f, -0.22f, 0.0f, 0.22f, 0.44f}) {
+        mb.addBox({-0.502f, 0.11f, z - 0.018f}, {-0.476f, 0.75f, z + 0.018f}, steelRib, 0.2f, 2.0f, 0.70f, 0.96f, false);
+        mb.addBox({ 0.476f, 0.11f, z - 0.018f}, { 0.502f, 0.75f, z + 0.018f}, steelRib, 0.2f, 2.0f, 0.70f, 0.96f, false);
+    }
+    for (float x : {-0.46f, -0.23f, 0.0f, 0.23f, 0.46f}) {
+        mb.addBox({x - 0.016f, 0.11f,  0.455f}, {x + 0.016f, 0.75f,  0.480f}, steelRib, 0.2f, 2.0f, 0.70f, 0.96f, false);
+        mb.addBox({x - 0.016f, 0.11f, -0.480f}, {x + 0.016f, 0.75f, -0.455f}, steelRib, 0.2f, 2.0f, 0.70f, 0.96f, false);
     }
 
-    for (float bx : {-0.24f, 0.24f}) {
-        mb.addBox({bx - 0.14f, 0.11f,  0.45f}, {bx + 0.14f, 0.48f,  0.485f}, bayDoor, 0.8f, 0.8f, 0.62f, 0.85f, false);
-        mb.addBox({bx - 0.14f, 0.11f, -0.485f}, {bx + 0.14f, 0.48f, -0.45f}, bayDoor, 0.8f, 0.8f, 0.62f, 0.85f, false);
+    // 4 Wide Recessed Ribbed Steel Roll-Up Loading Bay Doors (Front + Rear) + Rubber Dock Bumpers!
+    for (float bx : {-0.345f, -0.115f, 0.115f, 0.345f}) {
+        // Front bay door + horizontal rib trim + rubber truck bumpers
+        mb.addBox({bx - 0.088f, 0.12f,  0.452f}, {bx + 0.088f, 0.47f,  0.474f}, bayDoor, 1.0f, 1.8f, 0.58f, 0.84f, false);
+        mb.addBox({bx - 0.095f, 0.47f,  0.455f}, {bx + 0.095f, 0.495f, 0.484f}, safetyYellow * 0.92f, 0.8f, 0.1f, 0.80f, 0.95f, false);
+        mb.addBox({bx - 0.082f, 0.04f,  0.545f}, {bx - 0.056f, 0.115f, 0.564f}, bumperCol, 0.2f, 0.2f, 0.65f, 0.88f, false);
+        mb.addBox({bx + 0.056f, 0.04f,  0.545f}, {bx + 0.082f, 0.115f, 0.564f}, bumperCol, 0.2f, 0.2f, 0.65f, 0.88f, false);
+        // Rear bay door + rubber bumpers
+        mb.addBox({bx - 0.088f, 0.12f, -0.474f}, {bx + 0.088f, 0.47f, -0.452f}, bayDoor, 1.0f, 1.8f, 0.58f, 0.84f, false);
+        mb.addBox({bx - 0.095f, 0.47f, -0.484f}, {bx + 0.095f, 0.495f, -0.455f}, safetyYellow * 0.92f, 0.8f, 0.1f, 0.80f, 0.95f, false);
+        mb.addBox({bx - 0.082f, 0.04f, -0.564f}, {bx - 0.056f, 0.115f, -0.545f}, bumperCol, 0.2f, 0.2f, 0.65f, 0.88f, false);
+        mb.addBox({bx + 0.056f, 0.04f, -0.564f}, {bx + 0.082f, 0.115f, -0.545f}, bumperCol, 0.2f, 0.2f, 0.65f, 0.88f, false);
     }
-    mb.addBox({-0.45f, 0.49f, 0.46f}, {0.45f, 0.53f, 0.54f}, steelRib, 2.0f, 0.2f, 0.78f, 0.96f, true);
 
+    // Cantilevered corrugated steel rain canopies over front & rear loading docks + diagonal steel tie-rods
+    mb.addBox({-0.46f, 0.50f,  0.46f}, {0.46f, 0.54f,  0.565f}, steelRib, 3.0f, 0.3f, 0.76f, 0.96f, true);
+    mb.addBox({-0.46f, 0.50f, -0.565f}, {0.46f, 0.54f, -0.46f}, steelRib, 3.0f, 0.3f, 0.76f, 0.96f, true);
+
+    // 3-Bay Sawtooth Industrial Skylight Roof
     for (int i = 0; i < 3; ++i) {
         float z0 = -0.46f + float(i) * (0.92f / 3.0f);
         float z1 = z0 + (0.92f / 3.0f);
         float zPeak = z0 + 0.06f;
-        float yBase = 0.72f, yPeak = 0.98f;
+        float yBase = 0.74f, yPeak = 0.98f;
         float x0 = -0.49f, x1 = 0.49f;
         mb.addQuad({x0, yBase, z0}, {x1, yBase, z0}, {x1, yPeak, zPeak}, {x0, yPeak, zPeak},
-                   {0,0}, {2,0}, {2,0.5f}, {0,0.5f}, {0.45f, 0.56f, 0.68f}, 0.86f, 0.86f, 1.0f, 1.0f);
+                   {0,0}, {3,0}, {3,0.5f}, {0,0.5f}, {0.36f, 0.48f, 0.58f}, 0.86f, 0.86f, 1.0f, 1.0f);
         mb.addQuad({x0, yPeak, zPeak}, {x1, yPeak, zPeak}, {x1, yBase, z1}, {x0, yBase, z1},
-                   {0,0}, {2,0}, {2,1.0f}, {0,1.0f}, roofMetal, 1.0f, 1.0f, 0.86f, 0.86f);
+                   {0,0}, {3,0}, {3,1.0f}, {0,1.0f}, roofMetal, 1.0f, 1.0f, 0.86f, 0.86f);
         mb.addTri({x0, yBase, z0}, {x0, yPeak, zPeak}, {x0, yBase, z1}, {0,0}, {0.2f,1}, {1,0}, wallCol * 0.9f, 0.84f, 0.98f, 0.84f, {-1,0,0});
         mb.addTri({x1, yBase, z0}, {x1, yBase, z1}, {x1, yPeak, zPeak}, {0,0}, {1,0}, {0.2f,1}, wallCol * 0.9f, 0.84f, 0.84f, 0.98f, {1,0,0});
+    }
+
+    // Rooftop Industrial HVAC Chiller Units & Cylindrical Turbine Exhaust Vents
+    mb.addBox({-0.32f, 0.84f, -0.06f}, {-0.18f, 0.97f, 0.08f}, hvacGrey, 1.0f, 0.6f, 0.80f, 0.96f, false);
+    mb.addBox({ 0.18f, 0.84f,  0.22f}, { 0.32f, 0.97f, 0.36f}, hvacGrey, 1.0f, 0.6f, 0.80f, 0.96f, false);
+    for (float vx : {-0.26f, 0.0f, 0.26f}) {
+        mb.addCylinder({vx, 0.86f, -0.28f}, {vx, 1.00f, -0.28f}, 0.028f, 0.036f, 10, hvacGrey * 0.92f, true, true, 0.82f, 0.98f);
     }
     return std::move(mb.data);
 }

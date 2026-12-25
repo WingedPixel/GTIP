@@ -25,15 +25,17 @@ void main() {
     vec2 vUV = clamp(vHeightUV, vec2(0.0), vec2(0.99998));
 
     // 1. Compute exact desired virtual mip from screen-space virtual-texel footprint
-    vec2 dxVT = dFdx(vUV * RVT_VIRT_TEXELS);
-    vec2 dyVT = dFdy(vUV * RVT_VIRT_TEXELS);
-    // Anisotropic-aware mip selection uses the minor axis so 16x AF gets crisp sharp tiles at grazing angles!
+    vec2 dvUVdx = dFdx(vUV);
+    vec2 dvUVdy = dFdy(vUV);
+    vec2 dxVT = dvUVdx * RVT_VIRT_TEXELS;
+    vec2 dyVT = dvUVdy * RVT_VIRT_TEXELS;
+    // Anisotropic-aware mip selection (+0.45 bias prevents M0 cache thrashing while keeping ground razor sharp!)
     float lenX = length(dxVT);
     float lenY = length(dyVT);
     float minorRho = min(lenX, lenY);
     float majorRho = max(lenX, lenY);
     float anisoRho = max(minorRho, majorRho / 8.0);
-    uint desiredMip = uint(clamp(floor(log2(max(anisoRho, 1.0))), 0.0, 8.0));
+    uint desiredMip = uint(clamp(floor(log2(max(anisoRho, 1.0)) + 0.45), 0.0, 8.0));
 
     // 2. Zero-overhead 1/32-grid GPU Feedback write (1 pixel per 32x32 screen tile, zero atomics!)
     ivec2 px = ivec2(gl_FragCoord.xy);
@@ -62,11 +64,11 @@ void main() {
     const float borderFrac = RVT_TILE_BORDER / RVT_TILE_SIZE;  // 4/256
     vec2 cacheUV = (vec2(physSlotX, physSlotY) + borderFrac + inTileUV * innerRatio) / RVT_CACHE_SLOTS;
 
-    // 4. Analytical continuous derivatives clamped inside 4px tile gutter for seam-free 16x Anisotropic Filtering!
-    float gradScale = innerRatio / RVT_CACHE_SLOTS;
-    vec2 dUVdx = dFdx(continuousTile) * gradScale;
-    vec2 dUVdy = dFdy(continuousTile) * gradScale;
-    const float maxGutterGrad = 3.5 / (RVT_CACHE_SLOTS * RVT_TILE_SIZE); // 3.5 / 4096
+    // 4. Continuous derivatives from vUV (NEVER dFdx(continuousTile) which spikes when resPages jumps across a 2x2 quad!)
+    float gradScale = (resPages * innerRatio) / RVT_CACHE_SLOTS;
+    vec2 dUVdx = dvUVdx * gradScale;
+    vec2 dUVdy = dvUVdy * gradScale;
+    const float maxGutterGrad = 3.2 / (RVT_CACHE_SLOTS * RVT_TILE_SIZE); // Safely inside 4px gutter!
     float gxLen = length(dUVdx);
     if (gxLen > maxGutterGrad) dUVdx *= (maxGutterGrad / gxLen);
     float gyLen = length(dUVdy);

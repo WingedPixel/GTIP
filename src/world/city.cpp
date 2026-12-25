@@ -640,9 +640,9 @@ void CityWorld::buildBaseHeightmap(uint32_t seed) {
 
                 coarseH[idx] = clampf(h, -18.0f, 96.0f);
 
-                float biome = kBiomeGrass; // Natural green hills & outskirts by default; only Downtown Core & Quays are urban concrete!
+                float biome = kBiomeGrass; // Natural green hills & outskirts by default; Downtown Core & Industrial Port are urban paved!
                 bool inDowntownUrban = (wx >= -224.0f && wx <= 224.0f && wz >= -224.0f && wz <= 185.0f) ||
-                                       (wx >= -220.0f && wx <= -105.0f && wz >= 140.0f && wz <= 410.0f);
+                                       (wx >= -418.0f && wx <= -105.0f && wz >= 142.0f && wz <= 425.0f);
                 bool inParkOrZoo = (wx >= -220.0f && wx <= -68.0f && wz >= -148.0f && wz <= 4.0f) ||
                                    (wx >= 140.0f && wx <= 364.0f && wz >= -292.0f && wz <= -68.0f);
                 bool inPineForest = (wz < -355.0f) || (wx < -355.0f && wz < 145.0f);
@@ -662,33 +662,52 @@ void CityWorld::buildBaseHeightmap(uint32_t seed) {
         }
     });
 
-    // Step 2: Upsample 513x513 -> 4096x4096 in parallel + crisp natural hillside micro-relief
+    // Step 2: C1-smooth Catmull-Rom bicubic upsampling 513x513 -> 4096x4096 in parallel
+    // (Eliminates 3.9m bilinear normal creases across rolling hills and forest dirt trails!)
     const float scaleToCoarse = float(COARSE_N - 1) / float(HEIGHTMAP_RES);
     const float cellSize = TERRAIN_SPAN / float(HEIGHTMAP_RES);
+
+    auto catmull1D = [](float p0, float p1, float p2, float p3, float t) -> float {
+        float t2 = t * t;
+        float t3 = t2 * t;
+        return 0.5f * ((2.0f * p1) +
+                       (-p0 + p2) * t +
+                       (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3) * t2 +
+                       (-p0 + 3.0f * p1 - 3.0f * p2 + p3) * t3);
+    };
 
     parallelForRows(HEIGHTMAP_RES, [&](int r0, int r1) {
         for (int iz = r0; iz < r1; ++iz) {
             float fz = clampf((float(iz) + 0.5f) * scaleToCoarse, 0.0f, float(COARSE_N - 1));
-            int z0 = int(std::floor(fz));
-            int z1 = std::min(z0 + 1, COARSE_N - 1);
-            float tz = fz - float(z0);
+            int z1 = std::min(int(std::floor(fz)), COARSE_N - 1);
+            int z0 = std::max(z1 - 1, 0);
+            int z2 = std::min(z1 + 1, COARSE_N - 1);
+            int z3 = std::min(z1 + 2, COARSE_N - 1);
+            float tz = fz - float(z1);
             float wz = TERRAIN_MIN + (float(iz) + 0.5f) * cellSize;
+
+            const size_t row0 = size_t(z0) * COARSE_N;
+            const size_t row1 = size_t(z1) * COARSE_N;
+            const size_t row2 = size_t(z2) * COARSE_N;
+            const size_t row3 = size_t(z3) * COARSE_N;
 
             for (int ix = 0; ix < HEIGHTMAP_RES; ++ix) {
                 float fx = clampf((float(ix) + 0.5f) * scaleToCoarse, 0.0f, float(COARSE_N - 1));
-                int x0 = int(std::floor(fx));
-                int x1 = std::min(x0 + 1, COARSE_N - 1);
-                float tx = fx - float(x0);
+                int x1 = std::min(int(std::floor(fx)), COARSE_N - 1);
+                int x0 = std::max(x1 - 1, 0);
+                int x2 = std::min(x1 + 1, COARSE_N - 1);
+                int x3 = std::min(x1 + 2, COARSE_N - 1);
+                float tx = fx - float(x1);
 
-                size_t i00 = size_t(z0) * COARSE_N + size_t(x0);
-                size_t i10 = size_t(z0) * COARSE_N + size_t(x1);
-                size_t i01 = size_t(z1) * COARSE_N + size_t(x0);
-                size_t i11 = size_t(z1) * COARSE_N + size_t(x1);
+                float rH0 = catmull1D(coarseH[row0 + x0], coarseH[row0 + x1], coarseH[row0 + x2], coarseH[row0 + x3], tx);
+                float rH1 = catmull1D(coarseH[row1 + x0], coarseH[row1 + x1], coarseH[row1 + x2], coarseH[row1 + x3], tx);
+                float rH2 = catmull1D(coarseH[row2 + x0], coarseH[row2 + x1], coarseH[row2 + x2], coarseH[row2 + x3], tx);
+                float rH3 = catmull1D(coarseH[row3 + x0], coarseH[row3 + x1], coarseH[row3 + x2], coarseH[row3 + x3], tx);
+                float h = clampf(catmull1D(rH0, rH1, rH2, rH3, tz), -18.0f, 96.0f);
 
-                float h = lerpf(lerpf(coarseH[i00], coarseH[i10], tx),
-                                lerpf(coarseH[i01], coarseH[i11], tx), tz);
-                float b = lerpf(lerpf(coarseBiome[i00], coarseBiome[i10], tx),
-                                lerpf(coarseBiome[i01], coarseBiome[i11], tx), tz);
+                // Smooth bilinear biome mask (never overshoots [0,1] into unintended biome bands!)
+                float b = lerpf(lerpf(coarseBiome[row1 + x1], coarseBiome[row1 + x2], tx),
+                                lerpf(coarseBiome[row2 + x1], coarseBiome[row2 + x2], tx), tz);
 
                 // Subtle 0.14m natural micro-undulation on grassy hills (zero on flat urban quay/water)
                 if (b > 0.62f && h > 4.0f) {
@@ -1800,14 +1819,13 @@ void CityWorld::generate(uint32_t seed) {
         }
     };
 
-    // 1B. Organic Winding Outskirts Paved Roads (12m silky-smooth 2-lane curves — ZERO grid outside Downtown!)
+    // 1B. Organic Winding Outskirts Paved Roads (12m silky-smooth 2-lane curves) + Straight Industrial Freight Avenues!
     constexpr float kWindingHalfW = 6.0f;
-    // Route 1: West Hills Scenic Parkway (sweeps from Downtown NW through West Hills & SW Coast back to Downtown SW)
+    // Route 1: West Hills Scenic Parkway (sweeps from Downtown NW through West Hills & SW Coast around Industrial Port)
     addWindingRoad({
         {-216.0f, -216.0f}, {-278.0f, -196.0f}, {-338.0f, -142.0f}, {-392.0f, -62.0f},
-        {-448.0f,   24.0f}, {-504.0f,  118.0f}, {-528.0f,  218.0f}, {-478.0f, 326.0f},
-        {-388.0f,  412.0f}, {-282.0f,  448.0f}, {-204.0f,  396.0f}, {-172.0f, 304.0f},
-        {-182.0f,  218.0f}, {-216.0f,  144.0f}
+        {-448.0f,   24.0f}, {-504.0f,  118.0f}, {-528.0f,  218.0f}, {-488.0f, 326.0f},
+        {-408.0f,  416.0f}, {-288.0f,  456.0f}, {-168.0f,  436.0f}
     }, kWindingHalfW, 15.0f, false);
 
     // Route 2: West Midtown Winding Connector (Downtown West -> West Hills Parkway)
@@ -1815,10 +1833,44 @@ void CityWorld::generate(uint32_t seed) {
         {-216.0f, 0.0f}, {-282.0f, 18.0f}, {-356.0f, -6.0f}, {-448.0f, 24.0f}
     }, kWindingHalfW, 15.0f, true);
 
-    // Route 3: Southwest Industrial Waterfront Drive (Downtown Harbor SW -> Industrial Piers Quay)
-    addWindingRoad({
-        {-144.0f, 144.0f}, {-146.0f, 234.0f}, {-148.0f, 326.0f}, {-166.0f, 404.0f}, {-204.0f, 396.0f}
-    }, kWindingHalfW, 15.0f, false);
+    // Route 3: Industrial Warehouse & Port District — Clean Straight Freight Avenues & Cross-Streets!
+    // (Wide 14m straight logistics avenues serving the cargo piers, open paved yards & proper warehouses!)
+    auto addStraightFreightRoad = [&](const std::vector<Vec2>& pts, float halfW) {
+        int prevId = -1;
+        for (size_t i = 0; i < pts.size(); ++i) {
+            Vec2 pt = pts[i];
+            if (evaluateSolidLandSignedDist(pt.x, pt.y) < 10.0f) { prevId = -1; continue; }
+            int id = findNearestNode(pt, 16.0f);
+            if (id < 0) {
+                RoadNode node;
+                node.pos = pt;
+                node.hasTrafficLight = false;
+                node.isGridNode = false;
+                node.roadHalfWidth = halfW;
+                node.lightPhaseOffset = 0.0f;
+                id = static_cast<int>(m_roadNodes.size());
+                m_roadNodes.push_back(node);
+            }
+            if (prevId >= 0 && prevId != id && edgeIsDryLand(m_roadNodes[size_t(prevId)].pos, m_roadNodes[size_t(id)].pos, 5.0f)) {
+                connectRoadNodes(prevId, id, halfW, false);
+            }
+            prevId = id;
+        }
+    };
+    constexpr float kFreightHalfW = 7.0f;
+    // 3A. Straight Dockside Freight Avenue (x = -144, straight south from Downtown Harbor to both Cargo Piers!)
+    addStraightFreightRoad({
+        {-144.0f, 144.0f}, {-144.0f, 216.0f}, {-144.0f, 296.0f}, {-144.0f, 384.0f}, {-168.0f, 436.0f}
+    }, kFreightHalfW);
+    // 3B. Straight Industrial Boulevard (x = -276, parallel freight corridor!)
+    addStraightFreightRoad({
+        {-216.0f, 144.0f}, {-276.0f, 216.0f}, {-276.0f, 296.0f}, {-276.0f, 384.0f}, {-288.0f, 456.0f}
+    }, kFreightHalfW);
+    // 3C. Straight Logistics Cross-Streets at z = 216, z = 296 & z = 384 (linking Piers <-> Warehouses <-> West Parkway!)
+    addStraightFreightRoad({{-144.0f, 216.0f}, {-276.0f, 216.0f}, {-408.0f, 216.0f}, {-528.0f, 218.0f}}, kFreightHalfW);
+    addStraightFreightRoad({{-144.0f, 296.0f}, {-276.0f, 296.0f}, {-408.0f, 296.0f}}, kFreightHalfW);
+    addStraightFreightRoad({{-144.0f, 384.0f}, {-276.0f, 384.0f}, {-408.0f, 384.0f}, {-408.0f, 416.0f}}, kFreightHalfW);
+    addStraightFreightRoad({{-408.0f, 216.0f}, {-408.0f, 296.0f}, {-408.0f, 384.0f}}, kFreightHalfW);
 
     // Route 4: East Hills & Coastal Boulevard (Zoo South Entrance -> East Hills -> East Coast -> Twin Arch Bridges -> Downtown SE)
     addWindingRoad({
@@ -2544,15 +2596,16 @@ void CityWorld::generate(uint32_t seed) {
             float faceYaw = roadYaw + (side > 0.0f ? -HALF_PI : HALF_PI) + rng.range(-0.10f, 0.10f);
 
             if (dist == DistrictType::PineForest) {
-                // Keep Whispering Pines Forest 92% wild! Only rare secluded mountain cabins along the 2 forest roads.
+                // Keep Whispering Pines Forest 92% wild! Only rare secluded mountain lodges along the 2 forest roads.
+                // Use BrickFacade with emissive=0 so walls/roofs stay properly dark at dusk/night while only windows glow!
                 if (rng.next01() < 0.08f && isClearForOutskirtLot(lotPos.x, lotPos.y, 10.5f)) {
                     PendingBuilding b;
                     b.mesh = MeshID::VillaBuilding;
                     b.cx = lotPos.x; b.cz = lotPos.y; b.yaw = faceYaw;
                     b.w = rng.range(11.0f, 14.0f); b.d = rng.range(10.0f, 13.0f); b.h = rng.range(7.2f, 9.6f);
-                    b.tint = {0.72f, 0.54f, 0.38f}; // Warm rustic timber lodge
-                    b.mat = MaterialType::WoodMetal;
-                    b.rough = 0.84f; b.metal = 0.0f; b.emissive = 0.35f;
+                    b.tint = {0.84f, 0.72f, 0.58f}; // Warm rustic timber-stucco lodge
+                    b.mat = MaterialType::BrickFacade;
+                    b.rough = 0.84f; b.metal = 0.0f; b.emissive = 0.0f;
                     b.dist = dist;
                     b.colliderScale = 0.46f;
                     registerBuildingWithPad(b, 5.5f);
@@ -2561,30 +2614,7 @@ void CityWorld::generate(uint32_t seed) {
             }
 
             if (dist == DistrictType::IndustrialDocks) {
-                if (rng.next01() < 0.52f && isClearForOutskirtLot(lotPos.x, lotPos.y, 18.5f)) {
-                    PendingBuilding b;
-                    b.mesh = MeshID::WarehouseBuilding;
-                    b.cx = lotPos.x; b.cz = lotPos.y; b.yaw = faceYaw;
-                    b.w = rng.range(26.0f, 34.0f); b.d = rng.range(18.0f, 24.0f); b.h = rng.range(11.5f, 16.5f);
-                    b.tint = {0.78f, 0.80f, 0.83f};
-                    b.mat = MaterialType::WoodMetal;
-                    b.rough = 0.62f; b.metal = 0.42f; b.emissive = 0.0f;
-                    b.dist = dist;
-                    b.colliderScale = 0.49f;
-                    registerBuildingWithPad(b, 5.2f);
-                } else if (rng.next01() < 0.45f && isClearForOutskirtLot(lotPos.x, lotPos.y, 12.0f)) {
-                    float yardY = std::max(GROUND_LEVEL + 0.1f, sampleHeightGridBilinear(m_heightmap, lotPos.x, lotPos.y));
-                    m_carvedPads.push_back(BuildingPad{lotPos.x, lotPos.y, 11.0f, 9.0f, 0.0f, yardY, 4.5f, kBiomeUrban});
-                    for (float rz : {-4.2f, 4.2f}) {
-                        PendingCrateStack cs;
-                        cs.px = lotPos.x; cs.pz = lotPos.y + rz; cs.padY = yardY;
-                        cs.stackH = 1 + int(rng.nextU32() % 2);
-                        cs.colors[0] = containerColors[rng.nextU32() % containerColors.size()];
-                        cs.colors[1] = containerColors[rng.nextU32() % containerColors.size()];
-                        cs.dist = dist;
-                        pendingCrates.push_back(cs);
-                    }
-                }
+                // Industrial Warehouse & Port Logistics District is laid out cleanly with large paved yards below!
                 continue;
             }
 
@@ -2642,6 +2672,102 @@ void CityWorld::generate(uint32_t seed) {
                     queueBush(lotPos.x + rng.range(-3.0f, 3.0f), lotPos.y + rng.range(-3.0f, 3.0f), 1.0f);
                 }
             }
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // PHASE 3B-IND: Proper Industrial Warehouse & Port Logistics District
+    //   Large flat open paved freight yards, 6 full-scale loading-dock warehouses
+    //   aligned to the straight freight avenues, and organized shipping container bays!
+    // ------------------------------------------------------------------------
+    {
+        struct IndustrialBlockSpec {
+            float cx, cz, yardHalfW, yardHalfD;
+            bool isContainerYard;
+            float whW, whD, whH, whYaw, whOffX, whOffZ;
+            Vec3 tint;
+        };
+        const std::array<IndustrialBlockSpec, 6> indSpecs = {{
+            // East Freight Row (between x=-276 and x=-144, right beside the two Cargo Piers!)
+            { -210.0f, 256.0f, 54.0f, 30.0f, false, 48.0f, 26.0f, 14.8f,  0.0f,  -4.0f, -10.0f, {0.82f, 0.84f, 0.86f} },
+            { -210.0f, 340.0f, 54.0f, 32.0f, true,   0.0f,  0.0f,  0.0f,  0.0f,   0.0f,   0.0f, {0.80f, 0.82f, 0.84f} },
+            { -198.0f, 180.0f, 38.0f, 22.0f, false, 40.0f, 22.0f, 13.5f,  0.0f,   4.0f,  -4.0f, {0.76f, 0.80f, 0.84f} },
+            // West Freight Row (between x=-408 and x=-276, large distribution centers + paved truck aprons!)
+            { -342.0f, 256.0f, 54.0f, 30.0f, false, 52.0f, 28.0f, 16.0f,  PI,    -6.0f,   8.0f, {0.84f, 0.82f, 0.78f} },
+            { -342.0f, 340.0f, 54.0f, 32.0f, false, 50.0f, 26.0f, 15.2f,  0.0f,   4.0f, -10.0f, {0.78f, 0.82f, 0.86f} },
+            { -348.0f, 180.0f, 40.0f, 22.0f, true,   0.0f,  0.0f,  0.0f,  0.0f,   0.0f,   0.0f, {0.80f, 0.80f, 0.82f} }
+        }};
+
+        for (const auto& sp : indSpecs) {
+            if (evaluateSolidLandSignedDist(sp.cx, sp.cz) < 16.0f) continue;
+            float yardY = std::max(GROUND_LEVEL + 0.12f, sampleHeightGridBilinear(m_heightmap, sp.cx, sp.cz));
+            // Carve a large dead-flat open paved concrete logistics yard (kBiomeUrban!)
+            m_carvedPads.push_back(BuildingPad{sp.cx, sp.cz, sp.yardHalfW, sp.yardHalfD, 0.0f, yardY, 6.0f, kBiomeUrban});
+
+            if (sp.isContainerYard) {
+                // Organized shipping container stacks leaving wide open paved forklift & truck drive aisles!
+                for (float rz : {-14.0f, -3.5f, 14.0f}) {
+                    for (float rx : {-32.0f, -16.0f, 16.0f, 32.0f}) {
+                        PendingCrateStack cs;
+                        cs.px = sp.cx + rx;
+                        cs.pz = sp.cz + rz;
+                        cs.padY = yardY;
+                        cs.stackH = 1 + int(rng.nextU32() % 2);
+                        cs.colors[0] = containerColors[rng.nextU32() % containerColors.size()];
+                        cs.colors[1] = containerColors[rng.nextU32() % containerColors.size()];
+                        cs.dist = DistrictType::IndustrialDocks;
+                        pendingCrates.push_back(cs);
+                    }
+                }
+            } else {
+                // Large proper industrial warehouse with wide open paved loading apron in front of its bay doors!
+                PendingBuilding b;
+                b.mesh = MeshID::WarehouseBuilding;
+                b.cx = sp.cx + sp.whOffX;
+                b.cz = sp.cz + sp.whOffZ;
+                b.yaw = sp.whYaw;
+                b.w = sp.whW;
+                b.h = sp.whH;
+                b.d = sp.whD;
+                b.tint = sp.tint;
+                b.mat = MaterialType::WoodMetal;
+                b.rough = 0.56f;
+                b.metal = 0.46f;
+                b.emissive = 0.0f;
+                b.dist = DistrictType::IndustrialDocks;
+                b.colliderScale = 0.49f;
+                b.padY = yardY;
+                pendingBuildings.push_back(b);
+
+                // Couple of freight containers tucked neatly to one side of the open loading yard
+                for (float rx : {-sp.yardHalfW + 10.0f, sp.yardHalfW - 10.0f}) {
+                    PendingCrateStack cs;
+                    cs.px = sp.cx + rx;
+                    cs.pz = sp.cz - sp.whOffZ * 1.4f;
+                    cs.padY = yardY;
+                    cs.stackH = 1 + int(rng.nextU32() % 2);
+                    cs.colors[0] = containerColors[rng.nextU32() % containerColors.size()];
+                    cs.colors[1] = containerColors[rng.nextU32() % containerColors.size()];
+                    cs.dist = DistrictType::IndustrialDocks;
+                    pendingCrates.push_back(cs);
+                }
+            }
+        }
+        // Additional large coastal warehouse flanking the South Industrial Quay (-210, 412)
+        if (evaluateSolidLandSignedDist(-230.0f, 412.0f) > 22.0f) {
+            float qy = std::max(GROUND_LEVEL + 0.12f, sampleHeightGridBilinear(m_heightmap, -230.0f, 412.0f));
+            m_carvedPads.push_back(BuildingPad{-230.0f, 412.0f, 44.0f, 20.0f, 0.0f, qy, 5.5f, kBiomeUrban});
+            PendingBuilding qb;
+            qb.mesh = MeshID::WarehouseBuilding;
+            qb.cx = -230.0f; qb.cz = 414.0f; qb.yaw = PI;
+            qb.w = 54.0f; qb.h = 15.5f; qb.d = 24.0f;
+            qb.tint = {0.80f, 0.83f, 0.86f};
+            qb.mat = MaterialType::WoodMetal;
+            qb.rough = 0.56f; qb.metal = 0.46f; qb.emissive = 0.0f;
+            qb.dist = DistrictType::IndustrialDocks;
+            qb.colliderScale = 0.49f;
+            qb.padY = qy;
+            pendingBuildings.push_back(qb);
         }
     }
 

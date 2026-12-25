@@ -15,20 +15,23 @@ const float RVT_TILE_INNER  = 248.0;
 const float RVT_TILE_BORDER = 4.0;
 const float RVT_ROOT_PAGES  = 256.0; // 256x256 virtual pages at mip 0 (~2.52 cm/texel!)
 
-float rvtHash21(vec2 p) {
-    p = fract(p * vec2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
+float rvtHash21(ivec2 ip) {
+    uvec2 q = uvec2(ip) * uvec2(1597334673u, 3812015801u);
+    uint n = (q.x ^ q.y) * 1597334673u;
+    n = (n ^ (n >> 13u)) * 1274126177u;
+    n = n ^ (n >> 16u);
+    return float(n & 0x00FFFFFFu) * (1.0 / 16777216.0);
 }
 
 float rvtNoise2D(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
+    vec2 fl = floor(p);
+    ivec2 i = ivec2(fl);
+    vec2 f = p - fl;
+    f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
     float a = rvtHash21(i);
-    float b = rvtHash21(i + vec2(1.0, 0.0));
-    float c = rvtHash21(i + vec2(0.0, 1.0));
-    float d = rvtHash21(i + vec2(1.0, 1.0));
+    float b = rvtHash21(i + ivec2(1, 0));
+    float c = rvtHash21(i + ivec2(0, 1));
+    float d = rvtHash21(i + ivec2(1, 1));
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
@@ -97,16 +100,18 @@ void main() {
     vec2 vUV = (vec2(float(job.virtX), float(job.virtZ)) + inTileUV) / pagesPerAxis;
     vec2 clampedUV = clamp(vUV, vec2(0.0), vec2(1.0));
 
-    // Reconstruct exact world XZ and sample mip-matched 4096x4096 heightmap
+    // Reconstruct exact world XZ and sample 4096x4096 heightmap consistently across ALL RVT mip levels!
+    // Using consistent mip-0 heightmap sampling & band-limited procedural detail eliminates visible mip-boundary seams!
     vec2 worldXZ = scene.terrainParams.xy + clampedUV * scene.terrainParams.z;
-    float hmMip = clamp(mipF - 4.0, 0.0, 8.0);
+    float texelMeters = (scene.terrainParams.z / pagesPerAxis) / RVT_TILE_INNER;
+    float hmMip = clamp(log2(max(texelMeters / (scene.terrainParams.z / 4096.0), 1.0)), 0.0, 4.0);
     vec4 hm = textureLod(uHeightmap, clampedUV, hmMip);
     float height = hm.r;
     vec3 worldPos = vec3(worldXZ.x, height, worldXZ.y);
 
-    // Compute scale-matched finite-difference surface normal from 4096x4096 heightmap
+    // Smooth normal derived from baked heightmap normal (consistent across every RVT mip -> ZERO normal seam jumps!)
     vec2 texel = 1.0 / vec2(textureSize(uHeightmap, 0));
-    float gradMult = max(1.0, exp2(max(mipF - 4.0, 0.0)));
+    float gradMult = max(1.0, exp2(hmMip));
     vec2 gStep = texel * gradMult;
     float hL = textureLod(uHeightmap, clamp(clampedUV - vec2(gStep.x, 0.0), 0.0, 1.0), hmMip).r;
     float hR = textureLod(uHeightmap, clamp(clampedUV + vec2(gStep.x, 0.0), 0.0, 1.0), hmMip).r;
@@ -116,25 +121,27 @@ void main() {
     float twoCell = 2.0 * scene.terrainParams.z * gStep.x;
     vec3 Ngeom = normalize(vec3(-(hR - hL) / twoCell, 1.0, -(hU - hD) / twoCell));
     vec3 Nbaked = normalize(vec3(hm.g, sqrt(max(1.0 - hm.g * hm.g - hm.b * hm.b, 0.04)), hm.b));
-    vec3 N = normalize(mix(Ngeom, Nbaked, 0.35));
+    vec3 N = normalize(mix(Ngeom, Nbaked, 0.55));
 
     float biome = clamp(hm.a, 0.0, 1.0);
     float slope = 1.0 - clamp(N.y, 0.0, 1.0);
 
-    // Scale-matched texture array LOD (prevents aliasing on coarse mip 5..8 virtual overview pages!)
-    // At mip 0: 1 virtual texel = 2.52cm; at UV scale 0.14 (7.14m/tile = 1024px => 0.7cm/texel) -> LOD ~ 1.8 + mipF
-    float texLod = clamp(1.2 + mipF, 0.0, 9.0);
-    float detailFade = 1.0 - smoothstep(2.0, 6.0, mipF);
+    // Exact Nyquist band-limiting per procedural frequency so coarse RVT mips match fine mips' EXACT mean color
+    // (eliminates aliased blocky pebbles & brightness jumps across RVT tile borders!)
+    float texLod = clamp(log2(max(texelMeters * 0.13 * 1024.0, 1.0)), 0.0, 9.0);
+    float detailFade = 1.0 - smoothstep(0.08, 0.36, texelMeters);
+    float fineBand   = 1.0 - smoothstep(0.18, 0.70, texelMeters); // Nyquist limit for 0.45 cycles/m noise
+    float pebbleBand = 1.0 - smoothstep(0.04, 0.18, texelMeters); // Nyquist limit for 2.80 cycles/m pebble grain
 
     float macroVar = rvtFbm(worldXZ * 0.014);
     float midVar   = rvtFbm(worldXZ * 0.068 + vec2(17.3, -9.1));
-    float fineVar  = rvtNoise2D(worldXZ * 0.45);
+    float fineVar  = mix(0.5, rvtNoise2D(worldXZ * 0.45), fineBand);
 
-    // 1. Coastal Hillside Grass & Sunlit Meadow (dual rotated scales, anti-tiled!)
+    // 1. Coastal Hillside Grass & Sunlit Meadow (dual rotated scales, anti-tiled & mip-consistent!)
     vec2 uvGrassA = worldXZ * 0.13;
     vec2 uvGrassB = mat2(0.7986, 0.6018, -0.6018, 0.7986) * (worldXZ * 0.043) + vec2(4.7, 2.3);
     vec3 gTexA = textureLod(uAlbedoArray, vec3(uvGrassA, 6.0), texLod).rgb;
-    vec3 gTexB = textureLod(uAlbedoArray, vec3(uvGrassB, 6.0), max(texLod - 1.5, 0.0)).rgb;
+    vec3 gTexB = textureLod(uAlbedoArray, vec3(uvGrassB, 6.0), max(texLod - 1.6, 0.0)).rgb;
     float gDetail = dot(mix(gTexA, gTexB, 0.50), vec3(0.30, 0.59, 0.11));
     float gMod = clamp(0.74 + gDetail * 0.56, 0.65, 1.25);
 
@@ -173,16 +180,16 @@ void main() {
     vec2 sandBump = evalMicroBump(worldXZ * 1.8, 0.12, 0.09 * detailFade);
     vec3 sandNrm = normalize(vec3(sandBump.x, sandBump.y, 1.0));
 
-    // 3b. Forest Packed-Earth & Gravel Dirt Trails (biome ~ 0.80..1.00)
-    float dirtPebble = rvtNoise2D(worldXZ * 2.8);
+    // 3b. Forest Packed-Earth & Gravel Dirt Trails (biome ~ 0.80..1.00, Nyquist band-limited -> ZERO blocky pixels!)
+    float dirtPebble = mix(0.5, rvtNoise2D(worldXZ * 2.8), pebbleBand);
     float dirtClump  = rvtFbm(worldXZ * 0.22 + vec2(31.4, -19.2));
     vec3 richEarth   = vec3(0.30, 0.19, 0.11);
     vec3 dustyTrail  = vec3(0.45, 0.33, 0.20);
     vec3 pebbleTint  = vec3(0.52, 0.45, 0.36);
     vec3 dirtAlb = mix(richEarth, dustyTrail, smoothstep(0.22, 0.78, dirtClump));
-    dirtAlb = mix(dirtAlb, pebbleTint, smoothstep(0.74, 0.94, dirtPebble) * 0.32);
-    dirtAlb *= mix(0.84, 1.14, fineVar);
-    vec2 dirtBump = evalMicroBump(worldXZ * 2.2, 0.14, 0.20 * detailFade)
+    dirtAlb = mix(dirtAlb, pebbleTint, smoothstep(0.74, 0.94, dirtPebble) * 0.28 * pebbleBand);
+    dirtAlb *= mix(0.86, 1.14, fineVar);
+    vec2 dirtBump = evalMicroBump(worldXZ * 2.2, 0.14, 0.20 * pebbleBand)
                   + evalMicroBump(worldXZ * 0.55, 0.22, 0.12 * detailFade);
     vec3 dirtNrm = normalize(vec3(dirtBump.x, dirtBump.y, 1.0));
     float dirtRough = clamp(0.88 + (0.5 - dirtPebble) * 0.12, 0.78, 0.97);

@@ -120,10 +120,12 @@ vec3 evalParallaxInterior(
     float cellW = clamp(meterX / max(uvSpanX, 1e-5), 1.5, 18.0);
     float cellH = clamp(meterY / max(uvSpanY, 1e-5), 1.5, 18.0);
 
-    // Spatial-frequency anti-aliasing: when an entire room shrinks below ~3-8 pixels (distance or grazing angle),
-    // smoothly blend per-room hashed detail into temporally invariant average interior radiance (ZERO TAA strobing!)
+    // Spatial-frequency anti-aliasing: preserve crisp individual lit/unlit skyscraper windows even at 700m-1200m!
+    // Only blend out 3D parallax interior depth once a room shrinks to ~1-3px, while keeping per-room / per-suite
+    // night illumination contrast alive so distant high-rises NEVER fade into uniform pale gray monoliths!
     float roomFootprint = max(length(dUdx), length(dUdy));
-    float detailWeight  = 1.0 - smoothstep(0.11, 0.38, roomFootprint);
+    float parallaxWeight = 1.0 - smoothstep(0.22, 0.72, roomFootprint);
+    float windowPatternWeight = 1.0 - smoothstep(0.95, 2.60, roomFootprint);
 
     // Deterministic per-room + per-building hash seeds (4 cubemap variations x 4 rotations x mirror = 32 layouts!)
     // Round with +0.5 on flat vModelOrigin so buildings aligned to 10m block centers (e.g. z = -180.0 -> -18.0)
@@ -221,9 +223,9 @@ vec3 evalParallaxInterior(
         }
     }
 
-    // Realistic indoor light intensity & occupancy:
-    // By day, outdoor sunlight dwarfs indoor lights so windows read as subtle shaded interiors behind sky reflections;
-    // At dusk & night, lit office rooms glow naturally like interior fixtures while unlit rooms stay dark!
+    // Physically grounded indoor light intensity & occupancy:
+    // Blend multi-scale office suite occupancy (whole floor + 2-room suite + single office) so distant skyscrapers
+    // display realistic illuminated office floor clusters & dark unlit bays even at 800m+!
     vec3 roomTint;
     float roomBrightness;
 
@@ -235,8 +237,8 @@ vec3 evalParallaxInterior(
         roomBrightness = mix(0.38, 1.25, nightFactor) * mix(0.88, 1.15, rDepth);
     } else {
         vec3 warm3200K = vec3(1.00, 0.76, 0.44);
-        vec3 day5000K  = vec3(0.95, 0.93, 0.87);
-        vec3 coolCyan  = vec3(0.62, 0.84, 1.00);
+        vec3 day5000K  = vec3(0.95, 0.92, 0.84);
+        vec3 coolCyan  = vec3(0.60, 0.82, 1.00);
         if (rTemp < 0.52) {
             roomTint = mix(warm3200K, day5000K, rTemp / 0.52);
         } else if (rTemp < 0.84) {
@@ -245,36 +247,45 @@ vec3 evalParallaxInterior(
             roomTint = mix(day5000K, coolCyan, (rTemp - 0.84) / 0.16);
         }
 
-        // Realistic office occupancy (~28% lit by day, ~50% lit at night)
-        float litProb = mix(0.28, 0.50, nightFactor);
-        float isLit = smoothstep(litProb + 0.03, litProb - 0.03, rLit);
+        // Correlated office-suite & floor-cluster hash so distant high-rise skylines look authentically lit!
+        float suiteHash = hash21(vec2(floor(roomCellID.x * 0.5), roomCellID.y) * 1.91 + bldgSeed * 27.13);
+        float floorHash = hash21(vec2(roomCellID.y * 1.37, bldgSeed.x * 5.3 + bldgSeed.y * 9.7));
+        float combinedLit = rLit * 0.58 + suiteHash * 0.27 + floorHash * 0.15;
 
-        // Physically grounded indoor radiance (stays well below bloom/glare threshold except bright ceiling fixtures!)
-        float litBright   = mix(0.24, 0.95, nightFactor) * mix(0.68, 1.28, fract(rLit * 17.3));
-        float unlitBright = mix(0.06, 0.018, nightFactor);
+        // Realistic office occupancy (~22% lit by day, ~44% lit at night)
+        float litProb = mix(0.22, 0.44, nightFactor);
+        float isLit = smoothstep(litProb + 0.04, litProb - 0.04, combinedLit);
+
+        // Physically grounded indoor radiance (dark unlit bays stay genuinely dark at night!)
+        float litBright   = mix(0.22, 1.05, nightFactor) * mix(0.65, 1.32, fract(rLit * 17.3));
+        float unlitBright = mix(0.05, 0.012, nightFactor);
         roomBrightness = mix(unlitBright, litBright, isLit);
 
-        // Unlit rooms pick up faint cool ambient dusk/sky bounce
-        roomTint = mix(vec3(0.42, 0.54, 0.68), roomTint, isLit);
+        // Unlit rooms stay deep cool architectural blue-slate (never bright gray!)
+        roomTint = mix(vec3(0.24, 0.34, 0.48), roomTint, isLit);
     }
 
-    vec3 interiorRad = shadedRoom * roomTint * roomBrightness;
+    // At medium-far distance, replace 3D cubemap parallax with clean flat shaded room hue while KEEPING
+    // per-room lit/unlit contrast crisp! Only converge to dark architectural average when sub-pixel (>1km).
+    vec3 flatRoomBase = mix(vec3(0.32, 0.34, 0.38), vec3(0.56, 0.52, 0.46), clamp(roomBrightness, 0.0, 1.0));
+    vec3 effectiveRoom = mix(flatRoomBase, shadedRoom, parallaxWeight);
+    vec3 interiorRad = effectiveRoom * roomTint * roomBrightness;
 
     // Composite subtle translucent Venetian blinds over the top of the room
     if (outBlindFactor > 0.001) {
-        vec3 blindCol = mix(vec3(0.08, 0.10, 0.12), roomTint * (0.28 + 0.22 * nightFactor), clamp(roomBrightness * 0.8, 0.0, 1.0));
-        interiorRad = mix(interiorRad, blindCol * (0.55 + 0.30 * roomBrightness), outBlindFactor * 0.84);
+        vec3 blindCol = mix(vec3(0.06, 0.08, 0.10), roomTint * (0.28 + 0.22 * nightFactor), clamp(roomBrightness * 0.8, 0.0, 1.0));
+        interiorRad = mix(interiorRad, blindCol * (0.55 + 0.30 * roomBrightness), outBlindFactor * 0.84 * parallaxWeight);
     }
+    outBlindFactor *= parallaxWeight;
 
-    // Temporally invariant far/grazing average interior radiance (matches exact expected occupancy & tint!)
-    if (detailWeight < 0.999) {
-        vec3 avgTint = (matType == 4) ? vec3(1.00, 0.89, 0.65) : vec3(0.92, 0.85, 0.72);
-        float avgProb = (matType == 4) ? 1.0 : mix(0.28, 0.50, nightFactor);
-        float avgLit  = (matType == 4) ? mix(0.38, 1.25, nightFactor) : mix(0.24, 0.95, nightFactor);
-        float avgUnlit = mix(0.06, 0.018, nightFactor);
-        vec3 avgRoomRad = vec3(0.42, 0.40, 0.38) * avgTint * mix(avgUnlit, avgLit, avgProb);
-        interiorRad = mix(avgRoomRad, interiorRad, detailWeight);
-        outBlindFactor *= detailWeight;
+    // Sub-pixel far-horizon anti-aliasing (>1km): converge to a dark, realistic skyline glow (NOT bright white!)
+    if (windowPatternWeight < 0.999) {
+        vec3 avgTint = (matType == 4) ? vec3(1.00, 0.86, 0.58) : vec3(0.95, 0.78, 0.52);
+        float avgProb = (matType == 4) ? 0.85 : mix(0.18, 0.34, nightFactor);
+        float avgLit  = (matType == 4) ? mix(0.32, 0.95, nightFactor) : mix(0.16, 0.52, nightFactor);
+        float avgUnlit = mix(0.04, 0.010, nightFactor);
+        vec3 avgRoomRad = vec3(0.28, 0.27, 0.26) * avgTint * mix(avgUnlit, avgLit, avgProb);
+        interiorRad = mix(avgRoomRad, interiorRad, windowPatternWeight);
     }
 
     return interiorRad;
@@ -376,6 +387,9 @@ void main() {
         float frameNrmStr = 0.90;
 
         if (matType == 2) {
+            // Keep skyscraper curtain-wall mullions & spandrels dark architectural gunmetal/steel at all distances
+            // so high-rises never wash out to milky white/gray against the night sky!
+            frameAlbedo *= vec3(0.54, 0.58, 0.64);
             frameRough = clamp(mix(0.32, 0.56, texOrm.g), 0.22, 0.65);
             frameMetal = clamp(max(texOrm.b, 0.48), 0.20, 0.85);
             frameCoat  = 0.22;
@@ -396,9 +410,26 @@ void main() {
 
         // Only evaluate parallax interior mapping on vertical/facade window panes:
         //   - Solid architectural trim (pilasters, cornices, structural mullions, doors -> vAnimParams.x > 0.5) NEVER gets windows!
-        //   - Continuous winMask = texOrm.a (NO hard 0.45 mipmap cliff!) eliminates exterior/interior TAA flickering!
+        //   - Combine mipmapped texOrm.a with a crisp band-limited analytical mullion/spandrel grid so distant
+        //     skyscrapers (300m-1000m) retain distinct individual window bays & dark mullions instead of blurring to flat gray!
         bool isSolidTrim = (vAnimParams.x > 0.5);
-        float winMask = (!isSolidTrim && abs(Ngeom.y) < 0.62) ? clamp(texOrm.a, 0.0, 1.0) : 0.0;
+        float winMask = 0.0;
+        if (!isSolidTrim && abs(Ngeom.y) < 0.62) {
+            float texWin = clamp(texOrm.a, 0.0, 1.0);
+            if (matType == 2) {
+                vec2 bayUV = vUV * 4.0;
+                vec2 bf = fract(bayUV);
+                vec2 fw = max(abs(dUvDx_unif * 4.0) + abs(dUvDy_unif * 4.0), vec2(0.015));
+                float mx = smoothstep(0.08 - fw.x, 0.08 + fw.x, bf.x) * smoothstep(0.08 - fw.x, 0.08 + fw.x, 1.0 - bf.x);
+                float my = smoothstep(0.16 - fw.y, 0.16 + fw.y, bf.y) * smoothstep(0.10 - fw.y, 0.10 + fw.y, 1.0 - bf.y);
+                float analyticalWin = clamp(mx * my, 0.0, 1.0);
+                // Use crisp texture near camera; lean on analytical window grid at distance where mips blur mullions!
+                float farBlend = smoothstep(70.0, 260.0, camDist);
+                winMask = mix(texWin, analyticalWin, farBlend * 0.85);
+            } else {
+                winMask = texWin;
+            }
+        }
         if (winMask > 0.015) {
             float blindFactor = 0.0;
             vec3 interiorRad = evalParallaxInterior(
@@ -410,10 +441,10 @@ void main() {
             // Grazing angles reflect sky/city; steeper angles transmit the lit 3D room interior!
             float NdotV = max(dot(Ngeom, V_world), 0.001);
             float glassFresnel = 0.04 + 0.96 * pow(1.0 - NdotV, 5.0);
-            float glassTrans = clamp(1.0 - glassFresnel, 0.08, 0.96);
+            float glassTrans = clamp(1.0 - glassFresnel, 0.12, 0.96);
 
-            vec3 glassTint = (matType == 2) ? vec3(0.05, 0.09, 0.14) :
-                             ((matType == 3) ? vec3(0.06, 0.08, 0.10) : vec3(0.08, 0.09, 0.09));
+            vec3 glassTint = (matType == 2) ? vec3(0.025, 0.045, 0.075) :
+                             ((matType == 3) ? vec3(0.04, 0.055, 0.07) : vec3(0.06, 0.07, 0.08));
 
             vec3 transmittedRoom = interiorRad * glassTrans;
             float peakRad = max(max(transmittedRoom.r, transmittedRoom.g), transmittedRoom.b);
@@ -449,6 +480,8 @@ void main() {
             ao            *= mix(1.0, 0.85, streetGrime * 0.5);
         }
     } else if (matType == 5) {
+        // Wood & structural metal never glow on their own unless explicitly flagged high-emissive (>= 1.0)
+        if (emissive < 1.0) emissive = 0.0;
         float wetness = 1.0 - smoothstep(0.15, 2.2, vWorldPos.y);
         float metalBlend = smoothstep(0.25, 0.70, vPbrParams.y);
         albedo *= mix(1.0, 0.62, wetness * (1.0 - metalBlend * 0.65));

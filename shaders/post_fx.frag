@@ -544,7 +544,7 @@ vec3 evalDebugView(uint mode, vec2 uv, float aspect) {
         vec2 virtUV = (wp.xz - scene.terrainParams.xy) * scene.terrainParams.w;
 
         bool onDomain = all(greaterThanEqual(virtUV, vec2(0.0))) && all(lessThanEqual(virtUV, vec2(1.0)));
-        if (onDomain && wn.y > 0.35 && wp.y < 60.0) {
+        if (onDomain && wn.y > 0.35 && wp.y < 140.0) {
             uvec4 pt = texelFetch(uRvtPageTable, clamp(ivec2(virtUV * 256.0), ivec2(0), ivec2(255)), 0);
             uint mipIdx = min(pt.b, 5u);
             float pagesPerAxis = 256.0 / exp2(float(min(pt.b, 8u)));

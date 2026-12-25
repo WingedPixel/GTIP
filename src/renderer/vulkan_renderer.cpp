@@ -3812,7 +3812,7 @@ struct VulkanRenderer::Impl {
             };
 
             if (!rvtInitialized) {
-                // Frame 0 warm-up: pin overview hierarchy (Mip 8 + Mip 7 + Mip 6 = 21 tiles) + nearby camera tiles!
+                // Frame 0 warm-up: pin overview hierarchy (Mip 8 + Mip 7 + Mip 6 = 21 tiles) + camera look-ahead tiles!
                 allocateAndQueue(makeKey(8, 0, 0), true);
                 for (uint32_t z = 0; z < 2; ++z)
                     for (uint32_t x = 0; x < 2; ++x)
@@ -3821,15 +3821,16 @@ struct VulkanRenderer::Impl {
                     for (uint32_t x = 0; x < 4; ++x)
                         allocateAndQueue(makeKey(6, x, z), true);
 
-                float cu = clampf((cam.position.x - CityWorld::TERRAIN_MIN) / CityWorld::TERRAIN_SPAN, 0.0f, 0.9999f);
-                float cv = clampf((cam.position.z - CityWorld::TERRAIN_MIN) / CityWorld::TERRAIN_SPAN, 0.0f, 0.9999f);
-                for (uint32_t mip : {5u, 4u, 3u, 2u, 1u, 0u}) {
+                // Warm up around camera look-ahead target (on ground ~35m ahead) so Frame 1 is immediately sharp!
+                Vec3 lookPt = cam.position + cam.forward * 38.0f;
+                float cu = clampf((lookPt.x - CityWorld::TERRAIN_MIN) / CityWorld::TERRAIN_SPAN, 0.0f, 0.9999f);
+                float cv = clampf((lookPt.z - CityWorld::TERRAIN_MIN) / CityWorld::TERRAIN_SPAN, 0.0f, 0.9999f);
+                for (uint32_t mip : {5u, 4u, 3u, 2u, 1u}) {
                     uint32_t dim = RVT_PAGE_TABLE_DIM >> mip;
                     int cx = std::clamp(int(cu * float(dim)), 0, int(dim) - 1);
                     int cz = std::clamp(int(cv * float(dim)), 0, int(dim) - 1);
-                    int rad = (mip >= 3u) ? 1 : 1;
-                    for (int dz = -rad; dz <= rad; ++dz) {
-                        for (int dx = -rad; dx <= rad; ++dx) {
+                    for (int dz = -1; dz <= 1; ++dz) {
+                        for (int dx = -1; dx <= 1; ++dx) {
                             int tx = cx + dx, tz = cz + dz;
                             if (tx >= 0 && tx < int(dim) && tz >= 0 && tz < int(dim)) {
                                 allocateAndQueue(makeKey(mip, uint32_t(tx), uint32_t(tz)), false);
@@ -3839,10 +3840,10 @@ struct VulkanRenderer::Impl {
                 }
                 rvtInitialized = true;
             } else {
-                // Read GPU feedback requests written 2 frames ago into this frame's coherent feedback buffer
+                // Read ALL GPU feedback requests across the entire viewport (never drop bottom/center tiles!)
                 auto* fb = static_cast<uint32_t*>(frame.rvtFeedbackSSBO.mapped);
                 std::vector<uint32_t> missingKeys;
-                missingKeys.reserve(128);
+                missingKeys.reserve(512);
                 for (uint32_t i = 0; i < RVT_FEEDBACK_SLOTS; ++i) {
                     uint32_t val = fb[i];
                     fb[i] = 0u; // Clear immediately for upcoming frame's feedback writes!
@@ -3858,25 +3859,29 @@ struct VulkanRenderer::Impl {
                     int slot = findSlot(key);
                     if (slot >= 0) {
                         rvtSlots[static_cast<size_t>(slot)].lastUsedFrame = frameCounter;
-                    } else if (missingKeys.size() < 128u) {
+                    } else {
                         missingKeys.push_back(key);
                     }
-                    // Also keep immediate parent warm in LRU cache for smooth fallback
-                    if (mip < 8u) {
+                    // Keep parent hierarchy warm AND stream missing parent mips so there is NEVER an M1->M5 cliff jump!
+                    if (mip < 6u) {
                         uint32_t pKey = makeKey(mip + 1u, vx >> 1u, vz >> 1u);
                         int pSlot = findSlot(pKey);
-                        if (pSlot >= 0) rvtSlots[static_cast<size_t>(pSlot)].lastUsedFrame = frameCounter;
+                        if (pSlot >= 0) {
+                            rvtSlots[static_cast<size_t>(pSlot)].lastUsedFrame = frameCounter;
+                        } else {
+                            missingKeys.push_back(pKey);
+                        }
                     }
                 }
                 if (!missingKeys.empty()) {
-                    // Deduplicate & sort coarsest mip first so progressive streaming never pops!
+                    // Deduplicate & sort coarsest mip first so progressive streaming fills smoothly without tile cliffs!
                     std::sort(missingKeys.begin(), missingKeys.end(), [](uint32_t a, uint32_t b) {
                         uint32_t ma = (a >> 16u) & 0xFFu;
                         uint32_t mb = (b >> 16u) & 0xFFu;
                         return (ma != mb) ? (ma > mb) : (a < b);
                     });
                     missingKeys.erase(std::unique(missingKeys.begin(), missingKeys.end()), missingKeys.end());
-                    constexpr uint32_t RVT_STREAM_BUDGET = 8u;
+                    constexpr uint32_t RVT_STREAM_BUDGET = 24u;
                     for (uint32_t key : missingKeys) {
                         if (rvtPendingBakes.size() >= RVT_STREAM_BUDGET) break;
                         allocateAndQueue(key, false);
