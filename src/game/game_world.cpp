@@ -205,6 +205,7 @@ struct WorldAuxState {
     WeatherType cachedWeather = WeatherType::PartlyCloudy;
     std::string storeInteractPrompt;
     std::string miniGameInteractPrompt;
+    std::string rideInteractPrompt;
     std::vector<ExplosionLight> explosionLights;
 
     void reset() {
@@ -224,6 +225,7 @@ struct WorldAuxState {
         cachedWeather = WeatherType::PartlyCloudy;
         storeInteractPrompt.clear();
         miniGameInteractPrompt.clear();
+        rideInteractPrompt.clear();
         explosionLights.clear();
     }
 };
@@ -721,6 +723,16 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
     m_casinoLastPayout = 0;
     m_casinoPhase = 0;
     m_casinoStatus.clear();
+
+    // Fairground Ride defaults
+    m_activeRideType = -1;
+    m_activeRideSlot = 0;
+    m_activeRideSubSeat = 0;
+    m_rideExitPos = {0.0f, 0.0f, 0.0f};
+    m_rideFwd = {0.0f, 0.0f, 1.0f};
+    m_rideSpeedMs = 0.0f;
+    m_rideCheerPhase = 0.0f;
+    m_prevRideCheerPhase = 0.0f;
     m_slotReels[0] = 5; m_slotReels[1] = 5; m_slotReels[2] = 5;
     m_slotFinalReels[0] = 5; m_slotFinalReels[1] = 5; m_slotFinalReels[2] = 5;
     m_slotSpinTimer = 0.0f;
@@ -2499,6 +2511,10 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
     if (m_casinoActiveGame == 0 && input.wasPressed('N')) {
         m_debugFlyMode = !m_debugFlyMode;
         if (m_debugFlyMode) {
+            if (m_activeRideType >= 0) {
+                m_activeRideType = -1;
+                m_rideSpeedMs = 0.0f;
+            }
             if (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) {
                 m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].playerControlled = false;
                 m_activeVehicleIdx = -1;
@@ -2529,15 +2545,27 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
         }
     }
 
-    // Enter / Exit nearest vehicle or boat (disabled while in Debug Fly Mode or seated at a Casino Table)
-    if (m_casinoActiveGame == 0 && !m_debugFlyMode && input.wasPressed('F')) {
-        tryEnterOrExitVehicle();
+    // Enter / Exit nearest vehicle, boat, or fairground ride (disabled while in Debug Fly Mode or seated at a Casino Table)
+    bool exitedRideThisFrame = false;
+    if (m_casinoActiveGame == 0 && !m_debugFlyMode) {
+        if (m_activeRideType >= 0) {
+            if (input.wasPressed('F') || input.wasPressed('E')) {
+                exitFairgroundRide(true);
+                exitedRideThisFrame = true;
+            }
+        } else if (input.wasPressed('F')) {
+            const int prevVeh = m_activeVehicleIdx;
+            tryEnterOrExitVehicle();
+            if (prevVeh < 0 && m_activeVehicleIdx < 0) {
+                tryBoardOrExitFairgroundRide();
+            }
+        }
     }
 
     // Rebuild per-frame 64x64 flat spatial hash for dynamic vehicles & pedestrians
     rebuildDynamicSpatialGrids();
 
-    // ---- Player Movement / Casino Table Session / Debug Fly / Vehicle / Boat Control ----
+    // ---- Player Movement / Casino Table Session / Debug Fly / Fairground Ride / Vehicle / Boat Control ----
     g_aux.playerBraking = false;
     g_aux.playerBoosting = false;
 
@@ -2548,6 +2576,10 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
         updateCasinoSession(dt, gfx.debugMenuOpen ? InputState{} : input);
     } else if (m_debugFlyMode) {
         updateDebugFly(dt, gfx.debugMenuOpen ? InputState{} : input);
+    } else if (m_activeRideType >= 0) {
+        // Seated safely on an active fairground ride — updateAmusementPark(dt) drives exact seat pose & velocity!
+        m_playerStrideAmp = 0.0f;
+        g_aux.playerSwimming = false;
     } else if (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) {
         Vehicle& veh = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
         if (veh.wrecked) {
@@ -2591,14 +2623,38 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
         updatePlayerOnFoot(dt, input);
     }
 
-    // ---- Store Heists & Robberies, Opt-In Mini-Games, Destructibles, City AI, EMS Ambulances, Pedestrians, Animals, Police Chase, Gunplay & Particles ----
+    // ---- Store Heists & Robberies, Opt-In Mini-Games, Fairground Rides, Destructibles, City AI, EMS Ambulances, Pedestrians, Animals, Police Chase, Gunplay & Particles ----
+    g_aux.rideInteractPrompt.clear();
     if (casinoSessionActive) {
+        InputState emptyInput{};
+        updateStoreRobberies(dt, emptyInput);
+        g_aux.miniGameInteractPrompt.clear();
+    } else if (m_activeRideType >= 0) {
         InputState emptyInput{};
         updateStoreRobberies(dt, emptyInput);
         g_aux.miniGameInteractPrompt.clear();
     } else {
         updateStoreRobberies(dt, gfx.debugMenuOpen ? InputState{} : input);
         updateMiniGames(dt, gfx.debugMenuOpen ? InputState{} : input);
+        // Check fairground ride boarding on [E] when on foot and no store/mini-game prompt is active
+        if (m_activeVehicleIdx < 0 && !m_debugFlyMode &&
+            g_aux.storeInteractPrompt.empty() && g_aux.miniGameInteractPrompt.empty()) {
+            Vec3 boardPos{};
+            float rideDist = 0.0f;
+            const int nearRide = findNearestFairgroundRide(boardPos, rideDist);
+            if (nearRide >= 0) {
+                static const char* kRideNames[4] = {
+                    "GIANT FERRIS WHEEL",
+                    "SPINNING GRAND CAROUSEL",
+                    "CYCLONE ROLLER COASTER",
+                    "SKY-DROP FREEFALL TOWER"
+                };
+                g_aux.rideInteractPrompt = std::string("[E] / [F] RIDE ") + kRideNames[nearRide];
+                if (!exitedRideThisFrame && !gfx.debugMenuOpen && input.wasPressed('E')) {
+                    tryBoardOrExitFairgroundRide();
+                }
+            }
+        }
     }
     updateDestructibles(dt);
     updateTrafficAI(dt);
@@ -2611,7 +2667,7 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
     updateAmusementPark(dt);
     updatePoliceSystem(dt);
     rebuildDynamicSpatialGrids();
-    if (!casinoSessionActive && m_casinoActiveGame == 0) {
+    if (!casinoSessionActive && m_casinoActiveGame == 0 && m_activeRideType < 0) {
         if (gfx.debugMenuOpen) {
             InputState uiSuppressedInput{};
             uiSuppressedInput.cursorLocked = false;
@@ -2625,6 +2681,10 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
     // Check player respawn if health depleted
     if (m_hud.health <= 0.0f) {
         if (m_casinoActiveGame != 0) closeCasinoGame();
+        if (m_activeRideType >= 0) {
+            m_activeRideType = -1;
+            m_rideSpeedMs = 0.0f;
+        }
         if (m_deliveryActive) cancelDeliveryMiniGame(nullptr);
         if (m_zooRescueActive) cancelZooRescueMiniGame(nullptr);
         if (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) {
@@ -2753,13 +2813,31 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
         m_audio->setWeatherState(gfx.rainIntensity);
     }
 
-    // ---- Update Interact Prompt (Store Robbery > Opt-In Mini-Games/Casino/Animal Capture > Vehicle Entry) ----
+    // ---- Update Interact Prompt (Active Ride > Store Robbery > Opt-In Mini-Games/Casino/Animal Capture > Fairground Ride > Vehicle Entry) ----
     m_hud.interactPrompt.clear();
     if (m_casinoActiveGame == 0 && !m_debugFlyMode) {
-        if (m_activeVehicleIdx < 0 && !g_aux.storeInteractPrompt.empty()) {
+        if (m_activeRideType >= 0) {
+            static const char* kRideNames[4] = {
+                "GIANT FERRIS WHEEL",
+                "SPINNING GRAND CAROUSEL",
+                "CYCLONE ROLLER COASTER",
+                "SKY-DROP FREEFALL TOWER"
+            };
+            std::string suffix;
+            if (m_activeRideType == 3) {
+                static const char* kDropPhases[5] = {
+                    " [BUCKLING IN]", " [HOISTING UP!]", " [APEX HOLD!]", " [FREEFALL!!]", " [MAGNETIC BRAKE]"
+                };
+                suffix = kDropPhases[m_dropTowerPhase % 5u];
+            }
+            m_hud.interactPrompt = std::string("RIDING ") + kRideNames[m_activeRideType % 4] + suffix +
+                                   "  |  [V] 1ST/3RD POV  |  [E]/[F] EXIT RIDE";
+        } else if (m_activeVehicleIdx < 0 && !g_aux.storeInteractPrompt.empty()) {
             m_hud.interactPrompt = g_aux.storeInteractPrompt;
         } else if (!g_aux.miniGameInteractPrompt.empty()) {
             m_hud.interactPrompt = g_aux.miniGameInteractPrompt;
+        } else if (m_activeVehicleIdx < 0 && !g_aux.rideInteractPrompt.empty()) {
+            m_hud.interactPrompt = g_aux.rideInteractPrompt;
         } else if (m_activeVehicleIdx < 0) {
             float bestDist = kInteractRadius + 4.5f;
             int bestIdx = -1;
@@ -5566,6 +5644,285 @@ void GameWorld::updateAmusementPark(float dt) {
             rr.yaw = yawFromDirXZ(out.x, out.z);
         }
     }
+
+    // 6. Sync Player Seat Pose, Orientation & Velocity When Riding Any Fairground Attraction!
+    if (m_activeRideType >= 0) {
+        m_prevRideCheerPhase = m_rideCheerPhase;
+        const bool thrillBoost = (m_activeRideType == 2 && m_coasterSpeed > 16.0f) ||
+                                 (m_activeRideType == 3 && m_dropTowerPhase == 3);
+        m_rideCheerPhase += dt * (thrillBoost ? 8.5f : 2.6f);
+
+        Vec3 seatPos = m_playerPos;
+        float seatYaw = m_playerYaw;
+        Vec3 rideFwd = forwardFromYaw(m_playerYaw);
+        float rideSpeed = 0.0f;
+
+        if (m_activeRideType == 0) {
+            // Giant Ferris Wheel Gondola
+            float a = m_ferrisAngle + (TWO_PI * float(m_activeRideSlot)) / 14.0f;
+            Vec3 localPin{std::cos(a) * ap.ferrisRadius, std::sin(a) * ap.ferrisRadius, 0.0f};
+            Vec3 pinWorld = ferrisAxle + ferrisRot.transformPoint(localPin);
+            float seatOffZ = (m_activeRideSubSeat == 0) ? -0.36f : 0.36f;
+            seatPos = pinWorld + ferrisRot.transformPoint({0.0f, -2.18f, seatOffZ});
+            seatYaw = wrapAngle(ap.ferrisYaw + ((m_activeRideSubSeat == 0) ? 0.0f : PI));
+            rideFwd = forwardFromYaw(seatYaw);
+            rideSpeed = 0.26f * ap.ferrisRadius;
+        } else if (m_activeRideType == 1) {
+            // Spinning Grand Carousel Painted Horse
+            float a = m_carouselAngle + (TWO_PI * float(m_activeRideSlot)) / 10.0f;
+            float bob = 0.28f * std::sin(m_simTime * 2.8f + float(m_activeRideSlot) * 1.25f);
+            float rHorse = ap.carouselRadius + ((m_activeRideSlot & 1u) ? 0.75f : -0.75f);
+            Vec3 hPos{ap.carouselCenter.x + std::cos(a) * rHorse,
+                      ap.padY + 0.70f + bob,
+                      ap.carouselCenter.z + std::sin(a) * rHorse};
+            seatPos = hPos + Vec3{0.0f, 0.78f, 0.0f};
+            seatYaw = wrapAngle(-a);
+            rideFwd = forwardFromYaw(seatYaw);
+            rideSpeed = 0.78f * rHorse;
+        } else if (m_activeRideType == 2) {
+            // Oceanfront Cyclone Roller Coaster Front-Row Lead Car!
+            float carProg = m_coasterProgress - float(m_activeRideSlot) * 0.92f;
+            Vec3 cPos, cFwd, cRight, cUp;
+            sampleCoasterPose(carProg, cPos, cFwd, cRight, cUp);
+            float sideOff = (m_activeRideSubSeat == 0) ? -0.34f : 0.34f;
+            seatPos = cPos + cUp * 0.08f + cRight * sideOff - cFwd * 0.15f;
+            seatYaw = yawFromDirXZ(cFwd.x, cFwd.z);
+            rideFwd = cFwd;
+            rideSpeed = m_coasterSpeed;
+        } else if (m_activeRideType == 3) {
+            // Sky-Drop Freefall Tower Outward Seat!
+            float a = (TWO_PI * float(m_activeRideSlot)) / 8.0f;
+            Vec3 out{std::cos(a), 0.0f, std::sin(a)};
+            seatPos = ap.dropTowerCenter + out * 2.48f + Vec3{0.0f, m_dropTowerY + 0.05f, 0.0f};
+            seatYaw = yawFromDirXZ(out.x, out.z);
+            rideFwd = out;
+            rideSpeed = std::abs(m_dropTowerY - m_prevDropTowerY) / std::max(dt, 1e-4f);
+        }
+
+        m_playerVel = (seatPos - m_playerPrevPos) / std::max(dt, 1e-4f);
+        m_playerPos = seatPos;
+        m_playerYaw = seatYaw;
+        m_rideFwd = rideFwd;
+        m_rideSpeedMs = rideSpeed;
+        m_playerGrounded = true;
+        g_aux.playerSwimming = false;
+    }
+}
+
+// ============================================================================
+// Usable Fairground Rides: Proximity Check, Boarding & Safe Boardwalk Dismount
+// ============================================================================
+int GameWorld::findNearestFairgroundRide(Vec3& outBoardPos, float& outDist) const {
+    outDist = 1e9f;
+    if (!m_city || !m_city->amusementPark().valid) return -1;
+    const auto& ap = m_city->amusementPark();
+    if (distanceXZ(m_playerPos, ap.center) > 130.0f) return -1;
+
+    int bestRide = -1;
+    float bestDist = 1e9f;
+    Vec3 bestPos = ap.center;
+
+    // 0: Giant Ferris Wheel
+    {
+        float d = distanceXZ(m_playerPos, ap.ferrisCenter);
+        if (d < 16.5f && d < bestDist) {
+            bestDist = d;
+            bestRide = 0;
+            bestPos = ap.ferrisCenter;
+        }
+    }
+    // 1: Spinning Grand Carousel
+    {
+        float d = distanceXZ(m_playerPos, ap.carouselCenter);
+        if (d < 12.5f && d < bestDist) {
+            bestDist = d;
+            bestRide = 1;
+            bestPos = ap.carouselCenter;
+        }
+    }
+    // 2: Oceanfront Cyclone Roller Coaster (boarding station OR any low track straightaway!)
+    if (!ap.coasterTrack.empty()) {
+        float dStation = distanceXZ(m_playerPos, ap.coasterTrack[0]);
+        float bestCoasterD = (dStation < 15.0f) ? dStation : 1e9f;
+        Vec3 bestCoasterPt = ap.coasterTrack[0];
+        for (const Vec3& pt : ap.coasterTrack) {
+            if (pt.y > ap.padY + 7.2f) continue;
+            float d = distanceXZ(m_playerPos, pt);
+            if (d < 10.5f && d < bestCoasterD) {
+                bestCoasterD = d;
+                bestCoasterPt = pt;
+            }
+        }
+        if (bestCoasterD < bestDist) {
+            bestDist = bestCoasterD;
+            bestRide = 2;
+            bestPos = bestCoasterPt;
+        }
+    }
+    // 3: Sky-Drop Freefall Tower
+    {
+        float d = distanceXZ(m_playerPos, ap.dropTowerCenter);
+        if (d < 11.5f && d < bestDist) {
+            bestDist = d;
+            bestRide = 3;
+            bestPos = ap.dropTowerCenter;
+        }
+    }
+
+    outBoardPos = bestPos;
+    outDist = bestDist;
+    return bestRide;
+}
+
+bool GameWorld::tryBoardOrExitFairgroundRide() {
+    if (m_activeRideType >= 0) {
+        exitFairgroundRide(true);
+        return true;
+    }
+    if (!m_city || !m_city->amusementPark().valid || m_activeVehicleIdx >= 0 || m_casinoActiveGame != 0 || m_debugFlyMode) {
+        return false;
+    }
+
+    Vec3 boardRef{};
+    float boardDist = 0.0f;
+    const int rideType = findNearestFairgroundRide(boardRef, boardDist);
+    if (rideType < 0) return false;
+
+    const auto& ap = m_city->amusementPark();
+
+    // Save a guaranteed safe dry boardwalk exit spot right where the player boarded
+    Vec2 exitXZ{m_playerPos.x, m_playerPos.z};
+    m_city->resolveCircleCollision(exitXZ, 0.65f, ap.padY, 1.8f);
+    float exitY = std::max(ap.padY, m_city->getGroundHeight(exitXZ.x, exitXZ.y));
+    m_rideExitPos = {exitXZ.x, exitY, exitXZ.y};
+
+    m_activeRideType = rideType;
+    m_activeRideSlot = 0;
+    m_activeRideSubSeat = 0;
+    m_rideCheerPhase = 0.0f;
+    m_prevRideCheerPhase = 0.0f;
+    m_reloadTimer = 0.0f;
+    m_playerVel = {0.0f, 0.0f, 0.0f};
+    g_aux.playerSwimming = false;
+
+    const Mat4 ferrisRot = Mat4::rotateY(ap.ferrisYaw);
+    const Vec3 ferrisAxle{ap.ferrisCenter.x, ap.ferrisAxleY, ap.ferrisCenter.z};
+    Vec3 initSeatPos = m_playerPos;
+    float initSeatYaw = m_playerYaw;
+
+    if (rideType == 0) {
+        // Board whichever Ferris Wheel gondola is currently closest to the ground platform!
+        uint8_t lowestSlot = 0;
+        float lowestSin = 2.0f;
+        for (uint8_t g = 0; g < 14; ++g) {
+            float a = m_ferrisAngle + (TWO_PI * float(g)) / 14.0f;
+            float s = std::sin(a);
+            if (s < lowestSin) { lowestSin = s; lowestSlot = g; }
+        }
+        m_activeRideSlot = lowestSlot;
+        m_activeRideSubSeat = 1; // Ocean-facing bench!
+        float a = m_ferrisAngle + (TWO_PI * float(lowestSlot)) / 14.0f;
+        Vec3 pinWorld = ferrisAxle + ferrisRot.transformPoint({std::cos(a) * ap.ferrisRadius, std::sin(a) * ap.ferrisRadius, 0.0f});
+        initSeatPos = pinWorld + ferrisRot.transformPoint({0.0f, -2.18f, 0.36f});
+        initSeatYaw = wrapAngle(ap.ferrisYaw + PI);
+        m_hud.statusBanner = "BOARDED GIANT FERRIS WHEEL!  |  [V] 1ST/3RD POV  |  [E]/[F] EXIT";
+    } else if (rideType == 1) {
+        // Board the painted Carousel Horse closest to the player!
+        uint8_t bestHorse = 0;
+        float bestD = 1e9f;
+        for (uint8_t h = 0; h < 10; ++h) {
+            float a = m_carouselAngle + (TWO_PI * float(h)) / 10.0f;
+            float rH = ap.carouselRadius + ((h & 1u) ? 0.75f : -0.75f);
+            Vec3 hp{ap.carouselCenter.x + std::cos(a) * rH, ap.padY + 1.48f, ap.carouselCenter.z + std::sin(a) * rH};
+            float d = distanceXZ(m_playerPos, hp);
+            if (d < bestD) { bestD = d; bestHorse = h; }
+        }
+        m_activeRideSlot = bestHorse;
+        m_activeRideSubSeat = 0;
+        float a = m_carouselAngle + (TWO_PI * float(bestHorse)) / 10.0f;
+        float bob = 0.28f * std::sin(m_simTime * 2.8f + float(bestHorse) * 1.25f);
+        float rH = ap.carouselRadius + ((bestHorse & 1u) ? 0.75f : -0.75f);
+        initSeatPos = {ap.carouselCenter.x + std::cos(a) * rH, ap.padY + 1.48f + bob, ap.carouselCenter.z + std::sin(a) * rH};
+        initSeatYaw = wrapAngle(-a);
+        m_hud.statusBanner = "BOARDED SPINNING GRAND CAROUSEL!  |  [V] 1ST/3RD POV  |  [E]/[F] EXIT";
+    } else if (rideType == 2) {
+        // Front-row lead car seat on the Oceanfront Cyclone Roller Coaster!
+        m_activeRideSlot = 0;
+        m_activeRideSubSeat = 1;
+        const size_t nTr = ap.coasterTrack.size();
+        if (nTr >= 4) {
+            float p = std::fmod(m_coasterProgress + float(nTr) * 10.0f, float(nTr));
+            size_t i0 = static_cast<size_t>(std::floor(p)) % nTr;
+            size_t i1 = (i0 + 1) % nTr;
+            float f = p - std::floor(p);
+            Vec3 cPos = lerp(ap.coasterTrack[i0], ap.coasterTrack[i1], f);
+            Vec3 cFwd = normalize(ap.coasterTrack[i1] - ap.coasterTrack[i0]);
+            Vec3 cRight = cross({0.0f, 1.0f, 0.0f}, cFwd);
+            cRight = (cRight.lengthSq() < 1e-4f) ? Vec3{1.0f, 0.0f, 0.0f} : normalize(cRight);
+            Vec3 cUp = normalize(cross(cFwd, cRight));
+            initSeatPos = cPos + cUp * 0.08f + cRight * 0.34f - cFwd * 0.15f;
+            initSeatYaw = yawFromDirXZ(cFwd.x, cFwd.z);
+            m_rideFwd = cFwd;
+        }
+        m_hud.statusBanner = "BOARDED CYCLONE ROLLER COASTER (FRONT ROW)!  |  [V] 1ST/3RD POV  |  [E]/[F] EXIT";
+    } else {
+        // Board the closest outward-facing seat on the Sky-Drop Freefall Tower & begin a fresh launch!
+        uint8_t bestSeat = 0;
+        float bestD = 1e9f;
+        for (uint8_t s = 0; s < 8; ++s) {
+            float a = (TWO_PI * float(s)) / 8.0f;
+            Vec3 sp = ap.dropTowerCenter + Vec3{std::cos(a) * 2.48f, 0.75f, std::sin(a) * 2.48f};
+            float d = distanceXZ(m_playerPos, sp);
+            if (d < bestD) { bestD = d; bestSeat = s; }
+        }
+        m_activeRideSlot = bestSeat;
+        m_activeRideSubSeat = 0;
+        // Start from loading deck with a crisp 1-second harness buckle-in so you get the full 31m hoist + freefall!
+        m_dropTowerPhase = 0;
+        m_dropTowerTimer = 1.6f;
+        m_dropTowerY = 0.75f;
+        m_prevDropTowerY = 0.75f;
+        float a = (TWO_PI * float(bestSeat)) / 8.0f;
+        Vec3 out{std::cos(a), 0.0f, std::sin(a)};
+        initSeatPos = ap.dropTowerCenter + out * 2.48f + Vec3{0.0f, m_dropTowerY + 0.05f, 0.0f};
+        initSeatYaw = yawFromDirXZ(out.x, out.z);
+        m_hud.statusBanner = "BUCKLED INTO SKY-DROP FREEFALL TOWER! HOLD ON!  |  [V] POV  |  [E]/[F] EXIT";
+    }
+
+    m_playerPos = initSeatPos;
+    m_playerPrevPos = initSeatPos;
+    m_playerYaw = initSeatYaw;
+    m_playerPrevYaw = initSeatYaw;
+    m_camera.yaw = initSeatYaw;
+    m_camera.pitch = (rideType == 0) ? -0.10f : -0.06f;
+    g_aux.camManualLookCooldown = 0.0f;
+    m_bannerTimer = 4.2f;
+    if (m_audio) m_audio->playImpact(0.65f);
+    return true;
+}
+
+void GameWorld::exitFairgroundRide(bool showBanner) {
+    if (m_activeRideType < 0) return;
+    Vec3 safeExit = m_rideExitPos;
+    if (m_city) {
+        Vec2 exz{safeExit.x, safeExit.z};
+        m_city->resolveCircleCollision(exz, 0.65f, safeExit.y, 1.8f);
+        safeExit.x = exz.x;
+        safeExit.z = exz.y;
+        safeExit.y = std::max(0.15f, m_city->getGroundHeight(exz.x, exz.y));
+    }
+    m_playerPos = safeExit;
+    m_playerPrevPos = safeExit;
+    m_playerVel = {0.0f, 0.0f, 0.0f};
+    m_playerGrounded = true;
+    g_aux.playerSwimming = false;
+    m_activeRideType = -1;
+    m_rideSpeedMs = 0.0f;
+    if (showBanner) {
+        m_hud.statusBanner = "EXITED FAIRGROUND RIDE";
+        m_bannerTimer = 2.4f;
+    }
+    if (m_audio) m_audio->playImpact(0.45f);
 }
 
 // ============================================================================
@@ -9140,7 +9497,18 @@ void GameWorld::updateCamera(float dt, const InputState& input) {
         g_aux.camManualLookCooldown = std::max(0.0f, g_aux.camManualLookCooldown - dt);
     }
 
-    if (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) {
+    if (m_activeRideType >= 0) {
+        if (m_activeRideType == 2 && g_aux.camManualLookCooldown <= 0.15f) {
+            // Smooth front-row Roller Coaster 3D climb/dive orientation tracking!
+            float trackYaw = yawFromDirXZ(m_rideFwd.x, m_rideFwd.z);
+            float trackPitch = clampf(std::asin(clampf(m_rideFwd.y, -0.78f, 0.78f)) - (m_camera.firstPerson ? 0.04f : 0.12f), -0.95f, 0.85f);
+            m_camera.yaw = approachAngle(m_camera.yaw, trackYaw, dt * 4.8f);
+            m_camera.pitch = lerpf(m_camera.pitch, trackPitch, clampf(dt * 4.5f, 0.0f, 1.0f));
+        } else if (m_activeRideType == 1 && g_aux.camManualLookCooldown <= 0.15f) {
+            // Gentle carousel forward sweep
+            m_camera.yaw = approachAngle(m_camera.yaw, m_playerYaw, dt * 2.8f);
+        }
+    } else if (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) {
         const Vehicle& v = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
         if (v.isJet || v.isHeli) {
             if (g_aux.camManualLookCooldown <= 0.35f) {
@@ -9170,6 +9538,12 @@ void GameWorld::updateCamera(float dt, const InputState& input) {
     float targetFovDeg = 62.0f;
     if (m_hud.aiming) {
         targetFovDeg = 44.0f;
+    } else if (m_activeRideType >= 0) {
+        // Exhilarating speed-driven FOV expansion on Cyclone Coaster drops & Sky-Drop freefall!
+        float thrillFactor = clampf(m_rideSpeedMs / 30.0f, 0.0f, 1.0f);
+        targetFovDeg = (m_activeRideType == 2 || m_activeRideType == 3)
+            ? (64.0f + thrillFactor * 15.0f)
+            : 64.0f;
     } else if (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) {
         const Vehicle& v = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
         float spdFactor = clampf(std::abs(v.speed) / 48.0f, 0.0f, 1.0f);
@@ -9181,7 +9555,10 @@ void GameWorld::updateCamera(float dt, const InputState& input) {
         // Pure unobstructed noclip free-camera (no wall pushback or ground clamp!)
         m_camera.position = m_playerPos + Vec3{0.0f, 1.62f, 0.0f};
     } else if (m_camera.firstPerson) {
-        if (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) {
+        if (m_activeRideType >= 0) {
+            // Unobstructed seated on-ride 1st-person POV!
+            m_camera.position = m_playerPos + Vec3{0.0f, 1.12f, 0.0f};
+        } else if (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) {
             const Vehicle& v = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
             if (v.isHeli) {
                 m_camera.position = v.pos + Vec3{0.0f, 2.20f, 0.0f} + forwardFromYaw(v.yaw) * 2.15f;
@@ -9202,7 +9579,11 @@ void GameWorld::updateCamera(float dt, const InputState& input) {
         float desiredDist = 4.6f;
         float shoulderOffset = 0.42f;
 
-        if (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) {
+        if (m_activeRideType >= 0) {
+            pivot = m_playerPos + Vec3{0.0f, 0.95f, 0.0f};
+            desiredDist = (m_activeRideType == 0) ? 7.8f : ((m_activeRideType == 3) ? 8.4f : 5.8f);
+            shoulderOffset = 0.0f;
+        } else if (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) {
             const Vehicle& v = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
             float spdFactor = clampf(std::abs(v.speed) / 45.0f, 0.0f, 1.0f);
             if (v.isBoat) {
@@ -9226,7 +9607,7 @@ void GameWorld::updateCamera(float dt, const InputState& input) {
         float rayLen = rayVec.length();
         float safeDist = desiredDist;
 
-        if (m_city && rayLen > 0.1f) {
+        if (m_city && rayLen > 0.1f && m_activeRideType < 0) {
             float hitD = 0.0f;
             Vec3 hitN{};
             if (m_city->raycastBuildings(pivot, rayVec / rayLen, rayLen + 0.45f, hitD, hitN)) {
@@ -9404,12 +9785,21 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
 
     // ---- 1. Player Modular GPU-Skinned Character & Equipped Weapon ----
     if (m_activeVehicleIdx < 0 && !m_debugFlyMode) {
-        const float playerAimPitch = (m_hud.aiming || m_muzzleFlashTimer > 0.0f) ? clampf(m_camera.pitch, -0.75f, 0.75f) : 0.0f;
+        const bool ridingAttraction = (m_activeRideType >= 0);
+        const float playerAimPitch = (!ridingAttraction && (m_hud.aiming || m_muzzleFlashTimer > 0.0f))
+            ? clampf(m_camera.pitch, -0.75f, 0.75f)
+            : (ridingAttraction ? 0.15f : 0.0f);
         if (!m_camera.firstPerson) {
-            const bool useDefaultRifle = (!g_aux.playerSwimming && m_weapon == WeaponType::AssaultRifle);
+            const bool useDefaultRifle = (!ridingAttraction && !g_aux.playerSwimming && m_weapon == WeaponType::AssaultRifle);
+            const Vec3 renderPos = ridingAttraction ? (m_playerPos + Vec3{0.0f, -0.42f, 0.0f}) : m_playerPos;
+            const Vec3 renderPrevPos = ridingAttraction ? (m_playerPrevPos + Vec3{0.0f, -0.42f, 0.0f}) : m_playerPrevPos;
+            const float rideAmp = (m_activeRideType == 2 || (m_activeRideType == 3 && m_dropTowerPhase == 3)) ? 0.48f : 0.16f;
             appendCharacterInstances(
-                m_playerPos, m_playerPrevPos, m_playerYaw, m_playerPrevYaw,
-                m_playerWalkPhase, m_playerPrevWalkPhase, m_playerStrideAmp, m_playerPrevStrideAmp,
+                renderPos, renderPrevPos, m_playerYaw, m_playerPrevYaw,
+                ridingAttraction ? m_rideCheerPhase : m_playerWalkPhase,
+                ridingAttraction ? m_prevRideCheerPhase : m_playerPrevWalkPhase,
+                ridingAttraction ? rideAmp : m_playerStrideAmp,
+                ridingAttraction ? rideAmp : m_playerPrevStrideAmp,
                 playerAimPitch, m_playerPrevAimPitch, 1.02f,
                 Vec3{0.86f, 0.69f, 0.56f}, // Natural warm skin tone
                 Vec3{0.14f, 0.15f, 0.18f}, // Sleek dark leather jacket
@@ -9422,8 +9812,8 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         }
         m_playerPrevAimPitch = playerAimPitch;
 
-        // First-person weapon OR Pistol/Shotgun/RocketLauncher in 3rd-person
-        if (!g_aux.playerSwimming && (m_camera.firstPerson || m_weapon != WeaponType::AssaultRifle)) {
+        // First-person weapon OR Pistol/Shotgun/RocketLauncher in 3rd-person (stowed while riding fairground attractions!)
+        if (!ridingAttraction && !g_aux.playerSwimming && (m_camera.firstPerson || m_weapon != WeaponType::AssaultRifle)) {
             Vec3 wScale{1.0f, 1.0f, 1.0f};
             if (m_weapon == WeaponType::Pistol) wScale = {0.72f, 0.72f, 0.52f};
             else if (m_weapon == WeaponType::Shotgun) wScale = {1.12f, 1.05f, 1.18f};
@@ -10158,6 +10548,13 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
             // 5. All 54 Modular Human Passengers Actively Riding the Ferris Wheel, Carousel, Coaster & Drop Tower!
             if (distAP < 240.0f) {
                 for (const auto& rr : m_rideRiders) {
+                    // Skip the single NPC seat currently occupied by the player so there is ZERO clipping!
+                    if (m_activeRideType >= 0 &&
+                        static_cast<int>(rr.rideType) == m_activeRideType &&
+                        rr.slotIndex == m_activeRideSlot &&
+                        rr.subSeat == m_activeRideSubSeat) {
+                        continue;
+                    }
                     // Subtle seated cheer/wave bob; pass pos shifted slightly down (-0.42m) so torso/head sit naturally in the seat!
                     Vec3 seatPos     = rr.pos     + Vec3{0.0f, -0.42f, 0.0f};
                     Vec3 prevSeatPos = rr.prevPos + Vec3{0.0f, -0.42f, 0.0f};
@@ -10518,8 +10915,9 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
     m_hud.debugFlySpeed = m_debugFlySpeed;
     m_hud.speedKmh = (m_activeVehicleIdx >= 0)
         ? (std::abs(m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].speed) * 3.6f)
-        : (m_debugFlyMode ? (m_playerVel.length() * 3.6f)
-                          : (std::sqrt(m_playerVel.x * m_playerVel.x + m_playerVel.z * m_playerVel.z) * 3.6f));
+        : (m_activeRideType >= 0 ? (m_rideSpeedMs * 3.6f)
+                                 : (m_debugFlyMode ? (m_playerVel.length() * 3.6f)
+                                                   : (std::sqrt(m_playerVel.x * m_playerVel.x + m_playerVel.z * m_playerVel.z) * 3.6f)));
     {
         float gH = m_city ? std::max(0.0f, m_city->getGroundHeight(m_playerPos.x, m_playerPos.z)) : 0.0f;
         m_hud.altitudeM = std::max(0.0f, m_playerPos.y - gH);

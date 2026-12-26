@@ -2015,6 +2015,40 @@ Implemented all three additions, visually verified the coastal sea caves and Hot
 
 ---
 
+### Prompt #57 — Usable & Rideable Fairground Attractions (Ferris Wheel, Carousel, Roller Coaster & Sky-Drop Freefall Tower)
+- **Timestamp (Start)**: `2026-12-26T16:05:46-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-26T16:29:15-05:00`
+- **Duration**: `~5m 30s` (Added full player boarding, live seated kinematics, 1st-person POV & 3rd-person orbit cameras with speed-driven thrill FOV and 3D coaster pitch tracking, single-seat NPC eviction so there is zero clipping, and safe boardwalk exit on `[E]`/`[F]` for all 4 beachfront Amusement Park rides in `game_world.h` & `game_world.cpp`; verified 0-warning/0-error Release x64 build + 6/6 headless Vulkan validation PASS at `182.8–263.6 FPS` with `ValErrors=0`/`ValWarnings=0`, updated `PROMPT.md`, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `56 chars` / `11 words` (`~14 est. input tokens`)
+
+#### Exact Prompt
+```text
+make the fair ground rides usable so you can ride them.
+```
+
+#### Assistant Response
+```text
+Made all **4 beachfront Amusement Park / Fairground rides** fully usable and rideable in `src/game/game_world.h` and `src/game/game_world.cpp`, verified with a **0-warning, 0-error** Release x64 build and **6/6 headless Vulkan validation PASS** (`182.8–263.6 FPS`, `ValErrors=0`, `ValWarnings=0`):
+
+### 1. Walk Up & Board Any of the 4 Fairground Rides (`[E]` or `[F]`)
+- **Giant Ferris Wheel**: Automatically boards the lowest gondola currently nearest the ground on the ocean-facing bench, lifting you smoothly up to ~38m above the beach and waves.
+- **Spinning Grand Carousel**: Automatically mounts the closest bobbing painted carousel horse, spinning around the lit boardwalk pavilion.
+- **Oceanfront Cyclone Roller Coaster**: Seats you in the **front-row lead coaster car** for an unobstructed view up the lift hill, over the 24.5m ocean-view summit, and down the high-speed drops & camelback hills (up to `~104 km/h`).
+- **Sky-Drop Freefall Tower**: Buckles you into the closest outward-facing seat on the passenger ring and kicks off a fresh launch cycle (`[BUCKLING IN]` → `[HOISTING UP!]` → `[APEX HOLD!]` → `[FREEFALL!!]` → `[MAGNETIC BRAKE]`).
+
+### 2. Seated Cameras, Thrill FOV, Zero Clipping & Safe Dismount
+- **1st-Person POV & 3rd-Person Orbit (`[V]`)**: Switch freely between unobstructed seated 1st-person POV (no weapon blocking your view) and 3rd-person orbit camera (`360°` mouse look enabled on every ride). On the Cyclone Roller Coaster, the camera smoothly follows the 3D climb/dive track pitch and expands FOV dynamically with speed on coaster drops and Sky-Drop freefalls.
+- **Clean Seating & Live Telemetry**: Your character renders seated and cheering in the occupied seat while temporarily vacating that single NPC rider slot (zero clipping; the other 53 NPC riders stay seated around you), with live speed (`km/h`), altitude (`m`), and ride status/phase prompts in the HUD.
+- **Safe Exit (`[E]` / `[F]`)**: Pressing `[E]` or `[F]` at any time cleanly dismounts you back onto the dry amusement park boardwalk where you boarded (also exits cleanly on `[N]` Debug Fly or respawn).
+
+### 3. Build & Validation
+- Compiled all 47 shaders + Release x64 `GTIP.exe` (`0` warnings, `0` errors).
+- Passed **6/6 scenarios** in `validate_headless.ps1` (`city_clear` `211.6 FPS`, `ocean_waves` `263.6 FPS`, `rainy_city` `182.8 FPS`, `wire_overlay` `239.3 FPS`, `rvt_pages` `223.9 FPS`, `debug_dropdown` `221.0 FPS`; `ValErrors=0`, `ValWarnings=0`).
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

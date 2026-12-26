@@ -439,6 +439,16 @@ private:
     float m_dropTowerTimer = 0.0f;
     uint8_t m_dropTowerPhase = 0; // 0=boarding, 1=climb, 2=pauseTop, 3=freefall, 4=brake
 
+    // Player Active Fairground Ride State (-1 = None, 0 = Ferris Wheel, 1 = Carousel, 2 = Roller Coaster, 3 = Sky-Drop Tower)
+    int     m_activeRideType = -1;
+    uint8_t m_activeRideSlot = 0;
+    uint8_t m_activeRideSubSeat = 0;
+    Vec3    m_rideExitPos{};
+    Vec3    m_rideFwd{0.0f, 0.0f, 1.0f};
+    float   m_rideSpeedMs = 0.0f;
+    float   m_rideCheerPhase = 0.0f;
+    float   m_prevRideCheerPhase = 0.0f;
+
     // Opt-In Express Delivery Mini-Game State (starts ONLY when player presses [E] at Delivery Depot!)
     bool m_deliveryActive = false;
     int m_deliveryDropIdx = 0;
@@ -565,6 +575,9 @@ private:
     void updateSquirrels(float dt);
     void updateBeeHives(float dt);
     void updateAmusementPark(float dt);
+    int  findNearestFairgroundRide(Vec3& outBoardPos, float& outDist) const;
+    bool tryBoardOrExitFairgroundRide();
+    void exitFairgroundRide(bool showBanner);
     void updateAmbulanceSystem(float dt);
     void updateMiniGames(float dt, const InputState& input);
     void updateCasinoSession(float dt, const InputState& input);
