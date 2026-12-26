@@ -1767,6 +1767,36 @@ Removed all weapons from the **Police Pursuit Helicopter** so it strictly orbits
 
 ---
 
+### Prompt #49 — Full Multi-Agent Codebase Review (C++ Correctness, CPU Perf, GPU Perf & Graphics Quality)
+- **Timestamp (Start)**: `2026-12-25T21:13:53-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-25T21:25:00-05:00`
+- **Duration**: `~11m 07s` (Dispatched 4 parallel specialist `research` subagents auditing all 20 C++20 files under `src/` and all 47 GLSL 460 shaders under `shaders/` at commit `26afdd3`; verified 86 total concrete findings across all 4 tracks and synthesized a unified review artifact `code_review_report.md` with cross-cutting implementation roadmap)
+- **Model**: Gemini Neon (High) (Coordinator + 4 parallel specialist `research` subagents)
+- **Prompt Size**: `171 chars` / `24 words` (`~42 est. input tokens`)
+
+#### Exact Prompt
+```text
+review the code to date, use multiple agents:
+1) c++ correctness and general bugs
+2) cpu perforamance optimizations
+3) gpu performance optimizations
+4) graphics improvements
+```
+
+#### Assistant Response
+```text
+Completed the 4-agent parallel review of the full GTIP codebase (all 20 C++20 files in `src/` and all 47 GLSL shaders in `shaders/`), identifying **86 verified, line-referenced findings** across all four tracks. The complete structured audit and cross-cutting roadmap is written in the artifact `code_review_report.md`:
+
+- **1. C++ Correctness & General Bugs (`27` findings — `4` Critical, `7` High, `10` Medium, `6` Low)**: Swapchain-null crash on minimize/`0×0` extent, cross-frame CPU/GPU races on `exposureSSBO`/`giProbeSSBO`/`envProbeDepth`/`depthTex`, flooded-car auto-exit immediately undone, smashed trees/crates leaving permanent invisible colliders, streetlamps displaced `+7.25m` too high (`~14.4m`), `buildPoliceStation()` parameter-shift passing `aoTop = 0.0`, indestructible jet building crashes, and more.
+- **2. CPU Performance Optimizations (`15` findings — `5` High, `6` Medium, `4` Low)**: `O(V × Props)` brute-force prop smashing (`~150k–300k` checks/frame), `~2.3 MB/frame` full static instance re-bucketing + PCIe copy with zero frustum/cascade culling, `~80k+/frame` brute-force entity loops, redundant `sampleSupportSurface()` trig/heightmap calls, uncached Write-Combined GPU→CPU readbacks + `O(2048 × 256)` RVT scans, `128 MB` retained GPU heightmap copy, and startup pipeline/upload stalls.
+- **3. GPU Performance Optimizations (`20` findings — `9` High, `7` Medium, `4` Low; ~12–22+ ms projected savings / ~2.5×–4× FPS uplift @ 1080p/1440p on RTX 3060)**: Un-culled 4× `4096²` CSM w/ `VK_CULL_MODE_NONE`, `1024²×3` Ocean FFT where `>99.8%` of spectral bins are zeroed (`256²` matches 100% of the spectrum at 16× lower cost), full-res 48-tap VBAO + non-separable 5×5 blur, full-res 56+5 linear SSR, per-pixel `inverse(mat4)` + unhoisted `pow()` in clouds, missing Depth Prepass, and `RGBA16F` format bloat.
+- **4. Graphics Quality & Visual Fidelity (`24` findings — `10` High, `9` Medium, `5` Low)**: Linear-filtered raw depth shadow sampler (`compareEnable = VK_FALSE`), un-linearized sRGB procedural albedo/interiors, ocean missing atmospheric fog & TAA motion vectors, double-applied IBL Fresnel + missing multiscattering GGX, discarded nighttime moonlight CSM shadows, stale pre-expansion GI masks, indoor/under-bridge rain & puddle leaks, cloud temporal clamp reading history, and interior-grid / car-material mismatches.
+
+Asked the user which track or prioritized bundle they would like to tackle first (e.g., **Phase 1: Critical C++/Vulkan Bugs + Quick High-ROI Visual Fixes**, **Phase 2: GPU Performance Overhaul**, **Phase 3: CPU Performance & Spatial Grids**, or **Phase 4: AAA Graphics Upgrades**).
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build
