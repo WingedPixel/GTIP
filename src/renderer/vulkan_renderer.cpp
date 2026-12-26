@@ -262,6 +262,7 @@ const uint8_t* getGlyph5x7(char c) {
     static constexpr uint8_t kUnder[7]   = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F};
     static constexpr uint8_t kGreater[7] = {0x10, 0x08, 0x04, 0x02, 0x04, 0x08, 0x10};
     static constexpr uint8_t kLess[7]    = {0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02};
+    static constexpr uint8_t kEquals[7]  = {0x00, 0x00, 0x1F, 0x00, 0x1F, 0x00, 0x00};
 
     if (c >= '0' && c <= '9') return kDigits[c - '0'];
     if (c >= 'A' && c <= 'Z') return kLetters[c - 'A'];
@@ -283,6 +284,7 @@ const uint8_t* getGlyph5x7(char c) {
     case '_': return kUnder;
     case '>': return kGreater;
     case '<': return kLess;
+    case '=': return kEquals;
     default:  return kSpace;
     }
 }
@@ -4884,8 +4886,8 @@ struct VulkanRenderer::Impl {
                 const float dist = rp.length();
                 const float maxR = radarR - 7.0f;
                 if (dist > maxR) {
-                    if (b.kind == 5 || b.kind == 6 || (b.kind >= 8 && b.kind <= 20)) {
-                        // Clamp Landmarks, Heavy Military Vehicles, Police HQ, Police Heli, Amusement Park, Hospital, Graveyard, Beach Bar & Ambulances to radar rim!
+                    if (b.kind == 5 || b.kind == 6 || (b.kind >= 8 && b.kind <= 25)) {
+                        // Clamp Landmarks, Heavy Military Vehicles, Emergency Services, Hotel & Casino, Mini-Game Depots, Active Targets & Sea Caves to radar rim!
                         rp = rp * (maxR / dist);
                     } else {
                         continue;
@@ -4982,6 +4984,43 @@ struct VulkanRenderer::Impl {
                     hb.addDiamond(bx, by, 5.7f, Vec4{0.08f, 0.02f, 0.03f, 0.95f});
                     hb.addDiamond(bx, by, 4.5f, flashAmbRed ? colCrimson : colPureWhite);
                     hb.addDiamond(bx, by, 1.8f, flashAmbRed ? colPureWhite : colCrimson);
+                } else if (b.kind == 21) {
+                    // Hotel & Casino: luxury gold & magenta diamond (11x11) with crisp gold 'C' centered inside
+                    hb.addDiamond(bx, by, 7.2f, Vec4{0.10f, 0.02f, 0.08f, 0.96f});
+                    hb.addDiamond(bx, by, 6.2f, colGold);
+                    hb.addDiamond(bx, by, 5.2f, Vec4{0.68f, 0.10f, 0.48f, 0.98f});
+                    hb.addText(bx - 2.4f, by - 3.3f, 0.95f, "C", colGold, true);
+                } else if (b.kind == 22) {
+                    // Delivery Depot: bold amber-orange square (10x10, dark border) with 'D' inside
+                    hb.addRect(bx - 6.0f, by - 6.0f, 12.0f, 12.0f, Vec4{0.10f, 0.05f, 0.01f, 0.95f});
+                    hb.addRect(bx - 5.0f, by - 5.0f, 10.0f, 10.0f, Vec4{0.98f, 0.56f, 0.10f, 0.98f});
+                    hb.addText(bx - 2.5f, by - 3.4f, 0.98f, "D", Vec4{0.08f, 0.04f, 0.01f, 1.00f}, false);
+                } else if (b.kind == 23) {
+                    // Zoo Ranger Kiosk: vibrant lime-emerald square (10x10, dark border) with 'R' inside
+                    hb.addRect(bx - 6.0f, by - 6.0f, 12.0f, 12.0f, Vec4{0.02f, 0.10f, 0.04f, 0.95f});
+                    hb.addRect(bx - 5.0f, by - 5.0f, 10.0f, 10.0f, Vec4{0.26f, 0.94f, 0.42f, 0.98f});
+                    hb.addText(bx - 2.5f, by - 3.4f, 0.98f, "R", Vec4{0.02f, 0.09f, 0.04f, 1.00f}, false);
+                } else if (b.kind == 24) {
+                    // Active Mini-Game Target: pulsing bright gold/lime beacon ring (11x11) with bright white core
+                    const float pulse01 = 0.5f + 0.5f * std::sin(simTime * 8.0f);
+                    const float outerR = 5.5f + 2.0f * pulse01;
+                    const float innerR = std::max(2.6f, outerR - 2.1f);
+                    const Vec4 beaconCol{
+                        0.32f + 0.68f * pulse01,
+                        0.98f - 0.10f * pulse01,
+                        0.38f - 0.22f * pulse01,
+                        0.98f
+                    };
+                    hb.addCircle(bx, by, outerR + 1.2f, 16, Vec4{0.03f, 0.06f, 0.04f, 0.72f});
+                    hb.addRing(bx, by, innerR, outerR, 16, beaconCol);
+                    hb.addCircle(bx, by, 2.7f, 12, colWhite);
+                } else if (b.kind == 25) {
+                    // Coastal Sea Cave: warm sandstone mountain arch with dark cave mouth cutout & torch ember dot
+                    hb.addCircle(bx, by, 6.2f, 12, Vec4{0.08f, 0.05f, 0.03f, 0.94f});
+                    hb.addCircle(bx, by, 5.1f, 12, Vec4{0.76f, 0.56f, 0.34f, 0.98f});
+                    hb.addRect(bx - 2.4f, by - 1.2f, 4.8f, 4.6f, Vec4{0.10f, 0.07f, 0.05f, 0.99f});
+                    hb.addCircle(bx, by - 1.1f, 2.4f, 10, Vec4{0.10f, 0.07f, 0.05f, 0.99f});
+                    hb.addCircle(bx, by + 0.6f, 1.2f, 8, Vec4{1.00f, 0.64f, 0.18f, 0.98f});
                 }
             }
 
@@ -5081,76 +5120,162 @@ struct VulkanRenderer::Impl {
         {
             const float cx = W * 0.5f;
             const float cy = H * 0.5f;
-            if (hud.debugFlyMode) {
-                // Minimalist cyan inspection center dot + unobtrusive bottom-center control strip
-                hb.addRect(cx - 2.0f, cy - 2.0f, 4.0f, 4.0f, colCyan);
-                static constexpr std::string_view flyHint = "DEBUG FLY  |  WASD: MOVE  |  SPACE/CTRL: UP/DN  |  SHIFT/ALT: FAST/SLOW  |  WHEEL: SPEED  |  N: EXIT";
-                const float hsc = 1.45f;
-                const float htw = hb.measureText(flyHint, hsc);
-                const float hbw = htw + 24.0f;
-                const float hbx = cx - hbw * 0.5f;
-                const float hby = H - 36.0f;
-                hb.addRect(hbx, hby, hbw, 24.0f, Vec4{0.03f, 0.06f, 0.09f, 0.78f});
-                hb.addRect(hbx, hby, hbw, 2.0f, colCyan);
-                hb.addText(hbx + 12.0f, hby + 7.0f, hsc, flyHint, colCyan);
-            } else if (!hud.inVehicle && !hud.inBoat) {
-                const float gap = hud.aiming ? 4.5f : 9.0f;
-                const float len = hud.aiming ? 7.5f : 10.0f;
-                const float th = 2.0f;
-                const Vec4 chCol = hud.aiming ? colGold : Vec4{0.96f, 0.98f, 1.0f, 0.88f};
-                hb.addRect(cx - gap - len, cy - th * 0.5f, len, th, chCol);
-                hb.addRect(cx + gap,       cy - th * 0.5f, len, th, chCol);
-                hb.addRect(cx - th * 0.5f, cy - gap - len, th, len, chCol);
-                hb.addRect(cx - th * 0.5f, cy + gap,       th, len, chCol);
-                hb.addRect(cx - 1.5f, cy - 1.5f, 3.0f, 3.0f, chCol);
-            } else if (hud.inTank) {
-                // Military M1A2 Tank 120mm gunnery reticle + bottom reload gauge
-                const Vec4 tCol = (hud.vehicleWeaponReady >= 0.99f) ? colGreen : colGold;
-                hb.addRing(cx, cy, 18.0f, 20.0f, 24, tCol);
-                hb.addRect(cx - 34.0f, cy - 1.2f, 14.0f, 2.4f, tCol);
-                hb.addRect(cx + 20.0f, cy - 1.2f, 14.0f, 2.4f, tCol);
-                hb.addRect(cx - 1.2f, cy - 30.0f, 2.4f, 10.0f, tCol);
-                hb.addRect(cx - 1.2f, cy + 20.0f, 2.4f, 10.0f, tCol);
-                hb.addRect(cx - 2.0f, cy - 2.0f, 4.0f, 4.0f, colRed);
-            } else if (hud.inJet) {
-                // Supersonic Fighter Jet HUD missile targeting pipper & flight brackets
-                const Vec4 jCol{0.18f, 1.00f, 0.42f, 0.92f};
-                hb.addDiamond(cx, cy, 15.0f, Vec4{0.18f, 1.00f, 0.42f, 0.12f});
-                hb.addLine({cx - 15.0f, cy}, {cx, cy - 15.0f}, 2.0f, jCol);
-                hb.addLine({cx, cy - 15.0f}, {cx + 15.0f, cy}, 2.0f, jCol);
-                hb.addLine({cx + 15.0f, cy}, {cx, cy + 15.0f}, 2.0f, jCol);
-                hb.addLine({cx, cy + 15.0f}, {cx - 15.0f, cy}, 2.0f, jCol);
-                hb.addRect(cx - 2.0f, cy - 2.0f, 4.0f, 4.0f, colCyan);
-                hb.addLine({cx - 56.0f, cy - 26.0f}, {cx - 56.0f, cy + 26.0f}, 2.0f, jCol);
-                hb.addLine({cx + 56.0f, cy - 26.0f}, {cx + 56.0f, cy + 26.0f}, 2.0f, jCol);
-            } else if (hud.inHeli) {
-                // Attack Helicopter bombing pipper & gunship horizon reticle
-                const Vec4 hCol = (hud.vehicleWeaponReady >= 0.99f) ? colGold : colCyan;
-                hb.addRing(cx, cy, 22.0f, 24.0f, 28, hCol);
-                hb.addRing(cx, cy, 6.0f, 7.6f, 16, colGreen);
-                hb.addRect(cx - 48.0f, cy - 1.2f, 18.0f, 2.4f, hCol);
-                hb.addRect(cx + 30.0f, cy - 1.2f, 18.0f, 2.4f, hCol);
-                hb.addRect(cx - 1.2f, cy + 24.0f, 2.4f, 22.0f, hCol);
+            if (hud.casinoGameType == 0) {
+                if (hud.debugFlyMode) {
+                    // Minimalist cyan inspection center dot + unobtrusive bottom-center control strip
+                    hb.addRect(cx - 2.0f, cy - 2.0f, 4.0f, 4.0f, colCyan);
+                    static constexpr std::string_view flyHint = "DEBUG FLY  |  WASD: MOVE  |  SPACE/CTRL: UP/DN  |  SHIFT/ALT: FAST/SLOW  |  WHEEL: SPEED  |  N: EXIT";
+                    const float hsc = 1.45f;
+                    const float htw = hb.measureText(flyHint, hsc);
+                    const float hbw = htw + 24.0f;
+                    const float hbx = cx - hbw * 0.5f;
+                    const float hby = H - 36.0f;
+                    hb.addRect(hbx, hby, hbw, 24.0f, Vec4{0.03f, 0.06f, 0.09f, 0.78f});
+                    hb.addRect(hbx, hby, hbw, 2.0f, colCyan);
+                    hb.addText(hbx + 12.0f, hby + 7.0f, hsc, flyHint, colCyan);
+                } else if (!hud.inVehicle && !hud.inBoat) {
+                    const float gap = hud.aiming ? 4.5f : 9.0f;
+                    const float len = hud.aiming ? 7.5f : 10.0f;
+                    const float th = 2.0f;
+                    const Vec4 chCol = hud.aiming ? colGold : Vec4{0.96f, 0.98f, 1.0f, 0.88f};
+                    hb.addRect(cx - gap - len, cy - th * 0.5f, len, th, chCol);
+                    hb.addRect(cx + gap,       cy - th * 0.5f, len, th, chCol);
+                    hb.addRect(cx - th * 0.5f, cy - gap - len, th, len, chCol);
+                    hb.addRect(cx - th * 0.5f, cy + gap,       th, len, chCol);
+                    hb.addRect(cx - 1.5f, cy - 1.5f, 3.0f, 3.0f, chCol);
+                } else if (hud.inTank) {
+                    // Military M1A2 Tank 120mm gunnery reticle + bottom reload gauge
+                    const Vec4 tCol = (hud.vehicleWeaponReady >= 0.99f) ? colGreen : colGold;
+                    hb.addRing(cx, cy, 18.0f, 20.0f, 24, tCol);
+                    hb.addRect(cx - 34.0f, cy - 1.2f, 14.0f, 2.4f, tCol);
+                    hb.addRect(cx + 20.0f, cy - 1.2f, 14.0f, 2.4f, tCol);
+                    hb.addRect(cx - 1.2f, cy - 30.0f, 2.4f, 10.0f, tCol);
+                    hb.addRect(cx - 1.2f, cy + 20.0f, 2.4f, 10.0f, tCol);
+                    hb.addRect(cx - 2.0f, cy - 2.0f, 4.0f, 4.0f, colRed);
+                } else if (hud.inJet) {
+                    // Supersonic Fighter Jet HUD missile targeting pipper & flight brackets
+                    const Vec4 jCol{0.18f, 1.00f, 0.42f, 0.92f};
+                    hb.addDiamond(cx, cy, 15.0f, Vec4{0.18f, 1.00f, 0.42f, 0.12f});
+                    hb.addLine({cx - 15.0f, cy}, {cx, cy - 15.0f}, 2.0f, jCol);
+                    hb.addLine({cx, cy - 15.0f}, {cx + 15.0f, cy}, 2.0f, jCol);
+                    hb.addLine({cx + 15.0f, cy}, {cx, cy + 15.0f}, 2.0f, jCol);
+                    hb.addLine({cx, cy + 15.0f}, {cx - 15.0f, cy}, 2.0f, jCol);
+                    hb.addRect(cx - 2.0f, cy - 2.0f, 4.0f, 4.0f, colCyan);
+                    hb.addLine({cx - 56.0f, cy - 26.0f}, {cx - 56.0f, cy + 26.0f}, 2.0f, jCol);
+                    hb.addLine({cx + 56.0f, cy - 26.0f}, {cx + 56.0f, cy + 26.0f}, 2.0f, jCol);
+                } else if (hud.inHeli) {
+                    // Attack Helicopter bombing pipper & gunship horizon reticle
+                    const Vec4 hCol = (hud.vehicleWeaponReady >= 0.99f) ? colGold : colCyan;
+                    hb.addRing(cx, cy, 22.0f, 24.0f, 28, hCol);
+                    hb.addRing(cx, cy, 6.0f, 7.6f, 16, colGreen);
+                    hb.addRect(cx - 48.0f, cy - 1.2f, 18.0f, 2.4f, hCol);
+                    hb.addRect(cx + 30.0f, cy - 1.2f, 18.0f, 2.4f, hCol);
+                    hb.addRect(cx - 1.2f, cy + 24.0f, 2.4f, 22.0f, hCol);
+                }
+
+                if (hud.hitMarkerTimer > 0.01f) {
+                    const float a = clampf(hud.hitMarkerTimer * 4.0f, 0.0f, 1.0f);
+                    const Vec4 hmCol{1.0f, 0.18f, 0.18f, a};
+                    hb.addLine({cx - 11.0f, cy - 11.0f}, {cx - 4.0f, cy - 4.0f}, 2.4f, hmCol);
+                    hb.addLine({cx + 11.0f, cy - 11.0f}, {cx + 4.0f, cy - 4.0f}, 2.4f, hmCol);
+                    hb.addLine({cx - 11.0f, cy + 11.0f}, {cx - 4.0f, cy + 4.0f}, 2.4f, hmCol);
+                    hb.addLine({cx + 11.0f, cy + 11.0f}, {cx + 4.0f, cy + 4.0f}, 2.4f, hmCol);
+                }
             }
 
-            if (hud.hitMarkerTimer > 0.01f) {
-                const float a = clampf(hud.hitMarkerTimer * 4.0f, 0.0f, 1.0f);
-                const Vec4 hmCol{1.0f, 0.18f, 0.18f, a};
-                hb.addLine({cx - 11.0f, cy - 11.0f}, {cx - 4.0f, cy - 4.0f}, 2.4f, hmCol);
-                hb.addLine({cx + 11.0f, cy - 11.0f}, {cx + 4.0f, cy - 4.0f}, 2.4f, hmCol);
-                hb.addLine({cx - 11.0f, cy + 11.0f}, {cx - 4.0f, cy + 4.0f}, 2.4f, hmCol);
-                hb.addLine({cx + 11.0f, cy + 11.0f}, {cx + 4.0f, cy + 4.0f}, 2.4f, hmCol);
-            }
-
-            if (!hud.interactPrompt.empty()) {
-                const float sc = 1.9f;
-                const float tw = hb.measureText(hud.interactPrompt, sc);
-                const float bw = tw + 28.0f;
+            // Sleek Dark-Navy & Gold Bordered Interact Prompt Pill near bottom-center
+            if (!hud.interactPrompt.empty() && hud.casinoGameType == 0) {
+                float sc = 1.75f;
+                float tw = hb.measureText(hud.interactPrompt, sc);
+                const float maxPromptW = std::max(240.0f, W - 80.0f);
+                if (tw + 34.0f > maxPromptW && tw > 1.0f) {
+                    sc *= (maxPromptW - 34.0f) / tw;
+                    tw = hb.measureText(hud.interactPrompt, sc);
+                }
+                const float bw = tw + 34.0f;
+                const float bh = 32.0f;
                 const float bx = cx - bw * 0.5f;
-                const float by = cy + 88.0f;
-                hb.addRect(bx, by, bw, 32.0f, colBgDark);
-                hb.addRectOutline(bx, by, bw, 32.0f, 1.5f, colGold);
-                hb.addText(bx + 14.0f, by + 9.0f, sc, hud.interactPrompt, colWhite);
+                const float by = hud.robbingActive ? (H - 154.0f) : (H - 108.0f);
+                const Vec4 colNavyPill{0.04f, 0.07f, 0.15f, 0.88f};
+                hb.addRect(bx - 2.0f, by - 2.0f, bw + 4.0f, bh + 4.0f, Vec4{0.98f, 0.78f, 0.22f, 0.15f});
+                hb.addRect(bx, by, bw, bh, colNavyPill);
+                hb.addRect(bx, by, bw, 2.5f, colGold);
+                hb.addRectOutline(bx, by, bw, bh, 1.4f, colGold);
+                hb.addText(bx + 17.0f, by + (bh - 7.0f * sc) * 0.5f, sc, hud.interactPrompt, colWhite);
+            }
+
+            // Active Mini-Game HUD Panel (Top-Center below debug dropdown header)
+            if (hud.miniGameType != 0 && !settings.debugMenuOpen) {
+                const float bw = std::min(540.0f, std::max(320.0f, W - 40.0f));
+                const float bh = 68.0f;
+                const float bx = cx - bw * 0.5f;
+                const float by = 50.0f;
+                const Vec4 accentCol = (hud.miniGameType == 1)
+                    ? Vec4{1.00f, 0.72f, 0.16f, 0.98f}  // Amber-gold for Express Delivery
+                    : Vec4{0.26f, 0.94f, 0.44f, 0.98f}; // Emerald-lime for Zoo Rescue
+                const Vec4 colCoral{0.96f, 0.50f, 0.46f, 0.92f};
+                const Vec4 colEmeraldEarn{0.20f, 0.96f, 0.52f, 0.98f};
+
+                hb.addRect(bx - 2.0f, by - 2.0f, bw + 4.0f, bh + 4.0f,
+                           Vec4{accentCol.x, accentCol.y, accentCol.z, 0.14f});
+                hb.addRect(bx, by, bw, bh, Vec4{0.04f, 0.06f, 0.10f, 0.88f});
+                hb.addRect(bx, by, bw, 3.5f, accentCol);
+                hb.addRect(bx, by, 4.0f, bh, accentCol);
+                hb.addRectOutline(bx, by, bw, bh, 1.2f,
+                                  Vec4{accentCol.x, accentCol.y, accentCol.z, 0.55f});
+
+                // Line 1: Title on left + PROGRESS X/Y | TIME XX.XS | +$XXXX on right
+                const std::string_view titleStr = !hud.miniGameTitle.empty()
+                    ? std::string_view(hud.miniGameTitle)
+                    : (hud.miniGameType == 1 ? std::string_view("EXPRESS DELIVERY")
+                                             : std::string_view("ZOO ANIMAL RESCUE"));
+                char progTimeBuf[64];
+                std::snprintf(progTimeBuf, sizeof(progTimeBuf), "PROGRESS %d/%d  |  TIME %.1fS  |  ",
+                              hud.miniGameCompleted, hud.miniGameTotal,
+                              std::max(0.0f, hud.miniGameTimerSec));
+                char earnBuf[32];
+                std::snprintf(earnBuf, sizeof(earnBuf), "+$%d", hud.miniGameEarnings);
+
+                float l1Scale = 1.35f;
+                const float titleW0 = hb.measureText(titleStr, l1Scale);
+                const float progW0 = hb.measureText(progTimeBuf, l1Scale);
+                const float earnW0 = hb.measureText(earnBuf, l1Scale);
+                const float maxL1W = bw - 34.0f;
+                if (titleW0 + progW0 + earnW0 + 14.0f > maxL1W && (titleW0 + progW0 + earnW0) > 1.0f) {
+                    l1Scale *= (maxL1W - 14.0f) / (titleW0 + progW0 + earnW0);
+                }
+                const float earnW = hb.measureText(earnBuf, l1Scale);
+                const float progW = hb.measureText(progTimeBuf, l1Scale);
+                const float l1Y = by + 13.0f;
+                hb.addText(bx + 14.0f, l1Y, l1Scale, titleStr, accentCol);
+                const Vec4 timerCol = (hud.miniGameTimerSec > 0.0f && hud.miniGameTimerSec < 10.0f) ? colRed : colWhite;
+                const float rightEdge = bx + bw - 14.0f;
+                hb.addText(rightEdge - earnW, l1Y, l1Scale, earnBuf, colEmeraldEarn);
+                hb.addText(rightEdge - earnW - progW, l1Y, l1Scale, progTimeBuf, timerCol);
+
+                // Subtle separator hairline
+                hb.addRect(bx + 12.0f, by + 33.0f, bw - 24.0f, 1.0f, Vec4{1.0f, 1.0f, 1.0f, 0.10f});
+
+                // Line 2: Objective + (DIST XXXM) on left + [X] CANCEL in muted coral on right
+                char objBuf[160];
+                const int distM = static_cast<int>(std::round(std::max(0.0f, hud.miniGameDistM)));
+                if (!hud.miniGameObjective.empty()) {
+                    std::snprintf(objBuf, sizeof(objBuf), "%s  (DIST %dM)", hud.miniGameObjective.c_str(), distM);
+                } else {
+                    std::snprintf(objBuf, sizeof(objBuf), "FOLLOW BEACON  (DIST %dM)", distM);
+                }
+                static constexpr std::string_view cancelStr = "[X] CANCEL";
+                const float cancelScale = 1.28f;
+                const float cancelW = hb.measureText(cancelStr, cancelScale);
+                float objScale = 1.28f;
+                const float objW0 = hb.measureText(objBuf, objScale);
+                const float availObjW = std::max(80.0f, bw - 34.0f - cancelW - 12.0f);
+                if (objW0 > availObjW && objW0 > 1.0f) {
+                    objScale *= availObjW / objW0;
+                }
+                const float l2Y = by + 42.0f;
+                hb.addText(bx + 14.0f, l2Y, objScale, objBuf, colWhite);
+                hb.addText(rightEdge - cancelW, l2Y, cancelScale, cancelStr, colCoral);
             }
 
             if (!hud.statusBanner.empty() && !settings.debugMenuOpen) {
@@ -5159,7 +5284,7 @@ struct VulkanRenderer::Impl {
                 const float bw = tw + 34.0f;
                 const float bx = cx - bw * 0.5f;
                 const bool hasTopBar = settings.showDebugOverlay || settings.debugViewMode > 0 || settings.wireframeMode != WireframeMode::Off;
-                const float by = hasTopBar ? 54.0f : 32.0f;
+                const float by = (hud.miniGameType != 0) ? 126.0f : (hasTopBar ? 54.0f : 32.0f);
                 hb.addRect(bx, by, bw, 34.0f, Vec4{0.08f, 0.04f, 0.04f, 0.80f});
                 hb.addRect(bx, by, bw, 3.0f, colGold);
                 hb.addText(bx + 17.0f, by + 10.0f, sc, hud.statusBanner, colGold);
@@ -5216,6 +5341,343 @@ struct VulkanRenderer::Impl {
                     // Leading edge specular cap
                     const float capW = std::min(4.0f, fillW);
                     hb.addRect(fx + fillW - capW, fy, capW, fh, Vec4{1.0f, 0.98f, 0.85f, 0.95f});
+                }
+            }
+
+            // Center: Interactive Grand Royal Casino Table Overlay (Slots / Blackjack 21 / European Roulette)
+            if (hud.casinoGameType >= 1 && hud.casinoGameType <= 3) {
+                const float bw = std::min(600.0f, std::max(380.0f, W - 40.0f));
+                const float bh = 340.0f;
+                const float bx = cx - bw * 0.5f;
+                const float by = cy - bh * 0.5f;
+
+                const Vec4 colMahogany{0.15f, 0.05f, 0.05f, 0.96f};
+                const Vec4 colMahoganyDark{0.10f, 0.03f, 0.03f, 0.97f};
+                const Vec4 colFeltDeep{0.03f, 0.14f, 0.09f, 0.96f};
+                const Vec4 colFeltRich{0.04f, 0.23f, 0.13f, 0.97f};
+                const Vec4 colGoldDim{0.88f, 0.72f, 0.26f, 0.55f};
+                const Vec4 colEmeraldBank{0.18f, 0.96f, 0.52f, 0.98f};
+                const Vec4 colCoralLoss{0.98f, 0.38f, 0.36f, 0.98f};
+
+                // Soft outer drop shadow + luxury mahogany & gold-trimmed casino frame
+                hb.addRect(bx - 6.0f, by - 6.0f, bw + 12.0f, bh + 12.0f, Vec4{0.01f, 0.01f, 0.02f, 0.52f});
+                hb.addRect(bx, by, bw, bh, colMahogany);
+                hb.addRect(bx + 6.0f, by + 6.0f, bw - 12.0f, bh - 12.0f, colFeltDeep);
+                hb.addRectOutline(bx, by, bw, bh, 2.2f, colGold);
+                hb.addRectOutline(bx + 5.0f, by + 5.0f, bw - 10.0f, bh - 10.0f, 1.0f, colGoldDim);
+
+                // Subtle gold corner pips
+                hb.addDiamond(bx + 12.0f, by + 12.0f, 3.5f, colGold);
+                hb.addDiamond(bx + bw - 12.0f, by + 12.0f, 3.5f, colGold);
+                hb.addDiamond(bx + 12.0f, by + bh - 12.0f, 3.5f, colGold);
+                hb.addDiamond(bx + bw - 12.0f, by + bh - 12.0f, 3.5f, colGold);
+
+                // Header bar: Game Title + Live Bankroll + Bet
+                const float hdrH = 56.0f;
+                hb.addRect(bx + 6.0f, by + 6.0f, bw - 12.0f, hdrH, colMahoganyDark);
+                hb.addRect(bx + 6.0f, by + 6.0f + hdrH, bw - 12.0f, 2.0f, colGold);
+
+                const std::string_view casinoTitle = (hud.casinoGameType == 1)
+                    ? std::string_view("GRAND ROYAL CASINO - LUCKY 777 SLOTS")
+                    : ((hud.casinoGameType == 2)
+                           ? std::string_view("GRAND ROYAL CASINO - BLACKJACK 21")
+                           : std::string_view("GRAND ROYAL CASINO - EUROPEAN ROULETTE"));
+                const float titleSc = 1.60f;
+                const float titleW = hb.measureText(casinoTitle, titleSc);
+                hb.addText(cx - titleW * 0.5f, by + 14.0f, titleSc, casinoTitle, colGold);
+
+                char cashFmt[32];
+                char betFmt[32];
+                const std::string_view cashSv = formatCashBuf(hud.cash, cashFmt, sizeof(cashFmt));
+                const std::string_view betSv = formatCashBuf(hud.casinoBet, betFmt, sizeof(betFmt));
+                char bankBuf[48];
+                char betBuf[40];
+                std::snprintf(bankBuf, sizeof(bankBuf), "BANKROLL: %.*s",
+                              static_cast<int>(cashSv.size()), cashSv.data());
+                std::snprintf(betBuf, sizeof(betBuf), "BET: %.*s",
+                              static_cast<int>(betSv.size()), betSv.data());
+                const float subSc = 1.42f;
+                const float betW = hb.measureText(betBuf, subSc);
+                hb.addText(bx + 22.0f, by + 39.0f, subSc, bankBuf, colEmeraldBank);
+                hb.addText(bx + bw - 22.0f - betW, by + 39.0f, subSc, betBuf, colGold);
+                if (hud.casinoPhase == 2 && hud.casinoLastPayout > 0) {
+                    char payFmt[32];
+                    const std::string_view paySv = formatCashBuf(hud.casinoLastPayout, payFmt, sizeof(payFmt));
+                    char payBuf[40];
+                    std::snprintf(payBuf, sizeof(payBuf), "PAYOUT: +%.*s",
+                                  static_cast<int>(paySv.size()), paySv.data());
+                    const float payW = hb.measureText(payBuf, subSc);
+                    hb.addText(cx - payW * 0.5f, by + 39.0f, subSc, payBuf, colGreen);
+                }
+
+                // Helper to draw the centered status banner across all 3 casino games
+                auto drawCasinoStatus = [&](float sy, std::string_view fallbackText, bool forceLoss) {
+                    const std::string_view msg = !hud.casinoStatus.empty()
+                        ? std::string_view(hud.casinoStatus)
+                        : fallbackText;
+                    const bool isWin = (hud.casinoPhase == 2 && hud.casinoLastPayout > 0 && !forceLoss);
+                    const bool isLoss = forceLoss || (hud.casinoPhase == 2 && hud.casinoLastPayout == 0);
+                    const Vec4 statusCol = isWin ? colGreen : (isLoss ? colCoralLoss : colGold);
+                    const Vec4 statusBg = isWin
+                        ? Vec4{0.05f, 0.20f, 0.10f, 0.90f}
+                        : (isLoss ? Vec4{0.22f, 0.06f, 0.06f, 0.90f}
+                                  : Vec4{0.06f, 0.08f, 0.11f, 0.86f});
+                    const float sx = bx + 22.0f;
+                    const float sw = bw - 44.0f;
+                    const float sh = 32.0f;
+                    hb.addRect(sx, sy, sw, sh, statusBg);
+                    hb.addRectOutline(sx, sy, sw, sh, 1.2f,
+                                      Vec4{statusCol.x, statusCol.y, statusCol.z, 0.65f});
+                    float sc = 1.48f;
+                    float mw = hb.measureText(msg, sc);
+                    if (mw > sw - 20.0f && mw > 1.0f) {
+                        sc *= (sw - 20.0f) / mw;
+                        mw = hb.measureText(msg, sc);
+                    }
+                    hb.addText(cx - mw * 0.5f, sy + (sh - 7.0f * sc) * 0.5f, sc, msg, statusCol);
+                };
+
+                // Footer strip container (filled per game below)
+                const float footH = 34.0f;
+                const float footY = by + bh - 6.0f - footH;
+                hb.addRect(bx + 6.0f, footY, bw - 12.0f, footH, colMahoganyDark);
+                hb.addRect(bx + 6.0f, footY, bw - 12.0f, 1.5f, colGoldDim);
+
+                const float bodyY = by + 66.0f;
+
+                if (hud.casinoGameType == 1) {
+                    // --- GAME 1: LUCKY 777 SLOTS ---
+                    static constexpr const char* kSlotNames[6] = {
+                        "CHERRY", "BELL", "STAR", "BAR", "DIAMOND", "777"
+                    };
+                    static constexpr Vec4 kSlotColors[6] = {
+                        {0.94f, 0.24f, 0.34f, 1.00f}, // 0=CHERRY (coral)
+                        {0.88f, 0.54f, 0.05f, 1.00f}, // 1=BELL (amber)
+                        {0.96f, 0.78f, 0.04f, 1.00f}, // 2=STAR (yellow)
+                        {0.82f, 0.60f, 0.08f, 1.00f}, // 3=BAR (gold)
+                        {0.05f, 0.68f, 0.90f, 1.00f}, // 4=DIAMOND (cyan)
+                        {0.90f, 0.10f, 0.16f, 1.00f}  // 5=777 (crimson)
+                    };
+
+                    const float reelW = 156.0f;
+                    const float reelH = 88.0f;
+                    const float reelGap = 20.0f;
+                    const float totalReelW = 3.0f * reelW + 2.0f * reelGap;
+                    const float startX = cx - totalReelW * 0.5f;
+                    const float reelY = bodyY + 18.0f;
+                    const bool spinning = (hud.slotSpinTimer > 0.01f);
+                    const float spinPulse = spinning ? (0.5f + 0.5f * std::sin(simTime * 18.0f)) : 0.0f;
+
+                    // Outer brass reel bezel
+                    hb.addRect(startX - 10.0f, reelY - 8.0f, totalReelW + 20.0f, reelH + 16.0f,
+                               Vec4{0.10f, 0.05f, 0.03f, 0.96f});
+                    hb.addRectOutline(startX - 10.0f, reelY - 8.0f, totalReelW + 20.0f, reelH + 16.0f, 2.0f,
+                                      spinning ? Vec4{1.0f, 0.88f, 0.34f, 0.85f + 0.15f * spinPulse} : colGold);
+
+                    for (int r = 0; r < 3; ++r) {
+                        const float rx = startX + float(r) * (reelW + reelGap);
+                        const int symIdx = std::clamp(hud.slotReels[r], 0, 5);
+                        // Cream slot drum background + top/bottom curvature shading
+                        hb.addRect(rx, reelY, reelW, reelH, Vec4{0.97f, 0.94f, 0.86f, 0.99f});
+                        hb.addRect(rx, reelY, reelW, 13.0f, Vec4{0.82f, 0.77f, 0.66f, 0.65f});
+                        hb.addRect(rx, reelY + reelH - 13.0f, reelW, 13.0f, Vec4{0.82f, 0.77f, 0.66f, 0.65f});
+                        hb.addRectOutline(rx, reelY, reelW, reelH, 2.0f, Vec4{0.34f, 0.24f, 0.08f, 0.95f});
+                        // Center payline markers
+                        hb.addRect(rx + 2.0f, reelY + reelH * 0.5f - 1.0f, 6.0f, 2.0f, colRed);
+                        hb.addRect(rx + reelW - 8.0f, reelY + reelH * 0.5f - 1.0f, 6.0f, 2.0f, colRed);
+
+                        const std::string_view symStr = kSlotNames[symIdx];
+                        const float symSc = (symIdx == 5) ? 3.8f : ((symIdx == 4) ? 2.75f : 3.0f);
+                        const float symW = hb.measureText(symStr, symSc);
+                        const float symH = 7.0f * symSc;
+                        const float jitterY = spinning ? std::sin(simTime * 36.0f + float(r) * 2.1f) * 5.0f : 0.0f;
+                        hb.addText(rx + (reelW - symW) * 0.5f,
+                                   reelY + (reelH - symH) * 0.5f + jitterY,
+                                   symSc, symStr, kSlotColors[symIdx], true);
+                    }
+
+                    // Payout legend line
+                    static constexpr std::string_view payoutLegend =
+                        "777=25X | DIAMOND=12X | BAR/STAR=8X | BELL/CHERRY=5X | 2-MATCH=2X";
+                    float legSc = 1.28f;
+                    float legW = hb.measureText(payoutLegend, legSc);
+                    if (legW > bw - 32.0f && legW > 1.0f) {
+                        legSc *= (bw - 32.0f) / legW;
+                        legW = hb.measureText(payoutLegend, legSc);
+                    }
+                    hb.addText(cx - legW * 0.5f, bodyY + 128.0f, legSc, payoutLegend,
+                               Vec4{0.94f, 0.85f, 0.55f, 0.95f});
+
+                    drawCasinoStatus(bodyY + 156.0f, "PULL THE LEVER - PRESS [SPACE] TO SPIN!", false);
+
+                    static constexpr std::string_view slotFoot = "[Q/E] BET   [SPACE] SPIN   [X] LEAVE TABLE";
+                    const float fSc = 1.45f;
+                    const float fW = hb.measureText(slotFoot, fSc);
+                    hb.addText(cx - fW * 0.5f, footY + (footH - 7.0f * fSc) * 0.5f, fSc, slotFoot, colGold);
+                } else if (hud.casinoGameType == 2) {
+                    // --- GAME 2: BLACKJACK 21 ---
+                    const float feltX = bx + 22.0f;
+                    const float feltY = bodyY + 6.0f;
+                    const float feltW = bw - 44.0f;
+                    const float feltH = 138.0f;
+                    hb.addRect(feltX, feltY, feltW, feltH, colFeltRich);
+                    hb.addRectOutline(feltX, feltY, feltW, feltH, 1.5f, colGoldDim);
+                    hb.addRect(feltX + 14.0f, feltY + feltH * 0.5f, feltW - 28.0f, 1.0f, Vec4{0.94f, 0.82f, 0.38f, 0.25f});
+
+                    auto drawBjRow = [&](float rowY, std::string_view label, const std::string& cards,
+                                         int score, bool isPlayer) {
+                        const float lblSc = 1.50f;
+                        hb.addText(feltX + 14.0f, rowY + 18.0f, lblSc, label, isPlayer ? colGold : colMuted);
+
+                        const float trayX = feltX + 132.0f;
+                        const float trayW = feltW - 254.0f;
+                        const float trayY = rowY + 7.0f;
+                        const float trayH = 38.0f;
+                        hb.addRect(trayX, trayY, trayW, trayH, Vec4{0.02f, 0.11f, 0.06f, 0.92f});
+                        hb.addRectOutline(trayX, trayY, trayW, trayH, 1.1f,
+                                          isPlayer ? Vec4{0.96f, 0.78f, 0.24f, 0.60f} : Vec4{0.68f, 0.74f, 0.82f, 0.35f});
+
+                        const std::string_view cardStr = !cards.empty() ? std::string_view(cards) : std::string_view("--");
+                        float cardSc = 1.85f;
+                        float cardW = hb.measureText(cardStr, cardSc);
+                        if (cardW > trayW - 18.0f && cardW > 1.0f) {
+                            cardSc *= (trayW - 18.0f) / cardW;
+                            cardW = hb.measureText(cardStr, cardSc);
+                        }
+                        hb.addText(trayX + 10.0f, trayY + (trayH - 7.0f * cardSc) * 0.5f, cardSc, cardStr, colWhite);
+
+                        char scoreBuf[24];
+                        if (score > 0) {
+                            std::snprintf(scoreBuf, sizeof(scoreBuf), "(SCORE %2d)", score);
+                        } else {
+                            std::snprintf(scoreBuf, sizeof(scoreBuf), "(SCORE --)");
+                        }
+                        const Vec4 scCol = (score > 21) ? colCoralLoss
+                                         : ((score == 21) ? colGreen
+                                                          : (isPlayer ? colWhite : colGold));
+                        const float scoreW = hb.measureText(scoreBuf, lblSc);
+                        hb.addText(feltX + feltW - 14.0f - scoreW, rowY + 18.0f, lblSc, scoreBuf, scCol);
+                    };
+
+                    drawBjRow(feltY + 10.0f, "DEALER HAND:", hud.bjDealerCards, hud.bjDealerScore, false);
+                    drawBjRow(feltY + 78.0f, "YOUR HAND:  ", hud.bjPlayerCards, hud.bjPlayerScore, true);
+
+                    const bool bjBust = (hud.bjPlayerScore > 21);
+                    drawCasinoStatus(bodyY + 156.0f, "PLACE YOUR BET AND PRESS [SPACE] TO DEAL!", bjBust);
+
+                    const float fSc = 1.45f;
+                    const float fY = footY + (footH - 7.0f * fSc) * 0.5f;
+                    if (hud.casinoPhase == 1) {
+                        static constexpr std::string_view p1 = "[H] HIT   [S] STAND   ";
+                        static constexpr std::string_view p2 = "[D] DOUBLE";
+                        static constexpr std::string_view p3 = "   [X] LEAVE";
+                        const float w1 = hb.measureText(p1, fSc);
+                        const float w2 = hb.measureText(p2, fSc);
+                        const float w3 = hb.measureText(p3, fSc);
+                        const float fx0 = cx - (w1 + w2 + w3) * 0.5f;
+                        hb.addText(fx0, fY, fSc, p1, colWhite);
+                        hb.addText(fx0 + w1, fY, fSc, p2,
+                                   hud.bjCanDouble ? colGold : Vec4{0.42f, 0.45f, 0.50f, 0.72f});
+                        hb.addText(fx0 + w1 + w2, fY, fSc, p3, colWhite);
+                    } else {
+                        static constexpr std::string_view bjFoot = "[Q/E] BET   [SPACE] DEAL   [X] LEAVE";
+                        const float fW = hb.measureText(bjFoot, fSc);
+                        hb.addText(cx - fW * 0.5f, fY, fSc, bjFoot, colGold);
+                    }
+                } else {
+                    // --- GAME 3: EUROPEAN ROULETTE ---
+                    const float medY = bodyY + 48.0f;
+                    const bool spinning = (hud.rouletteSpinTimer > 0.01f);
+                    const float spinPulse = spinning ? (0.5f + 0.5f * std::sin(simTime * 14.0f)) : 0.0f;
+
+                    const Vec4 medColor = (hud.rouletteResultColor == 0)
+                        ? Vec4{0.08f, 0.60f, 0.26f, 0.99f} // GREEN 0
+                        : ((hud.rouletteResultColor == 1)
+                               ? Vec4{0.78f, 0.12f, 0.16f, 0.99f}  // RED
+                               : Vec4{0.11f, 0.12f, 0.15f, 0.99f}); // BLACK
+                    const char* colorWord = (hud.rouletteResultColor == 0)
+                        ? "GREEN"
+                        : ((hud.rouletteResultColor == 1) ? "RED" : "BLACK");
+
+                    // Pulsing golden halo while wheel is spinning
+                    if (spinning) {
+                        hb.addCircle(cx, medY, 45.0f + 5.5f * spinPulse, 32,
+                                     Vec4{1.0f, 0.84f, 0.26f, 0.24f + 0.22f * spinPulse});
+                    }
+                    // Outer mahogany wheel + gold rim + colored inner medallion
+                    hb.addCircle(cx, medY, 44.0f, 32, Vec4{0.18f, 0.06f, 0.04f, 0.98f});
+                    hb.addRing(cx, medY, 40.5f, 44.0f, 32, colGold);
+                    hb.addCircle(cx, medY, 39.0f, 32, medColor);
+                    hb.addRing(cx, medY, 34.0f, 35.5f, 32, Vec4{1.0f, 0.86f, 0.36f, 0.72f});
+
+                    if (spinning) {
+                        const float ballAng = simTime * 11.5f;
+                        const float ballX = cx + std::cos(ballAng) * 38.0f;
+                        const float ballY = medY + std::sin(ballAng) * 38.0f;
+                        hb.addCircle(ballX, ballY, 3.6f, 10, colWhite);
+                    }
+
+                    // Bold result readout plaque across medallion ("RED 19" / "BLACK 26" / "GREEN 0")
+                    char resBuf[24];
+                    std::snprintf(resBuf, sizeof(resBuf), "%s %d", colorWord, std::clamp(hud.rouletteResultNum, 0, 36));
+                    const float plaqueW = 136.0f;
+                    const float plaqueH = 28.0f;
+                    hb.addRect(cx - plaqueW * 0.5f, medY - plaqueH * 0.5f, plaqueW, plaqueH, medColor);
+                    hb.addRectOutline(cx - plaqueW * 0.5f, medY - plaqueH * 0.5f, plaqueW, plaqueH, 1.8f,
+                                      spinning ? Vec4{1.0f, 0.94f, 0.55f, 1.0f} : colGold);
+                    const float resSc = 1.85f;
+                    const float resW = hb.measureText(resBuf, resSc);
+                    hb.addText(cx - resW * 0.5f, medY - 7.0f * resSc * 0.5f, resSc, resBuf, colWhite);
+
+                    // 5 visual bet option pills across a row, highlighting selected rouletteBetChoice in bright gold
+                    static constexpr const char* kBetPills[5] = {
+                        "[1] RED 2X", "[2] BLK 2X", "[3] EVEN 2X", "[4] ODD 2X", "[5] 0/7 18X"
+                    };
+                    static constexpr Vec4 kPillBaseBg[5] = {
+                        {0.42f, 0.08f, 0.10f, 0.92f},
+                        {0.10f, 0.11f, 0.14f, 0.94f},
+                        {0.07f, 0.16f, 0.22f, 0.92f},
+                        {0.14f, 0.12f, 0.24f, 0.92f},
+                        {0.06f, 0.30f, 0.15f, 0.92f}
+                    };
+                    const float pillW = 104.0f;
+                    const float pillH = 34.0f;
+                    const float pillGap = 8.0f;
+                    const float totalPillW = 5.0f * pillW + 4.0f * pillGap;
+                    const float pillStartX = cx - totalPillW * 0.5f;
+                    const float pillY = bodyY + 106.0f;
+
+                    for (int i = 0; i < 5; ++i) {
+                        const float px = pillStartX + float(i) * (pillW + pillGap);
+                        const bool selected = (hud.rouletteBetChoice == i);
+                        if (selected) {
+                            hb.addRect(px - 2.0f, pillY - 2.0f, pillW + 4.0f, pillH + 4.0f,
+                                       Vec4{1.0f, 0.84f, 0.24f, 0.28f});
+                            hb.addRect(px, pillY, pillW, pillH, colGold);
+                            hb.addRectOutline(px, pillY, pillW, pillH, 2.0f, colWhite);
+                        } else {
+                            hb.addRect(px, pillY, pillW, pillH, kPillBaseBg[i]);
+                            hb.addRectOutline(px, pillY, pillW, pillH, 1.1f, colGoldDim);
+                        }
+                        const float pSc = 1.32f;
+                        const float pW = hb.measureText(kBetPills[i], pSc);
+                        hb.addText(px + (pillW - pW) * 0.5f, pillY + (pillH - 7.0f * pSc) * 0.5f,
+                                   pSc, kBetPills[i],
+                                   selected ? Vec4{0.06f, 0.04f, 0.02f, 1.0f} : colWhite,
+                                   !selected);
+                    }
+
+                    drawCasinoStatus(bodyY + 156.0f, "PICK BET [1-5] AND PRESS [SPACE] TO SPIN!", false);
+
+                    static constexpr std::string_view roulFoot =
+                        "[1-5] PICK BET   [Q/E] WAGER   [SPACE] SPIN   [X] LEAVE";
+                    float fSc = 1.38f;
+                    float fW = hb.measureText(roulFoot, fSc);
+                    if (fW > bw - 28.0f && fW > 1.0f) {
+                        fSc *= (bw - 28.0f) / fW;
+                        fW = hb.measureText(roulFoot, fSc);
+                    }
+                    hb.addText(cx - fW * 0.5f, footY + (footH - 7.0f * fSc) * 0.5f, fSc, roulFoot, colGold);
                 }
             }
         }
@@ -6098,7 +6560,8 @@ struct VulkanRenderer::Impl {
                 MeshID::VillaBuilding, MeshID::WarehouseBuilding, MeshID::BankBuilding,
                 MeshID::JewelryStore, MeshID::CornerStore, MeshID::BridgeDeck,
                 MeshID::PierWood, MeshID::EnterableHall, MeshID::PoliceStation,
-                MeshID::Hospital, MeshID::GraveMausoleum, MeshID::BeachBar
+                MeshID::Hospital, MeshID::GraveMausoleum, MeshID::BeachBar,
+                MeshID::HotelCasino, MeshID::SeaCave
             };
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeDepthPrepass);
             for (MeshID mid : kPrepassMeshes) {

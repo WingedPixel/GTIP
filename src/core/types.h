@@ -118,6 +118,13 @@ enum class MeshID : uint32_t {
     RainUmbrella,
     AnimalDog,
     AnimalCat,
+    HotelCasino,
+    SlotMachine,
+    CasinoTable,
+    DeliveryKiosk,
+    DeliveryPackage,
+    RangerKiosk,
+    SeaCave,
     WaterGrid,
     TerrainPatch,
     DecalCube,
@@ -323,7 +330,7 @@ enum class WeaponType : uint32_t {
 struct MinimapBlip {
     float worldX = 0.0f;
     float worldZ = 0.0f;
-    uint32_t kind = 0; // 0=car, 1=police, 2=boat, 3=policeBoat, 4=ped, 5=Bank, 6=Jewelry, 7=Store, 8=Tank, 9=Jet, 10=Helicopter, 11=Zoo, 12=Park, 13=Enterable, 14=PoliceStation, 15=AmusementPark, 16=PoliceHeli, 17=Hospital, 18=Graveyard, 19=BeachBar, 20=Ambulance
+    uint32_t kind = 0; // 0=car, 1=police, 2=boat, 3=policeBoat, 4=ped, 5=Bank, 6=Jewelry, 7=Store, 8=Tank, 9=Jet, 10=Helicopter, 11=Zoo, 12=Park, 13=Enterable, 14=PoliceStation, 15=AmusementPark, 16=PoliceHeli, 17=Hospital, 18=Graveyard, 19=BeachBar, 20=Ambulance, 21=HotelCasino, 22=DeliveryDepot, 23=ZooRanger, 24=MiniGameTarget, 25=SeaCave
 };
 
 struct HUDState {
@@ -370,6 +377,35 @@ struct HUDState {
     float playerYaw = 0.0f;
     std::string statusBanner;
     std::string interactPrompt;
+
+    // Opt-In Active Mini-Game HUD (0=None, 1=Express Delivery, 2=Escaped Zoo Animal Capture)
+    int miniGameType = 0;
+    std::string miniGameTitle;
+    std::string miniGameObjective;
+    float miniGameTimerSec = 0.0f;
+    float miniGameDistM = 0.0f;
+    int miniGameCompleted = 0;
+    int miniGameTotal = 0;
+    int miniGameEarnings = 0;
+
+    // Opt-In Interactive Casino Table HUD (0=None, 1=Slots, 2=Blackjack, 3=Roulette)
+    int casinoGameType = 0;
+    int casinoBet = 100;
+    int casinoLastPayout = 0;
+    int casinoPhase = 0; // 0=ready/betting, 1=playing/spinning, 2=resolved
+    std::string casinoStatus;
+    int slotReels[3] = {5, 5, 5}; // 0=CHERRY, 1=BELL, 2=STAR, 3=BAR, 4=DIAMOND, 5=SEVEN
+    float slotSpinTimer = 0.0f;
+    std::string bjPlayerCards;
+    std::string bjDealerCards;
+    int bjPlayerScore = 0;
+    int bjDealerScore = 0;
+    bool bjCanDouble = false;
+    int rouletteBetChoice = 0;   // 0=RED 2X, 1=BLACK 2X, 2=EVEN 2X, 3=ODD 2X, 4=LUCKY 0/7 18X
+    int rouletteResultNum = 7;   // 0..36
+    int rouletteResultColor = 1; // 0=GREEN, 1=RED, 2=BLACK
+    float rouletteSpinTimer = 0.0f;
+
     std::vector<MinimapBlip> blips;
 };
 

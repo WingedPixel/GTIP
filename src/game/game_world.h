@@ -169,6 +169,27 @@ struct Animal {
     bool isPet = false; // Live house/yard pet Dog or Cat!
 };
 
+struct EscapedZooAnimal {
+    uint32_t id = 0;
+    AnimalSpecies species = AnimalSpecies::Lion;
+    std::string label;
+    Vec3 pos;
+    Vec3 prevPos;
+    Vec2 targetXZ{};
+    float yaw = 0.0f;
+    float prevYaw = 0.0f;
+    float speed = 0.0f;
+    float walkPhase = 0.0f;
+    float prevWalkPhase = 0.0f;
+    float strideAmp = 0.0f;
+    float prevStrideAmp = 0.0f;
+    float scale = 1.0f;
+    float stateTimer = 0.0f;
+    float stunTimer = 0.0f; // >0 when tranquilized for effortless capture!
+    Vec3 tint{1.0f, 1.0f, 1.0f};
+    bool captured = false;
+};
+
 struct Bird {
     uint32_t id = 0;
     bool isPigeon = true; // true = City Pigeon (sidewalk/park forager + startle takeoff), false = Soaring Seagull/Skybird
@@ -418,6 +439,39 @@ private:
     float m_dropTowerTimer = 0.0f;
     uint8_t m_dropTowerPhase = 0; // 0=boarding, 1=climb, 2=pauseTop, 3=freefall, 4=brake
 
+    // Opt-In Express Delivery Mini-Game State (starts ONLY when player presses [E] at Delivery Depot!)
+    bool m_deliveryActive = false;
+    int m_deliveryDropIdx = 0;
+    int m_deliveryTotalDrops = 5;
+    float m_deliveryTimer = 0.0f;
+    int m_deliveryEarnings = 0;
+    std::vector<int> m_deliveryRoute;
+
+    // Opt-In Escaped Zoo Animal Rescue Mini-Game State (starts ONLY when player presses [E] at Zoo Ranger Kiosk!)
+    bool m_zooRescueActive = false;
+    float m_zooRescueTimer = 0.0f;
+    int m_zooRescueCaptured = 0;
+    int m_zooRescueEarnings = 0;
+    std::vector<EscapedZooAnimal> m_escapedAnimals;
+
+    // Opt-In Grand Royal Casino Interactive Table State (starts ONLY when player presses [E] at a table/machine!)
+    int m_casinoActiveGame = 0; // 0=None, 1=Slots, 2=Blackjack, 3=Roulette
+    int m_casinoBet = 100;
+    int m_casinoLastPayout = 0;
+    int m_casinoPhase = 0; // 0=betting/ready, 1=playing/spinning, 2=resolved
+    std::string m_casinoStatus;
+    int m_slotReels[3] = {5, 5, 5};
+    int m_slotFinalReels[3] = {5, 5, 5};
+    float m_slotSpinTimer = 0.0f;
+    std::vector<int> m_bjDeck;
+    std::vector<int> m_bjPlayerHand;
+    std::vector<int> m_bjDealerHand;
+    bool m_bjDoubled = false;
+    int m_rouletteBetChoice = 0;
+    int m_rouletteResultNum = 7;
+    int m_rouletteFinalNum = 7;
+    float m_rouletteSpinTimer = 0.0f;
+
     // Entities
     std::vector<Vehicle> m_vehicles;
     std::vector<Pedestrian> m_peds;
@@ -512,6 +566,14 @@ private:
     void updateBeeHives(float dt);
     void updateAmusementPark(float dt);
     void updateAmbulanceSystem(float dt);
+    void updateMiniGames(float dt, const InputState& input);
+    void updateCasinoSession(float dt, const InputState& input);
+    void startDeliveryMiniGame();
+    void cancelDeliveryMiniGame(const char* reason);
+    void startZooRescueMiniGame();
+    void cancelZooRescueMiniGame(const char* reason);
+    void openCasinoGame(int gameType);
+    void closeCasinoGame();
     void triggerPoliceStationSwarm(const char* reason);
     void updatePoliceHeliAI(Vehicle& h, float dt, bool& anyPoliceHasLOS);
     void updateBoatPhysics(Vehicle& b, float dt, float throttle, float steer);

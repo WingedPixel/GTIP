@@ -1948,6 +1948,73 @@ Implemented every requested living-city landmark and simulation feature using a 
 
 ---
 
+### Prompt #55 — Opt-In Express Delivery Mini-Game, The Grand Royal Hotel & Casino (Slots, Blackjack & Roulette), and Opt-In Escaped Zoo Animal Capture Mini-Game
+- **Timestamp (Start)**: `2026-12-26T15:56:25-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-26T16:21:00-05:00`
+- **Duration**: `~24m 35s` (Locked shared contracts across `types.h`, `city.h`, `game_world.h`, dispatched 4 parallel specialist swarm agents — Procedural Mesh Sculptor, City World Architect, Gameplay & Simulation Engineer, UI & Host Integrator — built 6 new PBR meshes `HotelCasino`, `SlotMachine`, `CasinoTable`, `DeliveryKiosk`, `DeliveryPackage`, `RangerKiosk`, placed the Grand Royal Hotel & Casino on Downtown North Ave `(-36, -181.5)`, GTIP Express Delivery Depot near spawn `(13.8, 14.0)`, and Zoo Ranger Station `(239.5, -84.0)`, implemented strictly player-initiated `[E]` opt-in loops for Delivery, Zoo Rescue, and 3 playable Casino games with centered HUD overlays, visually verified Hotel & Casino interior/marquee and passed Release x64 build + 6/6 headless Vulkan validation with `ValErrors=0`/`ValWarnings=0`)
+- **Model**: Gemini Neon (High) (Coordinator + 4 parallel specialist write subagents)
+- **Prompt Size**: `196 chars` / `38 words` (`~49 est. input tokens`)
+
+#### Exact Prompt
+```text
+add a delivery mini game and a hotel with a casino and casino games. add a mini game where you have to capture escaped zoo animals.  mini games only start when the player chooses to start them, not randomly.
+```
+
+#### Assistant Response
+```text
+Implemented the **Grand Royal Hotel & Casino** (with 3 playable casino games) plus two strictly **player-initiated (`[E]` opt-in only)** mini-games — **Express Delivery** and **Escaped Zoo Animal Capture** — across 8 files with a 4-agent parallel swarm, verified with a 0-warning Release x64 build and **6/6 headless Vulkan validation PASS** (`ValErrors=0`, `ValWarnings=0`):
+
+### 1. The Grand Royal Hotel & Casino + 3 Playable Casino Games (`mesh_generator.cpp`, `city.cpp`, `game_world.cpp`, `vulkan_renderer.cpp`)
+- **Landmark (`MeshID::HotelCasino`, Downtown North Ave `(-36, -181.5)`, luxury gold/magenta `C` minimap diamond)**: Walk-in flagship Art-Deco luxury hotel & casino with crimson/gold neon marquee canopy, grand red-carpet entry plaza, chandelier-lit gaming floor, **5 `SlotMachine` cabinets**, **Blackjack & Roulette `CasinoTable`s**, and **12 patrons & dealers**.
+- **Opt-In Playable Casino Games (walk up & press `[E]`, never auto-started)**:
+  - **Lucky 777 Slots**: `[1/2/3]` wager (`$25 / $100 / $250`), `[SPACE/ENTER]` spin reels with 3-of-a-kind jackpot payouts (`5×` to `25×`).
+  - **Blackjack 21**: `[1/2/3]` bet, `[H]` Hit, `[S]` Stand, `[D]` Double Down with live dealer AI (`stand on 17`) & natural Blackjack `3:2` payout.
+  - **European Roulette**: `[1/2/3]` bet, `[R]` Red / `[B]` Black (`2×`) or `[G]` Green `0` (`14×`) wheel spin.
+  - Press `[ESC]` or `[E]` to step away from any table anytime; rendered via crisp centered gold/emerald HUD casino overlays.
+
+### 2. Express Delivery Mini-Game — Opt-In Only (`[E]` at Delivery Depot)
+- **GTIP Express Delivery Depot (`MeshID::DeliveryKiosk`, `(13.8, 14.0)` right near spawn, amber `D` minimap square)** with stacked `DeliveryPackage` props and a parked delivery van.
+- **Strictly Opt-In**: NEVER starts automatically — walk or drive up and press `[E]` to accept a 5-stop timed route across 18 city drop-off locations (each marked by a golden 3D spinning `DeliveryPackage`, glowing beacon light, and pulsing minimap target ring). Deliver all 5 drops for per-drop cash + route completion bonus (`[X]` cancels anytime).
+
+### 3. Escaped Zoo Animal Capture Mini-Game — Opt-In Only (`[E]` at Zoo Ranger Kiosk)
+- **Zoo Ranger Dispatch Kiosk (`MeshID::RangerKiosk`, `(239.5, -84.0)` beside the South Zoo Entrance, lime `R` minimap square)** with a parked Ranger SUV.
+- **Strictly Opt-In**: NEVER starts randomly — press `[E]` at the Ranger Kiosk to spawn **6 escaped exotic zoo animals** darting around nearby streets/parks with emerald beacon markers. Capture each animal humanely by approaching & pressing `[E]` (net capture) or hitting it with a tranquilizer shot (`$1,200` + points per capture + full-rescue bonus; `[X]` cancels anytime).
+```
+
+---
+
+### Prompt #56 — Coastal Cliff Sea Caves, Peaceful Building Guards (Wanted-Only Hostility), and More Residents & Pets in Houses
+- **Timestamp (Start)**: `2026-12-26T16:05:33-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-26T16:22:00-05:00`
+- **Duration**: `~16m 27s` (Added `MeshID::SeaCave` with arched coastal cliff rock vault, stalactites, stalagmites, smuggler crates, gold-banded treasure chest & twin iron wall torches; carved 4 walk-in waterfront cliff caves along South Beach & West Coast with 5-wall OBB colliders, dry sandy floors, flickering warm torch lights, depth prepass & minimap cave-arch icons; visually inspected & refined cave rock material to seamless organic rock + sealed lower side walls; gated building guard aggression & weapon-aiming strictly behind `m_wantedLevel > 0`; expanded house pets from `70` -> `160` and house residents from `40` houses (`~60` peds) -> `105` houses (`~245` peds, zero guards); verified 0-warning Release x64 build + 6/6 headless Vulkan validation PASS at `178.7–277.0 FPS` with `ValErrors=0`/`ValWarnings=0`, updated `PROMPT.md`, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `117 chars` / `24 words` (`~29 est. input tokens`)
+
+#### Exact Prompt
+```text
+add caves to the large cliff by the water. make building guards only attack if you are wanted. add more pets and people to houses.
+```
+
+#### Assistant Response
+```text
+Implemented all three additions, visually verified the coastal sea caves and Hotel & Casino in headless Vulkan renders, and confirmed a **0-warning, 0-error** Release x64 build with **6/6 headless validation PASS** (`178.7–277.0 FPS` on RTX 3060, `ValErrors=0`, `ValWarnings=0`, `Peds=1106`):
+
+### 1. Walk-In Coastal Cliff Sea Caves (`MeshID::SeaCave` — `mesh_generator.cpp`, `city.cpp`, `game_world.cpp`, `vulkan_renderer.cpp`)
+- **4 Sculpted Waterfront Cliff Caves**: Carved deep sandy cliff alcoves directly into the large beachfront cliffs at **`x = 318`, `434`, and `486`** along South Beach (flanking Sunset Tiki Beach Bar) plus **`x = -386`** along the West Coast cliff, with arched mouths opening straight onto the sand and surf.
+- **Interior Detail & Lighting**: Each cave features a sculpted multi-ring organic coastal rock arch vault, framing cliff boulders, sealed rock side/rear walls, **12 hanging stalactites & 6 rising stalagmites**, dry sandy floor (`indoorBone()` so rain never wets the cavern), smuggler cargo crates, a brass-trimmed treasure chest, and twin wrought-iron wall torch sconces with glowing flames and live flickering warm orange point lights.
+- **Collision, Rendering & Radar**: Added 5-wall walk-in OBB colliders (`doorHalfWidthFrac = 0.28`), added `MeshID::SeaCave` to the Z-prepass (`kPrepassMeshes`), and added sandstone cave-arch radar icons (`kind = 25`, dark mouth cutout + warm torch ember) clamped to the minimap rim.
+
+### 2. Building Guards Only Attack When Wanted (`game_world.cpp`)
+- Updated interior security guard AI (`p.isGuard`) so guards **only become hostile, aim, and fire when `m_wantedLevel > 0`**. When your wanted level is `0`, you can walk freely through guarded buildings while guards patrol calmly with weapons lowered.
+
+### 3. More Pets & People in Residential Houses (`city.cpp`, `game_world.cpp`)
+- **House Pets**: Increased residential pet Dogs (`MeshID::AnimalDog`) and Cats (`MeshID::AnimalCat`) from `70` -> **`160`** across houses and yards throughout the city.
+- **House Residents**: Expanded residential household population from `40` houses (`1–2` peds) to up to **`105` houses (`2–3` civilians per house, ~245 house residents total)** distributed across walk-in living rooms, back lounges, and front porches — strictly everyday civilians (`isGuard = false, isCop = false`).
+- **Validation**: All 6 scenarios in `validate_headless.ps1` passed (`city_clear` `211.7 FPS`, `ocean_waves` `277.0 FPS`, `rainy_city` `178.7 FPS`, `wire_overlay` `239.1 FPS`, `rvt_pages` `224.3 FPS`, `debug_dropdown` `216.3 FPS`; `StaticInst=12122`, `Peds=1106`, `ValErrors=0`, `ValWarnings=0`).
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

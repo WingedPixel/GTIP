@@ -2201,6 +2201,10 @@ void CityWorld::generate(uint32_t seed) {
     m_hospital = HospitalInfo{};
     m_graveyard = GraveyardInfo{};
     m_beachBar = BeachBarInfo{};
+    m_hotelCasino = HotelCasinoInfo{};
+    m_deliveryDepot = DeliveryDepotInfo{};
+    m_zooRanger = ZooRangerInfo{};
+    m_seaCaves.clear();
     m_houses.clear();
     m_beachSpots.clear();
     m_allBuildingInteriors.clear();
@@ -2738,6 +2742,9 @@ void CityWorld::generate(uint32_t seed) {
                     float zcx = 252.0f, zcz = -180.0f;
                     zooCampusY = std::max(GROUND_LEVEL + 0.5f, sampleHeightGridBilinear(m_heightmap, zcx, zcz));
                     m_carvedPads.push_back(BuildingPad{zcx, zcz, 94.0f, 94.0f, 0.0f, zooCampusY, 24.0f, kBiomeGrass});
+                    // Flat entrance pads flanking South Zoo Archway for Ranger Dispatch Kiosk & SUV bay
+                    m_carvedPads.push_back(BuildingPad{239.5f, -84.0f, 2.8f, 2.4f, 0.0f, zooCampusY, 3.5f, kBiomeGrass});
+                    m_carvedPads.push_back(BuildingPad{264.0f, -82.0f, 3.0f, 3.5f, 0.0f, zooCampusY, 3.5f, kBiomeGrass});
                     m_zooCenter = {zcx, zooCampusY, zcz};
 
                     // Trees & habitat props inside the 6 Zoo enclosures (placed cleanly around viewing paths)
@@ -2888,6 +2895,71 @@ void CityWorld::generate(uint32_t seed) {
             }
 
             // =================================================================
+            // THE GRAND ROYAL HOTEL & CASINO (Downtown North Ave: bx=-1, bz=-3!)
+            //   Flagship Art-Deco luxury hotel & walk-in gaming casino floor
+            //   with Slot Machines, Blackjack & Roulette tables, neon marquee
+            //   canopy & grand red-carpet entrance plaza!
+            // =================================================================
+            if (bx == -1 && bz == -3) {
+                float hcW = 40.0f, hcH = 48.0f, hcD = 28.0f;
+                float hcCx = cx, hcCz = cz - 1.5f; // (-36.0, -181.5)
+                float hS = sampleHeightGridBilinear(m_heightmap, cx, cz + 28.0f);
+                float hN = sampleHeightGridBilinear(m_heightmap, cx, cz - 28.0f);
+                float hW_road = sampleHeightGridBilinear(m_heightmap, cx - 28.0f, cz);
+                float hE_road = sampleHeightGridBilinear(m_heightmap, cx + 28.0f, cz);
+                float hcPadY = std::max(GROUND_LEVEL + 0.15f, 0.45f * hS + 0.20f * hW_road + 0.20f * hE_road + 0.15f * hN);
+
+                // Flat luxury marble/concrete hotel plaza flush with surrounding Downtown avenues
+                m_carvedPads.push_back(BuildingPad{cx, cz, 23.5f, 23.5f, 0.0f, hcPadY, 3.5f, kBiomeUrban});
+
+                PendingBuilding hcb;
+                hcb.mesh = MeshID::HotelCasino;
+                hcb.cx = hcCx; hcb.cz = hcCz; hcb.padY = hcPadY;
+                hcb.yaw = 0.0f; // Faces South (+Z) onto Downtown North Ave!
+                hcb.w = hcW; hcb.h = hcH; hcb.d = hcD;
+                hcb.tint = {0.98f, 0.94f, 0.86f};
+                hcb.mat = MaterialType::MarbleStorefront;
+                hcb.rough = 0.28f; hcb.metal = 0.24f; hcb.emissive = 0.65f;
+                hcb.dist = DistrictType::Downtown;
+                hcb.colliderScale = 0.485f;
+                pendingBuildings.push_back(hcb);
+
+                m_hotelCasino.valid = true;
+                m_hotelCasino.center = {hcCx, hcPadY, hcCz};
+                m_hotelCasino.doorPos = {hcCx, hcPadY, hcCz + hcD * 0.5f + 2.2f};
+                m_hotelCasino.slotPos = {hcCx - 11.5f, hcPadY, hcCz + 1.0f};
+                m_hotelCasino.blackjackPos = {hcCx, hcPadY, hcCz - 1.5f};
+                m_hotelCasino.roulettePos = {hcCx + 11.5f, hcPadY, hcCz + 1.0f};
+                m_hotelCasino.facingYaw = 0.0f;
+                m_hotelCasino.halfW = hcW * 0.5f;
+                m_hotelCasino.halfD = hcD * 0.5f;
+                m_hotelCasino.padY = hcPadY;
+                m_hotelCasino.guestSpawns = {
+                    // 6 casino patrons inside the walk-in gaming floor
+                    {hcCx - 10.2f, hcPadY, hcCz + 3.2f},
+                    {hcCx - 10.2f, hcPadY, hcCz - 1.2f},
+                    {hcCx - 2.6f,  hcPadY, hcCz + 1.4f},
+                    {hcCx + 2.6f,  hcPadY, hcCz + 1.4f},
+                    {hcCx + 8.5f,  hcPadY, hcCz + 2.8f},
+                    {hcCx + 8.5f,  hcPadY, hcCz - 1.8f},
+                    // 4 VIP guests & valet patrons on the red-carpet entry plaza
+                    {hcCx - 6.5f,  hcPadY, hcCz + hcD * 0.5f + 3.8f},
+                    {hcCx + 6.5f,  hcPadY, hcCz + hcD * 0.5f + 3.8f},
+                    {hcCx - 11.0f, hcPadY, hcCz + hcD * 0.5f + 5.8f},
+                    {hcCx + 11.0f, hcPadY, hcCz + hcD * 0.5f + 5.8f}
+                };
+
+                // Framing palms, ornamental hedges & marble plaza benches flanking the red-carpet drive
+                queuePalm(hcCx - 19.5f, hcCz + 17.5f, 1.02f, 0.35f);
+                queuePalm(hcCx + 19.5f, hcCz + 17.5f, 1.02f, 2.45f);
+                queueBush(hcCx - 15.0f, hcCz + 16.0f, 0.92f);
+                queueBush(hcCx + 15.0f, hcCz + 16.0f, 0.92f);
+                queueBench(hcCx - 13.0f, hcCz + 19.5f, 0.0f);
+                queueBench(hcCx + 13.0f, hcCz + 19.5f, 0.0f);
+                continue;
+            }
+
+            // =================================================================
             // 4 WALK-IN ENTERABLE GUARDED BUILDINGS (Open Front Door + Interior Vault + Armed Guards!)
             // =================================================================
             const char* enterableName = nullptr;
@@ -3028,7 +3100,13 @@ void CityWorld::generate(uint32_t seed) {
                     b.dist = dist;
                     registerBuildingWithPad(b, 5.2f);
 
-                    queueTree(cx - 22.5f, cz - 22.5f, 1.05f);
+                    if (bx == 0 && bz == 0) {
+                        // Reserve crisp flat corner plaza apron at (13.8, 14.0) for GTIP Express Delivery Depot Kiosk!
+                        float dkY = std::max(GROUND_LEVEL + 0.15f, sampleHeightGridBilinear(m_heightmap, 13.8f, 14.0f));
+                        m_carvedPads.push_back(BuildingPad{13.8f, 14.0f, 1.6f, 1.8f, 0.0f, dkY, 1.8f, kBiomeUrban});
+                    } else {
+                        queueTree(cx - 22.5f, cz - 22.5f, 1.05f);
+                    }
                     queueTree(cx + 22.5f, cz + 22.5f, 1.05f);
                     queueBush(cx - 21.5f, cz + 21.5f, 1.00f);
                     queueBush(cx + 21.5f, cz - 21.5f, 1.00f);
@@ -3302,6 +3380,33 @@ void CityWorld::generate(uint32_t seed) {
         queuePalm(barCx + 11.2f, barCz - 6.8f, 1.20f, 2.20f);
         queuePalm(barCx - 11.8f, barCz + 6.8f, 1.10f, 4.10f);
         queuePalm(barCx + 11.8f, barCz + 6.8f, 1.14f, 5.50f);
+    }
+
+    {
+        // 3. Coastal Sea Caves carved directly into the large waterfront cliffs along South Beach & West Coast!
+        const std::array<float, 4> caveXs = {{318.0f, 434.0f, 486.0f, -386.0f}};
+        for (float cxCave : caveXs) {
+            float zShore = 632.0f;
+            const float zScanStart = (cxCave < 0.0f) ? 550.0f : 560.0f;
+            for (float zTest = zScanStart; zTest <= 665.0f; zTest += 1.0f) {
+                if (sampleHeightGridBilinear(m_heightmap, cxCave, zTest) <= 0.15f) {
+                    zShore = zTest;
+                    break;
+                }
+            }
+            const float caveCz   = zShore - 23.0f;
+            const float cavePadY = 1.65f;
+            // Carve deep flat sandy cavern alcove right into the steep cliff face!
+            m_carvedPads.push_back(BuildingPad{cxCave, caveCz, 11.0f, 12.0f, 0.0f, cavePadY, 9.5f, kBiomeSand});
+            SeaCaveInfo sc{};
+            sc.center   = {cxCave, cavePadY, caveCz};
+            sc.mouthPos = {cxCave, cavePadY, caveCz + 13.0f};
+            sc.floorY   = cavePadY;
+            sc.yaw      = 0.0f; // Arched cave mouth faces South (+Z) straight onto the sandy beach & waves!
+            sc.halfW    = 12.0f;
+            sc.halfD    = 13.0f;
+            m_seaCaves.push_back(sc);
+        }
     }
 
     // ------------------------------------------------------------------------
@@ -3949,7 +4054,8 @@ void CityWorld::generate(uint32_t seed) {
                                                      : Vec2{-(ROAD_WIDTH * 0.5f + 1.85f), 0.0f});
                 if (evaluateSolidLandSignedDist(tp.x, tp.y) > 5.0f && (sampleFeatureMask(tp.x, tp.y) & 2u) == 0u &&
                     !(tp.x > -128.0f && tp.x < -88.0f && tp.y > 118.0f && tp.y < 146.0f) &&
-                    !(tp.x >   16.0f && tp.x <  56.0f && tp.y > -168.0f && tp.y < -140.0f)) {
+                    !(tp.x >   16.0f && tp.x <  56.0f && tp.y > -168.0f && tp.y < -140.0f) &&
+                    !(tp.x >  -56.0f && tp.x < -16.0f && tp.y > -168.0f && tp.y < -140.0f)) {
                     float ty = getGroundHeight(tp.x, tp.y) + 0.04f;
                     if (coastalAv || (!alongX && gx == 0)) {
                         Mat4 pm = Mat4::trs({tp.x, ty, tp.y}, rng.range(0.0f, TWO_PI), 0.0f, 0.0f, Vec3(rng.range(0.88f, 1.08f)));
@@ -4384,6 +4490,7 @@ void CityWorld::generate(uint32_t seed) {
         float doorHalfWidthFrac = 0.15f;
         switch (b.mesh) {
             case MeshID::VillaBuilding:
+            case MeshID::HotelCasino:
                 doorHalfWidthFrac = 0.17f;
                 break;
             case MeshID::WarehouseBuilding:
@@ -4430,7 +4537,11 @@ void CityWorld::generate(uint32_t seed) {
         db.mesh              = b.mesh;
         db.baseTint          = m_staticInstances[bInstIdx].albedoTint;
         db.material          = b.mat;
-        if (b.mesh == MeshID::Hospital) {
+        if (b.mesh == MeshID::HotelCasino) {
+            db.maxHealth  = 1100.0f;
+            db.pointValue = 10000;
+            m_hotelCasino.destructibleIdx = static_cast<int32_t>(m_destructibleBuildings.size());
+        } else if (b.mesh == MeshID::Hospital) {
             db.maxHealth  = 950.0f;
             db.pointValue = 8000;
             m_hospital.destructibleIdx = static_cast<int32_t>(m_destructibleBuildings.size());
@@ -4491,6 +4602,75 @@ void CityWorld::generate(uint32_t seed) {
             // Hospital plaza visitor spawns
             m_pedSpawnPoints.push_back({b.cx - 8.5f, b.padY, b.cz + b.d * 0.5f + 3.2f});
             m_pedSpawnPoints.push_back({b.cx + 8.5f, b.padY, b.cz + b.d * 0.5f + 3.2f});
+        }
+
+        if (b.mesh == MeshID::HotelCasino) {
+            // Luxury gold & magenta neon marquee sign bars across the front canopy & skyline crown
+            const float canopyFrontZ = b.cz + b.d * 0.5f + 1.25f;
+            const float facadeFrontZ = b.cz + b.d * 0.5f + 0.26f;
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::GroundQuad,
+                Mat4::trs({b.cx, b.padY + 7.20f, canopyFrontZ}, 0.0f, 0.0f, 0.0f, {16.5f, 0.65f, 0.24f}),
+                {1.00f, 0.82f, 0.24f}, MaterialType::EmissiveNeon, 0.14f, 0.0f, 4.6f, false
+            ));
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::GroundQuad,
+                Mat4::trs({b.cx, b.padY + 7.95f, canopyFrontZ}, 0.0f, 0.0f, 0.0f, {14.0f, 0.42f, 0.22f}),
+                {1.00f, 0.18f, 0.72f}, MaterialType::EmissiveNeon, 0.14f, 0.0f, 4.8f, false
+            ));
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::GroundQuad,
+                Mat4::trs({b.cx, b.padY + b.h * 0.88f, facadeFrontZ}, 0.0f, 0.0f, 0.0f, {18.0f, 1.05f, 0.26f}),
+                {1.00f, 0.84f, 0.28f}, MaterialType::EmissiveNeon, 0.14f, 0.0f, 4.6f, false
+            ));
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::GroundQuad,
+                Mat4::trs({b.cx, b.padY + b.h * 0.845f, facadeFrontZ}, 0.0f, 0.0f, 0.0f, {15.0f, 0.48f, 0.24f}),
+                {1.00f, 0.20f, 0.76f}, MaterialType::EmissiveNeon, 0.14f, 0.0f, 4.4f, false
+            ));
+
+            // Twin glowing golden entrance globe pillars flanking the grand red-carpet entry
+            for (float sx : {-1.0f, 1.0f}) {
+                Vec3 lampPos{b.cx + sx * 7.8f, b.padY + 3.15f, b.cz + b.d * 0.5f + 2.4f};
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::CoasterPillar,
+                    Mat4::trs({lampPos.x, b.padY, lampPos.z}, 0.0f, 0.0f, 0.0f, {0.42f, 3.05f, 0.42f}),
+                    {0.92f, 0.76f, 0.34f}, MaterialType::WoodMetal, 0.28f, 0.78f, 0.0f, true
+                ));
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::TrafficSignalBulb,
+                    Mat4::trs(lampPos, 0.0f, 0.0f, 0.0f, {3.0f, 3.0f, 3.0f}),
+                    {1.00f, 0.84f, 0.28f}, MaterialType::EmissiveNeon, 0.14f, 0.0f, 4.8f, false
+                ));
+                m_streetLamps.push_back(StreetLampInfo{{lampPos.x, lampPos.y + 0.6f, lampPos.z}, 0.0f});
+            }
+
+            // Inside Walk-In Casino Floor:
+            //   1) Row of 5 glowing Slot Machines along the West wing (facing East +X)
+            for (int s = 0; s < 5; ++s) {
+                float sz = b.cz - 4.0f + float(s) * 2.0f;
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::SlotMachine,
+                    Mat4::trs({b.cx - 13.5f, b.padY + 0.04f, sz}, HALF_PI, 0.0f, 0.0f, Vec3(1.0f)),
+                    {0.98f, 0.84f, 0.42f}, MaterialType::WoodMetal, 0.28f, 0.45f, 0.85f, true
+                ));
+            }
+            //   2) Blackjack Casino Table at center of walk-in casino floor (facing South +Z, emerald felt)
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::CasinoTable,
+                Mat4::trs({m_hotelCasino.blackjackPos.x, b.padY + 0.04f, m_hotelCasino.blackjackPos.z}, 0.0f, 0.0f, 0.0f, Vec3(1.0f)),
+                {0.14f, 0.72f, 0.34f}, MaterialType::WoodMetal, 0.48f, 0.14f, 0.12f, true
+            ));
+            //   3) Roulette Casino Table in East wing of walk-in casino floor (facing West -X, crimson/gold felt)
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::CasinoTable,
+                Mat4::trs({m_hotelCasino.roulettePos.x, b.padY + 0.04f, m_hotelCasino.roulettePos.z}, -HALF_PI, 0.0f, 0.0f, Vec3(1.0f)),
+                {0.82f, 0.18f, 0.24f}, MaterialType::WoodMetal, 0.48f, 0.14f, 0.12f, true
+            ));
+
+            // Hotel & Casino red-carpet plaza guest spawns
+            m_pedSpawnPoints.push_back({b.cx - 8.5f, b.padY, b.cz + b.d * 0.5f + 4.2f});
+            m_pedSpawnPoints.push_back({b.cx + 8.5f, b.padY, b.cz + b.d * 0.5f + 4.2f});
         }
 
         if (b.mesh == MeshID::PoliceStation) {
@@ -5082,6 +5262,32 @@ void CityWorld::generate(uint32_t seed) {
         m_pedSpawnPoints.push_back({barCx + 3.5f, barPadY, barCz + 8.0f});
     }
 
+    // Emit the 4 Walk-In Coastal Sea Caves in the Waterfront Cliffs (arched cave mouths + smuggler torch flames!)
+    for (const auto& sc : m_seaCaves) {
+        const float cw = sc.halfW * 2.0f;
+        const float ch = 13.5f;
+        const float cd = sc.halfD * 2.0f;
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::SeaCave,
+            Mat4::trs({sc.center.x, sc.floorY, sc.center.z}, sc.yaw, 0.0f, 0.0f, {cw, ch, cd}),
+            {1.10f, 1.02f, 0.92f}, MaterialType::FabricSkin, 0.94f, 0.02f, 0.0f, true
+        ));
+
+        int32_t caveColFirst = -1, caveColCount = 0;
+        addWalkInBuildingColliders(sc.center.x, sc.center.z, sc.floorY, cw, ch, cd, sc.yaw,
+                                   DistrictType::BeachCoast, 0.28f, caveColFirst, caveColCount);
+
+        // Twin glowing torch flames mounted on the inner cavern walls
+        for (float side : {-1.0f, 1.0f}) {
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::TrafficSignalBulb,
+                Mat4::trs({sc.center.x + side * (cw * 0.22f), sc.floorY + ch * 0.36f, sc.center.z + cd * 0.06f},
+                          0.0f, 0.0f, 0.0f, Vec3(2.1f)),
+                {1.00f, 0.58f, 0.16f}, MaterialType::EmissiveNeon, 0.15f, 0.0f, 5.2f, false
+            ));
+        }
+    }
+
     // Populate 24 Sunny Beach Umbrella & Shallow-Surf Swimmer Spots across BOTH sandy beaches!
     {
         const std::array<Vec3, 7> umbrellaPalette = {{
@@ -5147,6 +5353,123 @@ void CityWorld::generate(uint32_t seed) {
         };
         for (float bx : pierBeachXs) {
             addBeachSpotAtX(bx, 592.0f, 665.0f, colorIdx++);
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // PHASE 6E: GTIP Express Delivery Depot Kiosk (13.8, 14.0) &
+    //           Zoo Ranger Dispatch Kiosk (239.5, -84.0)
+    // ------------------------------------------------------------------------
+    {
+        // 1. GTIP Express Delivery Depot Kiosk on open Downtown corner plaza near Player Spawn (0, 12)
+        const float dkX = 13.8f;
+        const float dkZ = 14.0f;
+        const float ky  = getGroundHeight(dkX, dkZ);
+        const float vy  = getGroundHeight(6.2f, 14.0f);
+
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::DeliveryKiosk,
+            Mat4::trs({dkX, ky, dkZ}, -HALF_PI, 0.0f, 0.0f, Vec3(1.0f)),
+            {0.98f, 0.78f, 0.34f}, MaterialType::WoodMetal, 0.44f, 0.24f, 0.28f, true
+        ));
+        // Compact physical collider on kiosk core (leaves full counter & walkway clear!)
+        addCollider(AABB{{dkX - 1.25f, ky - 1.0f, dkZ - 1.25f}, {dkX + 1.25f, ky + 3.2f, dkZ + 1.25f}}, DistrictType::Downtown, false);
+
+        // 2 stacked DeliveryPackage props sitting neatly beside the Delivery Kiosk
+        const float pkgY = getGroundHeight(14.2f, 16.0f);
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::DeliveryPackage,
+            Mat4::trs({14.2f, pkgY, 16.0f}, 0.24f, 0.0f, 0.0f, Vec3(1.0f)),
+            {0.88f, 0.72f, 0.48f}, MaterialType::WoodMetal, 0.76f, 0.04f, 0.0f, true
+        ));
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::DeliveryPackage,
+            Mat4::trs({14.15f, pkgY + 0.56f, 16.05f}, -0.32f, 0.0f, 0.0f, Vec3(0.86f)),
+            {0.84f, 0.66f, 0.42f}, MaterialType::WoodMetal, 0.76f, 0.04f, 0.0f, true
+        ));
+        // Glowing warm amber neon beacon bulb above the Delivery Kiosk awning
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::TrafficSignalBulb,
+            Mat4::trs({dkX, ky + 3.65f, dkZ}, 0.0f, 0.0f, 0.0f, {2.2f, 2.2f, 2.2f}),
+            {1.00f, 0.72f, 0.14f}, MaterialType::EmissiveNeon, 0.14f, 0.0f, 4.6f, false
+        ));
+        m_streetLamps.push_back(StreetLampInfo{{dkX, ky + 3.85f, dkZ}, -HALF_PI});
+
+        m_deliveryDepot.valid       = true;
+        m_deliveryDepot.kioskPos    = {dkX, ky, dkZ};
+        m_deliveryDepot.vanSpawnPos = {6.2f, vy, 14.0f};
+        m_deliveryDepot.vanYaw      = PI;
+
+        auto pushDropPoint = [&](float x, float z, const char* label) {
+            float dy = getGroundHeight(x, z);
+            m_deliveryDepot.dropPoints.push_back(DeliveryDropPoint{{x, dy, z}, label});
+        };
+        // 18 Curated City-Wide Delivery Drop Points on verified open curb/plaza coordinates
+        pushDropPoint(-108.0f,  131.0f, "Police HQ Front Plaza");
+        pushDropPoint(  36.0f, -157.5f, "General Hospital ER Plaza");
+        pushDropPoint( -36.0f, -158.0f, "Grand Royal Hotel & Casino");
+        pushDropPoint(-144.0f,  -65.5f, "Emerald Central Park Fountain");
+        pushDropPoint( 252.0f,  -79.0f, "Grand Theft City Zoo Gate");
+        pushDropPoint(-268.0f,  466.0f, "Sunset Pier Amusement Park Entrance");
+        pushDropPoint( 380.0f,  588.5f, "Sunset Tiki Beach Bar");
+        pushDropPoint(  24.0f,  166.0f, "Harbor Marina Promenade");
+        pushDropPoint(-210.0f,  296.0f, "Warehouse District Freight Yard");
+        pushDropPoint(-318.0f, -234.0f, "Whispering Willows Graveyard Gate");
+        pushDropPoint(  36.0f,  -81.5f, "Crown Jewelers");
+        pushDropPoint(  81.5f,   36.0f, "Federal IP Reserve Bank");
+        pushDropPoint(-180.0f,  134.0f, "Metro Trust Bank");
+        pushDropPoint( 180.0f,  134.0f, "Harbor Capital Bank");
+        pushDropPoint( -36.0f,  -82.0f, "Grand Ave Cafe");
+        pushDropPoint( 108.0f,  134.0f, "Pier Market");
+        pushDropPoint( 432.0f,  396.0f, "East Coastal Bridge South Plaza");
+        pushDropPoint(-392.0f,  -62.0f, "West Hills Scenic Overlook");
+
+        // 2. Zoo Ranger Dispatch Kiosk right beside the South Main Zoo Entrance Archway (252, -88)
+        const float rkX = 239.5f;
+        const float rkZ = -84.0f;
+        const float ry  = getGroundHeight(rkX, rkZ);
+        const float sy  = getGroundHeight(264.0f, -82.0f);
+
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::RangerKiosk,
+            Mat4::trs({rkX, ry, rkZ}, 0.0f, 0.0f, 0.0f, Vec3(1.0f)),
+            {0.94f, 0.98f, 0.90f}, MaterialType::WoodMetal, 0.52f, 0.14f, 0.22f, true
+        ));
+        addCollider(AABB{{rkX - 1.25f, ry - 1.0f, rkZ - 1.25f}, {rkX + 1.25f, ry + 3.2f, rkZ + 1.25f}}, DistrictType::Zoo, false);
+
+        // Glowing lime-emerald beacon bulb on the Ranger Station roof fascia
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::TrafficSignalBulb,
+            Mat4::trs({rkX, ry + 3.65f, rkZ + 1.15f}, 0.0f, 0.0f, 0.0f, {2.2f, 2.2f, 2.2f}),
+            {0.22f, 1.00f, 0.42f}, MaterialType::EmissiveNeon, 0.14f, 0.0f, 4.8f, false
+        ));
+        m_streetLamps.push_back(StreetLampInfo{{rkX, ry + 3.85f, rkZ + 1.15f}, 0.0f});
+
+        m_zooRanger.valid       = true;
+        m_zooRanger.kioskPos    = {rkX, ry, rkZ};
+        m_zooRanger.suvSpawnPos = {264.0f, sy, -82.0f};
+        m_zooRanger.suvYaw      = 0.0f;
+
+        // 12 Lively Escaped-Animal Waypoints on verified dry streets, plazas & parks
+        const std::array<Vec2, 12> escapeCandidates = {{
+            { 216.0f,  -36.0f}, // East Downtown Ave outside SW Zoo
+            { 288.0f,   52.0f}, // East Midtown Winding Crossroad
+            { 366.0f,   84.0f}, // East Hills / Midtown Junction
+            { 348.0f,  -62.0f}, // East Hills Blvd SE of Zoo
+            { 144.0f,  -72.0f}, // Downtown East Intersection
+            {  72.0f, -144.0f}, // Downtown North Ave by Hospital
+            {   0.0f,  -72.0f}, // Main Ave & North Midtown
+            { -72.0f,  -72.0f}, // Emerald Central Park East Gate
+            {-144.0f,  -50.0f}, // Emerald Central Park South Promenade
+            {-144.0f,  -98.0f}, // Emerald Central Park North Lawn
+            { -36.0f,   72.0f}, // Downtown South Midtown Blvd
+            { 144.0f,   72.0f}  // Downtown East / Harbor Midtown
+        }};
+        for (const Vec2& ec : escapeCandidates) {
+            float ey = getGroundHeight(ec.x, ec.y);
+            if (ey > 0.5f) {
+                m_zooRanger.escapePoints.push_back({ec.x, ey, ec.y});
+            }
         }
     }
 
@@ -5598,11 +5921,11 @@ void CityWorld::generate(uint32_t seed) {
     }
 
     // ------------------------------------------------------------------------
-    // PHASE 10B: Spawn ~70 Friendly House Pets (Dogs & Cats) across m_houses!
-    //   Placed right inside the open house floor or sunny front yard (NO guards in houses!)
+    // PHASE 10B: Spawn ~160 Friendly House Pets (Dogs & Cats) across m_houses!
+    //   2-3 pets per house inside open living rooms & sunny front yards (NO guards in houses!)
     // ------------------------------------------------------------------------
     if (!m_houses.empty()) {
-        constexpr int kTargetHousePets = 70;
+        constexpr int kTargetHousePets = 160;
         const size_t houseCount = m_houses.size();
         for (int p = 0; p < kTargetHousePets; ++p) {
             const size_t hi = (static_cast<size_t>(p) * houseCount) / static_cast<size_t>(kTargetHousePets);

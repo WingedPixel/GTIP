@@ -124,6 +124,51 @@ struct BeachBarInfo {
     float padY = 3.2f;
 };
 
+struct HotelCasinoInfo {
+    bool valid = false;
+    Vec3 center{-36.0f, 2.4f, -182.0f};
+    Vec3 doorPos{-36.0f, 2.4f, -166.0f};
+    Vec3 slotPos{-46.5f, 2.4f, -182.0f};
+    Vec3 blackjackPos{-36.0f, 2.4f, -185.0f};
+    Vec3 roulettePos{-25.5f, 2.4f, -182.0f};
+    float facingYaw = 0.0f;
+    float halfW = 20.0f;
+    float halfD = 15.0f;
+    float padY = 2.4f;
+    int32_t destructibleIdx = -1;
+    std::vector<Vec3> guestSpawns;
+};
+
+struct DeliveryDropPoint {
+    Vec3 pos;
+    std::string label;
+};
+
+struct DeliveryDepotInfo {
+    bool valid = false;
+    Vec3 kioskPos{24.0f, 2.4f, 16.0f};
+    Vec3 vanSpawnPos{18.0f, 2.4f, 20.0f};
+    float vanYaw = 0.0f;
+    std::vector<DeliveryDropPoint> dropPoints;
+};
+
+struct ZooRangerInfo {
+    bool valid = false;
+    Vec3 kioskPos{244.0f, 2.4f, -84.0f};
+    Vec3 suvSpawnPos{262.0f, 2.4f, -82.0f};
+    float suvYaw = 0.0f;
+    std::vector<Vec3> escapePoints;
+};
+
+struct SeaCaveInfo {
+    Vec3 center;
+    Vec3 mouthPos;
+    float floorY = 1.6f;
+    float yaw = 0.0f;
+    float halfW = 12.0f;
+    float halfD = 13.0f;
+};
+
 struct HouseInfo {
     Vec3 center;
     Vec3 doorPos;
@@ -389,6 +434,10 @@ public:
     const HospitalInfo& hospital() const { return m_hospital; }
     const GraveyardInfo& graveyard() const { return m_graveyard; }
     const BeachBarInfo& beachBar() const { return m_beachBar; }
+    const HotelCasinoInfo& hotelCasino() const { return m_hotelCasino; }
+    const DeliveryDepotInfo& deliveryDepot() const { return m_deliveryDepot; }
+    const ZooRangerInfo& zooRanger() const { return m_zooRanger; }
+    const std::vector<SeaCaveInfo>& seaCaves() const { return m_seaCaves; }
     const std::vector<HouseInfo>& houses() const { return m_houses; }
     const std::vector<BeachSpot>& beachSpots() const { return m_beachSpots; }
     const std::vector<BuildingInteriorBox>& allBuildingInteriors() const { return m_allBuildingInteriors; }
@@ -418,6 +467,10 @@ private:
     HospitalInfo m_hospital;
     GraveyardInfo m_graveyard;
     BeachBarInfo m_beachBar;
+    HotelCasinoInfo m_hotelCasino;
+    DeliveryDepotInfo m_deliveryDepot;
+    ZooRangerInfo m_zooRanger;
+    std::vector<SeaCaveInfo> m_seaCaves;
     std::vector<HouseInfo> m_houses;
     std::vector<BeachSpot> m_beachSpots;
     std::vector<BuildingInteriorBox> m_allBuildingInteriors;

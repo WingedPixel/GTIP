@@ -204,6 +204,7 @@ struct WorldAuxState {
     float cachedRainIntensity = 0.0f;
     WeatherType cachedWeather = WeatherType::PartlyCloudy;
     std::string storeInteractPrompt;
+    std::string miniGameInteractPrompt;
     std::vector<ExplosionLight> explosionLights;
 
     void reset() {
@@ -222,6 +223,7 @@ struct WorldAuxState {
         cachedRainIntensity = 0.0f;
         cachedWeather = WeatherType::PartlyCloudy;
         storeInteractPrompt.clear();
+        miniGameInteractPrompt.clear();
         explosionLights.clear();
     }
 };
@@ -555,6 +557,88 @@ inline bool isHeavyProp(MeshID m) {
            m == MeshID::BlossomTrunk;
 }
 
+// ============================================================================
+// Grand Royal Casino & Mini-Game Helpers
+// ============================================================================
+constexpr std::array<int, 6> kCasinoBets = {50, 100, 250, 500, 1000, 2500};
+
+int pickWeightedSlotSymbol() {
+    const float r = rand01();
+    if (r < 0.24f) return 0; // CHERRY
+    if (r < 0.46f) return 1; // BELL
+    if (r < 0.65f) return 2; // STAR
+    if (r < 0.80f) return 3; // BAR
+    if (r < 0.92f) return 4; // DIAMOND
+    return 5;                // SEVEN
+}
+
+int rouletteNumberColor(int num) {
+    if (num <= 0 || num > 36) return 0; // GREEN
+    static constexpr int kRedNums[] = {
+        1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36
+    };
+    for (int r : kRedNums) {
+        if (num == r) return 1; // RED
+    }
+    return 2; // BLACK
+}
+
+void shuffleBjDeck(std::vector<int>& deck) {
+    deck.resize(52);
+    for (int i = 0; i < 52; ++i) deck[static_cast<size_t>(i)] = i;
+    for (int i = 51; i > 0; --i) {
+        const int j = randInt(0, i);
+        std::swap(deck[static_cast<size_t>(i)], deck[static_cast<size_t>(j)]);
+    }
+}
+
+int drawBjCard(std::vector<int>& deck) {
+    if (deck.empty()) shuffleBjDeck(deck);
+    const int card = deck.back();
+    deck.pop_back();
+    return card;
+}
+
+int bjScore(const std::vector<int>& hand) {
+    int total = 0;
+    int aces = 0;
+    for (int card : hand) {
+        const int rank = card % 13;
+        if (rank == 0) {
+            total += 11;
+            ++aces;
+        } else if (rank >= 9) {
+            total += 10;
+        } else {
+            total += (rank + 1);
+        }
+    }
+    while (total > 21 && aces > 0) {
+        total -= 10;
+        --aces;
+    }
+    return total;
+}
+
+std::string bjFormatHand(const std::vector<int>& hand, bool hideSecond) {
+    static const char* kRanks[13] = {"A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"};
+    static const char kSuits[4] = {'S', 'H', 'D', 'C'};
+    std::string out;
+    for (size_t i = 0; i < hand.size(); ++i) {
+        if (i > 0) out += ' ';
+        if (hideSecond && i == 1) {
+            out += "??";
+        } else {
+            const int c = hand[i];
+            const int rank = std::clamp(c % 13, 0, 12);
+            const int suit = std::clamp((c / 13) % 4, 0, 3);
+            out += kRanks[rank];
+            out += kSuits[suit];
+        }
+    }
+    return out;
+}
+
 } // namespace
 
 // ============================================================================
@@ -618,6 +702,37 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
     m_policeSpawnTimer = 0.0f;
     m_bannerTimer = 5.5f;
 
+    // Opt-In Mini-Games & Grand Royal Casino defaults (NEVER auto-started!)
+    m_deliveryActive = false;
+    m_deliveryDropIdx = 0;
+    m_deliveryTotalDrops = 5;
+    m_deliveryTimer = 0.0f;
+    m_deliveryEarnings = 0;
+    m_deliveryRoute.clear();
+
+    m_zooRescueActive = false;
+    m_zooRescueTimer = 0.0f;
+    m_zooRescueCaptured = 0;
+    m_zooRescueEarnings = 0;
+    m_escapedAnimals.clear();
+
+    m_casinoActiveGame = 0;
+    m_casinoBet = 100;
+    m_casinoLastPayout = 0;
+    m_casinoPhase = 0;
+    m_casinoStatus.clear();
+    m_slotReels[0] = 5; m_slotReels[1] = 5; m_slotReels[2] = 5;
+    m_slotFinalReels[0] = 5; m_slotFinalReels[1] = 5; m_slotFinalReels[2] = 5;
+    m_slotSpinTimer = 0.0f;
+    m_bjDeck.clear();
+    m_bjPlayerHand.clear();
+    m_bjDealerHand.clear();
+    m_bjDoubled = false;
+    m_rouletteBetChoice = 0;
+    m_rouletteResultNum = 7;
+    m_rouletteFinalNum = 7;
+    m_rouletteSpinTimer = 0.0f;
+
     // HUD defaults
     m_hud = HUDState{};
     m_hud.health = 100.0f;
@@ -645,16 +760,16 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
     m_particleVertices.clear();
 
     m_vehicles.reserve(160);
-    m_peds.reserve(1050);
-    m_animals.reserve(240);
+    m_peds.reserve(1350);
+    m_animals.reserve(380);
     m_birds.reserve(200);
     m_projectiles.reserve(160);
     m_particles.reserve(kMaxParticles);
-    m_dynamicInstances.reserve(7600);
+    m_dynamicInstances.reserve(8200);
     m_dynamicLights.reserve(MAX_DYNAMIC_LIGHTS);
     m_particleVertices.reserve(kMaxParticles);
     m_vehGrid.next.reserve(180);
-    m_pedGrid.next.reserve(1150);
+    m_pedGrid.next.reserve(1450);
     m_lightCandidates.reserve(256);
     m_scratchPropIndices.reserve(64);
     m_scratchSignalIndices.reserve(128);
@@ -1810,29 +1925,36 @@ void GameWorld::spawnInitialWorldEntities() {
         }
     }
 
-    // ---- 14. Walk-In House Residents (Up to 40 Houses, 1-2 Everyday Civilians each - NEVER Guards!) ----
+    // ---- 14. Walk-In House Residents (Up to 105 Houses, 2-3 Everyday Civilians each - NEVER Guards!) ----
     if (m_city && !m_city->houses().empty()) {
         const auto& houses = m_city->houses();
-        const size_t maxHouses = std::min<size_t>(houses.size(), 40);
+        const size_t maxHouses = std::min<size_t>(houses.size(), 105);
         const float stride = (maxHouses > 0) ? (static_cast<float>(houses.size()) / static_cast<float>(maxHouses)) : 1.0f;
         for (size_t hi = 0; hi < maxHouses; ++hi) {
             const size_t houseIdx = std::min(houses.size() - 1, static_cast<size_t>(static_cast<float>(hi) * stride));
             const HouseInfo& h = houses[houseIdx];
             const Vec3 hFwd = forwardFromYaw(h.yaw);
             const Vec3 hRight = rightFromYaw(h.yaw);
-            const int resCount = ((hi % 2 == 0) ? 2 : 1); // ~60 residents distributed across up to 40 houses
+            const int resCount = ((hi % 3 == 0) ? 3 : 2); // ~245 lively everyday residents across up to 105 houses
 
             for (int r = 0; r < resCount; ++r) {
                 Vec3 rPos{};
+                const bool indoors = (r < 2);
                 if (r == 0) {
-                    // Inside walk-in living room
-                    float lx = randRange(-h.halfW * 0.38f, h.halfW * 0.38f);
-                    float lz = randRange(-h.halfD * 0.38f, h.halfD * 0.38f);
+                    // Inside walk-in living room (left/center side)
+                    float lx = randRange(-h.halfW * 0.42f, h.halfW * 0.12f);
+                    float lz = randRange(-h.halfD * 0.38f, h.halfD * 0.34f);
+                    rPos = h.center + hRight * lx + hFwd * lz;
+                    rPos.y = h.floorY;
+                } else if (r == 1) {
+                    // Inside walk-in house (right/back lounge side)
+                    float lx = randRange(-h.halfW * 0.10f, h.halfW * 0.42f);
+                    float lz = randRange(-h.halfD * 0.40f, h.halfD * 0.25f);
                     rPos = h.center + hRight * lx + hFwd * lz;
                     rPos.y = h.floorY;
                 } else {
-                    // Front yard outside front doorway
-                    rPos = h.doorPos + hFwd * randRange(1.4f, 3.6f) + hRight * randRange(-2.4f, 2.4f);
+                    // Front yard / porch outside front doorway
+                    rPos = h.doorPos + hFwd * randRange(1.4f, 3.8f) + hRight * randRange(-2.8f, 2.8f);
                     rPos.y = std::max(0.15f, m_city->getGroundHeight(rPos.x, rPos.z));
                 }
                 Vec2 rxz{rPos.x, rPos.z};
@@ -1840,7 +1962,7 @@ void GameWorld::spawnInitialWorldEntities() {
                 if (m_city->isWater(rxz.x, rxz.y)) continue;
                 rPos.x = rxz.x;
                 rPos.z = rxz.y;
-                if (r == 1) rPos.y = std::max(0.15f, m_city->getGroundHeight(rPos.x, rPos.z));
+                if (!indoors) rPos.y = std::max(0.15f, m_city->getGroundHeight(rPos.x, rPos.z));
 
                 Pedestrian res{};
                 res.id = g_aux.nextEntityId++;
@@ -1904,6 +2026,133 @@ void GameWorld::spawnInitialWorldEntities() {
             m_peds.push_back(bg);
         }
     }
+
+    // ---- 16. Opt-In Mini-Game Service Vehicles & Grand Royal Hotel/Casino Staff + Guests ----
+    if (m_city && m_city->deliveryDepot().valid) {
+        const auto& depot = m_city->deliveryDepot();
+        Vec2 vxz{depot.vanSpawnPos.x, depot.vanSpawnPos.z};
+        float gy = std::max(0.15f, m_city->getGroundHeight(vxz.x, vxz.y));
+        m_city->resolveCircleCollision(vxz, 2.7f, gy, 2.0f);
+        gy = std::max(0.15f, m_city->getGroundHeight(vxz.x, vxz.y));
+
+        Vehicle deliveryTruck{};
+        deliveryTruck.id = g_aux.nextEntityId++;
+        deliveryTruck.pos = {vxz.x, gy, vxz.y};
+        deliveryTruck.prevPos = deliveryTruck.pos;
+        deliveryTruck.yaw = depot.vanYaw;
+        deliveryTruck.prevYaw = deliveryTruck.yaw;
+        deliveryTruck.bodyMesh = MeshID::PickupTruckBody;
+        deliveryTruck.bodyColor = {0.96f, 0.64f, 0.10f}; // Bright amber Express Delivery pickup!
+        deliveryTruck.health = getVehicleProfile(MeshID::PickupTruckBody).maxHealth;
+        deliveryTruck.occupiedByAI = false;
+        deliveryTruck.playerControlled = false;
+        m_vehicles.push_back(deliveryTruck);
+    }
+
+    if (m_city && m_city->zooRanger().valid) {
+        const auto& ranger = m_city->zooRanger();
+        Vec2 sxz{ranger.suvSpawnPos.x, ranger.suvSpawnPos.z};
+        float gy = std::max(0.15f, m_city->getGroundHeight(sxz.x, sxz.y));
+        m_city->resolveCircleCollision(sxz, 2.5f, gy, 1.9f);
+        gy = std::max(0.15f, m_city->getGroundHeight(sxz.x, sxz.y));
+
+        Vehicle rangerSuv{};
+        rangerSuv.id = g_aux.nextEntityId++;
+        rangerSuv.pos = {sxz.x, gy, sxz.y};
+        rangerSuv.prevPos = rangerSuv.pos;
+        rangerSuv.yaw = ranger.suvYaw;
+        rangerSuv.prevYaw = rangerSuv.yaw;
+        rangerSuv.bodyMesh = MeshID::SUVBody;
+        rangerSuv.bodyColor = {0.18f, 0.54f, 0.24f}; // Forest green Zoo Ranger SUV!
+        rangerSuv.health = getVehicleProfile(MeshID::SUVBody).maxHealth;
+        rangerSuv.occupiedByAI = false;
+        rangerSuv.playerControlled = false;
+        m_vehicles.push_back(rangerSuv);
+    }
+
+    if (m_city && m_city->hotelCasino().valid) {
+        const auto& hc = m_city->hotelCasino();
+        const Vec3 hcFwd = forwardFromYaw(hc.facingYaw);
+        const Vec3 hcRight = rightFromYaw(hc.facingYaw);
+
+        // 2 Casino Dealers stationed right behind the Blackjack & Roulette tables
+        const std::array<Vec3, 2> tablePositions = {{hc.blackjackPos, hc.roulettePos}};
+        for (int d = 0; d < 2; ++d) {
+            Vec3 dPos = tablePositions[static_cast<size_t>(d)] - hcFwd * 1.45f;
+            Vec2 dxz{dPos.x, dPos.z};
+            m_city->resolveCircleCollision(dxz, 0.45f, hc.padY, 1.8f);
+            dPos = {dxz.x, hc.padY, dxz.y};
+
+            Pedestrian dealer{};
+            dealer.id = g_aux.nextEntityId++;
+            dealer.pos = dPos;
+            dealer.prevPos = dPos;
+            dealer.yaw = hc.facingYaw;
+            dealer.prevYaw = dealer.yaw;
+            dealer.alive = true;
+            configurePedAppearance(dealer, false);
+            dealer.isBarPatron = true;
+            dealer.isCop = false;
+            dealer.isGuard = false;
+            dealer.guardHomePos = tablePositions[static_cast<size_t>(d)];
+            dealer.shirtColor = (d == 0) ? Vec3{0.10f, 0.10f, 0.12f} : Vec3{0.52f, 0.08f, 0.14f}; // Tuxedo black / crimson dealer vest
+            dealer.pantsColor = {0.08f, 0.08f, 0.10f};
+            dealer.torsoStyle = 1; // Formal jacket/vest
+            dealer.hairStyle = (d == 0) ? 0u : 1u;
+            dealer.stateTimer = randRange(2.0f, 5.0f);
+            dealer.patrolTarget = {dPos.x, dPos.z};
+            m_peds.push_back(dealer);
+        }
+
+        // 10 Classy Hotel & Casino Guests in formal dark, gold & crimson evening attire (total 12 with dealers!)
+        static constexpr std::array<Vec3, 6> kFormalJacketPalette = {{
+            {0.10f, 0.10f, 0.13f}, // Midnight tuxedo black
+            {0.58f, 0.10f, 0.16f}, // Velvet crimson
+            {0.78f, 0.62f, 0.20f}, // Champagne gold
+            {0.12f, 0.16f, 0.30f}, // Royal evening navy
+            {0.34f, 0.08f, 0.20f}, // Deep burgundy wine
+            {0.20f, 0.18f, 0.16f}  // Charcoal silk
+        }};
+        for (int g = 0; g < 10; ++g) {
+            Vec3 gPos{};
+            if (!hc.guestSpawns.empty()) {
+                gPos = hc.guestSpawns[static_cast<size_t>(g) % hc.guestSpawns.size()];
+                if (static_cast<size_t>(g) >= hc.guestSpawns.size()) {
+                    gPos.x += randRange(-1.8f, 1.8f);
+                    gPos.z += randRange(-1.8f, 1.8f);
+                }
+            } else {
+                const float ang = (TWO_PI * static_cast<float>(g)) / 10.0f;
+                const float rad = randRange(2.8f, 9.5f);
+                gPos = hc.center + hcRight * (std::cos(ang) * rad) + hcFwd * (std::sin(ang) * rad * 0.72f);
+            }
+            Vec2 gxz{gPos.x, gPos.z};
+            m_city->resolveCircleCollision(gxz, 0.50f, hc.padY, 1.8f);
+            gPos = {gxz.x, hc.padY, gxz.y};
+
+            Pedestrian guest{};
+            guest.id = g_aux.nextEntityId++;
+            guest.pos = gPos;
+            guest.prevPos = gPos;
+            guest.yaw = yawFromDirXZ(hc.center.x - gPos.x, hc.center.z - gPos.z);
+            guest.prevYaw = guest.yaw;
+            guest.walkPhase = randRange(0.0f, TWO_PI);
+            guest.prevWalkPhase = guest.walkPhase;
+            guest.alive = true;
+            configurePedAppearance(guest, false);
+            guest.isBarPatron = true;
+            guest.isCop = false;
+            guest.isGuard = false;
+            guest.guardHomePos = hc.center;
+            guest.shirtColor = kFormalJacketPalette[static_cast<size_t>(g) % kFormalJacketPalette.size()];
+            guest.pantsColor = (g % 3 == 0) ? Vec3{0.14f, 0.12f, 0.10f} : Vec3{0.08f, 0.09f, 0.12f};
+            guest.torsoStyle = 1; // Formal jacket/evening wear
+            guest.hairStyle = (g % 2 == 0) ? 0u : 1u;
+            guest.stateTimer = randRange(2.5f, 6.5f);
+            guest.patrolTarget = {gPos.x, gPos.z};
+            m_peds.push_back(guest);
+        }
+    }
 }
 
 // ============================================================================
@@ -1955,6 +2204,12 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
         a.prevWalkPhase = a.walkPhase;
         a.prevStrideAmp = a.strideAmp;
         a.prevGrazePitch = a.grazePitch;
+    }
+    for (auto& ea : m_escapedAnimals) {
+        ea.prevPos = ea.pos;
+        ea.prevYaw = ea.yaw;
+        ea.prevWalkPhase = ea.walkPhase;
+        ea.prevStrideAmp = ea.strideAmp;
     }
     for (auto& b : m_birds) {
         b.prevPos = b.pos;
@@ -2240,8 +2495,8 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
         m_bannerTimer = 1.8f;
     }
 
-    // Debug Fly Mode (Free-Cam / Noclip) toggle on [N]
-    if (input.wasPressed('N')) {
+    // Debug Fly Mode (Free-Cam / Noclip) toggle on [N] (disabled while seated at a casino table)
+    if (m_casinoActiveGame == 0 && input.wasPressed('N')) {
         m_debugFlyMode = !m_debugFlyMode;
         if (m_debugFlyMode) {
             if (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) {
@@ -2274,19 +2529,24 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
         }
     }
 
-    // Enter / Exit nearest vehicle or boat (disabled while in Debug Fly Mode)
-    if (!m_debugFlyMode && input.wasPressed('F')) {
+    // Enter / Exit nearest vehicle or boat (disabled while in Debug Fly Mode or seated at a Casino Table)
+    if (m_casinoActiveGame == 0 && !m_debugFlyMode && input.wasPressed('F')) {
         tryEnterOrExitVehicle();
     }
 
     // Rebuild per-frame 64x64 flat spatial hash for dynamic vehicles & pedestrians
     rebuildDynamicSpatialGrids();
 
-    // ---- Player Movement / Debug Fly / Vehicle / Boat Control ----
+    // ---- Player Movement / Casino Table Session / Debug Fly / Vehicle / Boat Control ----
     g_aux.playerBraking = false;
     g_aux.playerBoosting = false;
 
-    if (m_debugFlyMode) {
+    const bool casinoSessionActive = (m_casinoActiveGame != 0);
+    if (casinoSessionActive) {
+        m_playerVel = {0.0f, 0.0f, 0.0f};
+        m_playerStrideAmp = 0.0f;
+        updateCasinoSession(dt, gfx.debugMenuOpen ? InputState{} : input);
+    } else if (m_debugFlyMode) {
         updateDebugFly(dt, gfx.debugMenuOpen ? InputState{} : input);
     } else if (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) {
         Vehicle& veh = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
@@ -2331,8 +2591,15 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
         updatePlayerOnFoot(dt, input);
     }
 
-    // ---- Store Heists & Robberies, Destructibles, City AI, EMS Ambulances, Pedestrians, Animals, Police Chase, Gunplay & Particles ----
-    updateStoreRobberies(dt, input);
+    // ---- Store Heists & Robberies, Opt-In Mini-Games, Destructibles, City AI, EMS Ambulances, Pedestrians, Animals, Police Chase, Gunplay & Particles ----
+    if (casinoSessionActive) {
+        InputState emptyInput{};
+        updateStoreRobberies(dt, emptyInput);
+        g_aux.miniGameInteractPrompt.clear();
+    } else {
+        updateStoreRobberies(dt, gfx.debugMenuOpen ? InputState{} : input);
+        updateMiniGames(dt, gfx.debugMenuOpen ? InputState{} : input);
+    }
     updateDestructibles(dt);
     updateTrafficAI(dt);
     updateAmbulanceSystem(dt);
@@ -2344,17 +2611,22 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
     updateAmusementPark(dt);
     updatePoliceSystem(dt);
     rebuildDynamicSpatialGrids();
-    if (gfx.debugMenuOpen) {
-        InputState uiSuppressedInput{};
-        uiSuppressedInput.cursorLocked = false;
-        updateWeaponsAndProjectiles(dt, uiSuppressedInput);
-    } else {
-        updateWeaponsAndProjectiles(dt, input);
+    if (!casinoSessionActive && m_casinoActiveGame == 0) {
+        if (gfx.debugMenuOpen) {
+            InputState uiSuppressedInput{};
+            uiSuppressedInput.cursorLocked = false;
+            updateWeaponsAndProjectiles(dt, uiSuppressedInput);
+        } else {
+            updateWeaponsAndProjectiles(dt, input);
+        }
     }
     updateParticles(dt);
 
     // Check player respawn if health depleted
     if (m_hud.health <= 0.0f) {
+        if (m_casinoActiveGame != 0) closeCasinoGame();
+        if (m_deliveryActive) cancelDeliveryMiniGame(nullptr);
+        if (m_zooRescueActive) cancelZooRescueMiniGame(nullptr);
         if (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) {
             m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].playerControlled = false;
             m_activeVehicleIdx = -1;
@@ -2481,12 +2753,14 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
         m_audio->setWeatherState(gfx.rainIntensity);
     }
 
-    // ---- Update Interact Prompt (Store Robbery prompt takes priority when at storefront) ----
+    // ---- Update Interact Prompt (Store Robbery > Opt-In Mini-Games/Casino/Animal Capture > Vehicle Entry) ----
     m_hud.interactPrompt.clear();
-    if (m_activeVehicleIdx < 0 && !m_debugFlyMode) {
-        if (!g_aux.storeInteractPrompt.empty()) {
+    if (m_casinoActiveGame == 0 && !m_debugFlyMode) {
+        if (m_activeVehicleIdx < 0 && !g_aux.storeInteractPrompt.empty()) {
             m_hud.interactPrompt = g_aux.storeInteractPrompt;
-        } else {
+        } else if (!g_aux.miniGameInteractPrompt.empty()) {
+            m_hud.interactPrompt = g_aux.miniGameInteractPrompt;
+        } else if (m_activeVehicleIdx < 0) {
             float bestDist = kInteractRadius + 4.5f;
             int bestIdx = -1;
             for (int i = 0; i < static_cast<int>(m_vehicles.size()); ++i) {
@@ -2759,6 +3033,784 @@ void GameWorld::updateStoreRobberies(float dt, const InputState& input) {
         }
         m_hud.statusBanner = "ALARM TRIGGERED AT " + st.name + "! HOLD POSITION!";
         m_bannerTimer = 3.5f;
+    }
+}
+
+// ============================================================================
+// Opt-In Express Delivery Mini-Game
+// ============================================================================
+void GameWorld::startDeliveryMiniGame() {
+    if (!m_city) return;
+    const auto& depot = m_city->deliveryDepot();
+    if (depot.dropPoints.empty()) return;
+
+    const int n = static_cast<int>(depot.dropPoints.size());
+    std::vector<int> indices(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i) indices[static_cast<size_t>(i)] = i;
+    for (int i = n - 1; i > 0; --i) {
+        const int j = randInt(0, i);
+        std::swap(indices[static_cast<size_t>(i)], indices[static_cast<size_t>(j)]);
+    }
+
+    m_deliveryTotalDrops = std::min(5, n);
+    m_deliveryRoute.assign(indices.begin(), indices.begin() + m_deliveryTotalDrops);
+    m_deliveryDropIdx = 0;
+    m_deliveryTimer = 65.0f;
+    m_deliveryEarnings = 0;
+    m_deliveryActive = true;
+
+    const auto& firstDrop = depot.dropPoints[static_cast<size_t>(m_deliveryRoute[0])];
+    m_hud.statusBanner = "EXPRESS DELIVERY STARTED! DROP 1/" + std::to_string(m_deliveryTotalDrops) +
+                         ": " + firstDrop.label + "  |  [X] CANCEL";
+    m_bannerTimer = 4.6f;
+    if (m_audio) m_audio->playImpact(0.75f);
+}
+
+void GameWorld::cancelDeliveryMiniGame(const char* reason) {
+    m_deliveryActive = false;
+    m_deliveryDropIdx = 0;
+    m_deliveryTimer = 0.0f;
+    m_deliveryRoute.clear();
+    if (reason && reason[0] != '\0') {
+        m_hud.statusBanner = reason;
+        m_bannerTimer = 3.5f;
+    }
+}
+
+// ============================================================================
+// Opt-In Escaped Zoo Animal Rescue Mini-Game
+// ============================================================================
+void GameWorld::startZooRescueMiniGame() {
+    if (!m_city) return;
+    const auto& ranger = m_city->zooRanger();
+
+    std::vector<Vec3> candidates = ranger.escapePoints;
+    if (candidates.size() < 6) {
+        // Fallback escape spots around Midtown, Central Park & Zoo avenues if fewer than 6 exist
+        const std::array<Vec3, 6> kFallbackSpots = {{
+            {180.0f, CityWorld::GROUND_LEVEL, -144.0f},
+            {144.0f, CityWorld::GROUND_LEVEL,  -72.0f},
+            { 72.0f, CityWorld::GROUND_LEVEL, -108.0f},
+            {  0.0f, CityWorld::GROUND_LEVEL,  -72.0f},
+            {-72.0f, CityWorld::GROUND_LEVEL,  -36.0f},
+            {108.0f, CityWorld::GROUND_LEVEL,   36.0f}
+        }};
+        for (const auto& fp : kFallbackSpots) {
+            if (candidates.size() >= 6) break;
+            candidates.push_back(fp);
+        }
+    }
+
+    const int n = static_cast<int>(candidates.size());
+    std::vector<int> idxOrder(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i) idxOrder[static_cast<size_t>(i)] = i;
+    for (int i = n - 1; i > 0; --i) {
+        const int j = randInt(0, i);
+        std::swap(idxOrder[static_cast<size_t>(i)], idxOrder[static_cast<size_t>(j)]);
+    }
+
+    struct SpeciesSpec {
+        AnimalSpecies species;
+        const char* label;
+        float scale;
+        Vec3 tint;
+    };
+    static constexpr std::array<SpeciesSpec, 6> kEscapeRoster = {{
+        {AnimalSpecies::Elephant, "ELEPHANT", 1.08f, {0.96f, 0.96f, 0.98f}},
+        {AnimalSpecies::Lion,     "LION",     1.05f, {1.00f, 0.95f, 0.86f}},
+        {AnimalSpecies::Giraffe,  "GIRAFFE",  1.04f, {1.00f, 0.96f, 0.88f}},
+        {AnimalSpecies::Zebra,    "ZEBRA",    1.05f, {1.00f, 1.00f, 1.00f}},
+        {AnimalSpecies::Bear,     "BEAR",     1.06f, {0.94f, 0.90f, 0.86f}},
+        {AnimalSpecies::Penguin,  "PENGUIN",  1.22f, {1.00f, 1.00f, 1.00f}}
+    }};
+
+    m_escapedAnimals.clear();
+    m_escapedAnimals.reserve(6);
+    for (int k = 0; k < 6; ++k) {
+        const Vec3& rawPos = candidates[static_cast<size_t>(idxOrder[static_cast<size_t>(k % n)])];
+        Vec2 xz{rawPos.x, rawPos.z};
+        float gy = std::max(0.15f, m_city->getGroundHeight(xz.x, xz.y));
+        m_city->resolveCircleCollision(xz, 0.90f, gy, 1.8f);
+        if (m_city->isWater(xz.x, xz.y)) {
+            xz = {ranger.kioskPos.x + randRange(-25.0f, 25.0f), ranger.kioskPos.z + randRange(-25.0f, 25.0f)};
+            m_city->resolveCircleCollision(xz, 0.90f, CityWorld::GROUND_LEVEL, 1.8f);
+        }
+        gy = std::max(0.15f, m_city->getGroundHeight(xz.x, xz.y));
+
+        const auto& spec = kEscapeRoster[static_cast<size_t>(k)];
+        EscapedZooAnimal ea{};
+        ea.id = g_aux.nextEntityId++;
+        ea.species = spec.species;
+        ea.label = spec.label;
+        ea.pos = {xz.x, gy, xz.y};
+        ea.prevPos = ea.pos;
+        ea.yaw = randRange(-PI, PI);
+        ea.prevYaw = ea.yaw;
+        ea.walkPhase = randRange(0.0f, TWO_PI);
+        ea.prevWalkPhase = ea.walkPhase;
+        ea.strideAmp = 0.0f;
+        ea.prevStrideAmp = 0.0f;
+        ea.scale = spec.scale;
+        ea.tint = spec.tint;
+        ea.targetXZ = {xz.x + std::sin(ea.yaw) * 24.0f, xz.y + std::cos(ea.yaw) * 24.0f};
+        ea.stateTimer = randRange(2.0f, 5.0f);
+        ea.stunTimer = 0.0f;
+        ea.captured = false;
+        m_escapedAnimals.push_back(ea);
+    }
+
+    m_zooRescueActive = true;
+    m_zooRescueTimer = 180.0f;
+    m_zooRescueCaptured = 0;
+    m_zooRescueEarnings = 0;
+    m_hud.statusBanner = "ZOO ANIMAL RESCUE! CAPTURE 6 ESCAPED ANIMALS ([E] NET OR TRANQ SHOT)  |  [X] CANCEL";
+    m_bannerTimer = 5.0f;
+    if (m_audio) m_audio->playImpact(0.75f);
+}
+
+void GameWorld::cancelZooRescueMiniGame(const char* reason) {
+    m_zooRescueActive = false;
+    m_zooRescueTimer = 0.0f;
+    m_escapedAnimals.clear();
+    if (reason && reason[0] != '\0') {
+        m_hud.statusBanner = reason;
+        m_bannerTimer = 3.5f;
+    }
+}
+
+// ============================================================================
+// Opt-In Grand Royal Casino Interactive Table Sessions
+// ============================================================================
+void GameWorld::openCasinoGame(int gameType) {
+    m_casinoActiveGame = std::clamp(gameType, 1, 3);
+    m_casinoPhase = 0;
+    m_casinoLastPayout = 0;
+    m_slotSpinTimer = 0.0f;
+    m_rouletteSpinTimer = 0.0f;
+    m_bjPlayerHand.clear();
+    m_bjDealerHand.clear();
+    m_bjDoubled = false;
+    m_playerVel = {0.0f, 0.0f, 0.0f};
+    m_playerStrideAmp = 0.0f;
+
+    // Clamp bet cleanly to an affordable tier (minimum $50)
+    int bestBet = kCasinoBets[0];
+    for (int b : kCasinoBets) {
+        if (b <= m_casinoBet && b <= m_playerCash) bestBet = b;
+    }
+    m_casinoBet = bestBet;
+
+    if (m_playerCash < 50) {
+        m_casinoStatus = "INSUFFICIENT FUNDS - DO DELIVERIES OR ROB A BANK!";
+    } else if (m_casinoActiveGame == 1) {
+        m_casinoStatus = "LUCKY 777 SLOTS  |  [Q/E] BET  [SPACE] SPIN  [X] LEAVE";
+    } else if (m_casinoActiveGame == 2) {
+        m_casinoStatus = "BLACKJACK 21  |  [Q/E] BET  [SPACE] DEAL  [X] LEAVE";
+    } else {
+        m_casinoStatus = "EUROPEAN ROULETTE  |  [1-5] PICK  [Q/E] BET  [SPACE] SPIN";
+    }
+
+    if (m_audio) m_audio->playImpact(0.38f);
+}
+
+void GameWorld::closeCasinoGame() {
+    m_casinoActiveGame = 0;
+    m_casinoPhase = 0;
+    m_slotSpinTimer = 0.0f;
+    m_rouletteSpinTimer = 0.0f;
+    m_bjPlayerHand.clear();
+    m_bjDealerHand.clear();
+    m_bjDoubled = false;
+    m_casinoStatus.clear();
+    m_hud.statusBanner = "LEFT CASINO TABLE";
+    m_bannerTimer = 1.6f;
+}
+
+void GameWorld::updateCasinoSession(float dt, const InputState& input) {
+    if (m_casinoActiveGame == 0) return;
+
+    // Immediate exit back to world control
+    if (input.wasPressed('X') || input.wasPressed(VK_ESCAPE)) {
+        closeCasinoGame();
+        return;
+    }
+
+    // Shared Bet Controls (only when NOT mid-hand / mid-spin)
+    if (m_casinoPhase != 1) {
+        int tierIdx = 0;
+        for (int i = 0; i < static_cast<int>(kCasinoBets.size()); ++i) {
+            if (kCasinoBets[static_cast<size_t>(i)] == m_casinoBet) {
+                tierIdx = i;
+                break;
+            }
+        }
+        if (input.wasPressed('Q')) {
+            tierIdx = std::max(0, tierIdx - 1);
+            m_casinoBet = kCasinoBets[static_cast<size_t>(tierIdx)];
+            if (m_audio) m_audio->playImpact(0.22f);
+        } else if (input.wasPressed('E')) {
+            if (m_playerCash < 50) {
+                m_casinoBet = 50;
+                m_casinoStatus = "INSUFFICIENT FUNDS - DO DELIVERIES OR ROB A BANK!";
+            } else {
+                const int nextIdx = std::min(static_cast<int>(kCasinoBets.size()) - 1, tierIdx + 1);
+                if (kCasinoBets[static_cast<size_t>(nextIdx)] <= m_playerCash) {
+                    m_casinoBet = kCasinoBets[static_cast<size_t>(nextIdx)];
+                } else {
+                    int maxAff = kCasinoBets[0];
+                    for (int b : kCasinoBets) {
+                        if (b <= m_playerCash) maxAff = b;
+                    }
+                    m_casinoBet = maxAff;
+                }
+            }
+            if (m_audio) m_audio->playImpact(0.24f);
+        }
+        // Keep bet affordable if player cash dropped after a loss
+        if (m_playerCash >= 50 && m_casinoBet > m_playerCash) {
+            int maxAff = kCasinoBets[0];
+            for (int b : kCasinoBets) {
+                if (b <= m_playerCash) maxAff = b;
+            }
+            m_casinoBet = maxAff;
+        }
+    }
+
+    auto spawnCasinoWinSparks = [&](int count) {
+        const Vec3 basePos = m_playerPos + forwardFromYaw(m_playerYaw) * 1.2f + Vec3{0.0f, 1.35f, 0.0f};
+        for (int k = 0; k < count; ++k) {
+            spawnParticle(
+                basePos + Vec3{randRange(-0.55f, 0.55f), randRange(-0.2f, 0.4f), randRange(-0.55f, 0.55f)},
+                {randRange(-2.8f, 2.8f), randRange(1.6f, 5.2f), randRange(-2.8f, 2.8f)},
+                {9.5f, 7.6f, 1.4f, 1.0f},
+                randRange(0.12f, 0.24f),
+                randRange(0.45f, 0.95f),
+                1.0f
+            );
+        }
+    };
+
+    const bool triggerPlay = input.wasPressed(VK_SPACE) || input.wasPressed(VK_RETURN);
+
+    // ---- Game 1: Lucky 777 Slots ----
+    if (m_casinoActiveGame == 1) {
+        if (m_casinoPhase != 1 && triggerPlay) {
+            if (m_playerCash < 50 || m_playerCash < m_casinoBet) {
+                m_casinoStatus = "INSUFFICIENT FUNDS - DO DELIVERIES OR ROB A BANK!";
+                if (m_audio) m_audio->playImpact(0.25f);
+                return;
+            }
+            m_playerCash -= m_casinoBet;
+            m_casinoLastPayout = 0;
+            m_slotFinalReels[0] = pickWeightedSlotSymbol();
+            m_slotFinalReels[1] = pickWeightedSlotSymbol();
+            m_slotFinalReels[2] = pickWeightedSlotSymbol();
+            m_casinoPhase = 1;
+            m_slotSpinTimer = 1.45f;
+            m_casinoStatus = "SPINNING REELS...";
+            if (m_audio) m_audio->playImpact(0.48f);
+        } else if (m_casinoPhase == 1) {
+            const float prevTimer = m_slotSpinTimer;
+            m_slotSpinTimer = std::max(0.0f, m_slotSpinTimer - dt);
+
+            const int cycleBase = static_cast<int>(m_simTime * 24.0f);
+            if (m_slotSpinTimer > 0.90f) {
+                m_slotReels[0] = (cycleBase + 0) % 6;
+            } else {
+                m_slotReels[0] = m_slotFinalReels[0];
+                if (prevTimer > 0.90f && m_audio) m_audio->playImpact(0.40f);
+            }
+            if (m_slotSpinTimer > 0.45f) {
+                m_slotReels[1] = (cycleBase + 2) % 6;
+            } else {
+                m_slotReels[1] = m_slotFinalReels[1];
+                if (prevTimer > 0.45f && m_audio) m_audio->playImpact(0.46f);
+            }
+            if (m_slotSpinTimer > 0.0f) {
+                m_slotReels[2] = (cycleBase + 4) % 6;
+            } else {
+                m_slotReels[2] = m_slotFinalReels[2];
+                m_casinoPhase = 2;
+
+                const int r0 = m_slotFinalReels[0];
+                const int r1 = m_slotFinalReels[1];
+                const int r2 = m_slotFinalReels[2];
+                int mult = 0;
+                if (r0 == r1 && r1 == r2) {
+                    if (r0 == 5) mult = 25;
+                    else if (r0 == 4) mult = 12;
+                    else if (r0 == 3 || r0 == 2) mult = 8;
+                    else mult = 5;
+                } else if (r0 == r1 || r1 == r2 || r0 == r2) {
+                    mult = 2;
+                }
+
+                const int payout = m_casinoBet * mult;
+                m_casinoLastPayout = payout;
+                if (payout > 0) {
+                    m_playerCash += payout;
+                    m_hud.score += payout;
+                    if (mult == 25) {
+                        m_casinoStatus = "JACKPOT 777! 25X WIN +$" + std::to_string(payout) + "!";
+                        spawnCasinoWinSparks(34);
+                    } else if (mult >= 5) {
+                        m_casinoStatus = "TRIPLE MATCH! " + std::to_string(mult) + "X WIN +$" + std::to_string(payout) + "!";
+                        spawnCasinoWinSparks(22);
+                    } else {
+                        m_casinoStatus = "PAIR MATCH! 2X WIN +$" + std::to_string(payout) + "!";
+                        spawnCasinoWinSparks(12);
+                    }
+                    if (m_audio) m_audio->playImpact(mult >= 12 ? 1.15f : 0.85f);
+                } else {
+                    m_casinoStatus = "NO MATCH - SPIN AGAIN!";
+                    if (m_audio) m_audio->playImpact(0.32f);
+                }
+            }
+        }
+        return;
+    }
+
+    // ---- Game 2: Blackjack 21 ----
+    if (m_casinoActiveGame == 2) {
+        auto resolveDealer = [&]() {
+            const int pScore = bjScore(m_bjPlayerHand);
+            const int wager = m_bjDoubled ? (m_casinoBet * 2) : m_casinoBet;
+            if (pScore > 21) {
+                m_casinoLastPayout = 0;
+                m_casinoStatus = "BUST! DEALER WINS";
+                m_casinoPhase = 2;
+                if (m_audio) m_audio->playImpact(0.35f);
+                return;
+            }
+            while (bjScore(m_bjDealerHand) < 17) {
+                m_bjDealerHand.push_back(drawBjCard(m_bjDeck));
+            }
+            const int dScore = bjScore(m_bjDealerHand);
+            if (dScore > 21 || pScore > dScore) {
+                const int payout = wager * 2;
+                m_playerCash += payout;
+                m_hud.score += payout;
+                m_casinoLastPayout = payout;
+                m_casinoStatus = (dScore > 21)
+                    ? ("DEALER BUST! YOU WIN +$" + std::to_string(payout) + "!")
+                    : ("YOU WIN! +$" + std::to_string(payout) + "!");
+                spawnCasinoWinSparks(18);
+                if (m_audio) m_audio->playImpact(0.95f);
+            } else if (pScore == dScore) {
+                m_playerCash += wager;
+                m_casinoLastPayout = wager;
+                m_casinoStatus = "PUSH - BET RETURNED";
+                if (m_audio) m_audio->playImpact(0.45f);
+            } else {
+                m_casinoLastPayout = 0;
+                m_casinoStatus = "DEALER WINS";
+                if (m_audio) m_audio->playImpact(0.35f);
+            }
+            m_casinoPhase = 2;
+        };
+
+        if (m_casinoPhase != 1) {
+            if (triggerPlay) {
+                if (m_playerCash < 50 || m_playerCash < m_casinoBet) {
+                    m_casinoStatus = "INSUFFICIENT FUNDS - DO DELIVERIES OR ROB A BANK!";
+                    if (m_audio) m_audio->playImpact(0.25f);
+                    return;
+                }
+                m_playerCash -= m_casinoBet;
+                m_casinoLastPayout = 0;
+                m_bjDoubled = false;
+                if (m_bjDeck.size() < 15) shuffleBjDeck(m_bjDeck);
+                m_bjPlayerHand.clear();
+                m_bjDealerHand.clear();
+                m_bjPlayerHand.push_back(drawBjCard(m_bjDeck));
+                m_bjDealerHand.push_back(drawBjCard(m_bjDeck));
+                m_bjPlayerHand.push_back(drawBjCard(m_bjDeck));
+                m_bjDealerHand.push_back(drawBjCard(m_bjDeck));
+                m_casinoPhase = 1;
+
+                if (bjScore(m_bjPlayerHand) == 21) {
+                    const int payout = (m_casinoBet * 5) / 2;
+                    m_playerCash += payout;
+                    m_hud.score += payout;
+                    m_casinoLastPayout = payout;
+                    m_casinoPhase = 2;
+                    m_casinoStatus = "BLACKJACK 21! 3:2 PAYOUT +$" + std::to_string(payout) + "!";
+                    spawnCasinoWinSparks(28);
+                    if (m_audio) m_audio->playImpact(1.10f);
+                } else {
+                    m_casinoStatus = (m_playerCash >= m_casinoBet)
+                        ? "[H] HIT   [S] STAND   [D] DOUBLE DOWN"
+                        : "[H] HIT   [S] STAND";
+                    if (m_audio) m_audio->playImpact(0.42f);
+                }
+            }
+        } else {
+            if (input.wasPressed('H')) {
+                m_bjPlayerHand.push_back(drawBjCard(m_bjDeck));
+                const int sc = bjScore(m_bjPlayerHand);
+                if (sc > 21) {
+                    m_casinoLastPayout = 0;
+                    m_casinoPhase = 2;
+                    m_casinoStatus = "BUST! DEALER WINS";
+                    if (m_audio) m_audio->playImpact(0.35f);
+                } else if (sc == 21) {
+                    resolveDealer();
+                } else {
+                    m_casinoStatus = "[H] HIT   [S] STAND";
+                    if (m_audio) m_audio->playImpact(0.40f);
+                }
+            } else if (input.wasPressed('D') && m_bjPlayerHand.size() == 2 && m_playerCash >= m_casinoBet) {
+                m_playerCash -= m_casinoBet;
+                m_bjDoubled = true;
+                m_bjPlayerHand.push_back(drawBjCard(m_bjDeck));
+                resolveDealer();
+            } else if (input.wasPressed('S')) {
+                resolveDealer();
+            }
+        }
+        return;
+    }
+
+    // ---- Game 3: European Roulette ----
+    if (m_casinoActiveGame == 3) {
+        if (m_casinoPhase != 1) {
+            if (input.wasPressed('1')) {
+                m_rouletteBetChoice = 0;
+                m_casinoStatus = "PICKED RED (2X) - PRESS [SPACE] TO SPIN";
+                if (m_audio) m_audio->playImpact(0.22f);
+            } else if (input.wasPressed('2')) {
+                m_rouletteBetChoice = 1;
+                m_casinoStatus = "PICKED BLACK (2X) - PRESS [SPACE] TO SPIN";
+                if (m_audio) m_audio->playImpact(0.22f);
+            } else if (input.wasPressed('3')) {
+                m_rouletteBetChoice = 2;
+                m_casinoStatus = "PICKED EVEN (2X) - PRESS [SPACE] TO SPIN";
+                if (m_audio) m_audio->playImpact(0.22f);
+            } else if (input.wasPressed('4')) {
+                m_rouletteBetChoice = 3;
+                m_casinoStatus = "PICKED ODD (2X) - PRESS [SPACE] TO SPIN";
+                if (m_audio) m_audio->playImpact(0.22f);
+            } else if (input.wasPressed('5')) {
+                m_rouletteBetChoice = 4;
+                m_casinoStatus = "PICKED LUCKY 0 OR 7 (18X) - PRESS [SPACE] TO SPIN";
+                if (m_audio) m_audio->playImpact(0.22f);
+            }
+
+            if (triggerPlay) {
+                if (m_playerCash < 50 || m_playerCash < m_casinoBet) {
+                    m_casinoStatus = "INSUFFICIENT FUNDS - DO DELIVERIES OR ROB A BANK!";
+                    if (m_audio) m_audio->playImpact(0.25f);
+                    return;
+                }
+                m_playerCash -= m_casinoBet;
+                m_casinoLastPayout = 0;
+                m_rouletteFinalNum = randInt(0, 36);
+                m_casinoPhase = 1;
+                m_rouletteSpinTimer = 1.65f;
+                m_casinoStatus = "WHEEL SPINNING...";
+                if (m_audio) m_audio->playImpact(0.48f);
+            }
+        } else {
+            m_rouletteSpinTimer = std::max(0.0f, m_rouletteSpinTimer - dt);
+            if (m_rouletteSpinTimer > 0.0f) {
+                const float tNorm = m_rouletteSpinTimer / 1.65f;
+                const int offset = static_cast<int>(tNorm * tNorm * 44.0f);
+                m_rouletteResultNum = (m_rouletteFinalNum + offset) % 37;
+            } else {
+                m_rouletteResultNum = m_rouletteFinalNum;
+                m_casinoPhase = 2;
+
+                const int num = m_rouletteFinalNum;
+                const int col = rouletteNumberColor(num); // 0=GREEN, 1=RED, 2=BLACK
+                int mult = 0;
+                switch (m_rouletteBetChoice) {
+                    case 0: if (col == 1) mult = 2; break;
+                    case 1: if (col == 2) mult = 2; break;
+                    case 2: if (num != 0 && (num % 2) == 0) mult = 2; break;
+                    case 3: if (num != 0 && (num % 2) == 1) mult = 2; break;
+                    case 4: if (num == 0 || num == 7) mult = 18; break;
+                    default: break;
+                }
+                const char* colName = (col == 0) ? "GREEN" : ((col == 1) ? "RED" : "BLACK");
+                const int payout = m_casinoBet * mult;
+                m_casinoLastPayout = payout;
+                if (payout > 0) {
+                    m_playerCash += payout;
+                    m_hud.score += payout;
+                    m_casinoStatus = "LANDED " + std::to_string(num) + " " + colName + "! " +
+                                     std::to_string(mult) + "X WIN +$" + std::to_string(payout) + "!";
+                    spawnCasinoWinSparks(mult >= 18 ? 32 : 16);
+                    if (m_audio) m_audio->playImpact(mult >= 18 ? 1.15f : 0.90f);
+                } else {
+                    m_casinoStatus = "LANDED " + std::to_string(num) + " " + colName + " - TRY AGAIN!";
+                    if (m_audio) m_audio->playImpact(0.32f);
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Opt-In Mini-Games & Start Kiosks (NEVER auto-starts — player chooses [E]!)
+// ============================================================================
+void GameWorld::updateMiniGames(float dt, const InputState& input) {
+    g_aux.miniGameInteractPrompt.clear();
+    if (!m_city || m_casinoActiveGame != 0) return;
+
+    // 1. Check opt-in start kiosks & casino tables ONLY when no mini-game is currently active
+    if (!m_deliveryActive && !m_zooRescueActive && !m_debugFlyMode && g_aux.storeInteractPrompt.empty()) {
+        if (m_city->deliveryDepot().valid &&
+            distanceXZ(m_playerPos, m_city->deliveryDepot().kioskPos) < 7.5f) {
+            g_aux.miniGameInteractPrompt = "[E] START EXPRESS DELIVERY RUN (5 DROPS - UP TO $12,000)";
+            if (input.wasPressed('E')) {
+                startDeliveryMiniGame();
+                return;
+            }
+        } else if (m_city->zooRanger().valid &&
+                   distanceXZ(m_playerPos, m_city->zooRanger().kioskPos) < 8.5f) {
+            g_aux.miniGameInteractPrompt = "[E] START ZOO ANIMAL RESCUE (CAPTURE 6 ESCAPED ANIMALS - $15,000)";
+            if (input.wasPressed('E')) {
+                startZooRescueMiniGame();
+                return;
+            }
+        } else if (m_activeVehicleIdx < 0 && m_city->hotelCasino().valid) {
+            const auto& hc = m_city->hotelCasino();
+            const float dSlot = distanceXZ(m_playerPos, hc.slotPos);
+            const float dBj   = distanceXZ(m_playerPos, hc.blackjackPos);
+            const float dRoul = distanceXZ(m_playerPos, hc.roulettePos);
+            float bestD = 4.2f;
+            int bestGame = 0;
+            if (dSlot < bestD) { bestD = dSlot; bestGame = 1; }
+            if (dBj   < bestD) { bestD = dBj;   bestGame = 2; }
+            if (dRoul < bestD) { bestD = dRoul; bestGame = 3; }
+
+            if (bestGame == 1) {
+                g_aux.miniGameInteractPrompt = "[E] PLAY LUCKY 777 SLOTS";
+                if (input.wasPressed('E')) { openCasinoGame(1); return; }
+            } else if (bestGame == 2) {
+                g_aux.miniGameInteractPrompt = "[E] PLAY BLACKJACK 21";
+                if (input.wasPressed('E')) { openCasinoGame(2); return; }
+            } else if (bestGame == 3) {
+                g_aux.miniGameInteractPrompt = "[E] PLAY EUROPEAN ROULETTE";
+                if (input.wasPressed('E')) { openCasinoGame(3); return; }
+            }
+        }
+        return;
+    }
+
+    // 2. Active Express Delivery Mini-Game
+    if (m_deliveryActive) {
+        if (input.wasPressed('X')) {
+            cancelDeliveryMiniGame("DELIVERY RUN CANCELLED");
+            return;
+        }
+        m_deliveryTimer -= dt;
+        if (m_deliveryTimer <= 0.0f) {
+            cancelDeliveryMiniGame("DELIVERY TIME EXPIRED!");
+            return;
+        }
+        const auto& drops = m_city->deliveryDepot().dropPoints;
+        if (m_deliveryDropIdx < 0 || m_deliveryDropIdx >= static_cast<int>(m_deliveryRoute.size())) {
+            cancelDeliveryMiniGame(nullptr);
+            return;
+        }
+        const int dropIdx = m_deliveryRoute[static_cast<size_t>(m_deliveryDropIdx)];
+        if (dropIdx < 0 || dropIdx >= static_cast<int>(drops.size())) {
+            cancelDeliveryMiniGame(nullptr);
+            return;
+        }
+        const DeliveryDropPoint& drop = drops[static_cast<size_t>(dropIdx)];
+        if (distanceXZ(m_playerPos, drop.pos) < 7.0f) {
+            const int dropPay = 1500 + static_cast<int>(m_deliveryTimer * 15.0f);
+            m_playerCash += dropPay;
+            m_deliveryEarnings += dropPay;
+            m_hud.score += 1000;
+            m_deliveryTimer = std::min(95.0f, m_deliveryTimer + 24.0f);
+
+            // Celebratory golden spark burst at delivery point
+            for (int k = 0; k < 28; ++k) {
+                spawnParticle(
+                    drop.pos + Vec3{randRange(-0.8f, 0.8f), randRange(0.8f, 2.2f), randRange(-0.8f, 0.8f)},
+                    {randRange(-5.0f, 5.0f), randRange(2.8f, 8.8f), randRange(-5.0f, 5.0f)},
+                    {9.5f, 7.2f, 1.2f, 1.0f},
+                    randRange(0.16f, 0.34f),
+                    randRange(0.55f, 1.20f),
+                    1.0f
+                );
+            }
+            if (m_audio) m_audio->playImpact(1.0f);
+
+            ++m_deliveryDropIdx;
+            if (m_deliveryDropIdx >= m_deliveryTotalDrops) {
+                m_playerCash += 5000;
+                m_deliveryEarnings += 5000;
+                m_hud.score += 2500;
+                m_deliveryActive = false;
+                m_deliveryRoute.clear();
+                m_hud.statusBanner = "EXPRESS DELIVERY COMPLETE! TOTAL EARNED: $" + std::to_string(m_deliveryEarnings) + "!";
+                m_bannerTimer = 5.5f;
+            } else {
+                const auto& nextDrop = drops[static_cast<size_t>(m_deliveryRoute[static_cast<size_t>(m_deliveryDropIdx)])];
+                m_hud.statusBanner = "DROP DELIVERED! +$" + std::to_string(dropPay) + " (+24s)  |  NEXT: " + nextDrop.label;
+                m_bannerTimer = 3.8f;
+            }
+        }
+        return;
+    }
+
+    // 3. Active Escaped Zoo Animal Rescue Mini-Game
+    if (m_zooRescueActive) {
+        if (input.wasPressed('X')) {
+            cancelZooRescueMiniGame("ZOO RESCUE CANCELLED - ANIMALS RETURNED");
+            return;
+        }
+        m_zooRescueTimer -= dt;
+        if (m_zooRescueTimer <= 0.0f) {
+            cancelZooRescueMiniGame("ZOO RESCUE TIME EXPIRED - ANIMALS RETURNED");
+            return;
+        }
+
+        int nearestIdx = -1;
+        float nearestDist = 9.0f;
+
+        for (int idx = 0; idx < static_cast<int>(m_escapedAnimals.size()); ++idx) {
+            EscapedZooAnimal& ea = m_escapedAnimals[static_cast<size_t>(idx)];
+            if (ea.captured) continue;
+
+            const float distToPlayer = distanceXZ(ea.pos, m_playerPos);
+            if (distToPlayer < nearestDist) {
+                nearestDist = distToPlayer;
+                nearestIdx = idx;
+            }
+
+            if (ea.stunTimer > 0.0f) {
+                ea.stunTimer = std::max(0.0f, ea.stunTimer - dt);
+                ea.speed = 0.0f;
+                ea.strideAmp = lerpf(ea.strideAmp, 0.0f, clampf(dt * 8.0f, 0.0f, 1.0f));
+                if (rand01() < dt * 5.0f) {
+                    spawnParticle(
+                        ea.pos + Vec3{randRange(-0.4f, 0.4f), 1.4f * ea.scale, randRange(-0.4f, 0.4f)},
+                        {randRange(-0.4f, 0.4f), randRange(1.2f, 2.2f), randRange(-0.4f, 0.4f)},
+                        {0.25f, 7.5f, 10.0f, 0.95f},
+                        randRange(0.12f, 0.22f),
+                        0.65f,
+                        1.0f
+                    );
+                }
+                continue;
+            }
+
+            float baseSpd = 5.4f;
+            switch (ea.species) {
+                case AnimalSpecies::Elephant: baseSpd = 4.4f; break;
+                case AnimalSpecies::Penguin:  baseSpd = 4.2f; break;
+                case AnimalSpecies::Bear:     baseSpd = 5.2f; break;
+                case AnimalSpecies::Giraffe:  baseSpd = 5.6f; break;
+                case AnimalSpecies::Lion:     baseSpd = 6.4f; break;
+                case AnimalSpecies::Zebra:    baseSpd = 7.0f; break;
+                default: break;
+            }
+
+            ea.stateTimer -= dt;
+            float runSpd = baseSpd;
+            if (distToPlayer < 26.0f) {
+                // Playfully flee away from approaching player unless tranquilized!
+                Vec2 away{ea.pos.x - m_playerPos.x, ea.pos.z - m_playerPos.z};
+                const float aLen = away.length();
+                Vec2 fleeDir = (aLen > 1e-3f) ? (away / aLen) : Vec2{std::sin(ea.yaw), std::cos(ea.yaw)};
+                const float weave = std::sin(m_simTime * 1.4f + static_cast<float>(ea.id)) * 0.35f;
+                const float cs = std::cos(weave), sn = std::sin(weave);
+                Vec2 wDir{fleeDir.x * cs - fleeDir.y * sn, fleeDir.x * sn + fleeDir.y * cs};
+                ea.targetXZ = {ea.pos.x + wDir.x * 20.0f, ea.pos.z + wDir.y * 20.0f};
+                runSpd = std::min(7.0f, baseSpd * 1.15f);
+            } else {
+                Vec2 toTgt{ea.targetXZ.x - ea.pos.x, ea.targetXZ.y - ea.pos.z};
+                if (toTgt.lengthSq() < 6.0f || ea.stateTimer <= 0.0f) {
+                    const float ang = randRange(-PI, PI);
+                    const float dist = randRange(18.0f, 44.0f);
+                    ea.targetXZ = {
+                        clampf(ea.pos.x + std::sin(ang) * dist, -740.0f, 740.0f),
+                        clampf(ea.pos.z + std::cos(ang) * dist, -740.0f, 740.0f)
+                    };
+                    ea.stateTimer = randRange(3.5f, 7.5f);
+                }
+            }
+
+            Vec2 toTgt{ea.targetXZ.x - ea.pos.x, ea.targetXZ.y - ea.pos.z};
+            const float distTgt = toTgt.length();
+            if (distTgt > 0.45f) {
+                const float desiredYaw = yawFromDirXZ(toTgt.x, toTgt.y);
+                ea.yaw = approachAngle(ea.yaw, desiredYaw, 5.2f * dt);
+                Vec2 nextXZ{
+                    clampf(ea.pos.x + std::sin(ea.yaw) * runSpd * dt, -760.0f, 760.0f),
+                    clampf(ea.pos.z + std::cos(ea.yaw) * runSpd * dt, -760.0f, 760.0f)
+                };
+                const bool hitBuilding = m_city->resolveCircleCollision(nextXZ, 0.85f, ea.pos.y, 1.8f);
+                const bool hitWater = m_city->isWater(nextXZ.x, nextXZ.y);
+                if (hitWater) {
+                    ea.yaw = wrapAngle(ea.yaw + ((ea.id & 1u) ? 1.45f : -1.45f));
+                    ea.targetXZ = {ea.pos.x + std::sin(ea.yaw) * 26.0f, ea.pos.z + std::cos(ea.yaw) * 26.0f};
+                    ea.stateTimer = 2.5f;
+                } else {
+                    if (hitBuilding) {
+                        ea.yaw = wrapAngle(ea.yaw + ((ea.id & 1u) ? 1.15f : -1.15f));
+                        ea.targetXZ = {nextXZ.x + std::sin(ea.yaw) * 24.0f, nextXZ.y + std::cos(ea.yaw) * 24.0f};
+                        ea.stateTimer = 2.2f;
+                    }
+                    ea.pos.x = nextXZ.x;
+                    ea.pos.z = nextXZ.y;
+                    ea.pos.y = std::max(0.15f, m_city->getGroundHeight(ea.pos.x, ea.pos.z));
+                }
+                ea.speed = runSpd;
+                const float phaseRate = (ea.species == AnimalSpecies::Penguin) ? 5.2f : 2.8f;
+                ea.walkPhase += runSpd * dt * phaseRate;
+                if (ea.walkPhase > TWO_PI * 100.0f) ea.walkPhase -= TWO_PI * 100.0f;
+            } else {
+                ea.speed = 0.0f;
+            }
+            const float targetStride = clampf(ea.speed / std::max(1.0f, baseSpd), 0.0f, 1.30f);
+            ea.strideAmp = lerpf(ea.strideAmp, targetStride, clampf(dt * 6.5f, 0.0f, 1.0f));
+        }
+
+        // Close-range humane net capture (works on foot AND in vehicles!)
+        if (nearestIdx >= 0 && !m_debugFlyMode && g_aux.storeInteractPrompt.empty()) {
+            EscapedZooAnimal& ea = m_escapedAnimals[static_cast<size_t>(nearestIdx)];
+            g_aux.miniGameInteractPrompt = "[E] CAPTURE ESCAPED " + ea.label + " (+$2,000)";
+            if (input.wasPressed('E')) {
+                ea.captured = true;
+                ++m_zooRescueCaptured;
+                m_playerCash += 2000;
+                m_zooRescueEarnings += 2000;
+                m_hud.score += 1500;
+
+                for (int k = 0; k < 32; ++k) {
+                    spawnParticle(
+                        ea.pos + Vec3{randRange(-0.8f, 0.8f), randRange(0.6f, 2.0f), randRange(-0.8f, 0.8f)},
+                        {randRange(-5.0f, 5.0f), randRange(2.8f, 8.2f), randRange(-5.0f, 5.0f)},
+                        {0.9f, 9.5f, 3.8f, 1.0f},
+                        randRange(0.16f, 0.34f),
+                        randRange(0.55f, 1.20f),
+                        1.0f
+                    );
+                }
+                if (m_audio) m_audio->playImpact(1.0f);
+
+                const int totalAnimals = static_cast<int>(m_escapedAnimals.size());
+                if (m_zooRescueCaptured >= totalAnimals) {
+                    m_playerCash += 3000;
+                    m_zooRescueEarnings += 3000;
+                    m_hud.score += 3000;
+                    m_escapedAnimals.clear();
+                    m_zooRescueActive = false;
+                    m_hud.statusBanner = "ALL 6 ZOO ANIMALS SAFELY RETURNED! +$15,000 TOTAL!";
+                    m_bannerTimer = 5.5f;
+                } else {
+                    m_hud.statusBanner = "CAPTURED " + ea.label + "! +$2,000  (" +
+                                         std::to_string(m_zooRescueCaptured) + "/" + std::to_string(totalAnimals) + ")";
+                    m_bannerTimer = 3.2f;
+                }
+            }
+        }
     }
 }
 
@@ -6153,17 +7205,17 @@ void GameWorld::updatePedestrians(float dt) {
             continue;
         }
 
-        // ---- Armed Interior Security Guards inside Enterable Buildings! ----
+        // ---- Interior Security Guards inside Enterable Buildings (ONLY attack when player is WANTED!) ----
         if (p.isGuard) {
             if (p.shootCooldown > 0.0f) p.shootCooldown -= dt;
             const float distPlayerToHall = distanceXZ(m_playerPos, p.guardHomePos);
             const float distToPlayer = distance(p.pos, m_playerPos);
-            const bool playerIntruding = (distPlayerToHall < 13.8f) || (p.health < 134.0f) ||
-                                         (g_aux.threatTimer > 0.0f && distanceXZ(g_aux.lastThreatPos, p.guardHomePos) < 22.0f);
+            const bool guardHostile = (m_wantedLevel > 0) &&
+                                      ((distPlayerToHall < 26.0f) || (distToPlayer < 24.0f));
 
             Vec2 desiredDir{0.0f, 0.0f};
             float moveSpeed = 1.65f;
-            if (playerIntruding && distToPlayer < 48.0f) {
+            if (guardHostile && distToPlayer < 48.0f) {
                 // Engage intruder! Check line of sight & fire tactical rifle bursts!
                 Vec3 eyeA = p.pos + Vec3{0.0f, 1.52f, 0.0f};
                 Vec3 eyeB = m_playerPos + Vec3{0.0f, 1.25f, 0.0f};
@@ -6372,6 +7424,26 @@ void GameWorld::updatePedestrians(float dt) {
                 float shiftSpd = std::abs(std::cos(m_simTime * 0.55f + static_cast<float>(p.id))) * 0.55f;
                 p.strideAmp = lerpf(p.strideAmp, clampf(shiftSpd, 0.0f, 0.45f), clampf(pedDt * 6.0f, 0.0f, 1.0f));
                 p.walkPhase += shiftSpd * pedDt * 2.2f;
+                if (p.walkPhase > TWO_PI * 100.0f) p.walkPhase -= TWO_PI * 100.0f;
+                continue;
+            }
+
+            // Special handling for Grand Royal Casino Dealers tending the Blackjack & Roulette tables
+            if (p.isBarPatron && m_city && m_city->hotelCasino().valid &&
+                (distanceSqXZ(p.guardHomePos, m_city->hotelCasino().blackjackPos) < 0.25f ||
+                 distanceSqXZ(p.guardHomePos, m_city->hotelCasino().roulettePos) < 0.25f)) {
+                const auto& hc = m_city->hotelCasino();
+                const Vec3 hcFwd = forwardFromYaw(hc.facingYaw);
+                const Vec3 hcRight = rightFromYaw(hc.facingYaw);
+                const float sway = std::sin(m_simTime * 0.45f + static_cast<float>(p.id)) * 0.65f;
+                Vec3 tgt = p.guardHomePos - hcFwd * 1.45f + hcRight * sway;
+                p.pos.x = lerpf(p.pos.x, tgt.x, clampf(pedDt * 2.4f, 0.0f, 1.0f));
+                p.pos.z = lerpf(p.pos.z, tgt.z, clampf(pedDt * 2.4f, 0.0f, 1.0f));
+                p.pos.y = hc.padY;
+                p.yaw = approachAngle(p.yaw, hc.facingYaw, 5.0f * pedDt);
+                float shiftSpd = std::abs(std::cos(m_simTime * 0.45f + static_cast<float>(p.id))) * 0.35f;
+                p.strideAmp = lerpf(p.strideAmp, clampf(shiftSpd, 0.0f, 0.32f), clampf(pedDt * 6.0f, 0.0f, 1.0f));
+                p.walkPhase += shiftSpd * pedDt * 2.0f;
                 if (p.walkPhase > TWO_PI * 100.0f) p.walkPhase -= TWO_PI * 100.0f;
                 continue;
             }
@@ -7129,6 +8201,15 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
                     aimDist = t;
                 }
             }
+            if (m_zooRescueActive) {
+                for (const auto& ea : m_escapedAnimals) {
+                    if (ea.captured) continue;
+                    float t = 0.0f;
+                    if (rayCylinderHit(aimOrigin, m_camera.forward, ea.pos, 2.2f, 2.8f * ea.scale, aimDist, t)) {
+                        aimDist = t;
+                    }
+                }
+            }
             Vec3 aimPoint = aimOrigin + m_camera.forward * aimDist;
 
             if (m_activeVehicleIdx >= 0) {
@@ -7259,8 +8340,81 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
             }
         }
 
+        // Humane Tranq Capture hit detection for Escaped Zoo Animals (never harms them!)
+        if (m_zooRescueActive && proj.fromPlayer) {
+            for (int eaIdx = 0; eaIdx < static_cast<int>(m_escapedAnimals.size()); ++eaIdx) {
+                const EscapedZooAnimal& ea = m_escapedAnimals[static_cast<size_t>(eaIdx)];
+                if (ea.captured) continue;
+                float eat = 0.0f;
+                if (rayCylinderHit(proj.prevPos, stepDir, ea.pos, 2.2f, 2.8f * ea.scale, bestT, eat)) {
+                    bestT = eat;
+                    hitKind = 5;
+                    hitIdx = eaIdx;
+                    hitNormal = -stepDir;
+                }
+            }
+        }
+
         if (hitKind != 0) {
             Vec3 hitPos = proj.prevPos + stepDir * bestT;
+            if (hitKind == 5 && hitIdx >= 0 && hitIdx < static_cast<int>(m_escapedAnimals.size())) {
+                EscapedZooAnimal& ea = m_escapedAnimals[static_cast<size_t>(hitIdx)];
+                if (!ea.captured) {
+                    m_hud.hitMarkerTimer = 0.18f;
+                    if (ea.stunTimer > 0.0f) {
+                        // Already tranquilized -> instant humane net capture!
+                        ea.captured = true;
+                        ++m_zooRescueCaptured;
+                        m_playerCash += 2000;
+                        m_zooRescueEarnings += 2000;
+                        m_hud.score += 1500;
+                        for (int k = 0; k < 30; ++k) {
+                            spawnParticle(
+                                ea.pos + Vec3{randRange(-0.8f, 0.8f), randRange(0.6f, 2.0f), randRange(-0.8f, 0.8f)},
+                                {randRange(-5.0f, 5.0f), randRange(2.8f, 8.0f), randRange(-5.0f, 5.0f)},
+                                {0.9f, 9.5f, 3.8f, 1.0f},
+                                randRange(0.16f, 0.34f),
+                                randRange(0.55f, 1.20f),
+                                1.0f
+                            );
+                        }
+                        if (m_audio) m_audio->playImpact(1.0f);
+                        const int totalAnimals = static_cast<int>(m_escapedAnimals.size());
+                        if (m_zooRescueCaptured >= totalAnimals) {
+                            m_playerCash += 3000;
+                            m_zooRescueEarnings += 3000;
+                            m_hud.score += 3000;
+                            m_escapedAnimals.clear();
+                            m_zooRescueActive = false;
+                            m_hud.statusBanner = "ALL 6 ZOO ANIMALS SAFELY RETURNED! +$15,000 TOTAL!";
+                            m_bannerTimer = 5.5f;
+                        } else {
+                            m_hud.statusBanner = "CAPTURED " + ea.label + "! +$2,000  (" +
+                                                 std::to_string(m_zooRescueCaptured) + "/" + std::to_string(totalAnimals) + ")";
+                            m_bannerTimer = 3.2f;
+                        }
+                    } else {
+                        // Tranquilized & dizzy — zero harm!
+                        ea.stunTimer = 12.0f;
+                        for (int k = 0; k < 22; ++k) {
+                            spawnParticle(
+                                ea.pos + Vec3{randRange(-0.7f, 0.7f), randRange(0.7f, 2.0f), randRange(-0.7f, 0.7f)},
+                                {randRange(-3.2f, 3.2f), randRange(1.8f, 5.2f), randRange(-3.2f, 3.2f)},
+                                {0.25f, 7.5f, 10.0f, 1.0f},
+                                randRange(0.14f, 0.28f),
+                                randRange(0.45f, 0.95f),
+                                1.0f
+                            );
+                        }
+                        if (m_audio) m_audio->playImpact(0.70f);
+                        m_hud.statusBanner = "TRANQUILIZED " + ea.label + " - PRESS [E] NEARBY TO CAPTURE!";
+                        m_bannerTimer = 3.5f;
+                    }
+                }
+                m_projectiles[i] = m_projectiles.back();
+                m_projectiles.pop_back();
+                continue;
+            }
             if (proj.kind >= 1) {
                 // Explosive RPG rocket (1), 120mm tank shell (2), jet AGM missile (3), or 500lb heli bomb (4)!
                 float blastScale = (proj.kind == 1) ? 1.30f : ((proj.kind == 2) ? 1.48f : ((proj.kind == 3) ? 1.45f : 1.72f));
@@ -8401,6 +9555,20 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         if (m_city->beachBar().valid) {
             m_hud.blips.push_back({m_city->beachBar().center.x, m_city->beachBar().center.z, 19u});
         }
+        // Static Opt-In Mini-Game & Casino Landmark Blips (21=HotelCasino, 22=DeliveryDepot, 23=ZooRanger)
+        if (m_city->hotelCasino().valid) {
+            m_hud.blips.push_back({m_city->hotelCasino().center.x, m_city->hotelCasino().center.z, 21u});
+        }
+        if (m_city->deliveryDepot().valid) {
+            m_hud.blips.push_back({m_city->deliveryDepot().kioskPos.x, m_city->deliveryDepot().kioskPos.z, 22u});
+        }
+        if (m_city->zooRanger().valid) {
+            m_hud.blips.push_back({m_city->zooRanger().kioskPos.x, m_city->zooRanger().kioskPos.z, 23u});
+        }
+        // Coastal Cliff Sea Cave Landmark Blips (25 = Sea Cave)
+        for (const auto& sc : m_city->seaCaves()) {
+            m_hud.blips.push_back({sc.center.x, sc.center.z, 25u});
+        }
 
         // Weather-Dependent Beach Umbrellas (all 24 colorful umbrellas visible ONLY in sunny weather; stowed in Rain/Fog!)
         const bool sunnyBeach =
@@ -8656,7 +9824,7 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
 
         const float distToCamSq = distanceSqXZ(p.pos, m_camera.position);
         if (distToCamSq < 185.0f * 185.0f) {
-            const float aimPitch = (p.alive && !p.ragdolled && ((p.isCop && m_wantedLevel > 0) || p.isGuard)) ? 0.12f : 0.0f;
+            const float aimPitch = (p.alive && !p.ragdolled && (p.isCop || p.isGuard) && m_wantedLevel > 0) ? 0.12f : 0.0f;
             appendCharacterInstances(
                 p.pos, p.prevPos, p.yaw, p.prevYaw,
                 p.walkPhase, p.prevWalkPhase, p.strideAmp, p.prevStrideAmp,
@@ -8743,6 +9911,99 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         ai.prevAnimParams = {a.prevWalkPhase, a.prevStrideAmp, a.prevGrazePitch, 4.0f};
         ai.castShadow = (distToCamSq < 160.0f * 160.0f);
         m_dynamicInstances.push_back(ai);
+    }
+
+    // ---- 4b2. Active Opt-In Express Delivery Drop Beacon & Hovering Package ----
+    if (m_deliveryActive && m_city &&
+        m_deliveryDropIdx >= 0 && m_deliveryDropIdx < static_cast<int>(m_deliveryRoute.size())) {
+        const auto& drops = m_city->deliveryDepot().dropPoints;
+        const int dIdx = m_deliveryRoute[static_cast<size_t>(m_deliveryDropIdx)];
+        if (dIdx >= 0 && dIdx < static_cast<int>(drops.size())) {
+            const Vec3& dp = drops[static_cast<size_t>(dIdx)].pos;
+
+            // Tall glowing golden vertical light column
+            RenderInstance beam{};
+            beam.mesh = MeshID::CoasterPillar;
+            beam.model = Mat4::trsYaw(dp, 0.0f, {0.45f, 22.0f, 0.45f});
+            beam.prevModel = beam.model;
+            beam.albedoTint = {1.0f, 0.78f, 0.14f, -1.0f};
+            beam.pbrParams = {0.15f, 0.0f, 4.5f, static_cast<float>(MaterialType::EmissiveNeon)};
+            beam.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
+            beam.prevAnimParams = beam.animParams;
+            beam.castShadow = false;
+            m_dynamicInstances.push_back(beam);
+
+            // Hovering gently spinning DeliveryPackage
+            const float hoverY = dp.y + 1.4f + std::sin(m_simTime * 3.0f) * 0.28f;
+            const float prevHoverY = dp.y + 1.4f + std::sin((m_simTime - 0.016f) * 3.0f) * 0.28f;
+            const float spinYaw = wrapAngle(m_simTime * 1.8f);
+            const float prevSpinYaw = wrapAngle((m_simTime - 0.016f) * 1.8f);
+            RenderInstance pkg{};
+            pkg.mesh = MeshID::DeliveryPackage;
+            pkg.model = Mat4::trsYaw({dp.x, hoverY, dp.z}, spinYaw, {1.65f, 1.65f, 1.65f});
+            pkg.prevModel = Mat4::trsYaw({dp.x, prevHoverY, dp.z}, prevSpinYaw, {1.65f, 1.65f, 1.65f});
+            pkg.albedoTint = {1.0f, 0.86f, 0.48f, -1.0f};
+            pkg.pbrParams = {0.45f, 0.10f, 0.45f, static_cast<float>(MaterialType::WoodMetal)};
+            pkg.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
+            pkg.prevAnimParams = pkg.animParams;
+            pkg.castShadow = true;
+            m_dynamicInstances.push_back(pkg);
+
+            // Minimap target blip (24 = MiniGameTarget)
+            m_hud.blips.push_back({dp.x, dp.z, 24u});
+        }
+    }
+
+    // ---- 4b3. Active Opt-In Escaped Zoo Animals + Emerald Capture Beacons ----
+    if (m_zooRescueActive) {
+        for (const auto& ea : m_escapedAnimals) {
+            if (ea.captured) continue;
+            m_hud.blips.push_back({ea.pos.x, ea.pos.z, 24u});
+
+            const float distToCamSq = distanceSqXZ(ea.pos, m_camera.position);
+            if (distToCamSq < 340.0f * 340.0f) {
+                MeshID mesh = MeshID::AnimalLion;
+                switch (ea.species) {
+                    case AnimalSpecies::Elephant: mesh = MeshID::AnimalElephant; break;
+                    case AnimalSpecies::Giraffe:  mesh = MeshID::AnimalGiraffe;  break;
+                    case AnimalSpecies::Lion:     mesh = MeshID::AnimalLion;     break;
+                    case AnimalSpecies::Bear:     mesh = MeshID::AnimalBear;     break;
+                    case AnimalSpecies::Zebra:    mesh = MeshID::AnimalZebra;    break;
+                    case AnimalSpecies::Penguin:  mesh = MeshID::AnimalPenguin;  break;
+                    default:                      mesh = MeshID::AnimalLion;     break;
+                }
+                const float bobScale = (ea.species == AnimalSpecies::Penguin) ? 0.045f : 0.055f;
+                const float waddleScale = (ea.species == AnimalSpecies::Penguin) ? 0.14f : 0.035f;
+                const float bob = std::abs(std::sin(ea.walkPhase)) * ea.strideAmp * bobScale;
+                const float waddle = std::sin(ea.walkPhase) * ea.strideAmp * waddleScale;
+                const float prevBob = std::abs(std::sin(ea.prevWalkPhase)) * ea.prevStrideAmp * bobScale;
+                const float prevWaddle = std::sin(ea.prevWalkPhase) * ea.prevStrideAmp * waddleScale;
+                const float headDroop = (ea.stunTimer > 0.0f) ? 0.42f : 0.0f;
+
+                RenderInstance ai{};
+                ai.mesh = mesh;
+                ai.model     = Mat4::trs(ea.pos + Vec3{0.0f, bob, 0.0f}, ea.yaw, 0.0f, waddle, {ea.scale, ea.scale, ea.scale});
+                ai.prevModel = Mat4::trs(ea.prevPos + Vec3{0.0f, prevBob, 0.0f}, ea.prevYaw, 0.0f, prevWaddle, {ea.scale, ea.scale, ea.scale});
+                ai.albedoTint = {ea.tint.x, ea.tint.y, ea.tint.z, -1.0f};
+                ai.pbrParams  = {0.80f, 0.02f, 0.0f, static_cast<float>(MaterialType::FabricSkin)};
+                ai.animParams     = {ea.walkPhase, ea.strideAmp, headDroop, 4.0f};
+                ai.prevAnimParams = {ea.prevWalkPhase, ea.prevStrideAmp, headDroop, 4.0f};
+                ai.castShadow = (distToCamSq < 180.0f * 180.0f);
+                m_dynamicInstances.push_back(ai);
+
+                // Glowing lime-emerald vertical capture beacon above each escaped animal
+                RenderInstance beacon{};
+                beacon.mesh = MeshID::CoasterPillar;
+                beacon.model = Mat4::trsYaw(ea.pos + Vec3{0.0f, 1.5f * ea.scale, 0.0f}, 0.0f, {0.32f, 18.0f, 0.32f});
+                beacon.prevModel = Mat4::trsYaw(ea.prevPos + Vec3{0.0f, 1.5f * ea.scale, 0.0f}, 0.0f, {0.32f, 18.0f, 0.32f});
+                beacon.albedoTint = {0.18f, 1.0f, 0.44f, -1.0f};
+                beacon.pbrParams = {0.15f, 0.0f, 4.2f, static_cast<float>(MaterialType::EmissiveNeon)};
+                beacon.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
+                beacon.prevAnimParams = beacon.animParams;
+                beacon.castShadow = false;
+                m_dynamicInstances.push_back(beacon);
+            }
+        }
     }
 
     // ---- 4c. Live GPU-Flapping City Pigeons & Coastal Seagulls / Sky Birds (160 birds!) ----
@@ -9073,12 +10334,56 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
             {0.0f, 0.0f, 0.0f, -2.0f}
         });
     }
+    if (m_city && m_city->hotelCasino().valid && distanceXZ(m_city->hotelCasino().center, m_camera.position) < 135.0f) {
+        const auto& hc = m_city->hotelCasino();
+        const Vec3 hcRight = rightFromYaw(hc.facingYaw);
+        const Vec3 chL = hc.center - hcRight * 6.0f + Vec3{0.0f, 6.2f, 0.0f};
+        const Vec3 chR = hc.center + hcRight * 6.0f + Vec3{0.0f, 6.2f, 0.0f};
+        pushLight({
+            {chL.x, chL.y, chL.z, 38.0f},
+            {1.00f, 0.84f, 0.46f, 24.0f},
+            {0.0f, 0.0f, 0.0f, -2.0f}
+        });
+        pushLight({
+            {chR.x, chR.y, chR.z, 38.0f},
+            {1.00f, 0.84f, 0.46f, 24.0f},
+            {0.0f, 0.0f, 0.0f, -2.0f}
+        });
+    }
+    if (m_deliveryActive && m_city &&
+        m_deliveryDropIdx >= 0 && m_deliveryDropIdx < static_cast<int>(m_deliveryRoute.size())) {
+        const auto& drops = m_city->deliveryDepot().dropPoints;
+        const int dIdx = m_deliveryRoute[static_cast<size_t>(m_deliveryDropIdx)];
+        if (dIdx >= 0 && dIdx < static_cast<int>(drops.size())) {
+            const Vec3& dp = drops[static_cast<size_t>(dIdx)].pos;
+            const float pulse = 0.78f + 0.22f * std::sin(m_simTime * 5.2f);
+            pushLight({
+                {dp.x, dp.y + 3.2f, dp.z, 34.0f},
+                {1.00f, 0.78f, 0.16f, 26.0f * pulse},
+                {0.0f, 0.0f, 0.0f, -2.0f}
+            });
+        }
+    }
     if (m_city) {
         for (const auto& eb : m_city->enterableBuildings()) {
             if (distanceXZ(eb.center, m_camera.position) < 95.0f) {
                 pushLight({
                     {eb.center.x, eb.floorY + 6.8f, eb.center.z, 34.0f},
                     {1.0f, 0.88f, 0.68f, 18.0f},
+                    {0.0f, 0.0f, 0.0f, -2.0f}
+                });
+            }
+        }
+        // Flickering warm wall-torch lighting inside Coastal Cliff Sea Caves
+        for (size_t ci = 0; ci < m_city->seaCaves().size(); ++ci) {
+            const auto& sc = m_city->seaCaves()[ci];
+            if (distanceXZ(sc.center, m_camera.position) < 165.0f) {
+                const float flicker = 0.86f + 0.14f * std::sin(m_simTime * 7.8f + static_cast<float>(ci) * 1.9f);
+                const Vec3 caveFwd = forwardFromYaw(sc.yaw);
+                const Vec3 torchCore = sc.center + caveFwd * 1.5f;
+                pushLight({
+                    {torchCore.x, sc.floorY + 5.2f, torchCore.z, 34.0f},
+                    {1.00f, 0.56f, 0.18f, 24.0f * flicker},
                     {0.0f, 0.0f, 0.0f, -2.0f}
                 });
             }
@@ -9248,6 +10553,86 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         : std::string{};
     m_hud.playerPos = m_playerPos;
     m_hud.playerYaw = m_playerYaw;
+
+    // ---- 7b. Populate Opt-In Mini-Game & Interactive Casino HUD Fields ----
+    if (m_deliveryActive && m_city &&
+        m_deliveryDropIdx >= 0 && m_deliveryDropIdx < static_cast<int>(m_deliveryRoute.size())) {
+        const auto& drops = m_city->deliveryDepot().dropPoints;
+        const int dIdx = m_deliveryRoute[static_cast<size_t>(m_deliveryDropIdx)];
+        if (dIdx >= 0 && dIdx < static_cast<int>(drops.size())) {
+            const auto& drop = drops[static_cast<size_t>(dIdx)];
+            m_hud.miniGameType = 1;
+            m_hud.miniGameTitle = "EXPRESS DELIVERY RUN";
+            m_hud.miniGameObjective = "DROP AT " + drop.label + "  |  [X] CANCEL";
+            m_hud.miniGameTimerSec = m_deliveryTimer;
+            m_hud.miniGameDistM = distanceXZ(m_playerPos, drop.pos);
+            m_hud.miniGameCompleted = m_deliveryDropIdx;
+            m_hud.miniGameTotal = m_deliveryTotalDrops;
+            m_hud.miniGameEarnings = m_deliveryEarnings;
+        }
+    } else if (m_zooRescueActive) {
+        float nearestDist = 9999.0f;
+        std::string nearestLabel;
+        for (const auto& ea : m_escapedAnimals) {
+            if (ea.captured) continue;
+            const float d = distanceXZ(m_playerPos, ea.pos);
+            if (d < nearestDist) {
+                nearestDist = d;
+                nearestLabel = ea.label;
+            }
+        }
+        m_hud.miniGameType = 2;
+        m_hud.miniGameTitle = "ESCAPED ZOO ANIMAL RESCUE";
+        m_hud.miniGameObjective = nearestLabel.empty()
+            ? "CAPTURE ESCAPED ANIMALS  |  [X] CANCEL"
+            : ("NEAREST: " + nearestLabel + "  ([E] NET / TRANQ)  |  [X] CANCEL");
+        m_hud.miniGameTimerSec = m_zooRescueTimer;
+        m_hud.miniGameDistM = nearestLabel.empty() ? 0.0f : nearestDist;
+        m_hud.miniGameCompleted = m_zooRescueCaptured;
+        m_hud.miniGameTotal = static_cast<int>(m_escapedAnimals.size());
+        m_hud.miniGameEarnings = m_zooRescueEarnings;
+    } else {
+        m_hud.miniGameType = 0;
+        m_hud.miniGameTitle.clear();
+        m_hud.miniGameObjective.clear();
+        m_hud.miniGameTimerSec = 0.0f;
+        m_hud.miniGameDistM = 0.0f;
+        m_hud.miniGameCompleted = 0;
+        m_hud.miniGameTotal = 0;
+        m_hud.miniGameEarnings = 0;
+    }
+
+    m_hud.casinoGameType = m_casinoActiveGame;
+    m_hud.casinoBet = m_casinoBet;
+    m_hud.casinoLastPayout = m_casinoLastPayout;
+    m_hud.casinoPhase = m_casinoPhase;
+    m_hud.casinoStatus = m_casinoStatus;
+    m_hud.slotReels[0] = m_slotReels[0];
+    m_hud.slotReels[1] = m_slotReels[1];
+    m_hud.slotReels[2] = m_slotReels[2];
+    m_hud.slotSpinTimer = m_slotSpinTimer;
+    if (m_casinoActiveGame == 2) {
+        const bool hideHole = (m_casinoPhase == 1);
+        m_hud.bjPlayerCards = bjFormatHand(m_bjPlayerHand, false);
+        m_hud.bjDealerCards = bjFormatHand(m_bjDealerHand, hideHole);
+        m_hud.bjPlayerScore = bjScore(m_bjPlayerHand);
+        if (hideHole && !m_bjDealerHand.empty()) {
+            m_hud.bjDealerScore = bjScore(std::vector<int>{m_bjDealerHand[0]});
+        } else {
+            m_hud.bjDealerScore = bjScore(m_bjDealerHand);
+        }
+        m_hud.bjCanDouble = (m_casinoPhase == 1 && m_bjPlayerHand.size() == 2 && m_playerCash >= m_casinoBet);
+    } else {
+        m_hud.bjPlayerCards.clear();
+        m_hud.bjDealerCards.clear();
+        m_hud.bjPlayerScore = 0;
+        m_hud.bjDealerScore = 0;
+        m_hud.bjCanDouble = false;
+    }
+    m_hud.rouletteBetChoice = m_rouletteBetChoice;
+    m_hud.rouletteResultNum = m_rouletteResultNum;
+    m_hud.rouletteResultColor = rouletteNumberColor(m_rouletteResultNum);
+    m_hud.rouletteSpinTimer = m_rouletteSpinTimer;
 }
 
 } // namespace gtip

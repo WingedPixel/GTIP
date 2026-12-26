@@ -5874,6 +5874,1034 @@ MeshData buildAnimalCat() {
 }
 
 // ============================================================================
+// 11g. Grand Royal Hotel & Casino, Interactive Casino Props, Delivery Depot
+//      & Package, and Zoo Ranger Station Kiosk
+// ============================================================================
+
+// 1. HotelCasino (Unit-normalized [-0.5..+0.5] XZ, [0..1] Y, facing +Z):
+//    Opulent Art-Deco luxury Grand Royal Hotel & Casino tower with spacious
+//    walk-in ground-floor casino & hotel lobby (y in [0, 0.16], doorHalfW=0.17),
+//    red-carpet marquee entrance, coffered chandelier ceiling, curved mahogany
+//    concierge desk along back wall (leaving gaming floor wide open!), and
+//    tiered stepped Art-Deco setback luxury hotel tower crowned by a glowing spire!
+MeshData buildHotelCasino() {
+    MeshBuilder mb;
+    const Vec3 creamMarble{0.94f, 0.90f, 0.82f};
+    const Vec3 warmStone{0.85f, 0.79f, 0.69f};
+    const Vec3 darkMarble{0.18f, 0.16f, 0.16f};
+    const Vec3 goldTrim{0.90f, 0.73f, 0.28f};
+    const Vec3 goldBright{0.98f, 0.84f, 0.38f};
+    const Vec3 crimsonDeep{0.62f, 0.08f, 0.12f};
+    const Vec3 carpetRed{0.76f, 0.10f, 0.14f};
+    const Vec3 mahogany{0.34f, 0.15f, 0.09f};
+    const Vec3 glowWarm{1.00f, 0.92f, 0.66f};
+    const Vec3 ceilCream{0.96f, 0.93f, 0.86f};
+    const Vec4 trim = solidTrimBone();
+    const Vec4 inB = indoorBone();
+
+    // ---- 1. Exterior Ground-Floor Casino Podium Shell (y in [0.0, 0.16], doorHalfW = 0.17) ----
+    addExteriorGroundFloorWalls(mb, -0.49f, 0.49f, -0.49f, 0.48f, 0.456f, 0.00f, 0.160f, 0.17f,
+                                creamMarble, 4.0f, 4.0f, 1.0f, rigidBone(), goldTrim, 0.74f, 0.96f);
+
+    // Low dark-marble exterior base plinth flanking the entrance (strictly outside [-0.185, +0.185])
+    mb.addBox({-0.50f, 0.000f,  0.478f}, {-0.185f, 0.028f, 0.510f}, darkMarble, 1.5f, 0.2f, 0.72f, 0.90f, false, trim);
+    mb.addBox({ 0.185f, 0.000f, 0.478f}, { 0.50f,  0.028f, 0.510f}, darkMarble, 1.5f, 0.2f, 0.72f, 0.90f, false, trim);
+    mb.addBox({-0.505f, 0.000f, -0.505f}, {-0.488f, 0.028f, 0.495f}, darkMarble, 2.0f, 0.2f, 0.70f, 0.88f, false, trim);
+    mb.addBox({ 0.488f, 0.000f, -0.505f}, { 0.505f, 0.028f, 0.495f}, darkMarble, 2.0f, 0.2f, 0.70f, 0.88f, false, trim);
+    mb.addBox({-0.505f, 0.000f, -0.505f}, { 0.505f, 0.028f, -0.488f}, darkMarble, 2.0f, 0.2f, 0.70f, 0.88f, false, trim);
+
+    // Flush entrance marble apron + plush crimson red-carpet runner extending through the doorway!
+    mb.addBox({-0.38f, 0.000f, 0.480f}, {0.38f, 0.006f, 0.615f}, warmStone, 2.0f, 0.4f, 0.78f, 0.94f, false, trim);
+    // Exterior portion of crimson runner with gold braided border strips (top y = 0.011 clears threshold 0.008!)
+    mb.addBox({-0.150f, 0.006f, 0.456f}, { 0.150f, 0.011f, 0.605f}, carpetRed, 1.0f, 0.8f, 0.86f, 0.98f, false, trim);
+    mb.addBox({-0.165f, 0.006f, 0.456f}, {-0.150f, 0.011f, 0.605f}, goldTrim,  0.2f, 0.8f, 0.88f, 1.00f, false, trim);
+    mb.addBox({ 0.150f, 0.006f, 0.456f}, { 0.165f, 0.011f, 0.605f}, goldTrim,  0.2f, 0.8f, 0.88f, 1.00f, false, trim);
+
+    // 6 Flanking Gold Fluted Art-Deco Columns along +Z entrance facade (outside doorHalfW = 0.17!)
+    const float frontCols[6] = {-0.460f, -0.340f, -0.210f, 0.210f, 0.340f, 0.460f};
+    for (float cx : frontCols) {
+        mb.addBox({cx - 0.026f, 0.000f, 0.478f}, {cx + 0.026f, 0.024f, 0.526f}, darkMarble, 0.2f, 0.2f, 0.72f, 0.90f, false, trim);
+        mb.addCylinder({cx, 0.024f, 0.502f}, {cx, 0.146f, 0.502f}, 0.020f, 0.018f, 12, goldTrim, false, false, 0.80f, 0.98f, 2.0f, trim, trim);
+        mb.addBox({cx - 0.026f, 0.142f, 0.476f}, {cx + 0.026f, 0.160f, 0.528f}, goldBright, 0.2f, 0.2f, 0.90f, 1.00f, true, trim);
+    }
+
+    // Cantilevered Glowing Gold-and-Crimson Casino Marquee Canopy (z in [0.48, 0.62]) + Recessed Soffit Lights!
+    mb.addBox({-0.370f, 0.148f, 0.476f}, {0.370f, 0.188f, 0.616f}, crimsonDeep, 2.5f, 0.4f, 0.84f, 0.98f, true, trim);
+    // Stepped gold Art-Deco crown & lower fascia molding bands around marquee perimeter
+    mb.addBox({-0.382f, 0.188f, 0.476f}, {0.382f, 0.198f, 0.624f}, goldBright, 2.5f, 0.15f, 0.92f, 1.00f, true, trim);
+    mb.addBox({-0.380f, 0.144f, 0.476f}, {0.380f, 0.151f, 0.622f}, goldTrim,   2.5f, 0.15f, 0.86f, 0.98f, true, trim);
+    // Illuminated warm golden marquee fascia panel + side glowing light rails
+    mb.addBox({-0.330f, 0.156f, 0.614f}, {0.330f, 0.182f, 0.624f}, glowWarm, 2.0f, 0.2f, 1.00f, 1.00f, false, trim);
+    mb.addBox({-0.376f, 0.158f, 0.490f}, {-0.368f, 0.180f, 0.610f}, glowWarm, 0.8f, 0.2f, 1.00f, 1.00f, false, trim);
+    mb.addBox({ 0.368f, 0.158f, 0.490f}, { 0.376f, 0.180f, 0.610f}, glowWarm, 0.8f, 0.2f, 1.00f, 1.00f, false, trim);
+    // Art-Deco stepped gold sunburst crown medallion rising above marquee centerline
+    mb.addBox({-0.145f, 0.198f, 0.592f}, {0.145f, 0.214f, 0.620f}, goldTrim,   1.0f, 0.2f, 0.92f, 1.00f, true, trim);
+    mb.addBox({-0.085f, 0.214f, 0.595f}, {0.085f, 0.228f, 0.618f}, goldBright, 0.6f, 0.2f, 0.95f, 1.00f, true, trim);
+    mb.addBox({-0.055f, 0.200f, 0.617f}, {0.055f, 0.224f, 0.625f}, glowWarm,   0.4f, 0.2f, 1.00f, 1.00f, false, trim);
+    // 3 Recessed glowing warm soffit light panels underneath the marquee canopy illuminating the red carpet!
+    for (float lx : {-0.21f, 0.0f, 0.21f}) {
+        mb.addBox({lx - 0.065f, 0.142f, 0.510f}, {lx + 0.065f, 0.146f, 0.585f}, glowWarm, 0.5f, 0.5f, 1.0f, 1.0f, true, trim);
+    }
+
+    // ---- 2. Spacious Walk-In Casino & Hotel Lobby Interior (ALL indoorBone -> 100% dry in rain!) ----
+    const float ix0 = -0.466f, ix1 = 0.466f, iz0 = -0.466f, iz1 = 0.456f;
+    const float fy = 0.009f, cy = 0.150f, wt = 0.018f;
+
+    // Lush royal-crimson carpet floor slab & cream ceiling slab
+    mb.addBox({ix0 - wt, 0.001f, iz0 - wt}, {ix1 + wt, fy, iz1 + wt}, crimsonDeep, 5.0f, 5.0f, 0.82f, 0.96f, false, inB);
+    mb.addBox({ix0 - wt, cy, iz0 - wt}, {ix1 + wt, 0.159f, iz1 + wt}, ceilCream, 4.0f, 4.0f, 0.88f, 0.98f, true, inB);
+
+    // Patterned gold Art-Deco geometric casino floor inlay borders + interior crimson red-carpet runner!
+    mb.addBox({-0.150f, fy, -0.22f}, { 0.150f, fy + 0.002f, iz1}, carpetRed, 1.0f, 2.0f, 0.88f, 0.98f, false, inB);
+    mb.addBox({-0.165f, fy, -0.22f}, {-0.150f, fy + 0.002f, iz1}, goldTrim,  0.2f, 2.0f, 0.90f, 1.00f, false, inB);
+    mb.addBox({ 0.150f, fy, -0.22f}, { 0.165f, fy + 0.002f, iz1}, goldTrim,  0.2f, 2.0f, 0.90f, 1.00f, false, inB);
+    // Gold perimeter floor border framing the left & right gaming bays (completely flat, 0.0018m high!)
+    mb.addBox({ix0 + 0.03f, fy, iz0 + 0.03f}, {ix1 - 0.03f, fy + 0.0018f, iz0 + 0.048f}, goldTrim, 3.0f, 0.2f, 0.88f, 0.98f, false, inB);
+    mb.addBox({ix0 + 0.03f, fy, iz0 + 0.048f}, {ix0 + 0.048f, fy + 0.0018f, iz1 - 0.03f}, goldTrim, 0.2f, 3.0f, 0.88f, 0.98f, false, inB);
+    mb.addBox({ix1 - 0.048f, fy, iz0 + 0.048f}, {ix1 - 0.03f, fy + 0.0018f, iz1 - 0.03f}, goldTrim, 0.2f, 3.0f, 0.88f, 0.98f, false, inB);
+
+    // Cream marble interior perimeter walls (open front doorway [-0.17, +0.17])
+    mb.addBox({ix0 - wt, fy, iz0 - wt}, {ix1 + wt, cy, iz0}, creamMarble, 3.5f, 1.2f, 0.78f, 0.96f, false, inB);
+    mb.addBox({ix0 - wt, fy, iz0}, {ix0, cy, iz1}, creamMarble * 0.97f, 3.5f, 1.2f, 0.78f, 0.96f, false, inB);
+    mb.addBox({ix1, fy, iz0}, {ix1 + wt, cy, iz1}, creamMarble * 0.97f, 3.5f, 1.2f, 0.78f, 0.96f, false, inB);
+    mb.addBox({ix0 - wt, fy, iz1}, {-0.170f, cy, iz1 + wt}, creamMarble * 0.95f, 1.2f, 1.2f, 0.78f, 0.96f, false, inB);
+    mb.addBox({ 0.170f, fy, iz1}, {ix1 + wt, cy, iz1 + wt}, creamMarble * 0.95f, 1.2f, 1.2f, 0.78f, 0.96f, false, inB);
+
+    // Interior mahogany lower wainscoting panels, brushed-gold chair rail & upper gold crown molding!
+    const float waisH = fy + 0.042f;
+    const float railH = waisH + 0.006f;
+    const float pT = 0.008f;
+    // Back wall wainscoting + rail + crown
+    mb.addBox({ix0, fy, iz0}, {ix1, waisH, iz0 + pT}, mahogany, 3.5f, 0.5f, 0.74f, 0.90f, false, inB);
+    mb.addBox({ix0, waisH, iz0}, {ix1, railH, iz0 + pT + 0.004f}, goldTrim, 3.5f, 0.1f, 0.86f, 0.98f, true, inB);
+    mb.addBox({ix0, cy - 0.008f, iz0}, {ix1, cy, iz0 + pT + 0.004f}, goldTrim, 3.5f, 0.1f, 0.88f, 1.00f, true, inB);
+    // Left & Right wall wainscoting + rail + crown + vertical Art-Deco gold wall pilasters
+    for (float sx : {-1.0f, 1.0f}) {
+        float wx0 = (sx < 0.0f) ? ix0 : (ix1 - pT);
+        float wx1 = (sx < 0.0f) ? (ix0 + pT) : ix1;
+        mb.addBox({wx0, fy, iz0 + pT}, {wx1, waisH, iz1}, mahogany, 3.5f, 0.5f, 0.74f, 0.90f, false, inB);
+        mb.addBox({wx0 - (sx > 0.0f ? 0.004f : 0.0f), waisH, iz0 + pT}, {wx1 + (sx < 0.0f ? 0.004f : 0.0f), railH, iz1}, goldTrim, 3.5f, 0.1f, 0.86f, 0.98f, true, inB);
+        mb.addBox({wx0 - (sx > 0.0f ? 0.004f : 0.0f), cy - 0.008f, iz0 + pT}, {wx1 + (sx < 0.0f ? 0.004f : 0.0f), cy, iz1}, goldTrim, 3.5f, 0.1f, 0.88f, 1.00f, true, inB);
+        for (float pz : {-0.30f, -0.05f, 0.20f}) {
+            mb.addBox({wx0 - (sx > 0.0f ? 0.008f : 0.0f), fy, pz - 0.012f},
+                      {wx1 + (sx < 0.0f ? 0.008f : 0.0f), cy, pz + 0.012f}, goldTrim, 0.2f, 1.2f, 0.80f, 0.98f, false, inB);
+        }
+    }
+
+    // Coffered Cream Ceiling Beams + 3 Warm Golden Chandelier Light Panels (left, center, right bays!)
+    for (float bx : {-0.145f, 0.145f}) {
+        mb.addBox({bx - 0.014f, cy - 0.010f, iz0}, {bx + 0.014f, cy, iz1}, warmStone, 0.3f, 3.0f, 0.84f, 0.96f, true, inB);
+    }
+    for (float bz : {-0.18f, 0.24f}) {
+        mb.addBox({ix0, cy - 0.010f, bz - 0.014f}, {ix1, cy, bz + 0.014f}, warmStone, 3.0f, 0.3f, 0.84f, 0.96f, true, inB);
+    }
+    for (float chX : {-0.295f, 0.0f, 0.295f}) {
+        const float chZ = 0.03f;
+        // Stepped brushed-gold coffer ring, glowing warm golden chandelier diffuser & central brass finial
+        mb.addCylinder({chX, cy - 0.007f, chZ}, {chX, cy, chZ}, 0.092f, 0.098f, 14, goldTrim, true, false, 0.88f, 0.98f, 1.0f, inB, inB);
+        mb.addCylinder({chX, cy - 0.016f, chZ}, {chX, cy - 0.006f, chZ}, 0.074f, 0.082f, 14, glowWarm, true, false, 1.00f, 1.00f, 1.0f, inB, inB);
+        mb.addCylinder({chX, cy - 0.022f, chZ}, {chX, cy - 0.015f, chZ}, 0.020f, 0.034f, 10, goldBright, true, false, 0.94f, 1.00f, 1.0f, inB, inB);
+    }
+
+    // Ornate Curved Mahogany & Brass Hotel Check-In Concierge Desk tucked along the back wall!
+    // Keeps z > -0.26 across left, center, and right completely unobstructed for SlotMachines & CasinoTables!
+    {
+        const float deskY0 = fy;
+        const float deskY1 = fy + 0.042f;
+        const float topY1  = deskY1 + 0.006f;
+        const float deskCZ = iz0 + 0.020f;
+        constexpr int DESK_SEGS = 6;
+        for (int i = 0; i < DESK_SEGS; ++i) {
+            float a0 = lerpf(0.18f * PI, 0.82f * PI, float(i) / float(DESK_SEGS));
+            float a1 = lerpf(0.18f * PI, 0.82f * PI, float(i + 1) / float(DESK_SEGS));
+            float x0 = std::cos(a0) * 0.255f, z0 = deskCZ + std::sin(a0) * 0.125f;
+            float x1 = std::cos(a1) * 0.255f, z1 = deskCZ + std::sin(a1) * 0.125f;
+            float ixA = std::cos(a0) * 0.205f, izA = deskCZ + std::sin(a0) * 0.080f;
+            float ixB = std::cos(a1) * 0.205f, izB = deskCZ + std::sin(a1) * 0.080f;
+            Vec3 outN = normalize(Vec3(0.5f * (x0 + x1), 0.0f, 0.5f * (z0 + z1) - deskCZ));
+
+            // Curved mahogany front panel, brass kickplate & overhanging cream marble counter top
+            Vec3 kOff = outN * 0.003f;
+            mb.addQuad({x1, deskY0, z1}, {x0, deskY0, z0}, {x0, deskY1, z0}, {x1, deskY1, z1},
+                       {0, 0}, {1, 0}, {1, 1}, {0, 1}, mahogany, 0.76f, 0.76f, 0.94f, 0.94f, outN, inB);
+            mb.addQuad(Vec3{x1, deskY0, z1} + kOff, Vec3{x0, deskY0, z0} + kOff,
+                       Vec3{x0, deskY0 + 0.008f, z0} + kOff, Vec3{x1, deskY0 + 0.008f, z1} + kOff,
+                       {0, 0}, {1, 0}, {1, 0.2f}, {0, 0.2f}, goldTrim, 0.82f, 0.82f, 0.96f, 0.96f, outN, inB);
+            // Vertical fluted brass accent pilaster ribs between segments (symmetric on both ends!)
+            mb.addCylinder({x0, deskY0, z0}, {x0, deskY1, z0}, 0.0055f, 0.0055f, 6, goldBright, false, false, 0.86f, 0.98f, 1.0f, inB, inB);
+            if (i == DESK_SEGS - 1) {
+                mb.addCylinder({x1, deskY0, z1}, {x1, deskY1, z1}, 0.0055f, 0.0055f, 6, goldBright, false, false, 0.86f, 0.98f, 1.0f, inB, inB);
+            }
+            // Cream marble counter slab top & front lip
+            float tx0 = std::cos(a0) * 0.268f, tz0 = deskCZ + std::sin(a0) * 0.136f;
+            float tx1 = std::cos(a1) * 0.268f, tz1 = deskCZ + std::sin(a1) * 0.136f;
+            mb.addQuad({tx1, deskY1, tz1}, {tx0, deskY1, tz0}, {tx0, topY1, tz0}, {tx1, topY1, tz1},
+                       {0, 0}, {1, 0}, {1, 0.2f}, {0, 0.2f}, creamMarble, 0.88f, 0.88f, 1.00f, 1.00f, outN, inB);
+            mb.addQuad({ixB, topY1, izB}, {ixA, topY1, izA}, {tx0, topY1, tz0}, {tx1, topY1, tz1},
+                       {0, 0}, {1, 0}, {1, 1}, {0, 1}, creamMarble, 0.92f, 0.92f, 1.00f, 1.00f, {0, 1, 0}, inB);
+            // Inner dark mahogany back wall of desk
+            mb.addQuad({ixA, deskY0, izA}, {ixB, deskY0, izB}, {ixB, topY1, izB}, {ixA, topY1, izA},
+                       {0, 0}, {1, 0}, {1, 1}, {0, 1}, mahogany * 0.82f, 0.72f, 0.72f, 0.88f, 0.88f, -outN, inB);
+        }
+        // Twin warm brass hotel check-in desk lamps perched on concierge counter
+        for (float lx : {-0.14f, 0.14f}) {
+            mb.addCylinder({lx, topY1, deskCZ + 0.105f}, {lx, topY1 + 0.016f, deskCZ + 0.105f}, 0.008f, 0.004f, 8, goldTrim, false, false, 0.86f, 0.98f, 1.0f, inB, inB);
+            mb.addEllipsoid({lx, topY1 + 0.020f, deskCZ + 0.105f}, {0.016f, 0.009f, 0.012f}, 6, 8, glowWarm, 0.0f, 1u, 1.0f, 1.0f, inB);
+        }
+        // Ornate Art-Deco gold sunburst & mahogany hotel key-rack backdrop on back wall
+        mb.addBox({-0.21f, waisH, iz0 + 0.006f}, {0.21f, cy - 0.018f, iz0 + 0.018f}, mahogany * 0.88f, 1.5f, 0.8f, 0.78f, 0.94f, false, inB);
+        mb.addBox({-0.22f, cy - 0.022f, iz0 + 0.006f}, {0.22f, cy - 0.012f, iz0 + 0.024f}, goldBright, 1.5f, 0.15f, 0.92f, 1.00f, true, inB);
+        mb.addEllipsoid({0.0f, fy + 0.095f, iz0 + 0.020f}, {0.048f, 0.024f, 0.007f}, 6, 10, goldBright, 0.0f, 1u, 0.94f, 1.0f, inB);
+    }
+
+    // ---- 3. Luxury Upper Hotel Tower (y in [0.16, 1.00], Tiered Art-Deco Setback Silhouette!) ----
+    // Podium transition belt cornice (y = 0.160..0.180)
+    mb.addBox({-0.508f, 0.160f, -0.508f}, {0.508f, 0.174f, 0.502f}, warmStone, 4.0f, 0.2f, 0.84f, 0.98f, true, trim);
+    mb.addBox({-0.514f, 0.174f, -0.514f}, {0.514f, 0.182f, 0.508f}, goldTrim,  4.0f, 0.15f, 0.90f, 1.00f, true, trim);
+
+    // Tier 1: Lower Luxury Hotel Podium (y = 0.182..0.516, illuminated windows via addArchitecturalBox!)
+    mb.addArchitecturalBox({-0.460f, 0.182f, -0.460f}, {0.460f, 0.516f, 0.460f}, creamMarble, 4.0f, 4.0f, 4.0f, 0.78f, 0.96f);
+    // Horizontal golden Art-Deco spandrel band mid-podium + vertical gold pilasters on corners & bay dividers
+    mb.addBox({-0.474f, 0.340f, -0.474f}, {0.474f, 0.354f, 0.474f}, goldTrim, 4.0f, 0.15f, 0.88f, 0.98f, true, trim);
+    for (float px : {-0.462f, -0.155f, 0.155f, 0.462f}) {
+        mb.addBox({px - 0.022f, 0.182f,  0.448f}, {px + 0.022f, 0.518f,  0.482f}, goldTrim, 0.25f, 3.0f, 0.80f, 0.98f, false, trim);
+        mb.addBox({px - 0.022f, 0.182f, -0.482f}, {px + 0.022f, 0.518f, -0.448f}, goldTrim, 0.25f, 3.0f, 0.80f, 0.98f, false, trim);
+    }
+    for (float pz : {-0.155f, 0.155f}) {
+        mb.addBox({-0.482f, 0.182f, pz - 0.022f}, {-0.448f, 0.518f, pz + 0.022f}, goldTrim, 0.25f, 3.0f, 0.80f, 0.98f, false, trim);
+        mb.addBox({ 0.448f, 0.182f, pz - 0.022f}, { 0.482f, 0.518f, pz + 0.022f}, goldTrim, 0.25f, 3.0f, 0.80f, 0.98f, false, trim);
+    }
+    // Tier 1 Setback Parapet Cornice + 4 Corner Art-Deco Gold Pylons (y = 0.516..0.548)
+    mb.addBox({-0.486f, 0.516f, -0.486f}, {0.486f, 0.532f, 0.486f}, warmStone, 3.0f, 0.2f, 0.88f, 1.00f, true, trim);
+    mb.addBox({-0.492f, 0.532f, -0.492f}, {0.492f, 0.540f, 0.492f}, goldBright, 3.0f, 0.12f, 0.92f, 1.00f, true, trim);
+    for (float sx : {-0.445f, 0.445f}) {
+        for (float sz : {-0.445f, 0.445f}) {
+            mb.addFrustum(sx, sz, 0.540f, 0.576f, 0.036f, 0.036f, 0.018f, 0.018f, goldTrim, 0.3f, 0.5f, 0.90f, 1.00f, true, false, trim);
+        }
+    }
+
+    // Tier 2: Mid Luxury Suites (y = 0.540..0.816, inset slightly with gold pilasters & illuminated windows!)
+    mb.addArchitecturalBox({-0.375f, 0.540f, -0.375f}, {0.375f, 0.816f, 0.375f}, creamMarble, 3.0f, 3.0f, 3.0f, 0.84f, 0.98f);
+    for (float sx : {-1.0f, 1.0f}) {
+        for (float sz : {-1.0f, 1.0f}) {
+            mb.addBox({sx * 0.378f - 0.024f, 0.540f, sz * 0.378f - 0.024f},
+                      {sx * 0.378f + 0.024f, 0.822f, sz * 0.378f + 0.024f}, goldTrim, 0.25f, 2.5f, 0.84f, 1.00f, false, trim);
+        }
+        // Centerline fluted gold Art-Deco vertical spine ribs on all 4 sides
+        mb.addBox({-0.020f, 0.540f, sx * 0.378f - 0.018f}, {0.020f, 0.824f, sx * 0.378f + 0.018f}, goldBright, 0.2f, 2.5f, 0.88f, 1.00f, false, trim);
+        mb.addBox({sx * 0.378f - 0.018f, 0.540f, -0.020f}, {sx * 0.378f + 0.018f, 0.824f, 0.020f}, goldBright, 0.2f, 2.5f, 0.88f, 1.00f, false, trim);
+    }
+    // Tier 2 Setback Cornice (y = 0.816..0.834)
+    mb.addBox({-0.402f, 0.816f, -0.402f}, {0.402f, 0.830f, 0.402f}, warmStone,  2.5f, 0.2f, 0.90f, 1.00f, true, trim);
+    mb.addBox({-0.408f, 0.830f, -0.408f}, {0.408f, 0.836f, 0.408f}, goldBright, 2.5f, 0.1f, 0.94f, 1.00f, true, trim);
+
+    // Tier 3: Penthouse Crown (y = 0.836..0.940) with Golden Art-Deco Fin Parapet & Crown Glow Strips!
+    mb.addArchitecturalBox({-0.275f, 0.836f, -0.275f}, {0.275f, 0.920f, 0.275f}, creamMarble * 1.02f, 2.0f, 2.0f, 1.0f, 0.88f, 1.00f);
+    // Illuminated warm gold Art-Deco frieze collar around penthouse top
+    mb.addBox({-0.282f, 0.902f, -0.282f}, {0.282f, 0.920f, 0.282f}, glowWarm, 2.0f, 0.2f, 1.00f, 1.00f, false, trim);
+    // Golden Art-Deco vertical parapet fins encircling all 4 sides of the penthouse crown!
+    const float finCoords[5] = {-0.260f, -0.130f, 0.0f, 0.130f, 0.260f};
+    for (int i = 0; i < 5; ++i) {
+        float c = finCoords[i];
+        float finTop = (i == 2) ? 0.946f : ((i == 1 || i == 3) ? 0.938f : 0.932f);
+        mb.addBox({c - 0.015f, 0.836f,  0.268f}, {c + 0.015f, finTop,  0.302f}, goldBright, 0.2f, 1.0f, 0.90f, 1.00f, true, trim);
+        mb.addBox({c - 0.015f, 0.836f, -0.302f}, {c + 0.015f, finTop, -0.268f}, goldBright, 0.2f, 1.0f, 0.90f, 1.00f, true, trim);
+        mb.addBox({ 0.268f, 0.836f, c - 0.015f}, { 0.302f, finTop, c + 0.015f}, goldBright, 0.2f, 1.0f, 0.90f, 1.00f, true, trim);
+        mb.addBox({-0.302f, 0.836f, c - 0.015f}, {-0.268f, finTop, c + 0.015f}, goldBright, 0.2f, 1.0f, 0.90f, 1.00f, true, trim);
+    }
+    // Stepped Art-Deco ziggurat crown cap (y = 0.920..0.944)
+    mb.addFrustum(0.0f, 0.0f, 0.920f, 0.944f, 0.265f, 0.265f, 0.155f, 0.155f, goldTrim, 2.0f, 0.5f, 0.92f, 1.00f, true, false, trim);
+
+    // Tier 4: Sleek Illuminated Rooftop Spire (y = 0.944..1.000)
+    mb.addFrustum(0.0f, 0.0f, 0.944f, 0.968f, 0.115f, 0.115f, 0.055f, 0.055f, glowWarm, 1.0f, 0.5f, 1.00f, 1.00f, true, false, trim);
+    for (float sx : {-1.0f, 1.0f}) {
+        mb.addBox({sx * 0.088f - 0.010f, 0.940f, -0.010f}, {sx * 0.088f + 0.010f, 0.970f, 0.010f}, goldBright, 0.15f, 0.4f, 0.94f, 1.00f, false, trim);
+        mb.addBox({-0.010f, 0.940f, sx * 0.088f - 0.010f}, {0.010f, 0.970f, sx * 0.088f + 0.010f}, goldBright, 0.15f, 0.4f, 0.94f, 1.00f, false, trim);
+    }
+    mb.addCylinder({0.0f, 0.968f, 0.0f}, {0.0f, 0.996f, 0.0f}, 0.028f, 0.006f, 12, goldBright, false, true, 0.96f, 1.00f, 1.0f, trim, trim);
+    mb.addEllipsoid({0.0f, 0.994f, 0.0f}, {0.012f, 0.008f, 0.012f}, 6, 8, glowWarm, 0.0f, 1u, 1.00f, 1.00f, trim);
+    return std::move(mb.data);
+}
+
+// 2. SlotMachine (Real-world meters: ~0.92m wide, 1.95m tall, 0.78m deep, facing +Z, indoorBone!):
+//    Vintage-modern Vegas luxury slot cabinet: crimson/black lacquer, brushed gold trim,
+//    recessed 3-reel glass display with 3 colorful reel drums, slanted chrome button deck,
+//    coin payout tray, side chrome pull-lever arm with crimson ball knob & arched jackpot crown!
+MeshData buildSlotMachine() {
+    MeshBuilder mb;
+    const Vec3 lacquerBlack{0.10f, 0.10f, 0.12f};
+    const Vec3 crimsonBody{0.62f, 0.07f, 0.10f};
+    const Vec3 goldTrim{0.92f, 0.74f, 0.24f};
+    const Vec3 chrome{0.86f, 0.89f, 0.93f};
+    const Vec3 reelIvory{0.98f, 0.97f, 0.94f};
+    const Vec3 redSeven{0.94f, 0.10f, 0.12f};
+    const Vec3 emeraldBtn{0.16f, 0.82f, 0.30f};
+    const Vec3 amberGlow{1.00f, 0.88f, 0.38f};
+    const Vec3 blueBtn{0.18f, 0.56f, 0.94f};
+    const Vec4 inB = indoorBone();
+
+    // 1. Lower Base Pedestal & Kickplate (y = 0.00..0.74m)
+    mb.addBox({-0.43f, 0.00f, -0.35f}, {0.43f, 0.09f, 0.34f}, lacquerBlack, 1.0f, 0.3f, 0.68f, 0.86f, false, inB);
+    mb.addBox({-0.44f, 0.08f, -0.36f}, {0.44f, 0.11f, 0.35f}, goldTrim,     1.0f, 0.1f, 0.82f, 0.96f, true, inB);
+    mb.addBox({-0.41f, 0.11f, -0.34f}, {0.41f, 0.74f, 0.30f}, crimsonBody,  1.2f, 1.2f, 0.74f, 0.96f, false, inB);
+    // Glossy black belly-glass front panel with golden Vegas chevron inlay
+    mb.addBox({-0.33f, 0.37f, 0.295f}, {0.33f, 0.66f, 0.315f}, lacquerBlack * 1.15f, 0.8f, 0.6f, 0.80f, 0.96f, false, inB);
+    mb.addBox({-0.345f, 0.36f, 0.302f}, {0.345f, 0.38f, 0.320f}, goldTrim, 0.8f, 0.1f, 0.88f, 1.00f, false, inB);
+    mb.addBox({-0.345f, 0.65f, 0.302f}, {0.345f, 0.67f, 0.320f}, goldTrim, 0.8f, 0.1f, 0.88f, 1.00f, false, inB);
+    mb.addBox({-0.22f, 0.48f, 0.312f}, {0.22f, 0.55f, 0.324f}, amberGlow,  0.6f, 0.2f, 0.96f, 1.00f, false, inB);
+
+    // 2. Chrome Coin Payout Tray at Bottom Front (y = 0.13..0.32, z = 0.28..0.41)
+    mb.addBox({-0.32f, 0.13f, 0.28f}, { 0.32f, 0.18f, 0.41f}, chrome,       0.8f, 0.2f, 0.80f, 0.96f, true, inB);
+    mb.addBox({-0.32f, 0.18f, 0.38f}, { 0.32f, 0.26f, 0.41f}, chrome * 0.95f, 0.8f, 0.2f, 0.84f, 0.98f, false, inB);
+    mb.addBox({-0.32f, 0.18f, 0.28f}, {-0.29f, 0.26f, 0.41f}, chrome * 0.90f, 0.2f, 0.2f, 0.80f, 0.96f, false, inB);
+    mb.addBox({ 0.29f, 0.18f, 0.28f}, { 0.32f, 0.26f, 0.41f}, chrome * 0.90f, 0.2f, 0.2f, 0.80f, 0.96f, false, inB);
+    mb.addBox({-0.14f, 0.24f, 0.29f}, { 0.14f, 0.31f, 0.31f}, lacquerBlack, 0.4f, 0.2f, 0.60f, 0.78f, false, inB);
+    // Gleaming gold coins resting inside the chrome payout hopper
+    for (int c = 0; c < 4; ++c) {
+        float cx = lerpf(-0.15f, 0.15f, float(c) / 3.0f);
+        mb.addCylinder({cx, 0.180f, 0.34f}, {cx, 0.194f, 0.34f}, 0.026f, 0.026f, 8, goldTrim * 1.06f, false, true, 0.90f, 1.00f, 1.0f, inB, inB);
+    }
+
+    // 3. Slanted Chrome Button Deck & Padded Black Bolster Wrist-Rest (y = 0.72..0.90, z = 0.22..0.45)
+    mb.addBox({-0.42f, 0.72f, 0.20f}, {0.42f, 0.80f, 0.42f}, lacquerBlack, 1.0f, 0.3f, 0.76f, 0.94f, true, inB);
+    // Slanted brushed chrome deck face sloping gently toward player (+Z)
+    mb.addQuad({-0.40f, 0.80f, 0.41f}, {0.40f, 0.80f, 0.41f}, {0.40f, 0.88f, 0.22f}, {-0.40f, 0.88f, 0.22f},
+               {0, 0}, {1, 0}, {1, 0.5f}, {0, 0.5f}, chrome, 0.88f, 0.88f, 0.98f, 0.98f, normalize(Vec3(0.0f, 1.0f, 0.42f)), inB);
+    // Cylindrical black padded wrist bolster along front lip of button deck
+    mb.addCylinder({-0.42f, 0.79f, 0.425f}, {0.42f, 0.79f, 0.425f}, 0.036f, 0.036f, 10, lacquerBlack * 1.25f, true, true, 0.78f, 0.96f, 1.0f, inB, inB);
+    // 5 Illuminated Vegas Push Buttons (LINE, BET, MAX BET, CASH OUT, SPIN)
+    const Vec3 btnCols[5] = {blueBtn, amberGlow, redSeven, reelIvory, emeraldBtn};
+    for (int b = 0; b < 5; ++b) {
+        float bx = lerpf(-0.28f, 0.28f, float(b) / 4.0f);
+        float bw = (b == 4) ? 0.052f : 0.042f;
+        mb.addBox({bx - bw, 0.825f, 0.305f}, {bx + bw, 0.862f, 0.365f}, btnCols[b], 0.2f, 0.2f, 0.94f, 1.00f, false, inB);
+    }
+
+    // 4. Main Upper Cabinet Housing + Brushed Gold Side Trim Rails (y = 0.74..1.58m)
+    mb.addBox({-0.41f, 0.74f, -0.34f}, {0.41f, 1.58f, 0.24f}, lacquerBlack, 1.2f, 1.4f, 0.78f, 0.96f, false, inB);
+    // Vertical brushed gold side trim rails framing the entire cabinet from pedestal to crown!
+    for (float sx : {-1.0f, 1.0f}) {
+        float tx0 = (sx < 0.0f) ? -0.460f :  0.410f;
+        float tx1 = (sx < 0.0f) ? -0.410f :  0.460f;
+        mb.addBox({tx0, 0.11f, -0.35f}, {tx1, 1.59f, 0.31f}, goldTrim, 0.25f, 2.5f, 0.82f, 0.98f, true, inB);
+        mb.addBox({tx0 + (sx < 0.0f ? -0.004f : 0.025f), 0.14f, 0.27f},
+                  {tx1 + (sx < 0.0f ? -0.025f : 0.004f), 1.56f, 0.325f}, chrome, 0.15f, 2.0f, 0.88f, 1.00f, false, inB);
+    }
+
+    // Recessed Bright 3-Reel Glass Display Window (x in [-0.34, +0.34], y in [0.98, 1.42])
+    mb.addBox({-0.36f, 0.96f, 0.22f}, {0.36f, 1.44f, 0.28f}, goldTrim,     1.0f, 0.8f, 0.86f, 1.00f, true, inB);
+    mb.addBox({-0.33f, 0.99f, 0.21f}, {0.33f, 1.41f, 0.29f}, lacquerBlack, 0.8f, 0.8f, 0.74f, 0.90f, false, inB);
+
+    // 3 Sculpted Horizontal Cylindrical Reel Drums with Bold Colorful 7 / BAR / Gold Symbol Bands!
+    const float reelXs[3] = {-0.205f, 0.0f, 0.205f};
+    const Vec3 symCols[3] = {redSeven, goldTrim * 1.05f, redSeven};
+    for (int r = 0; r < 3; ++r) {
+        float rx = reelXs[r];
+        // Ivory cylindrical drum axis along X
+        mb.addCylinder({rx - 0.082f, 1.20f, 0.195f}, {rx + 0.082f, 1.20f, 0.195f}, 0.138f, 0.138f, 16, reelIvory, true, true, 0.92f, 1.00f, 1.0f, inB, inB);
+        // Center lucky symbol plaque ("7" / gold BAR) on front face of drum
+        mb.addBox({rx - 0.056f, 1.155f, 0.325f}, {rx + 0.056f, 1.245f, 0.342f}, symCols[r], 0.3f, 0.3f, 0.96f, 1.00f, false, inB);
+        // Upper & lower colorful reel stripes (gold BAR above, emerald/crimson cherry below)
+        mb.addBox({rx - 0.054f, 1.285f, 0.286f}, {rx + 0.054f, 1.335f, 0.308f}, amberGlow,  0.3f, 0.2f, 0.94f, 1.00f, false, inB);
+        mb.addBox({rx - 0.054f, 1.065f, 0.286f}, {rx + 0.054f, 1.115f, 0.308f}, emeraldBtn, 0.3f, 0.2f, 0.94f, 1.00f, false, inB);
+    }
+    // Thin chrome divider mullions between the 3 reels + crisp glowing crimson payline bar!
+    for (float mx : {-0.102f, 0.102f}) {
+        mb.addBox({mx - 0.008f, 0.99f, 0.24f}, {mx + 0.008f, 1.41f, 0.345f}, chrome, 0.1f, 0.8f, 0.86f, 0.98f, false, inB);
+    }
+    mb.addBox({-0.33f, 1.195f, 0.342f}, {0.33f, 1.208f, 0.352f}, redSeven, 1.0f, 0.1f, 1.00f, 1.00f, false, inB);
+
+    // Upper illuminated jackpot paytable header bar (y = 1.44..1.58)
+    mb.addBox({-0.35f, 1.45f, 0.23f}, {0.35f, 1.56f, 0.285f}, crimsonBody * 1.15f, 1.0f, 0.3f, 0.90f, 1.00f, false, inB);
+    mb.addBox({-0.28f, 1.48f, 0.280f}, {0.28f, 1.53f, 0.294f}, amberGlow, 0.8f, 0.2f, 1.00f, 1.00f, false, inB);
+
+    // 5. Classic Side Chrome Pull-Lever Arm with Glossy Crimson Ball Knob (+X side!)
+    mb.addCylinder({0.455f, 1.02f, 0.04f}, {0.545f, 1.02f, 0.04f}, 0.058f, 0.044f, 12, chrome, false, true, 0.84f, 0.98f, 1.0f, inB, inB);
+    mb.addCylinder({0.530f, 1.02f, 0.04f}, {0.568f, 1.22f, 0.10f}, 0.020f, 0.017f, 10, chrome, true, true, 0.88f, 1.00f, 1.0f, inB, inB);
+    mb.addCylinder({0.568f, 1.22f, 0.10f}, {0.568f, 1.48f, 0.12f}, 0.017f, 0.014f, 10, chrome, true, true, 0.90f, 1.00f, 1.0f, inB, inB);
+    mb.addEllipsoid({0.568f, 1.52f, 0.12f}, {0.056f, 0.056f, 0.056f}, 8, 12, redSeven, 0.0f, 1u, 0.86f, 1.00f, inB);
+
+    // 6. Illuminated Arched Gold & Red Jackpot Crown Topper (y = 1.58..1.95m!)
+    mb.addBox({-0.44f, 1.58f, -0.34f}, {0.44f, 1.63f, 0.29f}, goldTrim, 1.2f, 0.2f, 0.88f, 1.00f, true, inB);
+    constexpr int ARCH_SEGS = 12;
+    const float archY = 1.63f, rOut = 0.30f, rIn = 0.24f, zFront = 0.22f, zBack = -0.10f;
+    for (int i = 0; i < ARCH_SEGS; ++i) {
+        float a0 = PI * float(i) / float(ARCH_SEGS);
+        float a1 = PI * float(i + 1) / float(ARCH_SEGS);
+        float ox0 = -std::cos(a0) * rOut, oy0 = archY + std::sin(a0) * rOut;
+        float ox1 = -std::cos(a1) * rOut, oy1 = archY + std::sin(a1) * rOut;
+        float ix0 = -std::cos(a0) * rIn,  iy0 = archY + std::sin(a0) * rIn;
+        float ix1 = -std::cos(a1) * rIn,  iy1 = archY + std::sin(a1) * rIn;
+        Vec3 rimN = normalize(Vec3(-(std::cos(a0) + std::cos(a1)), std::sin(a0) + std::sin(a1), 0.0f));
+        // Illuminated warm golden inner arch medallion + crimson/gold outer rim + curved top bevel!
+        mb.addTri({0.0f, archY, zFront}, {ix0, iy0, zFront}, {ix1, iy1, zFront}, {0.5f, 0}, {0, 1}, {1, 1}, amberGlow, 1.0f, 1.0f, 1.0f, {0, 0, 1}, inB);
+        mb.addQuad({ix0, iy0, zFront}, {ox0, oy0, zFront}, {ox1, oy1, zFront}, {ix1, iy1, zFront},
+                   {0, 0}, {1, 0}, {1, 1}, {0, 1}, crimsonBody * 1.2f, 0.94f, 0.94f, 0.98f, 0.98f, {0, 0, 1}, inB);
+        mb.addTri({0.0f, archY, zBack}, {ox1, oy1, zBack}, {ox0, oy0, zBack}, {0.5f, 0}, {1, 1}, {0, 1}, lacquerBlack, 0.80f, 0.86f, 0.86f, {0, 0, -1}, inB);
+        mb.addQuad({ox0, oy0, zFront}, {ox1, oy1, zFront}, {ox1, oy1, zBack}, {ox0, oy0, zBack},
+                   {0, 0}, {0.3f, 0}, {0.3f, 0.5f}, {0, 0.5f}, goldTrim, 0.92f, 0.96f, 0.92f, 0.88f, rimN, inB);
+    }
+    // Glowing jackpot candle topper cap on apex (peaking cleanly at y = 1.96m)
+    mb.addCylinder({0.0f, 1.91f, 0.06f}, {0.0f, 1.965f, 0.06f}, 0.042f, 0.036f, 10, amberGlow, false, true, 0.98f, 1.00f, 1.0f, inB, inB);
+    return std::move(mb.data);
+}
+
+// 3. CasinoTable (Real-world meters: ~2.6m wide, 0.96m tall, 1.55m deep, facing +Z, indoorBone!):
+//    Classic curved semi-oval Vegas gaming table: rich mahogany pedestal legs & padded leather
+//    rail armrest, recessed smooth gaming felt (neutral bright white/pale-mint tinted by
+//    albedoTint for Blackjack emerald or Roulette crimson/emerald!), dealer chip tray with
+//    stacked colorful chips, brass accent trim & 3 matching barstools around player side!
+MeshData buildCasinoTable() {
+    MeshBuilder mb;
+    const Vec3 mahogany{0.34f, 0.18f, 0.12f};
+    const Vec3 mahoganyDark{0.24f, 0.13f, 0.09f};
+    const Vec3 leatherRail{0.18f, 0.15f, 0.14f};
+    const Vec3 feltNeutral{0.97f, 0.99f, 0.97f};  // Tinted cleanly by instance albedoTint (emerald / crimson)!
+    const Vec3 feltLine{0.82f, 0.86f, 0.82f};
+    const Vec3 brassTrim{0.94f, 0.78f, 0.34f};
+    const Vec3 trayEbony{0.12f, 0.10f, 0.10f};
+    const Vec4 inB = indoorBone();
+
+    // Semi-oval D-shaped contour: flat dealer back at z = -0.60, curved player front out to z = +0.58 (x in [-1.28, +1.28])
+    constexpr int ARC_SEGS = 18;
+    const float backZ   = -0.60f;
+    const float outRX   =  1.28f, outRZ = 1.18f;
+    const float inRX    =  1.11f, inRZ  = 1.01f;
+    const float feltY   =  0.845f;
+    const float railTop =  0.955f;
+    const float apronY0 =  0.710f;
+
+    auto arcPt = [&](float rx, float rz, int i) {
+        float a = PI * float(i) / float(ARC_SEGS);
+        return Vec2{std::cos(a) * rx, backZ + std::sin(a) * rz};
+    };
+
+    // 1. Recessed Smooth Neutral Gaming Felt Tabletop + Curved Betting Arc & 5 Player Betting Spots
+    const Vec3 feltCenter{0.0f, feltY, backZ + 0.04f};
+    for (int i = 0; i < ARC_SEGS; ++i) {
+        Vec2 p0 = arcPt(inRX, inRZ, i);
+        Vec2 p1 = arcPt(inRX, inRZ, i + 1);
+        mb.addTri(feltCenter, {p0.x, feltY, p0.y}, {p1.x, feltY, p1.y},
+                  {0.5f, 0.0f}, {0.0f, 1.0f}, {1.0f, 1.0f}, feltNeutral, 0.96f, 0.90f, 0.90f, {0, 1, 0}, inB);
+
+        // Crisp subtle curved betting-arc stripe inset along player curve
+        Vec2 bIn0  = arcPt(inRX * 0.68f, inRZ * 0.68f, i);
+        Vec2 bIn1  = arcPt(inRX * 0.68f, inRZ * 0.68f, i + 1);
+        Vec2 bOut0 = arcPt(inRX * 0.72f, inRZ * 0.72f, i);
+        Vec2 bOut1 = arcPt(inRX * 0.72f, inRZ * 0.72f, i + 1);
+        mb.addQuad({bIn0.x, feltY + 0.002f, bIn0.y}, {bOut0.x, feltY + 0.002f, bOut0.y},
+                   {bOut1.x, feltY + 0.002f, bOut1.y}, {bIn1.x, feltY + 0.002f, bIn1.y},
+                   {0, 0}, {1, 0}, {1, 1}, {0, 1}, feltLine, 0.96f, 0.96f, 0.96f, 0.96f, {0, 1, 0}, inB);
+    }
+    // 5 Player betting circle medallions along the semi-oval felt
+    for (int s = 0; s < 5; ++s) {
+        float a = lerpf(0.18f * PI, 0.82f * PI, float(s) / 4.0f);
+        float bx = std::cos(a) * (inRX * 0.82f);
+        float bz = backZ + std::sin(a) * (inRZ * 0.82f);
+        mb.addCylinder({bx, feltY, bz}, {bx, feltY + 0.003f, bz}, 0.085f, 0.085f, 12, brassTrim * 0.96f, false, true, 0.94f, 1.00f, 1.0f, inB, inB);
+    }
+
+    // 2. Sculpted Padded Leather Rail Armrest + Brass Outer Rim Trim + Mahogany Under-Apron!
+    for (int i = 0; i < ARC_SEGS; ++i) {
+        Vec2 o0 = arcPt(outRX, outRZ, i);
+        Vec2 o1 = arcPt(outRX, outRZ, i + 1);
+        Vec2 m0 = arcPt(0.5f * (inRX + outRX), 0.5f * (inRZ + outRZ), i);
+        Vec2 m1 = arcPt(0.5f * (inRX + outRX), 0.5f * (inRZ + outRZ), i + 1);
+        Vec2 n0 = arcPt(inRX, inRZ, i);
+        Vec2 n1 = arcPt(inRX, inRZ, i + 1);
+        Vec2 ap0 = arcPt(outRX - 0.05f, outRZ - 0.05f, i);
+        Vec2 ap1 = arcPt(outRX - 0.05f, outRZ - 0.05f, i + 1);
+        Vec3 outN = normalize(Vec3(0.5f * (o0.x + o1.x), 0.0f, 0.5f * (o0.y + o1.y) - backZ));
+
+        // Rounded padded leather bolster top (outer bevel -> crown -> inner drop to felt)
+        mb.addQuad({o0.x, railTop - 0.035f, o0.y}, {o1.x, railTop - 0.035f, o1.y},
+                   {m1.x, railTop, m1.y}, {m0.x, railTop, m0.y},
+                   {0, 0}, {1, 0}, {1, 0.5f}, {0, 0.5f}, leatherRail, 0.82f, 0.82f, 0.98f, 0.98f, normalize(outN + Vec3(0, 1.6f, 0)), inB);
+        mb.addQuad({m0.x, railTop, m0.y}, {m1.x, railTop, m1.y},
+                   {n1.x, feltY, n1.y}, {n0.x, feltY, n0.y},
+                   {0, 0}, {1, 0}, {1, 0.5f}, {0, 0.5f}, leatherRail * 0.92f, 0.96f, 0.96f, 0.78f, 0.78f, normalize(-outN + Vec3(0, 1.1f, 0)), inB);
+        // Outer leather side + gleaming brushed brass inlay band just under the rail!
+        mb.addQuad({o0.x, feltY - 0.015f, o0.y}, {o1.x, feltY - 0.015f, o1.y},
+                   {o1.x, railTop - 0.035f, o1.y}, {o0.x, railTop - 0.035f, o0.y},
+                   {0, 0}, {1, 0}, {1, 0.4f}, {0, 0.4f}, leatherRail * 0.86f, 0.76f, 0.76f, 0.86f, 0.86f, outN, inB);
+        mb.addQuad({o0.x, feltY - 0.038f, o0.y}, {o1.x, feltY - 0.038f, o1.y},
+                   {o1.x, feltY - 0.015f, o1.y}, {o0.x, feltY - 0.015f, o0.y},
+                   {0, 0}, {1, 0}, {1, 0.2f}, {0, 0.2f}, brassTrim, 0.84f, 0.84f, 0.98f, 0.98f, outN, inB);
+        // Curved mahogany skirt apron + solid underside soffit
+        mb.addQuad({ap0.x, apronY0, ap0.y}, {ap1.x, apronY0, ap1.y},
+                   {ap1.x, feltY - 0.038f, ap1.y}, {ap0.x, feltY - 0.038f, ap0.y},
+                   {0, 0}, {1, 0}, {1, 0.5f}, {0, 0.5f}, mahogany, 0.74f, 0.74f, 0.88f, 0.88f, outN, inB);
+        mb.addTri({0.0f, apronY0, backZ + 0.04f}, {ap1.x, apronY0, ap1.y}, {ap0.x, apronY0, ap0.y},
+                  {0.5f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f}, mahoganyDark, 0.65f, 0.65f, 0.65f, {0, -1, 0}, inB);
+    }
+    // Straight mahogany dealer-side back rail closing the D-shape at z = -0.60
+    mb.addBox({-outRX, apronY0, backZ - 0.02f}, {outRX, feltY + 0.045f, backZ + 0.045f}, mahogany, 2.5f, 0.5f, 0.76f, 0.94f, true, inB);
+    mb.addBox({-outRX, feltY - 0.038f, backZ - 0.026f}, {outRX, feltY - 0.014f, backZ - 0.016f}, brassTrim, 2.5f, 0.1f, 0.88f, 1.00f, false, inB);
+
+    // 3. Twin Ornate Lathe-Turned Mahogany Pedestal Legs, Splayed Feet & Curved Brass Footrest Rail!
+    for (float px : {-0.58f, 0.58f}) {
+        std::vector<MeshBuilder::LathePt> pedProf = {
+            {0.08f, 0.18f, mahoganyDark, 0.70f},
+            {0.18f, 0.12f, mahogany,     0.78f},
+            {0.34f, 0.15f, mahogany,     0.84f},
+            {0.50f, 0.10f, mahogany,     0.88f},
+            {0.64f, 0.14f, mahogany,     0.92f},
+            {0.72f, 0.17f, mahoganyDark, 0.94f}
+        };
+        mb.addLathe(pedProf, 14, false, {px, 0.0f, -0.06f}, true, inB);
+        // Splayed mahogany floor feet & brass claw caps
+        mb.addBox({px - 0.34f, 0.00f, -0.14f}, {px + 0.34f, 0.09f, 0.02f}, mahoganyDark, 0.8f, 0.3f, 0.66f, 0.86f, false, inB);
+        mb.addBox({px - 0.10f, 0.00f, -0.40f}, {px + 0.10f, 0.09f, 0.28f}, mahoganyDark, 0.3f, 0.8f, 0.66f, 0.86f, false, inB);
+        mb.addBox({px - 0.355f, 0.00f, -0.145f}, {px - 0.31f, 0.065f, 0.025f}, brassTrim, 0.2f, 0.2f, 0.78f, 0.94f, false, inB);
+        mb.addBox({px + 0.31f,  0.00f, -0.145f}, {px + 0.355f, 0.065f, 0.025f}, brassTrim, 0.2f, 0.2f, 0.78f, 0.94f, false, inB);
+    }
+    // Horizontal brass stretcher bar connecting the twin pedestals + curved brass player footrest rail!
+    mb.addCylinder({-0.58f, 0.22f, -0.06f}, {0.58f, 0.22f, -0.06f}, 0.024f, 0.024f, 10, brassTrim, false, false, 0.80f, 0.96f, 1.0f, inB, inB);
+    for (int i = 2; i < ARC_SEGS - 2; ++i) {
+        Vec2 r0 = arcPt(outRX - 0.20f, outRZ - 0.20f, i);
+        Vec2 r1 = arcPt(outRX - 0.20f, outRZ - 0.20f, i + 1);
+        mb.addCylinder({r0.x, 0.18f, r0.y}, {r1.x, 0.18f, r1.y}, 0.018f, 0.018f, 8, brassTrim, true, true, 0.82f, 0.98f, 1.0f, inB, inB);
+    }
+
+    // 4. Recessed Dealer Chip Tray with Stacked Colorful Casino Chips & Dealing Shoe!
+    mb.addBox({-0.38f, feltY - 0.004f, -0.52f}, {0.38f, feltY + 0.028f, -0.30f}, trayEbony, 1.0f, 0.4f, 0.76f, 0.92f, false, inB);
+    mb.addBox({-0.39f, feltY + 0.020f, -0.53f}, {0.39f, feltY + 0.032f, -0.51f}, brassTrim, 1.0f, 0.1f, 0.88f, 1.00f, false, inB);
+    const Vec3 chipCols[6] = {
+        {0.96f, 0.96f, 0.96f}, // $1 White
+        {0.92f, 0.14f, 0.16f}, // $5 Crimson
+        {0.14f, 0.68f, 0.26f}, // $25 Emerald
+        {0.14f, 0.14f, 0.18f}, // $100 Black
+        {0.20f, 0.42f, 0.92f}, // $500 Royal Blue
+        {0.96f, 0.78f, 0.18f}  // $1000 Gold
+    };
+    for (int c = 0; c < 6; ++c) {
+        float cx = lerpf(-0.30f, 0.30f, float(c) / 5.0f);
+        mb.addCylinder({cx, feltY + 0.034f, -0.49f}, {cx, feltY + 0.034f, -0.33f}, 0.028f, 0.028f, 10, chipCols[c], true, true, 0.88f, 1.00f, 1.0f, inB, inB);
+    }
+    // Sleek dealing shoe on dealer's side + brass drop slot
+    mb.addBox({0.48f, feltY, -0.48f}, {0.62f, feltY + 0.095f, -0.24f}, trayEbony * 1.3f, 0.4f, 0.6f, 0.80f, 0.96f, false, inB);
+    mb.addBox({0.50f, feltY + 0.01f, -0.24f}, {0.60f, feltY + 0.080f, -0.225f}, {0.96f, 0.95f, 0.92f}, 0.2f, 0.2f, 0.92f, 1.00f, false, inB);
+    mb.addBox({-0.62f, feltY, -0.42f}, {-0.48f, feltY + 0.010f, -0.34f}, brassTrim, 0.3f, 0.2f, 0.88f, 1.00f, false, inB);
+
+    // 5. 3 Matching Luxury Casino Barstools Tucked Around the Player Side (+Z arc)!
+    struct StoolSpec { float x, z, dirX, dirZ; };
+    const StoolSpec stools[3] = {
+        {-0.96f, 0.36f,  0.72f, -0.69f},
+        { 0.00f, 0.74f,  0.00f, -1.00f},
+        { 0.96f, 0.36f, -0.72f, -0.69f}
+    };
+    for (const auto& st : stools) {
+        // Splayed mahogany pedestal base & circular brass footrest ring
+        mb.addCylinder({st.x, 0.00f, st.z}, {st.x, 0.045f, st.z}, 0.20f, 0.16f, 12, mahoganyDark, false, true, 0.68f, 0.86f, 1.0f, inB, inB);
+        mb.addCylinder({st.x, 0.045f, st.z}, {st.x, 0.60f, st.z}, 0.040f, 0.032f, 10, mahogany, false, false, 0.76f, 0.94f, 1.0f, inB, inB);
+        mb.addCylinder({st.x, 0.20f, st.z}, {st.x, 0.225f, st.z}, 0.175f, 0.175f, 12, brassTrim, true, true, 0.82f, 0.98f, 1.0f, inB, inB);
+        // Thick cushioned leather swivel seat (y = 0.60..0.69) + mahogany rim
+        mb.addCylinder({st.x, 0.59f, st.z}, {st.x, 0.615f, st.z}, 0.195f, 0.195f, 14, brassTrim, true, false, 0.84f, 0.96f, 1.0f, inB, inB);
+        mb.addCylinder({st.x, 0.615f, st.z}, {st.x, 0.690f, st.z}, 0.192f, 0.184f, 14, leatherRail * 1.15f, false, true, 0.84f, 0.98f, 1.0f, inB, inB);
+        // Low padded backrest facing inward toward the casino table!
+        Vec3 bkCenter{st.x - st.dirX * 0.165f, 0.79f, st.z - st.dirZ * 0.165f};
+        Vec3 right{-st.dirZ, 0.0f, st.dirX};
+        Vec3 p0 = bkCenter - right * 0.15f - Vec3{0.0f, 0.08f, 0.0f};
+        Vec3 p1 = bkCenter + right * 0.15f - Vec3{0.0f, 0.08f, 0.0f};
+        Vec3 p2 = bkCenter + right * 0.14f + Vec3{0.0f, 0.08f, 0.0f};
+        Vec3 p3 = bkCenter - right * 0.14f + Vec3{0.0f, 0.08f, 0.0f};
+        Vec3 bkThick = Vec3{-st.dirX, 0.0f, -st.dirZ} * 0.040f;
+        Vec3 fwdN{st.dirX, 0.0f, st.dirZ};
+        // Two brass backrest support struts + closed padded leather/mahogany backrest!
+        mb.addCylinder({st.x - st.dirX * 0.14f - right.x * 0.09f, 0.61f, st.z - st.dirZ * 0.14f - right.z * 0.09f},
+                       {bkCenter.x - right.x * 0.09f, 0.74f, bkCenter.z - right.z * 0.09f}, 0.012f, 0.012f, 6, brassTrim, false, false, 0.82f, 0.96f, 1.0f, inB, inB);
+        mb.addCylinder({st.x - st.dirX * 0.14f + right.x * 0.09f, 0.61f, st.z - st.dirZ * 0.14f + right.z * 0.09f},
+                       {bkCenter.x + right.x * 0.09f, 0.74f, bkCenter.z + right.z * 0.09f}, 0.012f, 0.012f, 6, brassTrim, false, false, 0.82f, 0.96f, 1.0f, inB, inB);
+        mb.addQuad(p0, p1, p2, p3, {0, 0}, {1, 0}, {1, 1}, {0, 1}, leatherRail * 1.15f, 0.86f, 0.86f, 0.98f, 0.98f, fwdN, inB);
+        mb.addQuad(p1 + bkThick, p0 + bkThick, p3 + bkThick, p2 + bkThick, {0, 0}, {1, 0}, {1, 1}, {0, 1}, mahogany, 0.80f, 0.80f, 0.94f, 0.94f, -fwdN, inB);
+        mb.addQuad(p3, p2, p2 + bkThick, p3 + bkThick, {0, 0}, {1, 0}, {1, 0.2f}, {0, 0.2f}, mahogany, 0.92f, 0.92f, 0.96f, 0.96f, {0, 1, 0}, inB);
+        mb.addQuad(p0 + bkThick, p1 + bkThick, p1, p0, {0, 0}, {1, 0}, {1, 0.2f}, {0, 0.2f}, mahoganyDark, 0.76f, 0.76f, 0.82f, 0.82f, {0, -1, 0}, inB);
+        mb.addQuad(p0 + bkThick, p0, p3, p3 + bkThick, {0, 0}, {0.2f, 0}, {0.2f, 1}, {0, 1}, mahogany, 0.82f, 0.86f, 0.96f, 0.92f, -right, inB);
+        mb.addQuad(p1, p1 + bkThick, p2 + bkThick, p2, {0, 0}, {0.2f, 0}, {0.2f, 1}, {0, 1}, mahogany, 0.86f, 0.82f, 0.92f, 0.96f, right, inB);
+    }
+    return std::move(mb.data);
+}
+
+// 4. DeliveryKiosk (Real-world meters: ~4.2m wide, 3.4m tall, 2.6m deep, facing +Z):
+//    Crisp GTIP Express Delivery Depot booth: concrete base pad, navy-blue & safety-amber
+//    paneled cabin with open service counter window, striped amber/white cantilevered awning,
+//    bold roof signboard fascia & side wooden parcel rack stacked with taped cardboard boxes!
+MeshData buildDeliveryKiosk() {
+    MeshBuilder mb;
+    const Vec3 concPad{0.76f, 0.77f, 0.78f};
+    const Vec3 navyBlue{0.10f, 0.22f, 0.44f};
+    const Vec3 navyDark{0.07f, 0.15f, 0.30f};
+    const Vec3 safetyAmber{0.96f, 0.64f, 0.08f};
+    const Vec3 crispWhite{0.96f, 0.97f, 0.98f};
+    const Vec3 steelGrey{0.66f, 0.70f, 0.74f};
+    const Vec3 rackPine{0.64f, 0.45f, 0.26f};
+    const Vec3 cardBox{0.76f, 0.56f, 0.34f};
+    const Vec3 tapeKraft{0.60f, 0.42f, 0.22f};
+    const Vec4 trim = solidTrimBone();
+    const Vec4 inB = indoorBone();
+
+    // 1. Beveled Concrete Base Pad (4.2m wide x 2.6m deep: x in [-2.10, +2.10], z in [-1.30, +1.30])
+    mb.addBox({-2.10f, 0.00f, -1.30f}, {2.10f, 0.12f, 1.30f}, concPad, 3.0f, 0.3f, 0.70f, 0.94f, false, trim);
+    mb.addBox({-2.10f, 0.00f,  1.24f}, {2.10f, 0.125f, 1.31f}, safetyAmber, 3.0f, 0.15f, 0.84f, 0.98f, false, trim);
+
+    // 2. Navy-Blue & Safety-Amber Paneled Kiosk Cabin (x in [-1.76, +1.08], y in [0.12, 2.72], z in [-1.06, +0.84])
+    // Lower solid cabin walls & safety-amber stripe belt
+    mb.addBox({-1.76f, 0.12f, -1.06f}, {1.08f, 1.08f, 0.84f}, navyBlue, 2.5f, 1.0f, 0.74f, 0.94f, false, trim);
+    mb.addBox({-1.78f, 0.84f, -1.08f}, {1.10f, 1.02f, 0.86f}, safetyAmber, 2.5f, 0.25f, 0.86f, 1.00f, true, trim);
+
+    // Dry interior floor/counter cavity behind the open service window (all indoorBone!)
+    mb.addBox({-1.66f, 1.08f, -0.96f}, {0.98f, 1.12f, 0.82f}, steelGrey * 0.88f, 2.0f, 1.0f, 0.82f, 0.96f, false, inB);
+    mb.addBox({-1.66f, 2.58f, -0.96f}, {0.98f, 2.66f, 0.82f}, crispWhite * 0.94f, 2.0f, 1.0f, 0.88f, 0.98f, true, inB);
+    mb.addBox({-0.85f, 2.54f, -0.35f}, {0.15f, 2.58f, 0.25f}, {1.0f, 0.98f, 0.88f}, 1.0f, 0.5f, 1.00f, 1.00f, true, inB);
+
+    // Upper solid back wall (-Z), left wall (-X), right wall (+X) & front corner piers framing open counter window!
+    mb.addBox({-1.76f, 1.08f, -1.06f}, { 1.08f, 2.72f, -0.92f}, navyBlue, 2.5f, 1.5f, 0.76f, 0.96f, false, trim);
+    mb.addBox({-1.76f, 1.08f, -0.92f}, {-1.62f, 2.72f,  0.84f}, navyBlue * 0.96f, 1.8f, 1.5f, 0.76f, 0.96f, false, trim);
+    mb.addBox({ 0.94f, 1.08f, -0.92f}, { 1.08f, 2.72f,  0.84f}, navyBlue * 0.96f, 1.8f, 1.5f, 0.76f, 0.96f, false, trim);
+    // Front piers flanking open service counter window (x in [-1.42, +0.74], y in [1.14, 2.26] completely open!)
+    mb.addBox({-1.76f, 1.08f, 0.70f}, {-1.42f, 2.72f, 0.84f}, navyDark, 0.4f, 1.5f, 0.78f, 0.96f, false, trim);
+    mb.addBox({ 0.74f, 1.08f, 0.70f}, { 1.08f, 2.72f, 0.84f}, navyDark, 0.4f, 1.5f, 0.78f, 0.96f, false, trim);
+    mb.addBox({-1.42f, 2.26f, 0.70f}, { 0.74f, 2.72f, 0.84f}, navyBlue, 2.0f, 0.5f, 0.84f, 0.98f, true, trim);
+
+    // Overhanging Brushed-Steel Service Counter Shelf + Dispatch Scale & Scanner Prop
+    mb.addBox({-1.56f, 1.06f, 0.62f}, {0.88f, 1.15f, 1.16f}, steelGrey, 2.0f, 0.4f, 0.84f, 0.98f, true, trim);
+    mb.addBox({-1.20f, 1.15f, 0.74f}, {-0.76f, 1.21f, 1.06f}, steelGrey * 1.15f, 0.4f, 0.2f, 0.86f, 1.00f, false, inB);
+    mb.addBox({ 0.34f, 1.15f, 0.72f}, { 0.62f, 1.38f, 0.92f}, navyDark, 0.3f, 0.3f, 0.82f, 0.96f, false, inB);
+    mb.addBox({ 0.37f, 1.20f, 0.915f}, {0.59f, 1.35f, 0.930f}, {0.22f, 0.82f, 0.94f}, 0.2f, 0.2f, 1.00f, 1.00f, false, inB);
+
+    // Interior back-wall sorting shelf & sorted express parcels (indoorBone!)
+    mb.addBox({-1.55f, 1.65f, -0.90f}, {0.86f, 1.71f, -0.58f}, rackPine, 2.0f, 0.3f, 0.80f, 0.96f, true, inB);
+    mb.addBox({-1.35f, 1.71f, -0.86f}, {-0.95f, 2.04f, -0.62f}, cardBox, 0.5f, 0.5f, 0.84f, 0.98f, false, inB);
+    mb.addBox({-0.80f, 1.71f, -0.86f}, {-0.46f, 1.98f, -0.64f}, cardBox * 0.95f, 0.5f, 0.5f, 0.84f, 0.98f, false, inB);
+    mb.addBox({ 0.15f, 1.71f, -0.86f}, { 0.62f, 2.08f, -0.62f}, cardBox, 0.5f, 0.5f, 0.84f, 0.98f, false, inB);
+
+    // 3. Striped Safety-Amber & White Cantilevered Awning Overhang (z in [0.84, 1.48], y in [2.22, 2.72])
+    constexpr int AWNING_STRIPES = 8;
+    const float awX0 = -1.86f, awX1 = 1.18f;
+    const float stripeW = (awX1 - awX0) / float(AWNING_STRIPES);
+    for (int s = 0; s < AWNING_STRIPES; ++s) {
+        float x0 = awX0 + float(s) * stripeW;
+        float x1 = x0 + stripeW;
+        Vec3 col = (s & 1) ? crispWhite : safetyAmber;
+        // Top sloped awning face + underside + hanging front valance flap
+        mb.addQuad({x0, 2.34f, 1.48f}, {x1, 2.34f, 1.48f}, {x1, 2.72f, 0.84f}, {x0, 2.72f, 0.84f},
+                   {0, 0}, {1, 0}, {1, 1}, {0, 1}, col, 0.88f, 0.88f, 1.00f, 1.00f, normalize(Vec3(0.0f, 0.64f, 0.38f)), trim);
+        mb.addQuad({x1, 2.32f, 1.48f}, {x0, 2.32f, 1.48f}, {x0, 2.70f, 0.84f}, {x1, 2.70f, 0.84f},
+                   {0, 0}, {1, 0}, {1, 1}, {0, 1}, col * 0.78f, 0.74f, 0.74f, 0.84f, 0.84f, normalize(Vec3(0.0f, -0.64f, -0.38f)), trim);
+        mb.addBox({x0, 2.18f, 1.46f}, {x1, 2.34f, 1.50f}, col, 0.5f, 0.3f, 0.86f, 0.98f, true, trim);
+    }
+    // Steel awning diagonal side support struts
+    for (float sx : {-1.72f, 1.04f}) {
+        mb.addCylinder({sx, 2.02f, 0.84f}, {sx, 2.34f, 1.42f}, 0.025f, 0.022f, 8, steelGrey * 0.8f, true, true, 0.80f, 0.96f, 1.0f, trim, trim);
+    }
+
+    // 4. Stepped Roof Deck & Bold GTIP Express Roof Signboard Fascia (y in [2.72, 3.40])
+    mb.addBox({-1.88f, 2.72f, -1.16f}, {2.08f, 2.86f, 0.98f}, navyDark, 3.0f, 0.3f, 0.86f, 0.98f, true, trim);
+    mb.addBox({-1.92f, 2.82f, -1.20f}, {2.12f, 2.88f, 1.02f}, safetyAmber, 3.0f, 0.12f, 0.92f, 1.00f, true, trim);
+    // Bold raised roof signboard fascia (x in [-1.62, +1.62], y in [2.88, 3.40])
+    mb.addBox({-1.62f, 2.88f, 0.76f}, {1.62f, 3.40f, 0.98f}, safetyAmber, 2.5f, 0.5f, 0.90f, 1.00f, true, trim);
+    mb.addBox({-1.54f, 2.94f, 0.96f}, {1.54f, 3.34f, 1.01f}, navyBlue,    2.0f, 0.4f, 0.88f, 0.98f, false, trim);
+    // Stylized Express Chevron Speed-Arrow Emblem + Bold White Graphic Bars on Signboard!
+    for (int a = 0; a < 2; ++a) {
+        float ax = -1.24f + float(a) * 0.24f;
+        mb.addQuad({ax, 3.00f, 1.02f}, {ax + 0.10f, 3.00f, 1.02f}, {ax + 0.22f, 3.14f, 1.02f}, {ax + 0.12f, 3.14f, 1.02f},
+                   {0, 0}, {1, 0}, {1, 1}, {0, 1}, safetyAmber, 0.96f, 0.96f, 1.00f, 1.00f, {0, 0, 1}, trim);
+        mb.addQuad({ax + 0.12f, 3.14f, 1.02f}, {ax + 0.22f, 3.14f, 1.02f}, {ax + 0.10f, 3.28f, 1.02f}, {ax, 3.28f, 1.02f},
+                   {0, 0}, {1, 0}, {1, 1}, {0, 1}, safetyAmber, 1.00f, 1.00f, 0.96f, 0.96f, {0, 0, 1}, trim);
+    }
+    mb.addBox({-0.66f, 3.16f, 1.005f}, {1.36f, 3.26f, 1.030f}, crispWhite,  1.5f, 0.2f, 0.96f, 1.00f, false, trim);
+    mb.addBox({-0.66f, 3.02f, 1.005f}, {0.92f, 3.10f, 1.030f}, safetyAmber, 1.2f, 0.2f, 0.96f, 1.00f, false, trim);
+
+    // 5. Side Wooden Parcel Rack Stacked with Neatly Taped Cardboard Packages (x in [1.14, 2.02])!
+    // Outer roof support posts sheltering the side parcel bay
+    for (float pz : {-0.96f, 0.80f}) {
+        mb.addBox({1.96f, 0.12f, pz - 0.055f}, {2.06f, 2.72f, pz + 0.055f}, navyDark, 0.2f, 2.0f, 0.78f, 0.96f, false, trim);
+    }
+    // 3-tier wooden parcel shelving frame
+    for (float rx : {1.18f, 1.94f}) {
+        for (float rz : {-0.76f, 0.62f}) {
+            mb.addBox({rx - 0.035f, 0.12f, rz - 0.035f}, {rx + 0.035f, 2.15f, rz + 0.035f}, rackPine * 0.88f, 0.2f, 1.5f, 0.74f, 0.94f, false, trim);
+        }
+    }
+    for (float sy : {0.22f, 0.92f, 1.58f}) {
+        mb.addBox({1.14f, sy, -0.78f}, {1.98f, sy + 0.05f, 0.64f}, rackPine, 1.0f, 1.5f, 0.78f, 0.96f, true, trim);
+    }
+    // Helper to stamp neatly taped cardboard parcels onto the wooden rack!
+    auto addTapedParcel = [&](float cx, float yBot, float cz, float hx, float hy, float hz) {
+        mb.addBox({cx - hx, yBot, cz - hz}, {cx + hx, yBot + 2.0f * hy, cz + hz}, cardBox, 0.8f, 0.8f, 0.80f, 0.98f, false, trim);
+        mb.addBox({cx - 0.038f, yBot + 2.0f * hy - 0.004f, cz - hz - 0.004f},
+                  {cx + 0.038f, yBot + 2.0f * hy + 0.006f, cz + hz + 0.004f}, tapeKraft, 0.2f, 0.8f, 0.86f, 1.00f, false, trim);
+        mb.addBox({cx - 0.038f, yBot + 0.02f, cz + hz - 0.002f},
+                  {cx + 0.038f, yBot + 2.0f * hy + 0.004f, cz + hz + 0.006f}, tapeKraft, 0.2f, 0.8f, 0.84f, 0.98f, false, trim);
+        mb.addBox({cx + hx * 0.18f, yBot + 2.0f * hy + 0.003f, cz + hz * 0.15f},
+                  {cx + hx * 0.78f, yBot + 2.0f * hy + 0.008f, cz + hz * 0.72f}, crispWhite, 0.2f, 0.2f, 0.94f, 1.00f, false, trim);
+    };
+    addTapedParcel(1.56f, 0.27f, -0.36f, 0.30f, 0.24f, 0.26f);
+    addTapedParcel(1.56f, 0.27f,  0.26f, 0.28f, 0.22f, 0.24f);
+    addTapedParcel(1.55f, 0.97f, -0.34f, 0.26f, 0.22f, 0.25f);
+    addTapedParcel(1.58f, 0.97f,  0.24f, 0.24f, 0.19f, 0.22f);
+    addTapedParcel(1.56f, 1.63f, -0.18f, 0.28f, 0.20f, 0.26f);
+    addTapedParcel(1.56f, 1.63f,  0.34f, 0.22f, 0.17f, 0.19f);
+    return std::move(mb.data);
+}
+
+// 5. DeliveryPackage (Real-world meters: ~0.65m x 0.52m x 0.55m, centered at origin):
+//    Crisp corrugated cardboard delivery box with crossing kraft-paper packing tape bands,
+//    white shipping label sticker on top & bright gold express ribbon accent!
+MeshData buildDeliveryPackage() {
+    MeshBuilder mb;
+    const Vec3 cardboard{0.77f, 0.57f, 0.35f};
+    const Vec3 cardboardEdge{0.68f, 0.49f, 0.29f};
+    const Vec3 kraftTape{0.60f, 0.42f, 0.22f};
+    const Vec3 labelWhite{0.97f, 0.97f, 0.96f};
+    const Vec3 inkDark{0.14f, 0.14f, 0.16f};
+    const Vec3 priorityRed{0.92f, 0.16f, 0.14f};
+    const Vec3 expressGold{1.00f, 0.82f, 0.16f};
+    const Vec4 trim = solidTrimBone();
+
+    const float hx = 0.325f, hy = 0.260f, hz = 0.275f;
+
+    // 1. Main Corrugated Cardboard Box centered cleanly at origin (0, 0, 0)
+    mb.addBox({-hx, -hy, -hz}, {hx, hy, hz}, cardboard, 1.2f, 1.0f, 0.78f, 0.98f, true, trim);
+
+    // Subtle reinforced corner edge strips along vertical corners for crisp silhouette
+    for (float sx : {-1.0f, 1.0f}) {
+        for (float sz : {-1.0f, 1.0f}) {
+            mb.addBox({sx * hx - 0.014f, -hy + 0.005f, sz * hz - 0.014f},
+                      {sx * hx + 0.014f,  hy - 0.005f, sz * hz + 0.014f}, cardboardEdge, 0.1f, 0.8f, 0.74f, 0.94f, false, trim);
+        }
+    }
+
+    // 2. Crossing Kraft-Paper Packing Tape Bands wrapping cleanly over top, sides & bottom!
+    const float tapeHW = 0.044f;
+    const float tOff = 0.0045f;
+    // Tape band along Z (crossing over top, bottom, front & back)
+    mb.addBox({-tapeHW, -hy - tOff, -hz - tOff}, {tapeHW, hy + tOff, hz + tOff}, kraftTape, 0.3f, 1.0f, 0.82f, 0.98f, true, trim);
+    // Tape band along X (crossing over top, bottom, left & right)
+    mb.addBox({-hx - tOff, -hy - tOff * 0.8f, -tapeHW}, {hx + tOff, hy + tOff * 0.8f, tapeHW}, kraftTape * 0.96f, 1.0f, 0.3f, 0.82f, 0.98f, true, trim);
+
+    // 3. White Shipping Label Sticker on Top Corner with Dark Barcode Stripes & Red Priority Badge
+    mb.addBox({0.075f, hy + 0.001f, 0.055f}, {0.285f, hy + 0.007f, 0.225f}, labelWhite, 0.4f, 0.4f, 0.94f, 1.00f, false, trim);
+    for (int b = 0; b < 4; ++b) {
+        float bz = 0.080f + float(b) * 0.022f;
+        mb.addBox({0.095f, hy + 0.006f, bz}, {0.255f, hy + 0.009f, bz + 0.009f}, inkDark, 0.3f, 0.1f, 0.90f, 1.00f, false, trim);
+    }
+    mb.addBox({0.095f, hy + 0.006f, 0.175f}, {0.195f, hy + 0.009f, 0.208f}, priorityRed, 0.2f, 0.1f, 0.94f, 1.00f, false, trim);
+
+    // 4. Bright Gold Express Ribbon Accent wrapping perimeter + crisp folded top ribbon seal!
+    const float ribHW = 0.018f;
+    const float rOff = 0.0085f;
+    // Horizontal bright gold express belt around all 4 vertical walls
+    mb.addBox({-hx - rOff, -0.022f, -hz - rOff}, {hx + rOff, 0.022f, hz + rOff}, expressGold, 1.5f, 0.15f, 0.92f, 1.00f, true, trim);
+    // Slim gold express ribbon bands riding atop the crossing packing tape
+    mb.addBox({-ribHW, -hy - rOff, -hz - rOff}, {ribHW, hy + rOff, hz + rOff}, expressGold, 0.2f, 1.0f, 0.94f, 1.00f, true, trim);
+    mb.addBox({-hx - rOff, -hy - rOff, -ribHW}, {hx + rOff, hy + rOff, ribHW}, expressGold, 1.0f, 0.2f, 0.94f, 1.00f, true, trim);
+    // Sculpted gold express bow/seal perched on top center so it gleams inside drop-off beacons!
+    mb.addEllipsoid({0.0f, hy + 0.022f, 0.0f}, {0.042f, 0.022f, 0.042f}, 6, 10, expressGold, 0.0f, 1u, 0.96f, 1.00f, trim);
+    for (float sx : {-1.0f, 1.0f}) {
+        mb.addEllipsoid({sx * 0.056f, hy + 0.026f, 0.0f}, {0.044f, 0.020f, 0.026f}, 6, 8, expressGold * 1.04f, 0.0f, 1u, 0.96f, 1.00f, trim);
+    }
+    return std::move(mb.data);
+}
+
+// 6. RangerKiosk (Real-world meters: ~4.4m wide, 3.5m tall, 2.6m deep, facing +Z):
+//    Grand Theft City Zoo Ranger Station: rustic cedar timber cabin base, forest-green
+//    pitched shingle roof overhang with exposed log rafters, open wooden service counter
+//    window, bright lime/gold emblem roof signboard & side wooden gear rack with coiled
+//    capture net and slatted animal transport crate prop!
+MeshData buildRangerKiosk() {
+    MeshBuilder mb;
+    const Vec3 stoneBase{0.54f, 0.53f, 0.50f};
+    const Vec3 cedarMain{0.58f, 0.36f, 0.20f};
+    const Vec3 cedarDark{0.44f, 0.26f, 0.14f};
+    const Vec3 cedarLight{0.70f, 0.48f, 0.28f};
+    const Vec3 roofGreen{0.14f, 0.42f, 0.22f};
+    const Vec3 roofGreenDark{0.10f, 0.32f, 0.16f};
+    const Vec3 limeSign{0.44f, 0.86f, 0.22f};
+    const Vec3 goldEmblem{0.96f, 0.80f, 0.18f};
+    const Vec3 ropeTan{0.78f, 0.68f, 0.46f};
+    const Vec3 ironDark{0.18f, 0.19f, 0.21f};
+    const Vec3 mapParchment{0.92f, 0.88f, 0.74f};
+    const Vec4 trim = solidTrimBone();
+    const Vec4 inB = indoorBone();
+
+    // 1. River-Stone Plinth & Planked Cedar Deck Base (4.4m wide x 2.6m deep: x in [-2.20, +2.20], z in [-1.30, +1.30])
+    mb.addBox({-2.20f, 0.00f, -1.30f}, {2.20f, 0.10f, 1.30f}, stoneBase, 3.5f, 0.25f, 0.68f, 0.90f, false, trim);
+    mb.addBox({-2.16f, 0.10f, -1.26f}, {2.16f, 0.15f, 1.26f}, cedarDark, 4.0f, 3.0f, 0.76f, 0.96f, false, trim);
+
+    // 2. Rustic Cedar Log-Cabin Base (x in [-1.78, +1.04], y in [0.15, 2.40], z in [-1.06, +0.84])
+    mb.addBox({-1.74f, 0.15f, -1.02f}, {1.00f, 1.08f, 0.80f}, cedarMain, 2.5f, 1.2f, 0.74f, 0.94f, false, trim);
+    // Horizontal stacked cedar log-siding ribs with notched corner log stubs!
+    for (int r = 0; r < 5; ++r) {
+        float ly = 0.24f + float(r) * 0.19f;
+        Vec3 logCol = (r & 1) ? cedarDark : cedarMain;
+        // Front & back horizontal logs protruding slightly past cabin corners
+        mb.addCylinder({-1.88f, ly,  0.80f}, {1.14f, ly,  0.80f}, 0.085f, 0.085f, 8, logCol, true, true, 0.76f, 0.96f, 2.0f, trim, trim);
+        mb.addCylinder({-1.88f, ly, -1.02f}, {1.14f, ly, -1.02f}, 0.085f, 0.085f, 8, logCol, true, true, 0.76f, 0.96f, 2.0f, trim, trim);
+        // Left & right side logs staggered by half a log pitch
+        mb.addCylinder({-1.74f, ly + 0.08f, -1.14f}, {-1.74f, ly + 0.08f, 0.92f}, 0.085f, 0.085f, 8, logCol * 0.96f, true, true, 0.76f, 0.96f, 2.0f, trim, trim);
+        mb.addCylinder({ 1.00f, ly + 0.08f, -1.14f}, { 1.00f, ly + 0.08f, 0.92f}, 0.085f, 0.085f, 8, logCol * 0.96f, true, true, 0.76f, 0.96f, 2.0f, trim, trim);
+    }
+
+    // Upper back & side cedar timber walls + sturdy cylindrical corner log posts
+    mb.addBox({-1.74f, 1.08f, -1.04f}, { 1.00f, 2.42f, -0.90f}, cedarMain, 2.5f, 1.5f, 0.76f, 0.96f, false, trim);
+    mb.addBox({-1.74f, 1.08f, -0.90f}, {-1.60f, 2.42f,  0.80f}, cedarMain * 0.95f, 1.8f, 1.5f, 0.76f, 0.96f, false, trim);
+    mb.addBox({ 0.86f, 1.08f, -0.90f}, { 1.00f, 2.42f,  0.80f}, cedarMain * 0.95f, 1.8f, 1.5f, 0.76f, 0.96f, false, trim);
+    // Cylindrical corner & porch posts (including outer right posts sheltering side gear rack!)
+    for (float px : {-1.68f, 0.94f, 2.02f}) {
+        for (float pz : {-0.96f, 0.78f}) {
+            mb.addCylinder({px, 0.15f, pz}, {px, 2.44f, pz}, 0.085f, 0.080f, 10, cedarDark, false, false, 0.74f, 0.96f, 2.5f, trim, trim);
+        }
+    }
+
+    // Open Wooden Service Counter Window (x in [-1.52, +0.80], y in [1.16, 2.26]) + Dry Interior Booth (indoorBone!)
+    mb.addBox({-1.62f, 1.08f,  0.60f}, { 0.90f, 1.18f, 1.16f}, cedarLight, 2.5f, 0.4f, 0.84f, 0.98f, true, trim);
+    for (float kx : {-1.25f, 0.52f}) {
+        mb.addCylinder({kx, 0.76f, 0.82f}, {kx, 1.08f, 1.08f}, 0.036f, 0.034f, 8, cedarDark, true, true, 0.76f, 0.94f, 1.0f, trim, trim);
+    }
+    // Dry interior floor/ceiling, Zoo Trail Map pinned to rear wall & warm brass ranger lantern on counter!
+    mb.addBox({-1.58f, 1.08f, -0.88f}, {0.84f, 1.13f, 0.78f}, cedarLight * 0.90f, 2.0f, 1.0f, 0.82f, 0.96f, false, inB);
+    mb.addBox({-1.58f, 2.34f, -0.88f}, {0.84f, 2.42f, 0.78f}, cedarDark, 2.0f, 1.0f, 0.80f, 0.94f, true, inB);
+    mb.addBox({-1.08f, 1.48f, -0.89f}, {0.34f, 2.16f, -0.84f}, cedarDark, 1.0f, 0.6f, 0.82f, 0.96f, false, inB);
+    mb.addBox({-1.02f, 1.54f, -0.84f}, {0.28f, 2.10f, -0.82f}, mapParchment, 1.0f, 0.6f, 0.92f, 1.00f, false, inB);
+    mb.addBox({-0.82f, 1.66f, -0.82f}, {-0.38f, 1.96f, -0.81f}, limeSign * 0.85f, 0.4f, 0.3f, 0.92f, 1.00f, false, inB);
+    // Warm glowing ranger lantern resting on the left side of the wooden counter
+    mb.addCylinder({-1.26f, 1.18f, 0.92f}, {-1.26f, 1.24f, 0.92f}, 0.075f, 0.068f, 10, roofGreen, false, true, 0.84f, 0.98f, 1.0f, inB, inB);
+    mb.addCylinder({-1.26f, 1.24f, 0.92f}, {-1.26f, 1.40f, 0.92f}, 0.056f, 0.056f, 10, {1.0f, 0.94f, 0.66f}, false, false, 1.0f, 1.0f, 1.0f, inB, inB);
+    mb.addCylinder({-1.26f, 1.40f, 0.92f}, {-1.26f, 1.46f, 0.92f}, 0.084f, 0.036f, 10, roofGreen, true, true, 0.88f, 1.00f, 1.0f, inB, inB);
+
+    // 3. Forest-Green Pitched Shingle Roof Overhang with Exposed Log Rafters (y in [2.36, 3.48])!
+    const float rX0 = -2.36f, rX1 = 2.36f;
+    const float rZFront = 1.46f, rZBack = -1.46f, rZMid = -0.06f;
+    const float eaveY = 2.36f, ridgeY = 3.48f;
+    // Cedar gable end triangles closing left & right roof ends (double-sided for clean underside viewing!)
+    for (float gx : {-2.06f, 2.06f}) {
+        Vec3 gn = (gx < 0.0f) ? Vec3{-1.0f, 0.0f, 0.0f} : Vec3{1.0f, 0.0f, 0.0f};
+        float inGx = (gx < 0.0f) ? (gx + 0.04f) : (gx - 0.04f);
+        mb.addTri({gx, eaveY + 0.04f, rZFront - 0.16f}, {gx, eaveY + 0.04f, rZBack + 0.16f}, {gx, ridgeY - 0.04f, rZMid},
+                  {0, 1}, {1, 1}, {0.5f, 0}, cedarMain, 0.82f, 0.82f, 0.98f, gn, trim);
+        mb.addTri({inGx, eaveY + 0.04f, rZBack + 0.16f}, {inGx, eaveY + 0.04f, rZFront - 0.16f}, {inGx, ridgeY - 0.04f, rZMid},
+                  {0, 1}, {1, 1}, {0.5f, 0}, cedarDark, 0.74f, 0.74f, 0.86f, -gn, trim);
+    }
+    // Front & back pitched forest-green roof deck slopes (top + solid underside)
+    Vec3 frontRoofN = normalize(Vec3{0.0f, rZFront - rZMid, ridgeY - eaveY});
+    Vec3 backRoofN  = normalize(Vec3{0.0f, rZMid - rZBack, -(ridgeY - eaveY)});
+    mb.addQuad({rX0, eaveY, rZFront}, {rX1, eaveY, rZFront}, {rX1, ridgeY, rZMid}, {rX0, ridgeY, rZMid},
+               {0, 0}, {5, 0}, {5, 2}, {0, 2}, roofGreen, 0.84f, 0.84f, 1.00f, 1.00f, frontRoofN, trim);
+    mb.addQuad({rX1, eaveY - 0.06f, rZFront}, {rX0, eaveY - 0.06f, rZFront}, {rX0, ridgeY - 0.06f, rZMid}, {rX1, ridgeY - 0.06f, rZMid},
+               {0, 0}, {5, 0}, {5, 2}, {0, 2}, cedarDark, 0.72f, 0.72f, 0.84f, 0.84f, -frontRoofN, trim);
+    mb.addQuad({rX1, eaveY, rZBack}, {rX0, eaveY, rZBack}, {rX0, ridgeY, rZMid}, {rX1, ridgeY, rZMid},
+               {0, 0}, {5, 0}, {5, 2}, {0, 2}, roofGreen * 0.96f, 0.84f, 0.84f, 1.00f, 1.00f, backRoofN, trim);
+    mb.addQuad({rX0, eaveY - 0.06f, rZBack}, {rX1, eaveY - 0.06f, rZBack}, {rX1, ridgeY - 0.06f, rZMid}, {rX0, ridgeY - 0.06f, rZMid},
+               {0, 0}, {5, 0}, {5, 2}, {0, 2}, cedarDark, 0.72f, 0.72f, 0.84f, 0.84f, -backRoofN, trim);
+
+    // 3 Layered shingle course accent ridges along front & rear roof slopes for crisp tactile roof texture!
+    for (int s = 1; s <= 3; ++s) {
+        float t = float(s) * 0.25f;
+        float sy = lerpf(eaveY, ridgeY, t) + 0.02f;
+        float fz = lerpf(rZFront, rZMid, t);
+        float bz = lerpf(rZBack,  rZMid, t);
+        mb.addBox({rX0, sy - 0.025f, fz - 0.03f}, {rX1, sy + 0.025f, fz + 0.03f}, roofGreenDark, 4.0f, 0.1f, 0.86f, 0.98f, false, trim);
+        mb.addBox({rX0, sy - 0.025f, bz - 0.03f}, {rX1, sy + 0.025f, bz + 0.03f}, roofGreenDark, 4.0f, 0.1f, 0.86f, 0.98f, false, trim);
+    }
+    // Exposed natural cylindrical cedar ridge beam & 7 exposed log rafters protruding beneath eaves!
+    mb.addCylinder({rX0 - 0.08f, ridgeY + 0.01f, rZMid}, {rX1 + 0.08f, ridgeY + 0.01f, rZMid}, 0.075f, 0.075f, 10, cedarDark, true, true, 0.88f, 1.00f, 2.0f, trim, trim);
+    for (int r = 0; r < 7; ++r) {
+        float rx = lerpf(-2.12f, 2.12f, float(r) / 6.0f);
+        mb.addCylinder({rx, eaveY - 0.12f, rZFront + 0.12f}, {rx, ridgeY - 0.12f, rZMid}, 0.052f, 0.052f, 8, cedarLight, true, false, 0.78f, 0.94f, 1.5f, trim, trim);
+        mb.addCylinder({rx, eaveY - 0.12f, rZBack  - 0.12f}, {rx, ridgeY - 0.12f, rZMid}, 0.052f, 0.052f, 8, cedarLight, true, false, 0.78f, 0.94f, 1.5f, trim, trim);
+    }
+
+    // 4. Bright Lime & Gold Emblem Roof Signboard Mounted on Front Roof Overhang (y in [2.46, 3.16])!
+    mb.addBox({-1.32f, 2.48f, 1.16f}, {1.32f, 3.16f, 1.28f}, cedarDark,   2.0f, 0.5f, 0.84f, 0.98f, true, trim);
+    mb.addBox({-1.26f, 2.54f, 1.26f}, {1.26f, 3.10f, 1.32f}, goldEmblem,  2.0f, 0.4f, 0.92f, 1.00f, false, trim);
+    mb.addBox({-1.18f, 2.60f, 1.31f}, {1.18f, 3.04f, 1.35f}, limeSign,    1.8f, 0.4f, 0.94f, 1.00f, false, trim);
+    // Raised golden Zoo Ranger Shield Emblem & stylized side badge bars!
+    mb.addCylinder({0.0f, 2.82f, 1.34f}, {0.0f, 2.82f, 1.385f}, 0.18f, 0.16f, 6, goldEmblem, false, true, 0.96f, 1.00f, 1.0f, trim, trim);
+    mb.addEllipsoid({0.0f, 2.81f, 1.39f}, {0.068f, 0.062f, 0.018f}, 6, 8, roofGreen, 0.0f, 1u, 0.92f, 1.00f, trim);
+    mb.addBox({-1.06f, 2.77f, 1.34f}, {-0.26f, 2.87f, 1.375f}, goldEmblem, 0.8f, 0.2f, 0.96f, 1.00f, false, trim);
+    mb.addBox({ 0.26f, 2.77f, 1.34f}, { 1.06f, 2.87f, 1.375f}, goldEmblem, 0.8f, 0.2f, 0.96f, 1.00f, false, trim);
+
+    // 5. Side Wooden Gear Rack with Coiled Capture Net, Capture Pole & Animal Transport Crate (x in [1.10, 2.06])!
+    // Rustic cedar side gear rack frame & shelf
+    mb.addBox({1.14f, 1.12f, -0.82f}, {1.98f, 1.18f, 0.64f}, cedarLight, 1.0f, 1.5f, 0.80f, 0.96f, true, trim);
+    mb.addBox({1.14f, 1.78f, -0.82f}, {1.98f, 1.84f, 0.64f}, cedarLight, 1.0f, 1.5f, 0.82f, 0.98f, true, trim);
+
+    // Lower deck: Slatted Wooden Animal Transport Crate with Dark Iron Ventilation Bars!
+    mb.addBox({1.20f, 0.15f, -0.58f}, {1.94f, 0.88f, 0.34f}, cedarMain * 1.06f, 1.0f, 1.0f, 0.76f, 0.96f, false, trim);
+    mb.addBox({1.18f, 0.15f, -0.60f}, {1.96f, 0.23f, 0.36f}, cedarDark, 1.0f, 0.2f, 0.72f, 0.90f, false, trim);
+    mb.addBox({1.18f, 0.80f, -0.60f}, {1.96f, 0.88f, 0.36f}, cedarDark, 1.0f, 0.2f, 0.84f, 0.98f, true, trim);
+    // Dark ventilation recess & 4 vertical iron cage bars on front (+Z) of transport crate
+    mb.addBox({1.30f, 0.28f, 0.332f}, {1.84f, 0.74f, 0.352f}, ironDark * 0.6f, 0.5f, 0.5f, 0.50f, 0.70f, false, trim);
+    for (int b = 0; b < 4; ++b) {
+        float bx = lerpf(1.37f, 1.77f, float(b) / 3.0f);
+        mb.addCylinder({bx, 0.26f, 0.354f}, {bx, 0.76f, 0.354f}, 0.014f, 0.014f, 6, ironDark, false, false, 0.78f, 0.94f, 1.0f, trim, trim);
+    }
+
+    // Middle shelf: Coiled Rope & Capture Net Bundle + Green Ranger Field Medkit!
+    for (int c = 0; c < 3; ++c) {
+        float cy = 1.22f + float(c) * 0.075f;
+        float cr = 0.24f - float(c) * 0.025f;
+        mb.addCylinder({1.56f, cy, -0.34f}, {1.56f, cy + 0.068f, -0.34f}, cr, cr * 0.94f, 14, (c & 1) ? ropeTan * 0.90f : ropeTan, true, true, 0.82f, 0.98f, 1.0f, trim, trim);
+    }
+    // Folded olive-mesh capture net bundle tucked beside the rope coils + green field supply box
+    mb.addEllipsoid({1.56f, 1.32f, 0.26f}, {0.22f, 0.13f, 0.18f}, 7, 10, roofGreen * 1.15f, 0.06f, 7701u, 0.80f, 0.98f, trim);
+    mb.addBox({1.26f, 1.84f, -0.44f}, {1.84f, 2.16f, 0.16f}, limeSign * 0.75f, 0.6f, 0.4f, 0.84f, 0.98f, true, trim);
+    mb.addBox({1.46f, 2.16f, -0.22f}, {1.64f, 2.22f, -0.06f}, goldEmblem, 0.2f, 0.1f, 0.92f, 1.00f, false, trim);
+
+    // Long wooden capture-net pole handle & hoop leaning diagonally against the gear rack!
+    mb.addCylinder({1.96f, 0.15f, 0.76f}, {1.72f, 2.24f, 0.42f}, 0.026f, 0.022f, 8, cedarLight, true, true, 0.78f, 0.98f, 2.0f, trim, trim);
+    mb.addCylinder({1.72f, 2.24f, 0.42f}, {1.66f, 2.30f, 0.36f}, 0.24f, 0.24f, 12, ironDark, false, false, 0.84f, 0.98f, 1.0f, trim, trim);
+    return std::move(mb.data);
+}
+
+// ============================================================================
+// 11j. Walk-In Coastal Sea Cave (Unit-normalized [-0.5..+0.5] XZ, [0..1] Y)
+//      Carved basalt/sandstone coastal cliff cavern with arched mouth on +Z,
+//      overhanging cliff-mantle shell, stalactites, stalagmites, dry sandy floor,
+//      smuggler's crates, treasure chest & wall torch sconces!
+// ============================================================================
+MeshData buildSeaCave() {
+    MeshBuilder mb;
+    const Vec3 cliffLight{0.56f, 0.50f, 0.43f};
+    const Vec3 cliffMid{0.42f, 0.37f, 0.32f};
+    const Vec3 cliffDark{0.26f, 0.23f, 0.20f};
+    const Vec3 wetRock{0.20f, 0.19f, 0.18f};
+    const Vec3 sandFloor{0.72f, 0.63f, 0.48f};
+    const Vec3 crateWood{0.52f, 0.36f, 0.22f};
+    const Vec3 chestGold{0.92f, 0.74f, 0.24f};
+    const Vec3 ironDark{0.18f, 0.19f, 0.21f};
+    const Vec4 trim = solidTrimBone();
+    const Vec4 inB  = indoorBone();
+
+    // 1. Dry sandy/pebbled cavern floor (tagged indoorBone so rain puddles never form inside!)
+    mb.addBox({-0.36f, -0.18f, -0.48f}, {0.36f, 0.015f, 0.52f}, sandFloor, 4.0f, 4.0f, 0.72f, 0.90f, false, inB);
+
+    // 2. Sculpted Multi-Ring Arched Rock Cavern Vault (extends from mouth z=+0.50 deep to back z=-0.46)
+    constexpr int Z_RINGS = 8;
+    constexpr int A_SEGS  = 12; // 0..PI arch from right floor (+X) over crown (+Y) to left floor (-X)
+    auto rockHash = [](int a, int b) -> float {
+        uint32_t h = uint32_t(a * 73856093) ^ uint32_t(b * 19349663) ^ 0x9E3779B9u;
+        h ^= h >> 16; h *= 0x7FEB352Du; h ^= h >> 15;
+        return float(h & 0xFFFFu) / 65535.0f;
+    };
+
+    auto archInner = [&](int zi, int ai) -> Vec3 {
+        float vz = float(zi) / float(Z_RINGS); // 0 = mouth (+0.50), 1 = back (-0.46)
+        float z  = lerpf(0.50f, -0.46f, vz);
+        float ang = PI * float(ai) / float(A_SEGS);
+        float taper = lerpf(1.00f, 0.78f, vz * vz);
+        float rx = 0.33f * taper + (rockHash(zi * 13 + ai, 1) - 0.5f) * 0.032f;
+        float ry = 0.62f * taper + (rockHash(zi * 17 + ai, 2) - 0.5f) * 0.035f;
+        float x  = std::cos(ang) * rx;
+        float y  = (ai == 0 || ai == A_SEGS) ? -0.06f : std::max(0.0f, std::sin(ang) * ry);
+        return {x, y, z};
+    };
+
+    auto archOuter = [&](int zi, int ai) -> Vec3 {
+        float vz = float(zi) / float(Z_RINGS);
+        float z  = lerpf(0.52f, -0.50f, vz);
+        float ang = PI * float(ai) / float(A_SEGS);
+        float rx = lerpf(0.54f, 0.58f, vz) + (rockHash(zi * 19 + ai, 3) - 0.5f) * 0.045f;
+        float ry = lerpf(0.92f, 1.06f, vz) + (rockHash(zi * 23 + ai, 4) - 0.5f) * 0.045f;
+        float x  = std::cos(ang) * rx;
+        float y  = std::max(-0.08f, std::sin(ang) * ry);
+        return {x, y, z};
+    };
+
+    for (int zi = 0; zi < Z_RINGS; ++zi) {
+        float vz0 = float(zi) / float(Z_RINGS);
+        float vz1 = float(zi + 1) / float(Z_RINGS);
+        for (int ai = 0; ai < A_SEGS; ++ai) {
+            float va0 = float(ai) / float(A_SEGS);
+            float va1 = float(ai + 1) / float(A_SEGS);
+
+            // Inner dark cavern ceiling/wall surface (facing INWARD into cave, tagged indoorBone!)
+            Vec3 i00 = archInner(zi, ai);
+            Vec3 i10 = archInner(zi, ai + 1);
+            Vec3 i11 = archInner(zi + 1, ai + 1);
+            Vec3 i01 = archInner(zi + 1, ai);
+            Vec3 inN = normalize(cross(i01 - i00, i10 - i00));
+            Vec3 colIn = lerp(cliffDark, wetRock, 0.45f + 0.45f * vz0);
+            float ao0 = lerpf(0.58f, 0.34f, vz0);
+            float ao1 = lerpf(0.58f, 0.34f, vz1);
+            mb.addQuad(i00, i01, i11, i10,
+                       {va0 * 4.0f, vz0 * 4.0f}, {va0 * 4.0f, vz1 * 4.0f},
+                       {va1 * 4.0f, vz1 * 4.0f}, {va1 * 4.0f, vz0 * 4.0f},
+                       colIn, ao0, ao1, ao1, ao0, inN, inB);
+
+            // Outer rocky cliff-mantle shell (facing OUTWARD, blends into coastal bluff!)
+            Vec3 o00 = archOuter(zi, ai);
+            Vec3 o10 = archOuter(zi, ai + 1);
+            Vec3 o11 = archOuter(zi + 1, ai + 1);
+            Vec3 o01 = archOuter(zi + 1, ai);
+            Vec3 outN = normalize(cross(o10 - o00, o01 - o00));
+            Vec3 colOut = lerp(cliffMid, cliffLight, clampf(outN.y * 0.7f + 0.3f, 0.0f, 1.0f));
+            mb.addQuad(o00, o10, o11, o01,
+                       {va0 * 5.0f, vz0 * 5.0f}, {va1 * 5.0f, vz0 * 5.0f},
+                       {va1 * 5.0f, vz1 * 5.0f}, {va0 * 5.0f, vz1 * 5.0f},
+                       colOut, 0.84f, 0.84f, 0.96f, 0.96f, outN, trim);
+        }
+    }
+
+    // 3. Jagged Rocky Cave Mouth Arch Collar (connecting inner & outer shells at z = +0.50!)
+    for (int ai = 0; ai < A_SEGS; ++ai) {
+        Vec3 i0 = archInner(0, ai);
+        Vec3 i1 = archInner(0, ai + 1);
+        Vec3 o0 = archOuter(0, ai);
+        Vec3 o1 = archOuter(0, ai + 1);
+        Vec3 frontN = normalize(cross(o1 - o0, i0 - o0));
+        if (frontN.z < 0.0f) frontN = -frontN;
+        mb.addQuad(o0, i0, i1, o1, {0, 0}, {0, 1}, {1, 1}, {1, 0}, cliffMid, 0.76f, 0.64f, 0.64f, 0.76f, frontN, trim);
+    }
+
+    // 4. Solid Rocky Rear Cavern Wall & Lower Side-Wall Rock Seals (zero terrain gaps!)
+    mb.addBox({-0.50f, -0.20f, -0.54f}, { 0.50f, 0.96f, -0.44f}, cliffDark, 3.0f, 3.0f, 0.50f, 0.76f, false, inB);
+    mb.addBox({-0.54f, -0.22f, -0.50f}, {-0.31f, 0.42f,  0.46f}, cliffDark, 2.0f, 2.0f, 0.46f, 0.72f, false, inB);
+    mb.addBox({ 0.31f, -0.22f, -0.50f}, { 0.54f, 0.42f,  0.46f}, cliffDark, 2.0f, 2.0f, 0.46f, 0.72f, false, inB);
+
+    // 5. Flanking Organic Coastal Cliff Boulders Anchoring the Cave Mouth into the Beach Bluff
+    for (float sx : {-1.0f, 1.0f}) {
+        mb.addEllipsoid({sx * 0.44f, 0.22f, 0.46f}, {0.16f, 0.26f, 0.16f}, 6, 8, cliffMid,   0.18f, sx > 0 ? 4101u : 4102u, 0.74f, 0.94f, trim);
+        mb.addEllipsoid({sx * 0.50f, 0.48f, 0.32f}, {0.18f, 0.28f, 0.22f}, 6, 8, cliffLight, 0.16f, sx > 0 ? 4103u : 4104u, 0.78f, 0.96f, trim);
+        mb.addEllipsoid({sx * 0.36f, 0.78f, 0.42f}, {0.22f, 0.18f, 0.18f}, 6, 8, cliffLight, 0.18f, sx > 0 ? 4105u : 4106u, 0.80f, 0.98f, trim);
+    }
+    mb.addEllipsoid({0.0f, 0.88f, 0.36f}, {0.34f, 0.18f, 0.22f}, 6, 8, cliffLight, 0.18f, 4109u, 0.80f, 0.98f, trim);
+
+    // 6. 12 Hanging Limestone Stalactites & 6 Rising Stalagmites inside the Cavern!
+    for (int s = 0; s < 12; ++s) {
+        float u = float(s) / 11.0f;
+        float sx = lerpf(-0.22f, 0.22f, rockHash(s, 11));
+        float sz = lerpf(0.44f, -0.36f, u);
+        float topY = lerpf(0.58f, 0.46f, u * u) - std::abs(sx) * 0.45f;
+        float len  = lerpf(0.10f, 0.22f, rockHash(s, 12));
+        float rad  = lerpf(0.020f, 0.042f, rockHash(s, 13));
+        mb.addCylinder({sx, topY, sz}, {sx, topY - len, sz}, rad, 0.004f, 7, cliffMid, true, true, 0.55f, 0.82f, 1.0f, inB, inB);
+    }
+    for (int g = 0; g < 6; ++g) {
+        float side = (g & 1) ? 1.0f : -1.0f;
+        float gx = side * lerpf(0.24f, 0.30f, rockHash(g, 21));
+        float gz = lerpf(0.26f, -0.34f, float(g) / 5.0f);
+        float h  = lerpf(0.11f, 0.24f, rockHash(g, 22));
+        mb.addCylinder({gx, 0.01f, gz}, {gx, 0.01f + h, gz}, 0.044f, 0.008f, 7, cliffDark, true, true, 0.52f, 0.78f, 1.0f, inB, inB);
+    }
+
+    // 7. Hidden Smuggler's Cove Props inside the Cave (Weathered Cargo Crates, Treasure Chest & Iron Torch Sconces!)
+    mb.addBox({-0.24f, 0.015f, -0.36f}, {-0.12f, 0.14f, -0.24f}, crateWood,        1.0f, 1.0f, 0.64f, 0.88f, false, inB);
+    mb.addBox({-0.21f, 0.14f,  -0.34f}, {-0.13f, 0.23f, -0.26f}, crateWood * 0.88f,1.0f, 1.0f, 0.70f, 0.92f, false, inB);
+    mb.addBox({ 0.10f, 0.015f, -0.38f}, { 0.22f, 0.12f, -0.29f}, crateWood * 0.75f,1.0f, 1.0f, 0.62f, 0.88f, false, inB);
+    // Brass-banded treasure chest lid & clasp
+    mb.addBox({ 0.10f, 0.115f, -0.38f}, { 0.22f, 0.135f, -0.29f}, chestGold,       1.0f, 0.4f, 0.86f, 1.00f, false, inB);
+    mb.addBox({ 0.15f, 0.07f,  -0.292f},{ 0.17f, 0.13f,  -0.285f},chestGold,       0.2f, 0.2f, 0.88f, 1.00f, false, inB);
+    // Twin mounted wrought-iron wall torch sconces flanking the cavern interior!
+    for (float sx : {-1.0f, 1.0f}) {
+        mb.addCylinder({sx * 0.27f, 0.22f, 0.06f}, {sx * 0.22f, 0.34f, 0.06f}, 0.012f, 0.022f, 8, ironDark, true, true, 0.70f, 0.92f, 1.0f, inB, inB);
+    }
+
+    return std::move(mb.data);
+}
+
+// ============================================================================
 // 12. Centered Unit Cube [-0.5..+0.5]^3 for Deferred OBB Decal Projection
 // ============================================================================
 MeshData buildDecalCube() {
@@ -5987,6 +7015,13 @@ std::vector<MeshData> MeshGenerator::generateAllMeshes() {
     meshes[size_t(MeshID::RainUmbrella)]      = buildRainUmbrella();
     meshes[size_t(MeshID::AnimalDog)]         = buildAnimalDog();
     meshes[size_t(MeshID::AnimalCat)]         = buildAnimalCat();
+    meshes[size_t(MeshID::HotelCasino)]       = buildHotelCasino();
+    meshes[size_t(MeshID::SlotMachine)]       = buildSlotMachine();
+    meshes[size_t(MeshID::CasinoTable)]       = buildCasinoTable();
+    meshes[size_t(MeshID::DeliveryKiosk)]     = buildDeliveryKiosk();
+    meshes[size_t(MeshID::DeliveryPackage)]   = buildDeliveryPackage();
+    meshes[size_t(MeshID::RangerKiosk)]       = buildRangerKiosk();
+    meshes[size_t(MeshID::SeaCave)]           = buildSeaCave();
     meshes[size_t(MeshID::WaterGrid)]         = buildWaterGrid();
     meshes[size_t(MeshID::TerrainPatch)]      = buildTerrainPatch();
     meshes[size_t(MeshID::DecalCube)]         = buildDecalCube();
