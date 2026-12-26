@@ -514,8 +514,29 @@ bool CityWorld::sampleBridgeSurface(float x, float z, float& outY, Vec3* outNorm
     return false;
 }
 
+bool CityWorld::isInsideUndergroundBase(const Vec3& p) const {
+    if (!m_undergroundBase.valid) return false;
+    const float lx = p.x - m_undergroundBase.baseCenter.x;
+    const float lz = p.z - m_undergroundBase.baseCenter.z;
+    return (std::abs(lx) <= m_undergroundBase.halfW + 1.2f) &&
+           (std::abs(lz) <= m_undergroundBase.halfD + 1.2f) &&
+           (p.y < m_undergroundBase.surfaceY - 2.8f) &&
+           (p.y >= m_undergroundBase.baseFloorY - 2.5f);
+}
+
 bool CityWorld::sampleSupportSurface(float x, float z, float currentY, float& outY, Vec3* outNormal, bool* outOnBridge) const {
     if (outOnBridge) *outOnBridge = false;
+
+    // Large Underground Secret Base Floor underneath Emerald Central Park!
+    if (m_undergroundBase.valid && currentY < m_undergroundBase.surfaceY - 3.5f) {
+        const float lx = x - m_undergroundBase.baseCenter.x;
+        const float lz = z - m_undergroundBase.baseCenter.z;
+        if (std::abs(lx) <= m_undergroundBase.halfW + 0.5f && std::abs(lz) <= m_undergroundBase.halfD + 0.5f) {
+            outY = m_undergroundBase.baseFloorY + 0.16f;
+            if (outNormal) *outNormal = Vec3{0.0f, 1.0f, 0.0f};
+            return true;
+        }
+    }
 
     float bridgeY = 0.0f;
     Vec3 bridgeN{0.0f, 1.0f, 0.0f};
@@ -2231,6 +2252,8 @@ void CityWorld::generate(uint32_t seed) {
     m_zooRanger = ZooRangerInfo{};
     m_seaCaves.clear();
     m_coralReefZones.clear();
+    m_undergroundBase = UndergroundBaseInfo{};
+    m_school = SchoolInfo{};
     m_houses.clear();
     m_beachSpots.clear();
     m_allBuildingInteriors.clear();
@@ -2755,6 +2778,17 @@ void CityWorld::generate(uint32_t seed) {
                         queueBench(pcx - 6.2f, pcz + off, HALF_PI);
                         queueBench(pcx + 6.2f, pcz + off, -HALF_PI);
                     }
+
+                    // Reserve Underground Secret Command Base underneath Emerald Central Park + Surface Park Elevator at (-126, -72)!
+                    const float baseFloorY = (centralParkY >= 17.5f) ? (centralParkY - 16.5f) : (WATER_LEVEL - 14.5f);
+                    m_undergroundBase.valid       = true;
+                    m_undergroundBase.elevatorPos = {pcx + 18.0f, centralParkY, pcz}; // (-126.0, centralParkY, -72.0)
+                    m_undergroundBase.baseCenter  = {pcx, baseFloorY, pcz};           // (-144.0, baseFloorY, -72.0)
+                    m_undergroundBase.surfaceY    = centralParkY;
+                    m_undergroundBase.baseFloorY  = baseFloorY;
+                    m_undergroundBase.halfW       = 26.2f;
+                    m_undergroundBase.halfD       = 21.2f;
+                    m_undergroundBase.ceilingH    = 10.2f;
                 }
                 continue;
             }
@@ -2982,6 +3016,68 @@ void CityWorld::generate(uint32_t seed) {
                 queueBush(hcCx + 15.0f, hcCz + 16.0f, 0.92f);
                 queueBench(hcCx - 13.0f, hcCz + 19.5f, 0.0f);
                 queueBench(hcCx + 13.0f, hcCz + 19.5f, 0.0f);
+                continue;
+            }
+
+            // =================================================================
+            // GRAND THEFT CITY ACADEMY SCHOOL (Downtown North Ave: bx=-2, bz=-3!)
+            //   Walk-in red-brick & limestone schoolhouse with rooftop bell tower,
+            //   furnished classrooms (desks & chalkboards), playground & kids!
+            // =================================================================
+            if (bx == -2 && bz == -3) {
+                float sW = 38.0f, sH = 16.0f, sD = 24.0f;
+                float sCx = cx, sCz = cz - 3.0f; // (-108.0, -183.0)
+                float hS = sampleHeightGridBilinear(m_heightmap, cx, cz + 28.0f);
+                float hN = sampleHeightGridBilinear(m_heightmap, cx, cz - 28.0f);
+                float hW_road = sampleHeightGridBilinear(m_heightmap, cx - 28.0f, cz);
+                float hE_road = sampleHeightGridBilinear(m_heightmap, cx + 28.0f, cz);
+                float sPadY = std::max(GROUND_LEVEL + 0.15f, 0.45f * hS + 0.20f * hW_road + 0.20f * hE_road + 0.15f * hN);
+
+                m_carvedPads.push_back(BuildingPad{cx, cz, 23.5f, 23.5f, 0.0f, sPadY, 3.5f, kBiomeUrban});
+
+                PendingBuilding scb;
+                scb.mesh = MeshID::SchoolBuilding;
+                scb.cx = sCx; scb.cz = sCz; scb.padY = sPadY;
+                scb.yaw = 0.0f; // Faces South (+Z) toward Emerald Central Park!
+                scb.w = sW; scb.h = sH; scb.d = sD;
+                scb.tint = {0.98f, 0.95f, 0.90f};
+                scb.mat = MaterialType::BrickFacade;
+                scb.rough = 0.62f; scb.metal = 0.05f; scb.emissive = 0.35f;
+                scb.dist = DistrictType::Downtown;
+                scb.colliderScale = 0.485f;
+                pendingBuildings.push_back(scb);
+
+                m_school.valid = true;
+                m_school.center = {sCx, sPadY, sCz};
+                m_school.doorPos = {sCx, sPadY, sCz + sD * 0.5f + 2.5f};
+                m_school.courtyardPos = {sCx, sPadY, sCz + sD * 0.5f + 8.0f};
+                m_school.padY = sPadY;
+                m_school.halfW = sW * 0.5f;
+                m_school.halfD = sD * 0.5f;
+                m_school.kidSpawns = {
+                    // Inside left & right furnished school classrooms
+                    {sCx - 10.0f, sPadY, sCz + 1.5f},
+                    {sCx - 6.0f,  sPadY, sCz - 1.5f},
+                    {sCx + 6.0f,  sPadY, sCz + 1.5f},
+                    {sCx + 10.0f, sPadY, sCz - 1.5f},
+                    {sCx,         sPadY, sCz + 3.5f},
+                    // Sunny front schoolyard & playground!
+                    {sCx - 12.0f, sPadY, sCz + 15.5f},
+                    {sCx - 7.5f,  sPadY, sCz + 17.5f},
+                    {sCx - 2.5f,  sPadY, sCz + 16.5f},
+                    {sCx + 3.0f,  sPadY, sCz + 16.5f},
+                    {sCx + 8.5f,  sPadY, sCz + 17.5f},
+                    {sCx + 13.0f, sPadY, sCz + 15.5f},
+                    {sCx - 9.0f,  sPadY, sCz + 20.0f},
+                    {sCx + 9.0f,  sPadY, sCz + 20.0f}
+                };
+
+                queueTree(sCx - 19.5f, sCz + 16.5f, 1.05f);
+                queueTree(sCx + 19.5f, sCz + 16.5f, 1.05f);
+                queueBush(sCx - 16.0f, sCz + 13.5f, 0.90f);
+                queueBush(sCx + 16.0f, sCz + 13.5f, 0.90f);
+                queueBench(sCx - 13.5f, sCz + 20.0f, 0.0f);
+                queueBench(sCx + 13.5f, sCz + 20.0f, 0.0f);
                 continue;
             }
 
@@ -4567,6 +4663,10 @@ void CityWorld::generate(uint32_t seed) {
             db.maxHealth  = 1100.0f;
             db.pointValue = 10000;
             m_hotelCasino.destructibleIdx = static_cast<int32_t>(m_destructibleBuildings.size());
+        } else if (b.mesh == MeshID::SchoolBuilding) {
+            db.maxHealth  = 950.0f;
+            db.pointValue = 7000;
+            m_school.destructibleIdx = static_cast<int32_t>(m_destructibleBuildings.size());
         } else if (b.mesh == MeshID::Hospital) {
             db.maxHealth  = 950.0f;
             db.pointValue = 8000;
@@ -4697,6 +4797,44 @@ void CityWorld::generate(uint32_t seed) {
             // Hotel & Casino red-carpet plaza guest spawns
             m_pedSpawnPoints.push_back({b.cx - 8.5f, b.padY, b.cz + b.d * 0.5f + 4.2f});
             m_pedSpawnPoints.push_back({b.cx + 8.5f, b.padY, b.cz + b.d * 0.5f + 4.2f});
+        }
+
+        if (b.mesh == MeshID::SchoolBuilding) {
+            // Bright School-Bus Yellow illuminated facade banner + courtyard flagpole & playground swing-set frame!
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::GroundQuad,
+                Mat4::trs({b.cx, b.padY + 7.65f, b.cz + b.d * 0.5f + 1.55f}, 0.0f, 0.0f, 0.0f, {14.5f, 0.58f, 0.22f}),
+                {1.00f, 0.84f, 0.12f}, MaterialType::EmissiveNeon, 0.15f, 0.0f, 3.8f, false
+            ));
+            // Outdoor Playground Swing-Set Frame in the sunny west schoolyard!
+            const float pgX = b.cx - 11.5f;
+            const float pgZ = b.cz + b.d * 0.5f + 5.8f;
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::CoasterPillar,
+                Mat4::trs({pgX - 2.6f, b.padY, pgZ}, 0.0f, 0.0f, 0.0f, {0.22f, 3.2f, 0.22f}),
+                {0.96f, 0.22f, 0.18f}, MaterialType::WoodMetal, 0.35f, 0.45f, 0.0f, true
+            ));
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::CoasterPillar,
+                Mat4::trs({pgX + 2.6f, b.padY, pgZ}, 0.0f, 0.0f, 0.0f, {0.22f, 3.2f, 0.22f}),
+                {0.96f, 0.22f, 0.18f}, MaterialType::WoodMetal, 0.35f, 0.45f, 0.0f, true
+            ));
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::GroundQuad,
+                Mat4::trs({pgX, b.padY + 3.18f, pgZ}, 0.0f, 0.0f, 0.0f, {5.5f, 0.20f, 0.22f}),
+                {1.00f, 0.80f, 0.14f}, MaterialType::WoodMetal, 0.35f, 0.45f, 0.0f, true
+            ));
+            // Schoolyard Flagpole on the east courtyard lawn
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::CoasterPillar,
+                Mat4::trs({b.cx + 12.0f, b.padY, b.cz + b.d * 0.5f + 5.5f}, 0.0f, 0.0f, 0.0f, {0.16f, 7.2f, 0.16f}),
+                {0.88f, 0.90f, 0.94f}, MaterialType::ChromeMetal, 0.25f, 0.85f, 0.0f, true
+            ));
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::TrafficSignalBulb,
+                Mat4::trs({b.cx + 12.0f, b.padY + 7.25f, b.cz + b.d * 0.5f + 5.5f}, 0.0f, 0.0f, 0.0f, Vec3(1.5f)),
+                {1.00f, 0.86f, 0.24f}, MaterialType::EmissiveNeon, 0.15f, 0.0f, 3.2f, false
+            ));
         }
 
         if (b.mesh == MeshID::PoliceStation) {
@@ -5441,6 +5579,52 @@ void CityWorld::generate(uint32_t seed) {
         for (float bx : pierBeachXs) {
             addBeachSpotAtX(bx, 592.0f, 665.0f, colorIdx++);
         }
+    }
+
+    // ------------------------------------------------------------------------
+    // PHASE 6D3: Emerald Central Park Elevator Pavilion & Large Underground Command Base!
+    // ------------------------------------------------------------------------
+    if (m_undergroundBase.valid) {
+        const auto& ub = m_undergroundBase;
+        // 1. Glass-and-Steel Surface Elevator Pavilion right along the Central Park East Walkway (-126, centralParkY, -72)
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::ParkElevatorPavilion,
+            Mat4::trs(ub.elevatorPos, 0.0f, 0.0f, 0.0f, Vec3(1.0f)),
+            {0.96f, 0.98f, 1.00f}, MaterialType::WoodMetal, 0.30f, 0.65f, 0.45f, true
+        ));
+        // Compact surface pavilion side/rear colliders (front South +Z doorway wide open!)
+        addCollider(AABB{{ub.elevatorPos.x - 2.35f, ub.surfaceY - 1.0f, ub.elevatorPos.z - 2.35f},
+                         {ub.elevatorPos.x + 2.35f, ub.surfaceY + 4.5f, ub.elevatorPos.z - 1.92f}}, DistrictType::CentralPark, false);
+        addCollider(AABB{{ub.elevatorPos.x - 2.35f, ub.surfaceY - 1.0f, ub.elevatorPos.z - 2.15f},
+                         {ub.elevatorPos.x - 1.92f, ub.surfaceY + 4.5f, ub.elevatorPos.z + 2.15f}}, DistrictType::CentralPark, false);
+        addCollider(AABB{{ub.elevatorPos.x + 1.92f, ub.surfaceY - 1.0f, ub.elevatorPos.z - 2.15f},
+                         {ub.elevatorPos.x + 2.35f, ub.surfaceY + 4.5f, ub.elevatorPos.z + 2.15f}}, DistrictType::CentralPark, false);
+        // Glowing cyan rooftop elevator beacon bulb
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::TrafficSignalBulb,
+            Mat4::trs({ub.elevatorPos.x, ub.surfaceY + 4.95f, ub.elevatorPos.z}, 0.0f, 0.0f, 0.0f, Vec3(2.4f)),
+            {0.16f, 0.96f, 1.00f}, MaterialType::EmissiveNeon, 0.14f, 0.0f, 5.2f, false
+        ));
+
+        // 2. Massive 54m x 10.2m x 44m Secret Underground Command Base directly underneath Emerald Central Park!
+        const float bw = 54.0f, bh = ub.ceilingH, bd = 44.0f;
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::UndergroundBase,
+            Mat4::trs(ub.baseCenter, 0.0f, 0.0f, 0.0f, {bw, bh, bd}),
+            {0.96f, 0.98f, 1.00f}, MaterialType::Concrete, 0.62f, 0.24f, 0.55f, false
+        ));
+        // 4 Solid Underground Bunker Perimeter Wall Colliders (strictly below ground, y in [baseFloorY .. baseFloorY + ceilingH])
+        const float bx0 = ub.baseCenter.x - bw * 0.485f, bx1 = ub.baseCenter.x + bw * 0.485f;
+        const float bz0 = ub.baseCenter.z - bd * 0.485f, bz1 = ub.baseCenter.z + bd * 0.485f;
+        addCollider(AABB{{bx0 - 1.2f, ub.baseFloorY - 1.0f, bz0 - 1.2f}, {bx1 + 1.2f, ub.baseFloorY + bh, bz0}}, DistrictType::CentralPark, false);
+        addCollider(AABB{{bx0 - 1.2f, ub.baseFloorY - 1.0f, bz1}, {bx1 + 1.2f, ub.baseFloorY + bh, bz1 + 1.2f}}, DistrictType::CentralPark, false);
+        addCollider(AABB{{bx0 - 1.2f, ub.baseFloorY - 1.0f, bz0}, {bx0, ub.baseFloorY + bh, bz1}}, DistrictType::CentralPark, false);
+        addCollider(AABB{{bx1, ub.baseFloorY - 1.0f, bz0}, {bx1 + 1.2f, ub.baseFloorY + bh, bz1}}, DistrictType::CentralPark, false);
+
+        // Keep Underground Base 100% dry during rainstorms!
+        m_allBuildingInteriors.push_back(BuildingInteriorBox{
+            ub.baseCenter, ub.baseFloorY - 1.0f, ub.baseFloorY + bh + 2.0f, bw * 0.50f, bd * 0.50f, 1.0f, 0.0f
+        });
     }
 
     // ------------------------------------------------------------------------

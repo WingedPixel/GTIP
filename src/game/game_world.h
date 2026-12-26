@@ -93,6 +93,9 @@ struct Pedestrian {
     bool isSwimmer = false;
     bool isCemeteryVisitor = false;
     bool isBarPatron = false;
+    bool isKid = false;
+    bool isBaseStaff = false;
+    bool inWaterSwimming = false;
     bool inAmbulance = false;
     bool emsClaimed = false;
     int  guardBuildingId = -1;
@@ -332,6 +335,13 @@ struct WaterGeyser {
     float timer = 0.0f;
 };
 
+struct LaserBeamFx {
+    Vec3 start;
+    Vec3 end;
+    float timer = 0.0f;
+    float maxTimer = 0.13f;
+};
+
 struct Particle {
     Vec3 pos;
     Vec3 vel;
@@ -419,10 +429,10 @@ private:
     std::vector<float> m_storeCooldowns;
     std::vector<float> m_storeAlarmTimers;
 
-    // Weapons
+    // Weapons (0=Pistol, 1=Rifle, 2=Shotgun, 3=RPG, 4=Pulse Laser Gun)
     WeaponType m_weapon = WeaponType::AssaultRifle;
-    int m_magAmmo[4] = {15, 30, 8, 1};
-    int m_reserveAmmo[4] = {120, 240, 48, 24};
+    int m_magAmmo[5] = {15, 30, 8, 1, 50};
+    int m_reserveAmmo[5] = {120, 240, 48, 24, 500};
     float m_fireTimer = 0.0f;
     float m_reloadTimer = 0.0f;
     float m_recoilPitch = 0.0f;
@@ -471,6 +481,13 @@ private:
     float   m_rideCheerPhase = 0.0f;
     float   m_prevRideCheerPhase = 0.0f;
 
+    // Central Park Elevator -> Large Underground Base State
+    float   m_parkElevY = 0.0f;
+    float   m_prevParkElevY = 0.0f;
+    int     m_parkElevState = 0; // 0=surface, 1=descending, 2=underground, 3=ascending
+    float   m_parkElevT = 0.0f;
+    bool    m_playerInParkElevator = false;
+
     // Opt-In Express Delivery Mini-Game State (starts ONLY when player presses [E] at Delivery Depot!)
     bool m_deliveryActive = false;
     int m_deliveryDropIdx = 0;
@@ -517,6 +534,7 @@ private:
     std::vector<Particle> m_particles;
     std::vector<FallingProp> m_fallingProps;
     std::vector<WaterGeyser> m_waterGeysers;
+    std::vector<LaserBeamFx> m_laserBeams;
     int m_buildingsDestroyed = 0;
     int m_propsDestroyed = 0;
 
@@ -598,6 +616,7 @@ private:
     void updateSquirrels(float dt);
     void updateBeeHives(float dt);
     void updateFish(float dt);
+    void updateParkElevator(float dt, const InputState& input);
     void updateAmusementPark(float dt);
     int  findNearestFairgroundRide(Vec3& outBoardPos, float& outDist) const;
     bool tryBoardOrExitFairgroundRide();
@@ -639,7 +658,8 @@ private:
         float prevRagPitch = 0.0f, float prevRagRoll = 0.0f,
         float ragBlend = 0.0f, float prevRagBlend = 0.0f,
         float ragFlailPhase = 0.0f, float prevRagFlailPhase = 0.0f,
-        float ragFlailAmp = 0.0f, float prevRagFlailAmp = 0.0f, float ragPoseSeed = 0.0f);
+        float ragFlailAmp = 0.0f, float prevRagFlailAmp = 0.0f, float ragPoseSeed = 0.0f,
+        bool isSwimming = false);
     void triggerPedRagdoll(Pedestrian& ped, const Vec3& impulseVel, float spinScale, bool killIfDead);
     void buildRenderOutputs(const GraphicsSettings& gfx);
 };

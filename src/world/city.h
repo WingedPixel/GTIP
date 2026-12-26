@@ -35,7 +35,8 @@ enum class AnimalSpecies : uint8_t {
     Penguin = 5,
     Deer = 6,
     Dog = 7,
-    Cat = 8
+    Cat = 8,
+    Sloth = 9
 };
 
 struct AnimalSpawn {
@@ -173,6 +174,29 @@ struct CoralReefZone {
     Vec3 center;
     float radius = 14.0f;
     float floorY = -2.4f;
+};
+
+struct UndergroundBaseInfo {
+    bool valid = false;
+    Vec3 elevatorPos{-126.0f, 12.0f, -72.0f}; // Surface Park Elevator Pavilion center
+    Vec3 baseCenter{-144.0f, -14.5f, -72.0f}; // Underground Secret Command Base center
+    float surfaceY = 12.0f;
+    float baseFloorY = -14.5f;
+    float halfW = 27.0f;
+    float halfD = 22.0f;
+    float ceilingH = 10.2f;
+};
+
+struct SchoolInfo {
+    bool valid = false;
+    Vec3 center{-108.0f, 2.4f, -182.0f};
+    Vec3 doorPos{-108.0f, 2.4f, -166.0f};
+    Vec3 courtyardPos{-108.0f, 2.4f, -160.0f};
+    float padY = 2.4f;
+    float halfW = 19.0f;
+    float halfD = 13.0f;
+    int32_t destructibleIdx = -1;
+    std::vector<Vec3> kidSpawns;
 };
 
 struct HouseInfo {
@@ -445,6 +469,9 @@ public:
     const ZooRangerInfo& zooRanger() const { return m_zooRanger; }
     const std::vector<SeaCaveInfo>& seaCaves() const { return m_seaCaves; }
     const std::vector<CoralReefZone>& coralReefZones() const { return m_coralReefZones; }
+    const UndergroundBaseInfo& undergroundBase() const { return m_undergroundBase; }
+    const SchoolInfo& school() const { return m_school; }
+    bool isInsideUndergroundBase(const Vec3& p) const;
     const std::vector<HouseInfo>& houses() const { return m_houses; }
     const std::vector<BeachSpot>& beachSpots() const { return m_beachSpots; }
     const std::vector<BuildingInteriorBox>& allBuildingInteriors() const { return m_allBuildingInteriors; }
@@ -479,6 +506,8 @@ private:
     ZooRangerInfo m_zooRanger;
     std::vector<SeaCaveInfo> m_seaCaves;
     std::vector<CoralReefZone> m_coralReefZones;
+    UndergroundBaseInfo m_undergroundBase;
+    SchoolInfo m_school;
     std::vector<HouseInfo> m_houses;
     std::vector<BeachSpot> m_beachSpots;
     std::vector<BuildingInteriorBox> m_allBuildingInteriors;

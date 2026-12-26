@@ -48,7 +48,7 @@ struct WeaponSpec {
     bool fullAuto;
 };
 
-constexpr WeaponSpec kWeapons[4] = {
+constexpr WeaponSpec kWeapons[5] = {
     // 0: Pistol
     {"9mm Pistol", 15, 0.21f, 34.0f, 1, 0.009f, 0.0025f, 0.026f, 1.20f, 130.0f, false},
     // 1: Assault Rifle
@@ -56,7 +56,9 @@ constexpr WeaponSpec kWeapons[4] = {
     // 2: Shotgun
     {"Combat Shotgun", 8, 0.72f, 22.0f, 7, 0.072f, 0.0440f, 0.068f, 2.25f, 65.0f, false},
     // 3: Rocket Launcher
-    {"AT-4 Rocket Launcher", 1, 1.05f, 220.0f, 1, 0.005f, 0.0015f, 0.140f, 1.45f, 380.0f, false}
+    {"AT-4 Rocket Launcher", 1, 1.05f, 220.0f, 1, 0.005f, 0.0015f, 0.140f, 1.45f, 380.0f, false},
+    // 4: Sci-Fi Pulse Laser Gun (pinpoint instant cyan-plasma beam!)
+    {"Pulse Laser Gun", 50, 0.11f, 52.0f, 1, 0.002f, 0.0005f, 0.008f, 1.35f, 240.0f, true}
 };
 
 struct VehicleProfile {
@@ -686,10 +688,13 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
     m_magAmmo[1] = kWeapons[1].magSize;
     m_magAmmo[2] = kWeapons[2].magSize;
     m_magAmmo[3] = kWeapons[3].magSize;
+    m_magAmmo[4] = kWeapons[4].magSize;
     m_reserveAmmo[0] = 120;
     m_reserveAmmo[1] = 240;
     m_reserveAmmo[2] = 48;
     m_reserveAmmo[3] = 24;
+    m_reserveAmmo[4] = 500;
+    m_laserBeams.clear();
     m_fireTimer = 0.0f;
     m_reloadTimer = 0.0f;
     m_recoilPitch = 0.0f;
@@ -733,6 +738,13 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
     m_rideSpeedMs = 0.0f;
     m_rideCheerPhase = 0.0f;
     m_prevRideCheerPhase = 0.0f;
+
+    // Central Park Elevator -> Underground Base defaults
+    m_parkElevY = (m_city && m_city->undergroundBase().valid) ? m_city->undergroundBase().surfaceY : CityWorld::GROUND_LEVEL;
+    m_prevParkElevY = m_parkElevY;
+    m_parkElevState = 0;
+    m_parkElevT = 0.0f;
+    m_playerInParkElevator = false;
     m_slotReels[0] = 5; m_slotReels[1] = 5; m_slotReels[2] = 5;
     m_slotFinalReels[0] = 5; m_slotFinalReels[1] = 5; m_slotFinalReels[2] = 5;
     m_slotSpinTimer = 0.0f;
@@ -754,7 +766,7 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
     m_hud.weapon = m_weapon;
     m_hud.ammoInMag = m_magAmmo[static_cast<int>(m_weapon)];
     m_hud.ammoReserve = m_reserveAmmo[static_cast<int>(m_weapon)];
-    m_hud.statusBanner = "GTIP  |  [1-4] RPG  |  [F] CAR/TANK/JET/HELI  |  [N] FLY  |  [F12] DEBUG  |  [B] LOG BUG";
+    m_hud.statusBanner = "GTIP  |  [1-5] RPG/LASER  |  [F] CAR/TANK/JET/HELI  |  [N] FLY  |  [F12] DEBUG  |  [B] LOG BUG";
 
     // Clear & reserve containers for massive living city scale
     m_vehicles.clear();
@@ -771,9 +783,9 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
     m_dynamicLights.clear();
     m_particleVertices.clear();
 
-    m_vehicles.reserve(160);
-    m_peds.reserve(1350);
-    m_animals.reserve(380);
+    m_vehicles.reserve(165);
+    m_peds.reserve(1420);
+    m_animals.reserve(420);
     m_birds.reserve(200);
     m_projectiles.reserve(160);
     m_particles.reserve(kMaxParticles);
@@ -2080,6 +2092,172 @@ void GameWorld::spawnInitialWorldEntities() {
         }
     }
 
+    // ---- 16. Grand Theft City Academy School Kids (~46 Youthful Kids across School, Central Park, Houses & Zoo!) ----
+    {
+        static constexpr std::array<Vec3, 8> kKidShirts = {{
+            {0.98f, 0.26f, 0.24f}, {0.16f, 0.72f, 0.98f}, {1.00f, 0.84f, 0.14f}, {0.26f, 0.86f, 0.44f},
+            {0.98f, 0.42f, 0.74f}, {0.98f, 0.56f, 0.14f}, {0.58f, 0.36f, 0.96f}, {0.18f, 0.88f, 0.78f}
+        }};
+        auto spawnKidAt = [&](Vec3 pt, Vec3 homePos) {
+            Vec2 kxz{pt.x, pt.z};
+            if (m_city) {
+                m_city->resolveCircleCollision(kxz, 0.45f, pt.y, 1.3f);
+                if (m_city->isWater(kxz.x, kxz.y)) return;
+                pt.x = kxz.x;
+                pt.z = kxz.y;
+                if (pt.y <= 0.0f) pt.y = std::max(0.15f, m_city->getGroundHeight(pt.x, pt.z));
+            }
+            Pedestrian kid{};
+            kid.id = g_aux.nextEntityId++;
+            kid.pos = pt;
+            kid.prevPos = pt;
+            kid.yaw = randRange(-PI, PI);
+            kid.prevYaw = kid.yaw;
+            kid.walkPhase = randRange(0.0f, TWO_PI);
+            kid.prevWalkPhase = kid.walkPhase;
+            kid.alive = true;
+            configurePedAppearance(kid, false);
+            kid.isKid = true;
+            kid.isCop = false;
+            kid.isGuard = false;
+            kid.heightScale = randRange(0.62f, 0.74f); // Youthful kid proportions!
+            kid.shirtColor = kKidShirts[static_cast<size_t>(kid.id) % kKidShirts.size()];
+            kid.pantsColor = (kid.id % 2 == 0) ? Vec3{0.18f, 0.30f, 0.54f} : Vec3{0.26f, 0.24f, 0.28f};
+            kid.torsoStyle = (kid.id % 3 == 0) ? 1u : 0u;
+            kid.guardHomePos = homePos;
+            kid.stateTimer = randRange(2.0f, 5.5f);
+            kid.patrolTarget = {pt.x, pt.z};
+            m_peds.push_back(kid);
+        };
+
+        // 1) 20 Kids right inside the School classrooms & playing in the sunny School courtyard!
+        if (m_city && m_city->school().valid) {
+            const auto& sc = m_city->school();
+            for (int k = 0; k < 20; ++k) {
+                Vec3 pt = sc.kidSpawns[static_cast<size_t>(k) % sc.kidSpawns.size()];
+                pt.x += randRange(-1.4f, 1.4f);
+                pt.z += randRange(-1.4f, 1.4f);
+                pt.y = sc.padY;
+                spawnKidAt(pt, sc.courtyardPos);
+            }
+            // Iconic bright Yellow School Bus parked neatly at the School curb!
+            Vec3 busPos{sc.courtyardPos.x + 10.5f, sc.padY, sc.courtyardPos.z + 11.5f};
+            busPos.y = std::max(0.15f, m_city->getGroundHeight(busPos.x, busPos.z));
+            Vehicle bus{};
+            bus.id = g_aux.nextEntityId++;
+            bus.pos = busPos;
+            bus.prevPos = busPos;
+            bus.yaw = HALF_PI;
+            bus.prevYaw = HALF_PI;
+            bus.bodyMesh = MeshID::SemiBoxTruckBody;
+            bus.bodyColor = {1.00f, 0.80f, 0.08f}; // School-bus yellow!
+            bus.health = getVehicleProfile(bus.bodyMesh).maxHealth;
+            bus.isTruck = true;
+            bus.occupiedByAI = false;
+            m_vehicles.push_back(bus);
+        }
+        // 2) 12 Kids playing in Emerald Central Park + 14 Kids visiting Zoo, Amusement Park & Residential Houses!
+        if (m_city) {
+            const Vec3 parkC = m_city->centralParkCenter();
+            for (int k = 0; k < 12; ++k) {
+                float px = parkC.x + randRange(-26.0f, 26.0f);
+                float pz = parkC.z + randRange(-26.0f, 26.0f);
+                spawnKidAt({px, std::max(0.15f, m_city->getGroundHeight(px, pz)), pz}, parkC);
+            }
+            const Vec3 zooC = m_city->zooCenter();
+            for (int k = 0; k < 6; ++k) {
+                float zx = zooC.x + randRange(-22.0f, 22.0f);
+                float zz = zooC.z + randRange(-22.0f, 22.0f);
+                spawnKidAt({zx, std::max(0.15f, m_city->getGroundHeight(zx, zz)), zz}, zooC);
+            }
+            const auto& houses = m_city->houses();
+            for (size_t k = 0; k < 8 && k < houses.size(); ++k) {
+                const auto& h = houses[(k * 11) % houses.size()];
+                Vec3 hp = h.doorPos + forwardFromYaw(h.yaw) * 2.5f;
+                hp.y = std::max(0.15f, m_city->getGroundHeight(hp.x, hp.z));
+                spawnKidAt(hp, h.center);
+            }
+        }
+    }
+
+    // ---- 17. 6 Underground Secret Base Command Technicians & Scientists ----
+    if (m_city && m_city->undergroundBase().valid) {
+        const auto& ub = m_city->undergroundBase();
+        const std::array<Vec2, 6> staffOffs = {{
+            {-8.0f, -6.0f}, { 6.0f, -6.0f}, {-8.0f,  6.0f},
+            { 6.0f,  6.0f}, {-16.0f, 0.0f}, {11.0f, -2.0f}
+        }};
+        for (int s = 0; s < 6; ++s) {
+            Vec3 sp{ub.baseCenter.x + staffOffs[static_cast<size_t>(s)].x,
+                    ub.baseFloorY + 0.16f,
+                    ub.baseCenter.z + staffOffs[static_cast<size_t>(s)].y};
+            Pedestrian tech{};
+            tech.id = g_aux.nextEntityId++;
+            tech.pos = sp;
+            tech.prevPos = sp;
+            tech.yaw = randRange(-PI, PI);
+            tech.prevYaw = tech.yaw;
+            tech.walkPhase = randRange(0.0f, TWO_PI);
+            tech.prevWalkPhase = tech.walkPhase;
+            tech.alive = true;
+            configurePedAppearance(tech, false);
+            tech.isBaseStaff = true;
+            tech.isCop = false;
+            tech.isGuard = false;
+            tech.shirtColor = (s % 2 == 0) ? Vec3{0.92f, 0.95f, 0.98f} : Vec3{0.14f, 0.24f, 0.34f};
+            tech.pantsColor = {0.12f, 0.14f, 0.18f};
+            tech.torsoStyle = 1u;
+            tech.guardHomePos = ub.baseCenter;
+            tech.stateTimer = randRange(2.5f, 6.0f);
+            tech.patrolTarget = {sp.x, sp.z};
+            m_peds.push_back(tech);
+        }
+    }
+
+    // ---- 18. 22 Wandering City Sloths (Slowly Ambling Around Downtown, Park, School, Zoo & Trails!) ----
+    if (m_city) {
+        const std::array<Vec2, 11> slothAnchors = {{
+            {   8.0f,   22.0f}, // Downtown right near spawn!
+            { -22.0f,  -12.0f}, // Downtown Main Ave
+            {  44.0f,  -40.0f}, // Midtown East Plaza
+            {-136.0f,  -62.0f}, // Emerald Central Park
+            {-152.0f,  -84.0f}, // Emerald Central Park West Lawn
+            {-108.0f, -158.0f}, // Academy School Courtyard
+            { -36.0f, -152.0f}, // Grand Royal Hotel Plaza
+            {  36.0f, -152.0f}, // General Hospital Plaza
+            { 228.0f,  -92.0f}, // Zoo South Entrance
+            {-245.0f,  515.0f}, // Beachfront Amusement Park
+            { -72.0f,   76.0f}  // South Downtown Boulevard
+        }};
+        for (int sl = 0; sl < 22; ++sl) {
+            const Vec2& anc = slothAnchors[static_cast<size_t>(sl) % slothAnchors.size()];
+            Vec2 sxz{anc.x + randRange(-14.0f, 14.0f), anc.y + randRange(-14.0f, 14.0f)};
+            float sy = std::max(0.15f, m_city->getGroundHeight(sxz.x, sxz.y));
+            m_city->resolveCircleCollision(sxz, 0.65f, sy, 1.0f);
+            if (m_city->isWater(sxz.x, sxz.y)) continue;
+            sy = std::max(0.15f, m_city->getGroundHeight(sxz.x, sxz.y));
+
+            Animal sloth{};
+            sloth.id = g_aux.nextEntityId++;
+            sloth.species = AnimalSpecies::Sloth;
+            sloth.pos = {sxz.x, sy, sxz.y};
+            sloth.prevPos = sloth.pos;
+            sloth.homePos = sloth.pos;
+            sloth.roamRadius = 42.0f; // Free city-block wandering range!
+            sloth.yaw = randRange(-PI, PI);
+            sloth.prevYaw = sloth.yaw;
+            sloth.walkPhase = randRange(0.0f, TWO_PI);
+            sloth.prevWalkPhase = sloth.walkPhase;
+            sloth.scale = randRange(0.95f, 1.25f);
+            sloth.tint = (sl % 3 == 0) ? Vec3{1.05f, 0.98f, 0.92f} : ((sl % 3 == 1) ? Vec3{0.92f, 0.90f, 0.88f} : Vec3{1.00f, 0.94f, 0.86f});
+            sloth.targetXZ = {sxz.x + randRange(-12.0f, 12.0f), sxz.y + randRange(-12.0f, 12.0f)};
+            sloth.stateTimer = randRange(4.0f, 10.0f);
+            sloth.inZoo = false;
+            sloth.isPet = false;
+            m_animals.push_back(sloth);
+        }
+    }
+
     // ---- 16. Opt-In Mini-Game Service Vehicles & Grand Royal Hotel/Casino Staff + Guests ----
     if (m_city && m_city->deliveryDepot().valid) {
         const auto& depot = m_city->deliveryDepot();
@@ -2706,6 +2884,7 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
     updateSquirrels(dt);
     updateBeeHives(dt);
     updateFish(dt);
+    updateParkElevator(dt, (casinoSessionActive || m_debugFlyMode || gfx.debugMenuOpen) ? InputState{} : input);
     updateAmusementPark(dt);
     updatePoliceSystem(dt);
     rebuildDynamicSpatialGrids();
@@ -3959,7 +4138,9 @@ void GameWorld::updatePlayerOnFoot(float dt, const InputState& input) {
     bool onBridge = false;
     const bool hasSupport = m_city ? m_city->sampleSupportSurface(m_playerPos.x, m_playerPos.z, m_playerPos.y, supportH, nullptr, &onBridge) : true;
     const float groundH = hasSupport ? supportH : (m_city ? m_city->getGroundHeight(m_playerPos.x, m_playerPos.z) : CityWorld::GROUND_LEVEL);
-    const bool inDeepWater = m_city && !onBridge && !hasSupport && m_city->isWater(m_playerPos.x, m_playerPos.z) && (groundH < waveH - 0.55f);
+    const bool inUnderground = m_city && m_city->isInsideUndergroundBase(m_playerPos);
+    const bool inDeepWater = m_city && !inUnderground && !m_playerInParkElevator && !onBridge && !hasSupport &&
+                             m_city->isWater(m_playerPos.x, m_playerPos.z) && (groundH < waveH - 0.55f);
 
     if (inDeepWater && m_playerPos.y <= waveH - 0.25f) {
         g_aux.playerSwimming = true;
@@ -3973,7 +4154,8 @@ void GameWorld::updatePlayerOnFoot(float dt, const InputState& input) {
         m_playerVel.x = lerpf(m_playerVel.x, desiredVel.x, clampf(dt * 6.0f, 0.0f, 1.0f));
         m_playerVel.z = lerpf(m_playerVel.z, desiredVel.z, clampf(dt * 6.0f, 0.0f, 1.0f));
 
-        const float targetY = waveH - 0.45f;
+        // Float horizontal prone swimmer right at the surface so lifted head breathes cleanly above the waves!
+        const float targetY = waveH - 0.88f;
         m_playerVel.y = (targetY - m_playerPos.y) * 7.5f;
         m_playerGrounded = false;
 
@@ -4100,10 +4282,14 @@ void GameWorld::updatePlayerOnFoot(float dt, const InputState& input) {
     }
 
     const float targetStride = g_aux.playerSwimming
-        ? clampf(horizSpeed / 4.0f, 0.25f, 0.85f)
+        ? clampf(horizSpeed / 3.8f, 0.45f, 1.25f)
         : (m_playerGrounded ? clampf(horizSpeed / 5.2f, 0.0f, 1.35f) : 0.25f);
     m_playerStrideAmp = lerpf(m_playerStrideAmp, targetStride, clampf(dt * 11.0f, 0.0f, 1.0f));
-    if (horizSpeed > 0.20f) {
+    if (g_aux.playerSwimming) {
+        // Continuous rhythmic freestyle arm strokes & flutter kicks in the water (even when gently treading!)
+        m_playerWalkPhase += std::max(horizSpeed * 1.45f, 1.80f) * dt * 2.15f;
+        if (m_playerWalkPhase > TWO_PI * 100.0f) m_playerWalkPhase -= TWO_PI * 100.0f;
+    } else if (horizSpeed > 0.20f) {
         m_playerWalkPhase += horizSpeed * dt * 2.15f;
         if (m_playerWalkPhase > TWO_PI * 100.0f) m_playerWalkPhase -= TWO_PI * 100.0f;
     }
@@ -5135,6 +5321,7 @@ void GameWorld::updateAnimals(float dt) {
             case AnimalSpecies::Deer:     baseSpeed = 3.40f; break;
             case AnimalSpecies::Dog:      baseSpeed = 2.65f; break;
             case AnimalSpecies::Cat:      baseSpeed = 2.05f; break;
+            case AnimalSpecies::Sloth:    baseSpeed = 0.62f; break; // Adorably slow wandering city sloth!
         }
 
         // Animals get spooked by nearby explosions/gunfire!
@@ -5207,7 +5394,7 @@ void GameWorld::updateAnimals(float dt) {
                 }
             }
             float phaseRate = (a.species == AnimalSpecies::Penguin) ? 5.8f
-                            : (a.isPet ? 5.2f : 3.0f);
+                            : (a.species == AnimalSpecies::Sloth ? 1.85f : (a.isPet ? 5.2f : 3.0f));
             a.walkPhase += spd * dt * phaseRate;
             if (a.walkPhase > TWO_PI * 100.0f) a.walkPhase -= TWO_PI * 100.0f;
         } else if (a.species == AnimalSpecies::Dog && !a.panicked) {
@@ -5597,6 +5784,93 @@ void GameWorld::updateFish(float dt) {
         if (horizLen > 1e-4f) {
             fe.yaw = approachAngle(fe.yaw, yawFromDirXZ(delta.x, delta.z), dt * 8.0f);
             fe.pitch = lerpf(fe.pitch, clampf(-std::atan2(delta.y, horizLen), -0.35f, 0.35f), clampf(dt * 6.0f, 0.0f, 1.0f));
+        }
+    }
+}
+
+// ============================================================================
+// GameWorld::updateParkElevator (Central Park Elevator <-> Large Underground Base!)
+// ============================================================================
+void GameWorld::updateParkElevator(float dt, const InputState& input) {
+    if (!m_city || !m_city->undergroundBase().valid) return;
+    const auto& ub = m_city->undergroundBase();
+    m_prevParkElevY = m_parkElevY;
+
+    const float surfY = ub.surfaceY;
+    const float baseY = ub.baseFloorY + 0.08f;
+
+    // Smooth 3.6-second elevator travel animation between Central Park & Underground Base
+    if (m_parkElevState == 1 || m_parkElevState == 3) {
+        m_parkElevT = std::min(1.0f, m_parkElevT + dt / 3.6f);
+        const float ease = m_parkElevT * m_parkElevT * (3.0f - 2.0f * m_parkElevT);
+        m_parkElevY = (m_parkElevState == 1) ? lerpf(surfY, baseY, ease) : lerpf(baseY, surfY, ease);
+
+        if (m_playerInParkElevator && m_activeVehicleIdx < 0 && m_activeRideType < 0 && !m_debugFlyMode) {
+            m_playerPos.x = lerpf(m_playerPos.x, ub.elevatorPos.x, clampf(dt * 8.0f, 0.0f, 1.0f));
+            m_playerPos.z = lerpf(m_playerPos.z, ub.elevatorPos.z, clampf(dt * 8.0f, 0.0f, 1.0f));
+            m_playerPos.y = m_parkElevY + 0.14f;
+            m_playerVel = {0.0f, 0.0f, 0.0f};
+            m_playerGrounded = true;
+            g_aux.playerSwimming = false;
+        }
+
+        if (m_parkElevT >= 1.0f) {
+            const bool arrivedDown = (m_parkElevState == 1);
+            m_parkElevState = arrivedDown ? 2 : 0;
+            m_parkElevY = arrivedDown ? baseY : surfY;
+            if (m_playerInParkElevator) {
+                m_playerInParkElevator = false;
+                // Step cleanly out onto the arrival platform (west into ops hall underground, south onto park path at surface!)
+                m_playerPos = arrivedDown
+                    ? Vec3{ub.elevatorPos.x - 3.2f, ub.baseFloorY + 0.16f, ub.elevatorPos.z}
+                    : Vec3{ub.elevatorPos.x, ub.surfaceY + 0.10f, ub.elevatorPos.z + 3.6f};
+                m_playerPrevPos = m_playerPos;
+                m_playerVel = {0.0f, 0.0f, 0.0f};
+                m_hud.statusBanner = arrivedDown
+                    ? "ARRIVED AT SECRET UNDERGROUND COMMAND BASE!  |  [E] AT ELEVATOR TO RETURN"
+                    : "ARRIVED AT EMERALD CENTRAL PARK!";
+                m_bannerTimer = 4.2f;
+                if (m_audio) m_audio->playImpact(0.75f);
+            }
+        }
+        return;
+    }
+
+    // Check if on-foot player is standing at the surface elevator OR underground arrival bay
+    if (m_activeVehicleIdx < 0 && m_activeRideType < 0 && m_casinoActiveGame == 0 && !m_debugFlyMode &&
+        g_aux.storeInteractPrompt.empty() && g_aux.miniGameInteractPrompt.empty() && g_aux.rideInteractPrompt.empty()) {
+        const float distXZ = distanceXZ(m_playerPos, ub.elevatorPos);
+        const bool atSurface = (distXZ < 4.8f && std::abs(m_playerPos.y - surfY) < 3.5f);
+        const bool atBase    = (distXZ < 5.6f && std::abs(m_playerPos.y - baseY) < 3.5f);
+
+        if (atSurface) {
+            g_aux.miniGameInteractPrompt = "[E] RIDE PARK ELEVATOR TO SECRET UNDERGROUND BASE";
+            if (input.wasPressed('E')) {
+                m_parkElevY = surfY;
+                m_prevParkElevY = surfY;
+                m_parkElevState = 1; // Descending!
+                m_parkElevT = 0.0f;
+                m_playerInParkElevator = true;
+                m_playerPos = {ub.elevatorPos.x, surfY + 0.14f, ub.elevatorPos.z};
+                m_playerPrevPos = m_playerPos;
+                m_hud.statusBanner = "DESCENDING TO UNDERGROUND COMMAND BASE...";
+                m_bannerTimer = 3.6f;
+                if (m_audio) m_audio->playImpact(0.60f);
+            }
+        } else if (atBase) {
+            g_aux.miniGameInteractPrompt = "[E] RIDE ELEVATOR UP TO EMERALD CENTRAL PARK";
+            if (input.wasPressed('E')) {
+                m_parkElevY = baseY;
+                m_prevParkElevY = baseY;
+                m_parkElevState = 3; // Ascending!
+                m_parkElevT = 0.0f;
+                m_playerInParkElevator = true;
+                m_playerPos = {ub.elevatorPos.x, baseY + 0.14f, ub.elevatorPos.z};
+                m_playerPrevPos = m_playerPos;
+                m_hud.statusBanner = "ASCENDING TO EMERALD CENTRAL PARK...";
+                m_bannerTimer = 3.6f;
+                if (m_audio) m_audio->playImpact(0.60f);
+            }
         }
     }
 }
@@ -7765,16 +8039,17 @@ void GameWorld::updatePedestrians(float dt) {
 
                 const float waveH = sampleOceanWaveHeight(p.pos.x, p.pos.z, m_simTime);
                 const float groundH = m_city ? m_city->getGroundHeight(p.pos.x, p.pos.z) : -1.0f;
-                const bool inWaterNow = (groundH < waveH - 0.15f);
-                const float targetY = inWaterNow ? std::max(groundH, waveH - 1.15f) : std::max(0.05f, groundH);
+                const bool inWaterNow = (groundH < waveH - 0.30f);
+                p.inWaterSwimming = inWaterNow;
+                const float targetY = inWaterNow ? std::max(groundH, waveH - 0.88f) : std::max(0.05f, groundH);
                 p.pos.y = lerpf(p.pos.y, targetY, clampf(pedDt * 8.0f, 0.0f, 1.0f));
 
                 float spd = std::hypot(p.vel.x, p.vel.z);
                 if (spd > 0.15f) {
                     p.yaw = approachAngle(p.yaw, yawFromDirXZ(p.vel.x, p.vel.z), 5.5f * pedDt);
                 }
-                p.strideAmp = lerpf(p.strideAmp, inWaterNow ? 0.90f : clampf(spd / 2.2f, 0.0f, 1.1f), clampf(pedDt * 7.0f, 0.0f, 1.0f));
-                p.walkPhase += pedDt * (inWaterNow ? 4.4f : (spd * 2.5f));
+                p.strideAmp = lerpf(p.strideAmp, inWaterNow ? 1.05f : clampf(spd / 2.2f, 0.0f, 1.1f), clampf(pedDt * 7.0f, 0.0f, 1.0f));
+                p.walkPhase += pedDt * (inWaterNow ? 4.8f : (spd * 2.5f));
                 if (p.walkPhase > TWO_PI * 100.0f) p.walkPhase -= TWO_PI * 100.0f;
 
                 // Occasional bright white water-splash particles around playing swimmers!
@@ -7790,6 +8065,7 @@ void GameWorld::updatePedestrians(float dt) {
                 }
                 continue;
             } else {
+                p.inWaterSwimming = false;
                 // Sunny sunbathers lounge near beachLoungeSpot; in bad weather ALL beachgoers & swimmers move inland +10m!
                 Vec2 anchorXZ{p.beachLoungeSpot.x, p.beachLoungeSpot.z};
                 if (!isSunnyBeachWeather) {
@@ -7847,8 +8123,8 @@ void GameWorld::updatePedestrians(float dt) {
             }
         }
 
-        // ---- Local Living-City Roles: Hospital Staff, Graveyard Visitors, Beach Bar Crowds & House Residents ----
-        if (!p.panicked && (p.isMedic || p.isCemeteryVisitor || p.isBarPatron || p.isHouseResident)) {
+        // ---- Local Living-City Roles: Hospital Staff, Graveyard Visitors, Beach Bar Crowds, House Residents, Kids & Underground Base Staff ----
+        if (!p.panicked && (p.isMedic || p.isCemeteryVisitor || p.isBarPatron || p.isHouseResident || p.isKid || p.isBaseStaff)) {
             p.stateTimer -= pedDt;
 
             // Special handling for the Beach Bar Bartender tending the counter
@@ -7909,6 +8185,14 @@ void GameWorld::updatePedestrians(float dt) {
                 roamR = 8.2f;
                 baseSpd = 1.35f;
                 pauseProb = 0.48f;
+            } else if (p.isKid) {
+                roamR = 14.0f;
+                baseSpd = 2.05f; // Lively kids playing & skipping around schoolyard & parks!
+                pauseProb = 0.25f;
+            } else if (p.isBaseStaff) {
+                roamR = 16.0f;
+                baseSpd = 1.45f;
+                pauseProb = 0.42f;
             }
 
             Vec2 toTgt{p.patrolTarget.x - p.pos.x, p.patrolTarget.y - p.pos.z};
@@ -7931,7 +8215,7 @@ void GameWorld::updatePedestrians(float dt) {
 
             Vec2 nextXZ{p.pos.x + p.vel.x * pedDt, p.pos.z + p.vel.z * pedDt};
             if (m_city) {
-                if (m_city->isOnRoad(nextXZ.x, nextXZ.y)) {
+                if (!p.isBaseStaff && m_city->isOnRoad(nextXZ.x, nextXZ.y)) {
                     nextXZ = {p.pos.x, p.pos.z};
                     p.stateTimer = 0.0f;
                 }
@@ -8576,10 +8860,22 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
         if (input.wasPressed('2')) selectWeapon(WeaponType::AssaultRifle);
         if (input.wasPressed('3')) selectWeapon(WeaponType::Shotgun);
         if (input.wasPressed('4')) selectWeapon(WeaponType::RocketLauncher);
+        if (input.wasPressed('5')) selectWeapon(WeaponType::LaserGun);
         if (std::abs(input.mouseWheel()) > 0.1f) {
             int idx = static_cast<int>(m_weapon);
-            idx = (idx + (input.mouseWheel() > 0.0f ? 3 : 1)) % 4;
+            idx = (idx + (input.mouseWheel() > 0.0f ? 4 : 1)) % 5;
             selectWeapon(static_cast<WeaponType>(idx));
+        }
+    }
+
+    // Decay active laser beams
+    for (size_t bi = 0; bi < m_laserBeams.size(); ) {
+        m_laserBeams[bi].timer -= dt;
+        if (m_laserBeams[bi].timer <= 0.0f) {
+            m_laserBeams[bi] = m_laserBeams.back();
+            m_laserBeams.pop_back();
+        } else {
+            ++bi;
         }
     }
 
@@ -9098,13 +9394,164 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
 // GameWorld::fireWeapon
 // ============================================================================
 void GameWorld::fireWeapon(bool fromPlayer, const Vec3& origin, const Vec3& dir, WeaponType type) {
-    const int wIdx = std::clamp(static_cast<int>(type), 0, 3);
+    const int wIdx = std::clamp(static_cast<int>(type), 0, 4);
     const WeaponSpec& spec = kWeapons[wIdx];
 
     if (m_audio) {
         if (fromPlayer || distance(origin, m_playerPos) < 120.0f) {
-            m_audio->playGunshot(wIdx);
+            m_audio->playGunshot(type == WeaponType::LaserGun ? 7 : wIdx);
         }
+    }
+
+    if (type == WeaponType::LaserGun) {
+        // Instant speed-of-light blazing cyan-plasma laser beam raycast (240m range)!
+        float bestT = spec.range;
+        Vec3 hitNormal = -dir;
+        int hitKind = 0; // 0=none, 1=world/building, 2=vehicle, 3=ped, 4=escapedAnimal
+        int hitIdx = -1;
+
+        if (m_city) {
+            float bd = 0.0f;
+            Vec3 bn{};
+            if (m_city->raycastBuildings(origin, dir, bestT, bd, bn)) {
+                bestT = bd;
+                hitNormal = bn;
+                hitKind = 1;
+            }
+            // Terrain raymarch check so downward shots hit roads/hills cleanly
+            for (float t = 4.0f; t < bestT; t += 4.0f) {
+                Vec3 p = origin + dir * t;
+                float surfY = 0.0f;
+                if (m_city->sampleSupportSurface(p.x, p.z, p.y + 1.0f, surfY) && p.y <= surfY) {
+                    bestT = t;
+                    hitNormal = {0.0f, 1.0f, 0.0f};
+                    hitKind = 1;
+                    break;
+                }
+            }
+        }
+        // Check vehicles
+        for (int vi = 0; vi < static_cast<int>(m_vehicles.size()); ++vi) {
+            if (fromPlayer && vi == m_activeVehicleIdx) continue;
+            const Vehicle& v = m_vehicles[static_cast<size_t>(vi)];
+            Vec3 toV = (v.pos + Vec3{0.0f, 1.0f, 0.0f}) - origin;
+            float proj = dot(toV, dir);
+            if (proj > 0.5f && proj < bestT) {
+                float rad = getVehicleProfile(v.bodyMesh).collisionRadius + 0.35f;
+                Vec3 perp = toV - dir * proj;
+                if (perp.lengthSq() < rad * rad) {
+                    bestT = proj;
+                    hitNormal = normalize(-dir);
+                    hitKind = 2;
+                    hitIdx = vi;
+                }
+            }
+        }
+        // Check pedestrians
+        for (int pi = 0; pi < static_cast<int>(m_peds.size()); ++pi) {
+            const Pedestrian& ped = m_peds[static_cast<size_t>(pi)];
+            if (!ped.alive || ped.inAmbulance) continue;
+            Vec3 toP = (ped.pos + Vec3{0.0f, 0.95f * ped.heightScale, 0.0f}) - origin;
+            float proj = dot(toP, dir);
+            if (proj > 0.4f && proj < bestT) {
+                Vec3 perp = toP - dir * proj;
+                if (perp.lengthSq() < 0.72f * 0.72f) {
+                    bestT = proj;
+                    hitNormal = normalize(-dir);
+                    hitKind = 3;
+                    hitIdx = pi;
+                }
+            }
+        }
+        // Check escaped zoo animals (humane plasma stun / capture!)
+        if (m_zooRescueActive && fromPlayer) {
+            for (int ei = 0; ei < static_cast<int>(m_escapedAnimals.size()); ++ei) {
+                const EscapedZooAnimal& ea = m_escapedAnimals[static_cast<size_t>(ei)];
+                if (ea.captured) continue;
+                Vec3 toE = (ea.pos + Vec3{0.0f, 0.95f * ea.scale, 0.0f}) - origin;
+                float proj = dot(toE, dir);
+                if (proj > 0.4f && proj < bestT) {
+                    Vec3 perp = toE - dir * proj;
+                    float rad = 1.25f * ea.scale;
+                    if (perp.lengthSq() < rad * rad) {
+                        bestT = proj;
+                        hitNormal = normalize(-dir);
+                        hitKind = 4;
+                        hitIdx = ei;
+                    }
+                }
+            }
+        }
+
+        const Vec3 hitPos = origin + dir * bestT;
+        m_laserBeams.push_back(LaserBeamFx{origin, hitPos, 0.14f, 0.14f});
+
+        // Apply high-energy plasma impact effects!
+        if (hitKind == 2 && hitIdx >= 0 && hitIdx < static_cast<int>(m_vehicles.size())) {
+            Vehicle& v = m_vehicles[static_cast<size_t>(hitIdx)];
+            v.health -= spec.damage * 1.15f;
+            if (fromPlayer) {
+                m_hud.hitMarkerTimer = 0.14f;
+                if (v.isPolice) addWantedHeat(0.85f, "LASER ATTACK ON POLICE");
+                if (v.health <= 0.0f && !v.wrecked) {
+                    v.wrecked = true;
+                    v.sirenOn = false;
+                    spawnExplosion(v.pos + Vec3{0.0f, 1.0f, 0.0f}, 1.15f, true);
+                    m_hud.score += 600;
+                }
+            }
+        } else if (hitKind == 3 && hitIdx >= 0 && hitIdx < static_cast<int>(m_peds.size())) {
+            Pedestrian& ped = m_peds[static_cast<size_t>(hitIdx)];
+            ped.health -= spec.damage;
+            if (fromPlayer) m_hud.hitMarkerTimer = 0.14f;
+            if (ped.health <= 0.0f) {
+                triggerPedRagdoll(ped, dir * 10.5f + Vec3{0.0f, 3.2f, 0.0f}, 1.35f, true);
+                if (fromPlayer) {
+                    m_hud.score += ped.isCop ? 300 : 120;
+                    addWantedHeat(ped.isCop ? 1.15f : 0.45f, ped.isCop ? "POLICE ASSAULT" : "PLASMA WEAPON ASSAULT");
+                }
+            } else {
+                ped.panicked = true;
+                ped.stateTimer = 6.0f;
+            }
+        } else if (hitKind == 4 && hitIdx >= 0 && hitIdx < static_cast<int>(m_escapedAnimals.size())) {
+            EscapedZooAnimal& ea = m_escapedAnimals[static_cast<size_t>(hitIdx)];
+            ea.stunTimer = 8.0f;
+            m_hud.hitMarkerTimer = 0.18f;
+            m_hud.statusBanner = "STUNNED ESCAPED " + ea.label + "! APPROACH & PRESS [E] TO CAPTURE!";
+            m_bannerTimer = 2.6f;
+        } else if (hitKind == 1) {
+            damageEnvironmentAt(hitPos, 2.2f, 45.0f, fromPlayer);
+            spawnDynamicDecal(
+                DecalType::BulletImpact, hitPos + hitNormal * 0.03f, hitNormal,
+                {0.0f, 1.0f, 0.0f}, 0.65f, 0.35f, 0.65f, {0.06f, 0.18f, 0.24f, 0.90f}, 0.85f, 0.80f
+            );
+        }
+
+        // Blazing cyan muzzle plasma glow & impact spark burst!
+        for (int k = 0; k < 5; ++k) {
+            spawnParticle(
+                origin + dir * randRange(0.05f, 0.35f),
+                dir * randRange(4.0f, 10.0f) + Vec3{randRange(-1.0f, 1.0f), randRange(-1.0f, 1.0f), randRange(-1.0f, 1.0f)},
+                {1.6f, 9.5f, 11.5f, 1.0f},
+                randRange(0.18f, 0.36f),
+                0.08f,
+                1.0f
+            );
+        }
+        if (hitKind > 0) {
+            for (int k = 0; k < 14; ++k) {
+                spawnParticle(
+                    hitPos + hitNormal * 0.08f,
+                    hitNormal * randRange(2.5f, 8.5f) + Vec3{randRange(-4.5f, 4.5f), randRange(-2.5f, 5.5f), randRange(-4.5f, 4.5f)},
+                    (k & 1) ? Vec4{1.2f, 9.8f, 11.5f, 1.0f} : Vec4{8.5f, 10.5f, 11.5f, 1.0f},
+                    randRange(0.12f, 0.28f),
+                    randRange(0.18f, 0.42f),
+                    1.0f
+                );
+            }
+        }
+        return;
     }
 
     if (type == WeaponType::RocketLauncher) {
@@ -9692,7 +10139,8 @@ void GameWorld::updateCamera(float dt, const InputState& input) {
         float rayLen = rayVec.length();
         float safeDist = desiredDist;
 
-        if (m_city && rayLen > 0.1f && m_activeRideType < 0) {
+        const bool inUnderground = m_city && m_city->isInsideUndergroundBase(pivot);
+        if (m_city && rayLen > 0.1f && m_activeRideType < 0 && !m_playerInParkElevator && !inUnderground) {
             float hitD = 0.0f;
             Vec3 hitN{};
             if (m_city->raycastBuildings(pivot, rayVec / rayLen, rayLen + 0.45f, hitD, hitN)) {
@@ -9708,14 +10156,21 @@ void GameWorld::updateCamera(float dt, const InputState& input) {
 
         Vec3 camPos = pivot - lookFwd * g_aux.camCurrentDist + lookRight * (shoulderOffset * clampf(g_aux.camCurrentDist / desiredDist, 0.2f, 1.0f));
 
-        float minCamY = sampleOceanWaveHeight(camPos.x, camPos.z, m_simTime) + 0.65f;
-        if (m_city) {
-            float camSurfY = 0.0f;
-            if (m_city->sampleSupportSurface(camPos.x, camPos.z, pivot.y, camSurfY)) {
-                minCamY = std::max(minCamY, camSurfY + 0.45f);
+        if (inUnderground && m_city) {
+            const auto& ub = m_city->undergroundBase();
+            camPos.x = clampf(camPos.x, ub.baseCenter.x - ub.halfW + 0.6f, ub.baseCenter.x + ub.halfW - 0.6f);
+            camPos.z = clampf(camPos.z, ub.baseCenter.z - ub.halfD + 0.6f, ub.baseCenter.z + ub.halfD - 0.6f);
+            camPos.y = clampf(camPos.y, ub.baseFloorY + 0.55f, ub.baseFloorY + ub.ceilingH - 0.85f);
+        } else if (!m_playerInParkElevator) {
+            float minCamY = sampleOceanWaveHeight(camPos.x, camPos.z, m_simTime) + 0.65f;
+            if (m_city) {
+                float camSurfY = 0.0f;
+                if (m_city->sampleSupportSurface(camPos.x, camPos.z, pivot.y, camSurfY)) {
+                    minCamY = std::max(minCamY, camSurfY + 0.45f);
+                }
             }
+            if (camPos.y < minCamY) camPos.y = minCamY;
         }
-        if (camPos.y < minCamY) camPos.y = minCamY;
 
         m_camera.position = camPos;
     }
@@ -9738,7 +10193,8 @@ void GameWorld::appendCharacterInstances(
     float prevRagPitch, float prevRagRoll,
     float ragBlend, float prevRagBlend,
     float ragFlailPhase, float prevRagFlailPhase,
-    float ragFlailAmp, float prevRagFlailAmp, float ragPoseSeed)
+    float ragFlailAmp, float prevRagFlailAmp, float ragPoseSeed,
+    bool isSwimming)
 {
     const Vec3 scaleVec{heightScale, heightScale, heightScale};
     Mat4 model;
@@ -9756,6 +10212,12 @@ void GameWorld::appendCharacterInstances(
         // animParams.w > 1.45 triggers articulated 10-bone GPU ragdoll limb sprawl & flail in shaders/common.glsl!
         skinAnim     = {ragFlailPhase,     ragFlailAmp,     ragPoseSeed, 1.5f + clampf(ragBlend, 0.0f, 1.0f)};
         prevSkinAnim = {prevRagFlailPhase, prevRagFlailAmp, ragPoseSeed, 1.5f + clampf(prevRagBlend, 0.0f, 1.0f)};
+    } else if (isSwimming) {
+        model     = Mat4::trsYaw(pos, yaw, scaleVec);
+        prevModel = Mat4::trsYaw(prevPos, prevYaw, scaleVec);
+        // animParams.w = 6.0f triggers Mode 6 prone human freestyle swimming + flutter kick in shaders/common.glsl!
+        skinAnim     = {walkPhase,     clampf(strideAmp, 0.35f, 1.30f), 0.0f, 6.0f};
+        prevSkinAnim = {prevWalkPhase, clampf(prevStrideAmp, 0.35f, 1.30f), 0.0f, 6.0f};
     } else {
         model     = Mat4::trsYaw(pos, yaw, scaleVec);
         prevModel = Mat4::trsYaw(prevPos, prevYaw, scaleVec);
@@ -9892,17 +10354,20 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                 Vec3{0.10f, 0.08f, 0.07f}, // Styled dark hair
                 0u,                        // Short styled hair
                 1u,                        // Leather jacket
-                useDefaultRifle
+                useDefaultRifle,
+                false, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                (!ridingAttraction && g_aux.playerSwimming)
             );
         }
         m_playerPrevAimPitch = playerAimPitch;
 
-        // First-person weapon OR Pistol/Shotgun/RocketLauncher in 3rd-person (stowed while riding fairground attractions!)
+        // First-person weapon OR Pistol/Shotgun/RocketLauncher/LaserGun in 3rd-person (stowed while riding fairground attractions!)
         if (!ridingAttraction && !g_aux.playerSwimming && (m_camera.firstPerson || m_weapon != WeaponType::AssaultRifle)) {
             Vec3 wScale{1.0f, 1.0f, 1.0f};
             if (m_weapon == WeaponType::Pistol) wScale = {0.72f, 0.72f, 0.52f};
             else if (m_weapon == WeaponType::Shotgun) wScale = {1.12f, 1.05f, 1.18f};
             else if (m_weapon == WeaponType::RocketLauncher) wScale = {1.08f, 1.08f, 1.08f};
+            else if (m_weapon == WeaponType::LaserGun) wScale = {1.02f, 1.02f, 1.02f};
 
             Vec3 wPos{};
             Vec3 wPrevPos{};
@@ -9910,6 +10375,7 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
             float wPrevYaw = m_playerPrevYaw;
             float wPitch = 0.0f;
             const bool isRpg = (m_weapon == WeaponType::RocketLauncher);
+            const bool isLaser = (m_weapon == WeaponType::LaserGun);
             if (m_camera.firstPerson) {
                 wPos = m_camera.position + m_camera.forward * (isRpg ? 0.38f : 0.48f) + m_camera.right * (isRpg ? 0.26f : 0.18f) - m_camera.up * (isRpg ? 0.14f : 0.18f);
                 wPrevPos = wPos;
@@ -9925,16 +10391,18 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                 float fOff = isRpg ? 0.18f : 0.36f;
                 wPos = m_playerPos + Vec3{0.0f, hOff, 0.0f} + right * (isRpg ? 0.30f : 0.26f) + fwd * fOff;
                 wPrevPos = m_playerPrevPos + Vec3{0.0f, hOff, 0.0f} + prevRight * (isRpg ? 0.30f : 0.26f) + prevFwd * fOff;
-                wPitch = (m_hud.aiming || isRpg) ? -m_camera.pitch * 0.72f : 0.0f;
+                wPitch = (m_hud.aiming || isRpg || isLaser) ? -m_camera.pitch * 0.72f : 0.0f;
             }
             RenderInstance wInst{};
-            wInst.mesh = isRpg ? MeshID::WeaponRocketLauncher : MeshID::WeaponRifle;
+            wInst.mesh = isRpg ? MeshID::WeaponRocketLauncher : (isLaser ? MeshID::WeaponLaserGun : MeshID::WeaponRifle);
             wInst.model = Mat4::trs(wPos, wYaw, wPitch, 0.0f, wScale);
             wInst.prevModel = Mat4::trs(wPrevPos, wPrevYaw, wPitch, 0.0f, wScale);
-            wInst.albedoTint = isRpg ? Vec4{0.92f, 0.94f, 0.90f, -1.0f} : Vec4{0.18f, 0.19f, 0.21f, -1.0f};
-            wInst.pbrParams = isRpg
-                ? Vec4{0.54f, 0.45f, 0.0f, static_cast<float>(MaterialType::WoodMetal)}
-                : Vec4{0.32f, 0.85f, 0.0f, static_cast<float>(MaterialType::ChromeMetal)};
+            wInst.albedoTint = isLaser ? Vec4{0.96f, 0.99f, 1.00f, -1.0f}
+                                       : (isRpg ? Vec4{0.92f, 0.94f, 0.90f, -1.0f} : Vec4{0.18f, 0.19f, 0.21f, -1.0f});
+            wInst.pbrParams = isLaser
+                ? Vec4{0.24f, 0.62f, 1.45f, static_cast<float>(MaterialType::WoodMetal)}
+                : (isRpg ? Vec4{0.54f, 0.45f, 0.0f, static_cast<float>(MaterialType::WoodMetal)}
+                         : Vec4{0.32f, 0.85f, 0.0f, static_cast<float>(MaterialType::ChromeMetal)});
             wInst.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
             wInst.prevAnimParams = wInst.animParams;
             wInst.castShadow = !m_camera.firstPerson;
@@ -10043,6 +10511,26 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         // Coastal Cliff Sea Cave Landmark Blips (25 = Sea Cave)
         for (const auto& sc : m_city->seaCaves()) {
             m_hud.blips.push_back({sc.center.x, sc.center.z, 25u});
+        }
+        // Central Park Underground Base Elevator (26) & Grand Theft City Academy School (27)
+        if (m_city->undergroundBase().valid) {
+            const auto& ub = m_city->undergroundBase();
+            m_hud.blips.push_back({ub.elevatorPos.x, ub.elevatorPos.z, 26u});
+            // Render animated moving Glass-and-Steel Park Elevator Cabin!
+            if (distanceSqXZ(ub.elevatorPos, m_camera.position) < 220.0f * 220.0f) {
+                RenderInstance cab{};
+                cab.mesh = MeshID::ParkElevatorCabin;
+                cab.model     = Mat4::trsYaw({ub.elevatorPos.x, m_parkElevY,     ub.elevatorPos.z}, 0.0f, Vec3(1.0f));
+                cab.prevModel = Mat4::trsYaw({ub.elevatorPos.x, m_prevParkElevY, ub.elevatorPos.z}, 0.0f, Vec3(1.0f));
+                cab.albedoTint = {0.96f, 0.99f, 1.00f, -1.0f};
+                cab.pbrParams  = {0.26f, 0.68f, 0.55f, static_cast<float>(MaterialType::WoodMetal)};
+                cab.prevAnimParams = cab.animParams;
+                cab.castShadow = false;
+                m_dynamicInstances.push_back(cab);
+            }
+        }
+        if (m_city->school().valid) {
+            m_hud.blips.push_back({m_city->school().center.x, m_city->school().center.z, 27u});
         }
 
         // Weather-Dependent Beach Umbrellas (all 24 colorful umbrellas visible ONLY in sunny weather; stowed in Rain/Fog!)
@@ -10262,6 +10750,37 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         m_dynamicInstances.push_back(mi);
     }
 
+    // ---- 3b2. Blazing 3D Cyan-Plasma Laser Beams & Dynamic Glow Lights ----
+    for (const auto& lb : m_laserBeams) {
+        const Vec3 delta = lb.end - lb.start;
+        const float len = delta.length();
+        if (len < 0.15f) continue;
+        const float fade = clampf(lb.timer / std::max(lb.maxTimer, 0.01f), 0.0f, 1.0f);
+        const Vec3 dirB = delta / len;
+        // Build exact orthonormal basis with +Y pointing along laser beam (CoasterPillar is a 1m vertical cylinder along +Y!)
+        Vec3 ref = (std::abs(dirB.y) < 0.95f) ? Vec3{0.0f, 1.0f, 0.0f} : Vec3{1.0f, 0.0f, 0.0f};
+        Vec3 rVec = normalize(cross(ref, dirB));
+        Vec3 fVec = normalize(cross(dirB, rVec));
+        const float rad = (0.045f + 0.055f * fade);
+
+        Mat4 bm = Mat4::identity();
+        bm.m[0]  = rVec.x * rad; bm.m[1]  = rVec.y * rad; bm.m[2]  = rVec.z * rad;
+        bm.m[4]  = dirB.x * len; bm.m[5]  = dirB.y * len; bm.m[6]  = dirB.z * len;
+        bm.m[8]  = fVec.x * rad; bm.m[9]  = fVec.y * rad; bm.m[10] = fVec.z * rad;
+        bm.m[12] = lb.start.x;   bm.m[13] = lb.start.y;   bm.m[14] = lb.start.z;
+
+        RenderInstance bi{};
+        bi.mesh = MeshID::CoasterPillar;
+        bi.model = bm;
+        bi.prevModel = bm;
+        bi.albedoTint = {0.22f, 0.96f, 1.00f, -1.0f};
+        bi.pbrParams = {0.08f, 0.0f, 14.0f * fade, static_cast<float>(MaterialType::EmissiveNeon)};
+        bi.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
+        bi.prevAnimParams = bi.animParams;
+        bi.castShadow = false;
+        m_dynamicInstances.push_back(bi);
+    }
+
     // ---- 3c. Live Tumbling Knocked-Over Street Props & Demolished Building Rubble ----
     for (const auto& fp : m_fallingProps) {
         const float distSq = distanceSqXZ(fp.pos, m_camera.position);
@@ -10310,7 +10829,8 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                 p.prevRagPitch, p.prevRagRoll,
                 p.ragBlend, p.prevRagBlend,
                 p.ragFlailPhase, p.prevRagFlailPhase,
-                p.ragFlailAmp, p.prevRagFlailAmp, p.ragPoseSeed
+                p.ragFlailAmp, p.prevRagFlailAmp, p.ragPoseSeed,
+                (p.alive && !p.ragdolled && p.inWaterSwimming)
             );
 
             // Live Rain Umbrella held cleanly above outdoor pedestrian's right hand/head!
@@ -10368,6 +10888,7 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
             case AnimalSpecies::Deer:     mesh = MeshID::AnimalDeer;     break;
             case AnimalSpecies::Dog:      mesh = MeshID::AnimalDog;      break;
             case AnimalSpecies::Cat:      mesh = MeshID::AnimalCat;      break;
+            case AnimalSpecies::Sloth:    mesh = MeshID::AnimalSloth;    break;
         }
         const float bobScale = (a.species == AnimalSpecies::Penguin) ? 0.045f : (a.isPet ? 0.035f : 0.055f);
         const float waddleScale = (a.species == AnimalSpecies::Penguin) ? 0.14f : (a.species == AnimalSpecies::Dog ? 0.045f : 0.032f);
@@ -10944,6 +11465,49 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                     {0.0f, 0.0f, 0.0f, -2.0f}
                 });
             }
+        }
+        // Crisp Sci-Fi Cyan & White Overhead Lighting inside the Large Underground Command Base!
+        if (m_city->undergroundBase().valid &&
+            (m_city->isInsideUndergroundBase(m_camera.position) || m_playerInParkElevator || distanceXZ(m_city->undergroundBase().elevatorPos, m_camera.position) < 65.0f)) {
+            const auto& ub = m_city->undergroundBase();
+            pushLight({
+                {ub.baseCenter.x - 2.0f, ub.baseFloorY + 8.4f, ub.baseCenter.z, 46.0f},
+                {0.68f, 0.94f, 1.00f, 34.0f},
+                {0.0f, 0.0f, 0.0f, -2.0f}
+            });
+            pushLight({
+                {ub.baseCenter.x - 16.0f, ub.baseFloorY + 7.8f, ub.baseCenter.z - 10.0f, 36.0f},
+                {0.42f, 0.88f, 1.00f, 26.0f},
+                {0.0f, 0.0f, 0.0f, -2.0f}
+            });
+            pushLight({
+                {ub.baseCenter.x + 15.0f, ub.baseFloorY + 7.8f, ub.baseCenter.z, 36.0f},
+                {0.58f, 0.94f, 1.00f, 26.0f},
+                {0.0f, 0.0f, 0.0f, -2.0f}
+            });
+            pushLight({
+                {ub.baseCenter.x - 14.0f, ub.baseFloorY + 7.8f, ub.baseCenter.z + 11.0f, 34.0f},
+                {0.92f, 0.96f, 1.00f, 24.0f},
+                {0.0f, 0.0f, 0.0f, -2.0f}
+            });
+        }
+        // Warm Classroom Lighting inside Grand Theft City Academy School!
+        if (m_city->school().valid && distanceXZ(m_city->school().center, m_camera.position) < 110.0f) {
+            const auto& sc = m_city->school();
+            pushLight({
+                {sc.center.x, sc.padY + 5.2f, sc.center.z, 34.0f},
+                {1.00f, 0.95f, 0.82f, 20.0f},
+                {0.0f, 0.0f, 0.0f, -2.0f}
+            });
+        }
+        // Blazing Cyan Plasma Laser Impact Dynamic Flash Lights!
+        for (const auto& lb : m_laserBeams) {
+            const float fade = clampf(lb.timer / std::max(lb.maxTimer, 0.01f), 0.0f, 1.0f);
+            pushLight({
+                {lb.end.x, lb.end.y + 0.4f, lb.end.z, 22.0f},
+                {0.18f, 0.95f, 1.00f, 28.0f * fade},
+                {0.0f, 0.0f, 0.0f, -2.0f}
+            });
         }
         // Flickering warm wall-torch lighting inside Coastal Cliff Sea Caves
         for (size_t ci = 0; ci < m_city->seaCaves().size(); ++ci) {

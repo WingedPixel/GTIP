@@ -2077,7 +2077,66 @@ Implemented all three features across 9 source & shader files, verified with a *
 ### 3. Underwater Tropical Coral Reefs & 120 Swimming Fish (`src/core/types.h`, `src/world/mesh_generator.cpp`, `src/world/city.h`, `src/world/city.cpp`, `src/game/game_world.h`, `src/game/game_world.cpp`, `shaders/common.glsl`, `shaders/water.frag`, `src/main.cpp`)
 - **Lush Coral Reefs (`MeshID::CoralReefCluster`)**: Sculpted multi-species reef formations (limestone base, pink/orange/magenta branching staghorn coral antlers, golden & turquoise brain-coral domes, tubular reef sponges, and emerald kelp blades) placed across **3 shallow sunlit coastal reef zones** — **South Beach**, **Sunset Pier / West Coast**, and **Harbor Marina Shoals**.
 - **120 Schooling Tropical Fish (`MeshID::Fish`)**: Spawned colorful shoals of Clownfish, Royal Blue Tangs, Yellow Tangs, Turquoise Parrotfish, Coral Anthias, and Emerald Wrasse orbiting smoothly over the coral reefs with **Mode 5 GPU sinusoidal tail-swish animation** (`shaders/common.glsl`), darting faster when you swim or drive a boat overhead.
-- **Clear Coastal Reef Water (`shaders/water.frag`)**: Tuned Beer-Lambert shallow transmittance and solar caustics so colorful coral reefs and swimming fish shine through the turquoise water.
+- **Clear Coastal Reef Water (`shaders/water.frag`)**: Tuned Beer-Lambert shallow transmittance and solar caustics so colorful coral reefs and swimming fish shine clearly through the turquoise coastal water.
+```
+
+---
+
+### Prompt #59 — Ocean Fog Fix, Prone Human Swimming Animation, Central Park Elevator to Large Underground Base, Wandering City Sloths, and Academy School with Kids
+- **Timestamp (Start)**: `2026-12-26T17:37:19-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-26T17:50:30-05:00`
+- **Duration**: `~13m 11s` (Fixed ocean fog reception in `shaders/common.glsl` & `shaders/water.frag` with coastal sea-surface mist boost, full horizon dissolve & foggy/rainy sun-glitter/reflection attenuation; added Mode 6 prone human freestyle swimming & flutter-kick skeletal animation in `shaders/common.glsl` wired to both player & swimming pedestrians; built `ParkElevatorPavilion`, animated `ParkElevatorCabin` & massive `54m × 10.2m × 44m` subterranean `UndergroundBase` beneath Emerald Central Park with holo-map, server racks, ops consoles, 6 staff & working `[E]` elevator; built sculpted `AnimalSloth` mesh + 22 wandering city sloths; built walk-in `SchoolBuilding` with rooftop bell cupola, furnished classrooms with desks & chalkboards, playground swing-set, school bus & ~46 playful kids; visually verified `ocean_foggy.png`, `academy_school.png` & `park_elevator.png`, passed Release x64 build + 6/6 headless Vulkan validation at `172.3–270.7 FPS` with `ValErrors=0`/`ValWarnings=0`)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `205 chars` / `40 words` (`~51 est. input tokens`)
+
+#### Exact Prompt
+```text
+ocean doesn't receive fog. people should have  a swimming animation in the water. add an elevator in the part that goes to a large underground base.  add sloths that wander around the city. also add kids and a school.
+```
+
+#### Assistant Response
+```text
+Implemented all five requested features across 9 source & shader files, verified visually in headless captures (`ocean_foggy.png`, `academy_school.png`, `park_elevator.png`), and passed Release x64 build (`0` warnings, `0` errors) + **6/6 headless Vulkan validation PASS** (`172.3–270.7 FPS`, `ValErrors=0`, `ValWarnings=0`):
+
+### 1. Ocean Fog & Coastal Sea-Mist Fix (`shaders/common.glsl`, `shaders/water.frag`)
+- Added a coastal sea-surface mist density boost and full far-horizon aerial perspective dissolve (`up to 1,750m`) in `evalAtmosphericFogAndMist()`, plus foggy/rainy attenuation on water `sunGlitter` and sky-probe reflections so blinding HDR sun glare no longer punches through thick coastal fog.
+
+### 2. Prone Human Swimming Animation (`shaders/common.glsl`, `src/game/game_world.h`, `src/game/game_world.cpp`)
+- Added **Mode 6 (`animParams.w >= 5.5`)** prone freestyle swimming skinning in `applyHumanSkinning()`: pitches the body horizontally at the waterline with head lifted forward above the waves, alternating freestyle arm strokes, subtle torso roll, and lively flutter-kick legs — wired to both the **player** when swimming and all **swimming beachgoers/pedestrians**.
+
+### 3. Emerald Central Park Elevator → Large Underground Secret Base (`mesh_generator.cpp`, `city.h`, `city.cpp`, `game_world.h`, `game_world.cpp`, `vulkan_renderer.cpp`)
+- **Surface Park Elevator (`(-126, centralParkY, -72)`, cyan `U` minimap diamond)**: Glass-and-steel elevator pavilion with glowing cyan beacon and an animated moving elevator cabin (`ParkElevatorCabin`). Walk in and press `[E]` to ride smoothly down `~16.5m` (or back up to Central Park) through an illuminated vertical shaft.
+- **Large Underground Command Base (`54m × 10.2m × 44m`, `UndergroundBase`)**: Sealed concrete subterranean bunker beneath Emerald Central Park featuring a central holographic 3D city tactical map table, flanking multi-monitor surveillance console desks, 6 glowing server racks, armory crates, steel blast ribs, bright sci-fi overhead dynamic lights, walkable underground surface (`sampleSupportSurface()`), camera ceiling/wall containment, and 6 wandering base technicians.
+
+### 4. Wandering City Sloths (`mesh_generator.cpp`, `city.h`, `game_world.cpp`)
+- Built a sculpted three-toed **`MeshID::AnimalSloth`** (shaggy taupe fur, pale cream face mask, dark eye patches, long lanky limbs with 3 curved ivory claws) and spawned **22 wandering sloths** slowly ambling (`0.62 m/s`) across Downtown sidewalks, Emerald Central Park, the School courtyard, Hotel plaza, Zoo, and Amusement Park.
+
+### 5. Kids & Grand Theft City Academy School (`mesh_generator.cpp`, `city.h`, `city.cpp`, `game_world.cpp`, `vulkan_renderer.cpp`)
+- **Academy School (`(-108, padY, -183)`, bright school-bus yellow `S` minimap square)**: Walk-in red-brick & limestone schoolhouse with rooftop bell/clock cupola, columned portico, furnished classrooms (rows of wooden student desks & green wall chalkboards), outdoor playground swing-set, flagpole, and a bright yellow School Bus parked at the curb.
+- **~46 Youthful Kids (`p.isKid = true`, `heightScale = 0.62–0.74`)**: Wearing bright cheerful outfits and playing/strolling across the school classrooms, courtyard, Emerald Central Park, Zoo, and residential neighborhoods (never armed, never hostile).
+```
+
+---
+
+### Prompt #60 — Sci-Fi Pulse Laser Gun (Weapon Slot `[5]`)
+- **Timestamp (Start)**: `2026-12-26T17:46:57-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-26T17:51:00-05:00`
+- **Duration**: `~4m 03s` (Added `WeaponType::LaserGun` on slot `[5]` & 5-weapon mouse-wheel cycle, sculpted sci-fi `MeshID::WeaponLaserGun` with copper cooling rings & glowing cyan plasma coils, implemented instant 240m hitscan cyan-plasma 3D beam + dynamic impact flash lights + plasma sparks/scorches + humane stun on escaped zoo animals, added procedural downward-sweep sci-fi `SoundKind::LaserZap` synthesizer in `audio_engine.cpp`, and updated top-right HUD label in electric cyan; verified 0-warning/0-error Release x64 build + 6/6 headless Vulkan validation PASS at `172.3–270.7 FPS` with `ValErrors=0`/`ValWarnings=0`, updated `PROMPT.md`, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `26 chars` / `6 words` (`~7 est. input tokens`)
+
+#### Exact Prompt
+```text
+give the player a lazer gun
+```
+
+#### Assistant Response
+```text
+Added a **Sci-Fi Pulse Laser Gun** on weapon slot **`[5]`** (also selectable via mouse wheel) across 7 files, built cleanly with `0` warnings/`0` errors and **6/6 headless Vulkan validation PASS** (`172.3–270.7 FPS`, `ValErrors=0`, `ValWarnings=0`):
+
+- **3D Sci-Fi Mesh (`MeshID::WeaponLaserGun` in `mesh_generator.cpp`)**: Titanium-white & gunmetal pulse receiver with glowing cyan energy battery cell, twin rail barrels, copper cooling rings, 3 glowing plasma accelerator coils, holographic sight, and cyan emitter nozzle (rendered in both 1st- and 3rd-person).
+- **Instant Blazing Plasma Beam (`game_world.cpp`, `game_world.h`)**: `50`-charge energy cell (`500` reserve, rapid full-auto `0.11s` fire rate, `240m` pinpoint hitscan range) firing a blazing 3D cyan-white HDR laser beam (`LaserBeamFx`) with cyan muzzle glow, plasma impact sparks, scorch decals, and a dynamic cyan impact flash light (`52` damage per blast against enemies, cars, props & buildings, plus humane plasma stun on escaped zoo animals).
+- **Sci-Fi Laser Zap Audio & HUD (`audio_engine.cpp`, `vulkan_renderer.cpp`)**: Added procedural downward frequency-sweep `SoundKind::LaserZap` synth (`2150 Hz → 195 Hz` chirp + harmonic shimmer) and electric-cyan **`PULSE LASER GUN`** weapon HUD display.
 ```
 
 ---

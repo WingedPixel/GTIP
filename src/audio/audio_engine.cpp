@@ -43,7 +43,8 @@ enum class SoundKind : uint8_t {
     TankCannon = 7,
     MissileLaunch = 8,
     BuildingCollapse = 9,
-    BombDrop = 10
+    BombDrop = 10,
+    LaserZap = 11
 };
 
 struct SoundEvent {
@@ -255,6 +256,9 @@ struct AudioEngine::Impl {
             case SoundKind::BombDrop:
                 v.duration = 1.15f;
                 break;
+            case SoundKind::LaserZap:
+                v.duration = 0.24f;
+                break;
         }
     }
 
@@ -425,6 +429,19 @@ struct AudioEngine::Impl {
                 const float env = clampfAudio(t * 10.0f, 0.0f, 1.0f) * std::exp(-t * 1.45f);
                 const float whistle = (std::sin(v.phaseA * kTwoPi) + 0.18f * std::sin(v.phaseA * kTwoPi * 2.0f)) * env * 0.28f;
                 s = softClip((clunk + whistle) * 1.25f) * 0.58f;
+                break;
+            }
+            case SoundKind::LaserZap: {
+                // Classic crisp sci-fi plasma laser zap: rapid exponential downward frequency sweep + electric shimmer!
+                const float freq = 195.0f + 2150.0f * std::exp(-t * 24.0f);
+                v.phaseA += freq * kInvSampleRate;
+                if (v.phaseA >= 1.0f) v.phaseA -= 1.0f;
+                v.phaseB += (freq * 1.503f) * kInvSampleRate;
+                if (v.phaseB >= 1.0f) v.phaseB -= 1.0f;
+                const float env = clampfAudio(t * 260.0f, 0.0f, 1.0f) * std::exp(-t * 15.5f);
+                const float core = std::sin(v.phaseA * kTwoPi) * 0.72f + std::sin(v.phaseB * kTwoPi) * 0.34f;
+                const float crack = n * std::exp(-t * 95.0f) * 0.42f;
+                s = softClip((core * env + crack) * 1.35f) * 0.54f;
                 break;
             }
         }
@@ -881,6 +898,7 @@ void AudioEngine::playGunshot(int weaponType) {
     else if (weaponType == 4) kind = SoundKind::TankCannon;
     else if (weaponType == 5) kind = SoundKind::MissileLaunch;
     else if (weaponType == 6) kind = SoundKind::BombDrop;
+    else if (weaponType == 7) kind = SoundKind::LaserZap;
     m_impl->pushEvent(kind, 1.0f);
 }
 

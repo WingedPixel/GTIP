@@ -4750,7 +4750,9 @@ struct VulkanRenderer::Impl {
             else if (hud.weapon == WeaponType::AssaultRifle) wName = "ASSAULT RIFLE";
             else if (hud.weapon == WeaponType::Shotgun) wName = "SHOTGUN";
             else if (hud.weapon == WeaponType::RocketLauncher) wName = "ROCKET LAUNCHER";
-            hb.addText(px + 14.0f, py + 92.0f, 1.55f, wName, (hud.inTank || hud.inJet || hud.inHeli) ? colCyan : colMuted);
+            else if (hud.weapon == WeaponType::LaserGun) wName = "PULSE LASER GUN";
+            hb.addText(px + 14.0f, py + 92.0f, 1.55f, wName,
+                       (hud.inTank || hud.inJet || hud.inHeli || hud.weapon == WeaponType::LaserGun) ? colCyan : colMuted);
 
             char ammoBuf[64];
             if (hud.inTank || hud.inJet || hud.inHeli) {
@@ -4886,8 +4888,8 @@ struct VulkanRenderer::Impl {
                 const float dist = rp.length();
                 const float maxR = radarR - 7.0f;
                 if (dist > maxR) {
-                    if (b.kind == 5 || b.kind == 6 || (b.kind >= 8 && b.kind <= 25)) {
-                        // Clamp Landmarks, Heavy Military Vehicles, Emergency Services, Hotel & Casino, Mini-Game Depots, Active Targets & Sea Caves to radar rim!
+                    if (b.kind == 5 || b.kind == 6 || (b.kind >= 8 && b.kind <= 27)) {
+                        // Clamp Landmarks, Heavy Military Vehicles, Emergency Services, Hotel & Casino, Mini-Game Depots, Sea Caves, Underground Base & School to radar rim!
                         rp = rp * (maxR / dist);
                     } else {
                         continue;
@@ -5021,6 +5023,16 @@ struct VulkanRenderer::Impl {
                     hb.addRect(bx - 2.4f, by - 1.2f, 4.8f, 4.6f, Vec4{0.10f, 0.07f, 0.05f, 0.99f});
                     hb.addCircle(bx, by - 1.1f, 2.4f, 10, Vec4{0.10f, 0.07f, 0.05f, 0.99f});
                     hb.addCircle(bx, by + 0.6f, 1.2f, 8, Vec4{1.00f, 0.64f, 0.18f, 0.98f});
+                } else if (b.kind == 26) {
+                    // Central Park Underground Base Elevator: sleek cyan/slate diamond with 'U' glyph
+                    hb.addDiamond(bx, by, 7.2f, Vec4{0.02f, 0.08f, 0.12f, 0.96f});
+                    hb.addDiamond(bx, by, 6.0f, Vec4{0.14f, 0.92f, 1.00f, 0.98f});
+                    hb.addText(bx - 2.4f, by - 3.3f, 0.95f, "U", Vec4{0.02f, 0.08f, 0.12f, 1.0f}, false);
+                } else if (b.kind == 27) {
+                    // Grand Theft City Academy School: bright school-bus yellow square with 'S' glyph
+                    hb.addRect(bx - 6.0f, by - 6.0f, 12.0f, 12.0f, Vec4{0.12f, 0.08f, 0.01f, 0.95f});
+                    hb.addRect(bx - 5.0f, by - 5.0f, 10.0f, 10.0f, Vec4{1.00f, 0.84f, 0.10f, 0.99f});
+                    hb.addText(bx - 2.5f, by - 3.4f, 0.98f, "S", Vec4{0.10f, 0.06f, 0.01f, 1.0f}, false);
                 }
             }
 
@@ -6561,7 +6573,8 @@ struct VulkanRenderer::Impl {
                 MeshID::JewelryStore, MeshID::CornerStore, MeshID::BridgeDeck,
                 MeshID::PierWood, MeshID::EnterableHall, MeshID::PoliceStation,
                 MeshID::Hospital, MeshID::GraveMausoleum, MeshID::BeachBar,
-                MeshID::HotelCasino, MeshID::SeaCave
+                MeshID::HotelCasino, MeshID::SeaCave, MeshID::SchoolBuilding,
+                MeshID::UndergroundBase
             };
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeDepthPrepass);
             for (MeshID mid : kPrepassMeshes) {

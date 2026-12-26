@@ -127,6 +127,12 @@ enum class MeshID : uint32_t {
     SeaCave,
     CoralReefCluster,
     Fish,
+    ParkElevatorPavilion,
+    ParkElevatorCabin,
+    UndergroundBase,
+    AnimalSloth,
+    SchoolBuilding,
+    WeaponLaserGun,
     WaterGrid,
     TerrainPatch,
     DecalCube,
@@ -326,7 +332,8 @@ enum class WeaponType : uint32_t {
     Pistol = 0,
     AssaultRifle = 1,
     Shotgun = 2,
-    RocketLauncher = 3
+    RocketLauncher = 3,
+    LaserGun = 4
 };
 
 struct MinimapBlip {

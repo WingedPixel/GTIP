@@ -500,6 +500,87 @@ void applyHumanSkinning(inout vec3 pos, inout vec3 nrm, vec4 boneData, vec4 anim
         return;
     }
 
+    // Mode 6 (animParams.w >= 5.5): Prone Human Swimming Animation (Freestyle Arm Strokes + Flutter Kick!)
+    if (animParams.w >= 5.5) {
+        int boneId = int(boneData.x + 0.5);
+        float phase = animParams.x;
+        float amp   = clamp(animParams.y, 0.25, 1.35);
+        vec3 pelvis = vec3(0.0, 0.92, 0.0);
+        vec3 neck   = vec3(0.0, 1.48, 0.0);
+        vec3 shL    = vec3(-0.22, 1.42, 0.0);
+        vec3 shR    = vec3( 0.22, 1.42, 0.0);
+        vec3 elbL   = vec3(-0.26, 1.12, 0.0);
+        vec3 elbR   = vec3( 0.26, 1.12, 0.0);
+        vec3 hipL   = vec3(-0.11, 0.92, 0.0);
+        vec3 hipR   = vec3( 0.11, 0.92, 0.0);
+        vec3 kneeL  = vec3(-0.11, 0.48, 0.0);
+        vec3 kneeR  = vec3( 0.11, 0.48, 0.0);
+
+        // Local limb motion before pitching torso horizontal into the water
+        if (boneId == 2) {
+            // Keep head lifted comfortably above the waterline looking forward!
+            float headLift = -1.06 + sin(phase) * 0.08 * amp;
+            float headTurn = sin(phase) * 0.16 * amp;
+            pos = rotYAround(rotXAround(pos, neck, headLift), neck, headTurn);
+            nrm = normalize(rotYDir(rotXDir(nrm, headLift), headTurn));
+        } else if (boneId == 3 || boneId == 4) {
+            // Left arm freestyle reach-and-pull sweep
+            float sL = sin(phase);
+            float cL = cos(phase);
+            float armPitch = -1.75 + sL * 1.18 * amp;
+            float armOut   = -0.24 - max(0.0, cL) * 0.34 * amp;
+            if (boneId == 4) {
+                float eFlex = -0.35 - max(0.0, -cL) * 0.65 * amp;
+                pos = rotXAround(pos, elbL, eFlex);
+                nrm = rotXDir(nrm, eFlex);
+            }
+            pos = rotXAround(rotZAround(pos, shL, armOut), shL, armPitch);
+            nrm = normalize(rotXDir(rotZDir(nrm, armOut), armPitch));
+        } else if (boneId == 5 || boneId == 6) {
+            // Right arm opposite-phase freestyle stroke
+            float sR = sin(phase + PI);
+            float cR = cos(phase + PI);
+            float armPitch = -1.75 + sR * 1.18 * amp;
+            float armOut   =  0.24 + max(0.0, cR) * 0.34 * amp;
+            if (boneId == 6) {
+                float eFlex = -0.35 - max(0.0, -cR) * 0.65 * amp;
+                pos = rotXAround(pos, elbR, eFlex);
+                nrm = rotXDir(nrm, eFlex);
+            }
+            pos = rotXAround(rotZAround(pos, shR, armOut), shR, armPitch);
+            nrm = normalize(rotXDir(rotZDir(nrm, armOut), armPitch));
+        } else if (boneId == 7 || boneId == 8) {
+            // Left leg lively flutter kick
+            float kickL = sin(phase * 2.2) * 0.36 * amp;
+            if (boneId == 8) {
+                float kFlex = 0.22 + max(0.0, kickL) * 0.45;
+                pos = rotXAround(pos, kneeL, kFlex);
+                nrm = rotXDir(nrm, kFlex);
+            }
+            pos = rotXAround(pos, hipL, kickL);
+            nrm = normalize(rotXDir(nrm, kickL));
+        } else if (boneId == 9 || boneId == 10) {
+            // Right leg opposite flutter kick
+            float kickR = -sin(phase * 2.2) * 0.36 * amp;
+            if (boneId == 10) {
+                float kFlex = 0.22 + max(0.0, kickR) * 0.45;
+                pos = rotXAround(pos, kneeR, kFlex);
+                nrm = rotXDir(nrm, kFlex);
+            }
+            pos = rotXAround(pos, hipR, kickR);
+            nrm = normalize(rotXDir(nrm, kickR));
+        }
+
+        // Pitch entire swimmer prone (+72 deg forward around pelvis) + gentle freestyle shoulder roll & surface bob!
+        float pronePitch = 1.24;
+        float swimRoll   = sin(phase) * 0.16 * amp;
+        pos = rotXAround(pos, pelvis, pronePitch);
+        pos = rotZAround(pos, pelvis, swimRoll);
+        pos.y += 0.18 + sin(phase * 2.0) * 0.03 * amp;
+        nrm = normalize(rotZDir(rotXDir(nrm, pronePitch), swimRoll));
+        return;
+    }
+
     // Mode 5 (animParams.w >= 4.5): Smooth Sinusoidal Tropical Fish Swimming Tail Undulation!
     if (animParams.w >= 4.5) {
         float phase = animParams.x;
@@ -1262,13 +1343,14 @@ vec3 evalAtmosphericFogAndMist(vec3 color, vec3 worldPos, float viewDist, vec3 V
     float lightningFlash = clamp(scene.weatherParams.w, 0.0, 1.0);
 
     float fogDensity = max(scene.skyHorizonColor.w, 0.00015);
-    float maxFogDist = min(viewDist, 1450.0);
+    float maxFogDist = min(viewDist, 1750.0);
 
-    // Exponential height fog integrated along view ray
+    // Exponential height fog integrated along view ray (with low-altitude coastal sea-fog boost!)
     float hStart = max(camPos.y, 0.0);
     float hEnd   = max(worldPos.y, 0.0);
-    float heightFalloff = mix(0.018, 0.0085, max(fogWeather, rainInt * 0.75));
+    float heightFalloff = mix(0.018, 0.0078, max(fogWeather, rainInt * 0.75));
     float avgHeightFactor = 0.5 * (exp(-hStart * heightFalloff) + exp(-hEnd * heightFalloff));
+    float seaSurfaceMist = 1.0 + (0.48 * fogWeather + 0.22 * rainInt) * exp(-hEnd * 0.09);
 
     // 3D Drifting Marine Fog Banks during Foggy or Rainy weather
     float bankMod = 1.0;
@@ -1282,14 +1364,16 @@ vec3 evalAtmosphericFogAndMist(vec3 color, vec3 worldPos, float viewDist, vec3 V
         bankMod = mix(1.0 - bankAmp * 0.45, 1.0 + bankAmp * 0.75, wisp);
     }
 
-    float fogFactor = 1.0 - exp(-maxFogDist * fogDensity * avgHeightFactor * 1.18 * bankMod);
-    fogFactor = clamp(fogFactor, 0.0, mix(0.92, 0.985, fogWeather));
+    float fogFactor = 1.0 - exp(-maxFogDist * fogDensity * avgHeightFactor * seaSurfaceMist * 1.24 * bankMod);
+    // Smooth far-horizon aerial perspective dissolve so distant ocean & terrain merge seamlessly into the sky!
+    float horizonDissolve = smoothstep(950.0, 1720.0, viewDist) * mix(0.75, 1.0, max(fogWeather, rainInt * 0.6));
+    fogFactor = clamp(max(fogFactor, horizonDissolve), 0.0, mix(0.985, 0.999, max(fogWeather, rainInt * 0.5)));
 
     float sunCos = max(dot(rayDir, sunDir), 0.0);
     float sunCos3 = sunCos * sunCos * sunCos;
     float sunGlow = sunCos3 * sunCos3; // sunCos^6 without transcendental pow()
     vec3 fogColor = mix(horizonCol, zenithCol * 0.78, clamp(rayDir.y * 1.8, 0.0, 1.0));
-    fogColor += sunCol * (sunInt * sunUp * sunGlow * mix(0.35, 0.16, max(fogWeather, rainInt)));
+    fogColor += sunCol * (sunInt * sunUp * sunGlow * mix(0.35, 0.12, max(fogWeather, rainInt)));
     fogColor += vec3(0.32, 0.40, 0.58) * (lightningFlash * 0.45);
 
     return mix(color, fogColor, fogFactor);

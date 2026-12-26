@@ -108,6 +108,8 @@ void main() {
     outVelocity = (currNDC - prevNDC) * 0.5;
 
     vec3 camPos = scene.cameraPosTime.xyz;
+    // Skip ocean surface when camera is inside a deep subterranean underground base below sea level
+    if (camPos.y < -1.5) discard;
     float time = scene.cameraPosTime.w;
     vec3 toCam = camPos - vWorldPos;
     float camDist = length(toCam);
@@ -261,13 +263,21 @@ void main() {
         }
     }
 
+    // Attenuate sun glitter & clear-sky reflections in Foggy/Rainy weather so blinding glare never punches through sea fog!
+    float fogWeather = clamp(scene.weatherParams.z, 0.0, 1.0);
+    float rainInt    = clamp(scene.weatherParams.x, 0.0, 1.0);
+    float fogSunDim  = 1.0 - clamp(fogWeather * 0.90 + rainInt * 0.62, 0.0, 0.96);
+
+    vec3 fogReflTint = mix(scene.skyHorizonColor.rgb, scene.skyZenithColor.rgb * 0.85, 0.35);
+    reflectionCol = mix(reflectionCol, fogReflTint, clamp(fogWeather * 0.76 + rainInt * 0.38, 0.0, 0.88));
+
     // Distance-antialiased GGX sun glitter sparkle across waves
     vec3 H = normalize(V + sunDir);
     float NdotH = max(dot(N, H), 0.0);
     float NdotL = max(dot(N, sunDir), 0.0);
     float glitterSharp = D_GGX_Water(NdotH, roughSharp) * 0.14;
     float glitterBroad = D_GGX_Water(NdotH, roughBroad) * 0.055;
-    vec3 sunGlitter = sunCol * (sunInt * sunUp * (glitterSharp + glitterBroad) * NdotL);
+    vec3 sunGlitter = sunCol * (sunInt * sunUp * fogSunDim * (glitterSharp + glitterBroad) * NdotL);
 
     // Dynamic light reflections on harbor water (with physical spotlight cone enforcement! Graphics #21)
     vec3 dynWaterSpec = vec3(0.0);

@@ -7150,6 +7150,318 @@ MeshData buildFish() {
 }
 
 // ============================================================================
+// 11d. Central Park Secret Base Elevator, Large Underground Command Base,
+//      Wandering Sloth & Grand Theft City Academy School
+// ============================================================================
+MeshData buildParkElevatorPavilion() {
+    MeshBuilder mb;
+    const Vec3 steelDark{0.18f, 0.21f, 0.26f};
+    const Vec3 steelLight{0.58f, 0.64f, 0.70f};
+    const Vec3 cyanGlow{0.16f, 0.96f, 1.00f};
+    const Vec3 glassTint{0.28f, 0.56f, 0.68f};
+    const Vec4 trim = solidTrimBone();
+    const Vec4 inB  = indoorBone();
+
+    // Surface brushed-steel base surround (leaving open center shaft cutout [-1.75..+1.75] & front doorway +Z!)
+    mb.addBox({-2.55f, -0.20f, -2.55f}, { 2.55f, 0.14f, -1.78f}, steelDark, 1.5f, 0.5f, 0.72f, 0.90f, false, trim);
+    mb.addBox({-2.55f, -0.20f, -1.78f}, {-1.78f, 0.14f,  2.55f}, steelDark, 0.5f, 1.5f, 0.72f, 0.90f, false, trim);
+    mb.addBox({ 1.78f, -0.20f, -1.78f}, { 2.55f, 0.14f,  2.55f}, steelDark, 0.5f, 1.5f, 0.72f, 0.90f, false, trim);
+    mb.addBox({-2.55f, -0.20f,  1.88f}, { 2.55f, 0.08f,  2.85f}, steelLight, 1.5f, 0.5f, 0.78f, 0.94f, false, trim);
+
+    // 4 Corner Brushed-Steel Columns + Illuminated Cyan Vertical Light Strips extending 24m down the shaft!
+    for (float sx : {-2.05f, 2.05f}) {
+        for (float sz : {-2.05f, 2.05f}) {
+            mb.addBox({sx - 0.24f, -24.0f, sz - 0.24f}, {sx + 0.24f, 4.35f, sz + 0.24f}, steelDark, 0.4f, 6.0f, 0.68f, 0.94f, false, inB);
+            mb.addBox({sx - 0.06f, -23.0f, sz - 0.06f}, {sx + 0.06f, 4.10f, sz + 0.06f}, cyanGlow, 0.1f, 6.0f, 1.00f, 1.00f, false, inB);
+        }
+    }
+    // Back & Side armored glass-and-steel pavilion walls (open South +Z entrance!)
+    mb.addBox({-2.05f, 0.14f, -2.18f}, { 2.05f, 4.15f, -1.96f}, glassTint, 1.5f, 1.5f, 0.78f, 0.96f, false, trim);
+    mb.addBox({-2.18f, 0.14f, -2.05f}, {-1.96f, 4.15f,  2.05f}, glassTint, 1.5f, 1.5f, 0.78f, 0.96f, false, trim);
+    mb.addBox({ 1.96f, 0.14f, -2.05f}, { 2.18f, 4.15f,  2.05f}, glassTint, 1.5f, 1.5f, 0.78f, 0.96f, false, trim);
+
+    // Sleek cantilevered roof canopy + glowing cyan header bar & rooftop beacon antenna
+    mb.addBox({-2.65f, 4.15f, -2.65f}, { 2.65f, 4.55f,  2.65f}, steelDark,  2.0f, 2.0f, 0.80f, 0.96f, true, trim);
+    mb.addBox({-2.72f, 4.55f, -2.72f}, { 2.72f, 4.72f,  2.72f}, steelLight, 2.0f, 2.0f, 0.86f, 0.98f, true, trim);
+    mb.addBox({-1.95f, 3.65f,  2.02f}, { 1.95f, 4.10f,  2.26f}, cyanGlow,   1.5f, 0.3f, 1.00f, 1.00f, false, trim);
+
+    // Vertical illuminated shaft collar rings spaced every 3m underground so riding down feels super dramatic!
+    for (int r = 1; r <= 7; ++r) {
+        float ry = -float(r) * 3.0f;
+        mb.addBox({-2.20f, ry - 0.12f, -2.20f}, { 2.20f, ry + 0.12f, -1.95f}, steelLight, 1.0f, 0.2f, 0.72f, 0.92f, false, inB);
+        mb.addBox({-2.20f, ry - 0.12f, -2.20f}, {-1.95f, ry + 0.12f,  2.20f}, steelLight, 1.0f, 0.2f, 0.72f, 0.92f, false, inB);
+        mb.addBox({ 1.95f, ry - 0.12f, -2.20f}, { 2.20f, ry + 0.12f,  2.20f}, steelLight, 1.0f, 0.2f, 0.72f, 0.92f, false, inB);
+        mb.addBox({-1.85f, ry - 0.05f, -1.96f}, { 1.85f, ry + 0.05f, -1.88f}, cyanGlow,   1.0f, 0.1f, 1.00f, 1.00f, false, inB);
+    }
+
+    return std::move(mb.data);
+}
+
+MeshData buildParkElevatorCabin() {
+    MeshBuilder mb;
+    const Vec3 deckSteel{0.26f, 0.30f, 0.36f};
+    const Vec3 chrome{0.82f, 0.86f, 0.92f};
+    const Vec3 cyanGlow{0.18f, 0.96f, 1.00f};
+    const Vec4 inB = indoorBone();
+
+    // Heavy hydraulic elevator floor platform (top flush at y = 0.12m)
+    mb.addBox({-1.72f, -0.35f, -1.72f}, {1.72f, 0.12f, 1.72f}, deckSteel, 1.5f, 1.5f, 0.76f, 0.94f, true, inB);
+    // Glowing cyan perimeter floor strip
+    mb.addBox({-1.76f, 0.06f, -1.76f}, {1.76f, 0.14f, -1.66f}, cyanGlow, 1.0f, 0.1f, 1.0f, 1.0f, false, inB);
+    mb.addBox({-1.76f, 0.06f,  1.66f}, {1.76f, 0.14f,  1.76f}, cyanGlow, 1.0f, 0.1f, 1.0f, 1.0f, false, inB);
+    // Corner chrome vertical struts, waist safety rail (back/left/right; open South +Z!) & overhead LED ceiling ring
+    for (float sx : {-1.62f, 1.62f}) {
+        for (float sz : {-1.62f, 1.62f}) {
+            mb.addCylinder({sx, 0.12f, sz}, {sx, 3.15f, sz}, 0.065f, 0.065f, 8, chrome, false, false, 0.84f, 0.98f, 1.0f, inB, inB);
+        }
+    }
+    mb.addBox({-1.64f, 0.96f, -1.66f}, { 1.64f, 1.06f, -1.58f}, chrome, 1.0f, 0.1f, 0.88f, 1.0f, true, inB);
+    mb.addBox({-1.66f, 0.96f, -1.64f}, {-1.58f, 1.06f,  1.64f}, chrome, 0.1f, 1.0f, 0.88f, 1.0f, true, inB);
+    mb.addBox({ 1.58f, 0.96f, -1.64f}, { 1.66f, 1.06f,  1.64f}, chrome, 0.1f, 1.0f, 0.88f, 1.0f, true, inB);
+    mb.addBox({-1.72f, 3.12f, -1.72f}, { 1.72f, 3.30f,  1.72f}, deckSteel, 1.5f, 1.5f, 0.82f, 0.96f, true, inB);
+    mb.addBox({-1.10f, 3.04f, -1.10f}, { 1.10f, 3.12f,  1.10f}, cyanGlow,  1.0f, 1.0f, 1.00f, 1.00f, true, inB);
+    return std::move(mb.data);
+}
+
+// Huge Secret Subterranean Command Bunker (scaled to {54m, 10.2m, 44m}, ALL indoorBone!)
+MeshData buildUndergroundBase() {
+    MeshBuilder mb;
+    const Vec3 concFloor{0.24f, 0.26f, 0.29f};
+    const Vec3 concWall{0.32f, 0.35f, 0.39f};
+    const Vec3 steelRib{0.18f, 0.20f, 0.24f};
+    const Vec3 hazardYel{0.94f, 0.74f, 0.12f};
+    const Vec3 cyanGlow{0.16f, 0.94f, 1.00f};
+    const Vec3 emeraldGlow{0.16f, 0.96f, 0.56f};
+    const Vec3 amberGlow{1.00f, 0.66f, 0.16f};
+    const Vec3 whiteLed{0.94f, 0.98f, 1.00f};
+    const Vec3 crateOliv{0.28f, 0.34f, 0.26f};
+    const Vec4 inB = indoorBone();
+
+    // 1. Sealed Bunker Floor, Ceiling & 4 Thick Reinforced Concrete Perimeter Walls
+    mb.addBox({-0.50f, -0.05f, -0.50f}, { 0.50f, 0.015f,  0.50f}, concFloor, 8.0f, 8.0f, 0.78f, 0.94f, false, inB);
+    mb.addBox({-0.50f,  0.96f, -0.50f}, { 0.50f, 1.05f,   0.50f}, concWall * 0.85f, 8.0f, 8.0f, 0.80f, 0.96f, true, inB);
+    mb.addBox({-0.52f,  0.00f, -0.52f}, { 0.52f, 1.00f,  -0.48f}, concWall,  6.0f, 2.0f, 0.74f, 0.94f, false, inB);
+    mb.addBox({-0.52f,  0.00f,  0.48f}, { 0.52f, 1.00f,   0.52f}, concWall,  6.0f, 2.0f, 0.74f, 0.94f, false, inB);
+    mb.addBox({-0.52f,  0.00f, -0.48f}, {-0.48f, 1.00f,   0.48f}, concWall * 0.95f, 6.0f, 2.0f, 0.74f, 0.94f, false, inB);
+    mb.addBox({ 0.48f,  0.00f, -0.48f}, { 0.52f, 1.00f,   0.48f}, concWall * 0.95f, 6.0f, 2.0f, 0.74f, 0.94f, false, inB);
+
+    // 2. Heavy Steel Structural Blast Ribs & 9 Bright Recessed Ceiling LED Light Panels
+    for (float rx : {-0.36f, -0.18f, 0.0f, 0.18f, 0.36f}) {
+        mb.addBox({rx - 0.016f, 0.88f, -0.48f}, {rx + 0.016f, 0.96f,  0.48f}, steelRib, 0.4f, 6.0f, 0.72f, 0.90f, true, inB);
+        mb.addBox({rx - 0.018f, 0.015f, -0.48f}, {rx + 0.018f, 0.92f, -0.44f}, steelRib, 0.4f, 2.0f, 0.72f, 0.90f, false, inB);
+        mb.addBox({rx - 0.018f, 0.015f,  0.44f}, {rx + 0.018f, 0.92f,  0.48f}, steelRib, 0.4f, 2.0f, 0.72f, 0.90f, false, inB);
+    }
+    for (float lx : {-0.27f, 0.0f, 0.27f}) {
+        for (float lz : {-0.28f, 0.0f, 0.28f}) {
+            mb.addBox({lx - 0.06f, 0.942f, lz - 0.05f}, {lx + 0.06f, 0.962f, lz + 0.05f}, whiteLed, 1.0f, 1.0f, 1.00f, 1.00f, true, inB);
+        }
+    }
+
+    // 3. Yellow Hazard Floor Walkway Strips & Glowing Cyan Data Conduits leading from East Elevator Bay to Command Center!
+    mb.addBox({-0.38f, 0.016f, -0.065f}, {0.42f, 0.019f, -0.052f}, hazardYel, 6.0f, 0.15f, 0.88f, 0.98f, false, inB);
+    mb.addBox({-0.38f, 0.016f,  0.052f}, {0.42f, 0.019f,  0.065f}, hazardYel, 6.0f, 0.15f, 0.88f, 0.98f, false, inB);
+    mb.addBox({-0.38f, 0.016f, -0.008f}, {0.32f, 0.018f,  0.008f}, cyanGlow,  6.0f, 0.10f, 1.00f, 1.00f, false, inB);
+
+    // 4. Centerpiece Holographic 3D City Tactical Command Table!
+    mb.addCylinder({-0.04f, 0.015f, 0.0f}, {-0.04f, 0.115f, 0.0f}, 0.088f, 0.095f, 16, steelRib, false, true, 0.78f, 0.96f, 1.0f, inB, inB);
+    mb.addCylinder({-0.04f, 0.115f, 0.0f}, {-0.04f, 0.128f, 0.0f}, 0.096f, 0.096f, 16, cyanGlow, true, true, 1.00f, 1.00f, 1.0f, inB, inB);
+    // Glowing miniature emerald/cyan holographic skyline towers hovering over the tactical map!
+    const float holoOffs[5][3] = {
+        {-0.04f, 0.00f, 0.085f}, {-0.07f, -0.03f, 0.065f}, {-0.01f, -0.02f, 0.072f},
+        {-0.06f, 0.03f, 0.052f}, {-0.02f,  0.03f, 0.060f}
+    };
+    for (int h = 0; h < 5; ++h) {
+        mb.addBox({holoOffs[h][0] - 0.008f, 0.130f, holoOffs[h][1] - 0.008f},
+                  {holoOffs[h][0] + 0.008f, 0.130f + holoOffs[h][2], holoOffs[h][1] + 0.008f},
+                  (h & 1) ? emeraldGlow : cyanGlow, 0.5f, 1.0f, 1.00f, 1.00f, false, inB);
+    }
+
+    // 5. Flanking Multi-Monitor Surveillance Console Desks (North & South of Command Table)
+    for (float sz : {-0.26f, 0.26f}) {
+        mb.addBox({-0.18f, 0.015f, sz - 0.026f}, {0.12f, 0.105f, sz + 0.026f}, steelRib, 2.0f, 0.5f, 0.74f, 0.92f, false, inB);
+        for (int m = 0; m < 4; ++m) {
+            float mx = lerpf(-0.14f, 0.08f, float(m) / 3.0f);
+            mb.addBox({mx - 0.026f, 0.115f, sz - 0.006f}, {mx + 0.026f, 0.210f, sz + 0.006f}, (m % 2 == 0) ? cyanGlow : emeraldGlow, 0.8f, 0.8f, 1.00f, 1.00f, false, inB);
+        }
+    }
+
+    // 6. Bank of 6 Glowing Mainframe Server Racks along the West Wall (x = -0.43)
+    for (int s = 0; s < 6; ++s) {
+        float sz = lerpf(-0.36f, 0.36f, float(s) / 5.0f);
+        mb.addBox({-0.46f, 0.015f, sz - 0.042f}, {-0.39f, 0.34f, sz + 0.042f}, steelRib, 0.6f, 1.5f, 0.70f, 0.90f, false, inB);
+        mb.addBox({-0.392f, 0.05f, sz - 0.032f}, {-0.386f, 0.31f, sz + 0.032f}, (s % 3 == 0) ? amberGlow : cyanGlow, 0.4f, 2.0f, 1.00f, 1.00f, false, inB);
+    }
+
+    // 7. Armory Tactical Crates & Illuminated Bunker Wall Sign Strips along North/South Walls
+    for (float cx : {-0.30f, -0.22f, 0.20f, 0.28f}) {
+        mb.addBox({cx - 0.030f, 0.015f, -0.45f}, {cx + 0.030f, 0.145f, -0.37f}, crateOliv, 1.0f, 1.0f, 0.72f, 0.90f, false, inB);
+        mb.addBox({cx - 0.026f, 0.015f,  0.37f}, {cx + 0.026f, 0.135f,  0.45f}, crateOliv * 0.92f, 1.0f, 1.0f, 0.72f, 0.90f, false, inB);
+    }
+    mb.addBox({-0.46f, 0.56f, -0.478f}, {0.46f, 0.59f, -0.470f}, cyanGlow, 6.0f, 0.1f, 1.0f, 1.0f, false, inB);
+    mb.addBox({-0.46f, 0.56f,  0.470f}, {0.46f, 0.59f,  0.478f}, cyanGlow, 6.0f, 0.1f, 1.0f, 1.0f, false, inB);
+
+    // 8. East Elevator Arrival Pad Frame (x_norm = +0.333 -> matches Surface Elevator at x = -126.0!)
+    mb.addBox({0.285f, 0.016f, -0.095f}, {0.385f, 0.024f,  0.095f}, hazardYel, 1.0f, 1.0f, 0.88f, 0.98f, false, inB);
+    mb.addBox({0.295f, 0.024f, -0.085f}, {0.375f, 0.028f,  0.085f}, steelRib,  1.0f, 1.0f, 0.80f, 0.94f, false, inB);
+    return std::move(mb.data);
+}
+
+// Sculpted Shaggy Three-Toed City Sloth (Mode 4 quadruped articulated slow-amble!)
+MeshData buildAnimalSloth() {
+    MeshBuilder mb;
+    const Vec3 furMid{0.46f, 0.39f, 0.32f};
+    const Vec3 furDark{0.31f, 0.26f, 0.21f};
+    const Vec3 faceCream{0.86f, 0.81f, 0.72f};
+    const Vec3 eyeBand{0.20f, 0.16f, 0.13f};
+    const Vec3 noseDark{0.10f, 0.09f, 0.09f};
+    const Vec3 clawIvory{0.88f, 0.84f, 0.74f};
+
+    const Vec4 bodyB = animalBone(0, 0.45f, 0.0f, 0.0f);
+    const Vec4 headB = animalBone(5, 0.52f, 0.32f, 1.0f);
+    const Vec4 tailB = animalBone(6, 0.44f, -0.34f, 0.8f);
+
+    // Rounded shaggy sloth torso & fuzzy hunched back
+    mb.addEllipsoid({0.0f, 0.44f,  0.00f}, {0.24f, 0.22f, 0.38f}, 9, 12, furMid,  0.03f, 6101u, 0.72f, 0.96f, bodyB);
+    mb.addEllipsoid({0.0f, 0.52f,  0.10f}, {0.20f, 0.16f, 0.24f}, 7, 10, furDark, 0.025f,6102u, 0.74f, 0.96f, bodyB);
+    // Stubby fuzzy sloth tail
+    mb.addEllipsoid({0.0f, 0.42f, -0.38f}, {0.065f, 0.065f, 0.09f}, 6, 8, furDark, 0.01f, 6103u, 0.74f, 0.94f, tailB);
+
+    // Cute rounded sloth head, pale cream face mask, iconic dark eye patches & button nose!
+    mb.addEllipsoid({0.0f, 0.55f, 0.38f}, {0.165f, 0.150f, 0.155f}, 8, 12, furMid,    0.015f, 6104u, 0.78f, 0.98f, headB);
+    mb.addEllipsoid({0.0f, 0.54f, 0.45f}, {0.132f, 0.115f, 0.092f}, 8, 10, faceCream, 0.0f,   1u,    0.88f, 1.00f, headB);
+    mb.addEllipsoid({0.0f, 0.52f, 0.535f},{0.032f, 0.024f, 0.024f}, 6, 8,  noseDark,  0.0f,   1u,    0.90f, 1.00f, headB);
+    for (float sx : {-1.0f, 1.0f}) {
+        mb.addEllipsoid({sx * 0.068f, 0.56f, 0.505f}, {0.044f, 0.028f, 0.028f}, 6, 8, eyeBand,  0.0f, 1u, 0.84f, 0.98f, headB);
+        mb.addEllipsoid({sx * 0.066f, 0.565f,0.526f}, {0.016f, 0.016f, 0.016f}, 5, 6, noseDark, 0.0f, 1u, 0.92f, 1.00f, headB);
+    }
+
+    // 4 Long Lanky Reaching Sloth Limbs + 3 Curved Pale Claws on every paw!
+    struct SlothLimb { int part; float x, z, lenY; };
+    const SlothLimb limbs[4] = {
+        {1, -0.22f,  0.22f, 0.46f}, // Front-Left (extra long!)
+        {2,  0.22f,  0.22f, 0.46f}, // Front-Right
+        {3, -0.20f, -0.22f, 0.40f}, // Back-Left
+        {4,  0.20f, -0.22f, 0.40f}  // Back-Right
+    };
+    for (const auto& lm : limbs) {
+        Vec4 bTop = animalBone(lm.part, lm.lenY, lm.z, 0.15f);
+        Vec4 bBot = animalBone(lm.part, lm.lenY, lm.z, 1.00f);
+        float outX = (lm.x < 0.0f ? -0.08f : 0.08f);
+        mb.addCylinder({lm.x, lm.lenY, lm.z}, {lm.x + outX, 0.06f, lm.z + 0.06f}, 0.072f, 0.052f, 8, furDark, true, true, 0.72f, 0.94f, 1.0f, bTop, bBot);
+        // 3 iconic curved three-toed sloth claws!
+        for (float cx : {-0.028f, 0.0f, 0.028f}) {
+            mb.addCylinder({lm.x + outX + cx, 0.06f, lm.z + 0.06f},
+                           {lm.x + outX + cx, 0.01f, lm.z + 0.16f}, 0.012f, 0.004f, 5, clawIvory, false, true, 0.86f, 1.00f, 1.0f, bBot, bBot);
+        }
+    }
+    return std::move(mb.data);
+}
+
+// Grand Theft City Academy School (scaled to {38m, 16m, 26m}, walk-in furnished classrooms + clock bell tower!)
+MeshData buildSchoolBuilding() {
+    MeshBuilder mb;
+    const Vec3 brickWarm{0.68f, 0.25f, 0.18f};
+    const Vec3 limestone{0.92f, 0.89f, 0.82f};
+    const Vec3 roofSlate{0.22f, 0.25f, 0.30f};
+    const Vec3 schoolYel{0.98f, 0.80f, 0.12f};
+    const Vec3 goldBell{0.94f, 0.76f, 0.24f};
+    const Vec3 floorTile{0.84f, 0.82f, 0.76f};
+    const Vec3 deskWood{0.72f, 0.52f, 0.30f};
+    const Vec3 chalkGreen{0.12f, 0.34f, 0.18f};
+    const Vec3 wallCream{0.95f, 0.93f, 0.88f};
+    const Vec3 ledWhite{1.00f, 0.98f, 0.92f};
+    const Vec4 trim = solidTrimBone();
+    const Vec4 inB  = indoorBone();
+
+    // 1. Exterior Ground-Floor Walk-In Brick Shell (y in [0.0, 0.42], wide school entrance doorHalfW = 0.16!)
+    addExteriorGroundFloorWalls(mb, -0.49f, 0.49f, -0.49f, 0.48f, 0.456f, 0.00f, 0.42f, 0.16f,
+                                brickWarm, 4.0f, 4.0f, 1.2f, rigidBone(), limestone, 0.76f, 0.96f);
+    // Cream limestone entrance portico columns & triangular pediment
+    for (float cx : {-0.20f, -0.14f, 0.14f, 0.20f}) {
+        mb.addCylinder({cx, 0.00f, 0.54f}, {cx, 0.42f, 0.54f}, 0.018f, 0.016f, 10, limestone, false, false, 0.82f, 0.98f, 1.0f, trim, trim);
+    }
+    mb.addBox({-0.24f, 0.40f, 0.47f}, {0.24f, 0.46f, 0.57f}, limestone, 2.0f, 0.4f, 0.86f, 0.98f, true, trim);
+    mb.addBox({-0.21f, 0.46f, 0.48f}, {0.21f, 0.50f, 0.56f}, schoolYel, 1.5f, 0.2f, 0.92f, 1.00f, true, trim);
+
+    // 2. Upper Classroom Story (y in [0.42..0.76], illuminated classroom windows!) & Slate Roof + Bell Clock Tower!
+    mb.addBox({-0.505f, 0.41f, -0.505f}, {0.505f, 0.44f, 0.500f}, limestone, 4.0f, 0.2f, 0.84f, 0.98f, true, trim);
+    mb.addArchitecturalBox({-0.485f, 0.44f, -0.485f}, {0.485f, 0.74f, 0.485f}, brickWarm, 4.0f, 3.0f, 2.0f, 0.78f, 0.96f);
+    mb.addBox({-0.510f, 0.74f, -0.510f}, {0.510f, 0.775f, 0.510f}, limestone, 4.0f, 0.2f, 0.86f, 0.98f, true, trim);
+    mb.addFrustum(0.0f, 0.0f, 0.775f, 0.865f, 0.50f, 0.50f, 0.36f, 0.34f, roofSlate, 3.0f, 1.0f, 0.78f, 0.96f, true, false, trim);
+
+    // Iconic Rooftop White School Bell & Clock Cupola Tower (y in [0.85..1.00])!
+    mb.addBox({-0.085f, 0.84f, -0.085f}, {0.085f, 0.935f, 0.085f}, limestone, 1.0f, 1.0f, 0.86f, 0.98f, false, trim);
+    // Clock faces on front & back of tower
+    mb.addEllipsoid({0.0f, 0.895f,  0.088f}, {0.042f, 0.032f, 0.008f}, 6, 10, ledWhite, 0.0f, 1u, 0.96f, 1.0f, trim);
+    mb.addEllipsoid({0.0f, 0.895f, -0.088f}, {0.042f, 0.032f, 0.008f}, 6, 10, ledWhite, 0.0f, 1u, 0.96f, 1.0f, trim);
+    mb.addFrustum(0.0f, 0.0f, 0.935f, 0.985f, 0.095f, 0.095f, 0.012f, 0.012f, goldBell, 1.0f, 0.5f, 0.92f, 1.00f, true, false, trim);
+    mb.addCylinder({0.0f, 0.980f, 0.0f}, {0.0f, 1.000f, 0.0f}, 0.008f, 0.003f, 6, goldBell, false, true, 0.95f, 1.0f, 1.0f, trim, trim);
+
+    // 3. Walk-In Furnished School Classrooms (ALL indoorBone -> 100% dry in rain!)
+    const float ix0 = -0.462f, ix1 = 0.462f, iz0 = -0.462f, iz1 = 0.454f;
+    const float fy = 0.015f, cy = 0.39f, wt = 0.018f;
+    mb.addBox({ix0 - wt, 0.001f, iz0 - wt}, {ix1 + wt, fy, iz1 + wt}, floorTile, 6.0f, 6.0f, 0.84f, 0.98f, false, inB);
+    mb.addBox({ix0 - wt, cy, iz0 - wt}, {ix1 + wt, 0.41f, iz1 + wt}, wallCream, 4.0f, 4.0f, 0.88f, 0.98f, true, inB);
+    mb.addBox({ix0 - wt, fy, iz0 - wt}, {ix1 + wt, cy, iz0}, wallCream, 3.0f, 1.5f, 0.80f, 0.96f, false, inB);
+    mb.addBox({ix0 - wt, fy, iz0}, {ix0, cy, iz1}, wallCream * 0.96f, 3.0f, 1.5f, 0.80f, 0.96f, false, inB);
+    mb.addBox({ix1, fy, iz0}, {ix1 + wt, cy, iz1}, wallCream * 0.96f, 3.0f, 1.5f, 0.80f, 0.96f, false, inB);
+    mb.addBox({ix0 - wt, fy, iz1}, {-0.16f, cy, iz1 + wt}, wallCream * 0.95f, 1.2f, 1.5f, 0.80f, 0.96f, false, inB);
+    mb.addBox({ 0.16f, fy, iz1}, {ix1 + wt, cy, iz1 + wt}, wallCream * 0.95f, 1.2f, 1.5f, 0.80f, 0.96f, false, inB);
+
+    // Twin Forest-Green Wall Chalkboards + Wooden Frames along the North wall (Left & Right Classrooms)
+    for (float bx : {-0.26f, 0.26f}) {
+        mb.addBox({bx - 0.14f, fy + 0.075f, iz0 + 0.004f}, {bx + 0.14f, fy + 0.215f, iz0 + 0.014f}, deskWood,   1.0f, 0.6f, 0.80f, 0.94f, false, inB);
+        mb.addBox({bx - 0.13f, fy + 0.085f, iz0 + 0.012f}, {bx + 0.13f, fy + 0.205f, iz0 + 0.019f}, chalkGreen, 1.0f, 0.6f, 0.78f, 0.92f, false, inB);
+        // Teacher's desk in front of each chalkboard
+        mb.addBox({bx - 0.06f, fy, iz0 + 0.08f}, {bx + 0.06f, fy + 0.055f, iz0 + 0.15f}, deskWood * 0.85f, 0.6f, 0.4f, 0.76f, 0.92f, false, inB);
+        // 2x3 rows of wooden student desks & chairs in each classroom!
+        for (int r = 0; r < 2; ++r) {
+            for (int c = -1; c <= 1; ++c) {
+                float dx = bx + float(c) * 0.085f;
+                float dz = iz0 + 0.26f + float(r) * 0.16f;
+                mb.addBox({dx - 0.028f, fy + 0.036f, dz - 0.028f}, {dx + 0.028f, fy + 0.048f, dz + 0.028f}, deskWood, 0.4f, 0.4f, 0.84f, 0.96f, true, inB);
+                mb.addBox({dx - 0.022f, fy, dz - 0.022f}, {dx + 0.022f, fy + 0.036f, dz + 0.022f}, roofSlate, 0.4f, 0.4f, 0.72f, 0.88f, false, inB);
+            }
+        }
+    }
+    // Bright fluorescent ceiling light panels inside the school
+    for (float lx : {-0.26f, 0.0f, 0.26f}) {
+        mb.addBox({lx - 0.06f, cy - 0.012f, -0.05f}, {lx + 0.06f, cy, 0.15f}, ledWhite, 1.0f, 1.0f, 1.00f, 1.00f, true, inB);
+    }
+
+    return std::move(mb.data);
+}
+
+// Sleek Sci-Fi Pulse Laser Gun (facing +Z, titanium/gunmetal receiver + glowing cyan energy coils & emitter!)
+MeshData buildWeaponLaserGun() {
+    MeshBuilder mb;
+    const Vec3 bodyWhite{0.86f, 0.89f, 0.94f};
+    const Vec3 gunmetal{0.18f, 0.20f, 0.25f};
+    const Vec3 copperCoil{0.82f, 0.48f, 0.20f};
+    const Vec3 plasmaCyan{0.14f, 0.96f, 1.00f};
+
+    // Main futuristic receiver chassis & ergonomic rear stock + pistol grip
+    mb.addBox({-0.055f, -0.045f, -0.22f}, {0.055f, 0.065f, 0.30f}, bodyWhite, 1.0f, 0.6f, 0.82f, 0.98f, true);
+    mb.addBox({-0.042f, -0.065f, -0.36f}, {0.042f, 0.042f, -0.20f}, gunmetal,  0.6f, 0.5f, 0.76f, 0.94f, true);
+    mb.addBox({-0.028f, -0.175f, -0.14f}, {0.028f, -0.040f, -0.06f}, gunmetal, 0.4f, 0.5f, 0.74f, 0.92f, true);
+    // Glowing underside energy cell battery pack
+    mb.addBox({-0.036f, -0.105f,  0.04f}, {0.036f, -0.042f, 0.22f}, plasmaCyan, 0.6f, 0.4f, 1.00f, 1.00f, true);
+
+    // Twin upper/lower rail barrels + 3 glowing cyan plasma accelerator coils + copper cooling rings!
+    mb.addCylinder({0.0f, 0.022f, 0.28f}, {0.0f, 0.022f, 0.74f}, 0.026f, 0.020f, 10, gunmetal, false, true, 0.80f, 0.96f);
+    mb.addCylinder({0.0f,-0.022f, 0.28f}, {0.0f,-0.022f, 0.66f}, 0.018f, 0.015f, 8,  gunmetal, false, true, 0.78f, 0.94f);
+    for (float cz : {0.36f, 0.48f, 0.60f}) {
+        mb.addCylinder({0.0f, 0.008f, cz - 0.022f}, {0.0f, 0.008f, cz + 0.022f}, 0.036f, 0.036f, 10, copperCoil, true, true, 0.86f, 1.00f);
+        mb.addCylinder({0.0f, 0.008f, cz + 0.024f}, {0.0f, 0.008f, cz + 0.056f}, 0.030f, 0.030f, 10, plasmaCyan, true, true, 1.00f, 1.00f);
+    }
+    // Glowing plasma emitter nozzle tip & top holographic rail optic!
+    mb.addEllipsoid({0.0f, 0.022f, 0.745f}, {0.024f, 0.024f, 0.032f}, 6, 8, plasmaCyan, 0.0f, 1u, 1.00f, 1.00f);
+    mb.addBox({-0.026f, 0.065f, -0.04f}, {0.026f, 0.105f, 0.14f}, gunmetal,   0.4f, 0.4f, 0.80f, 0.96f, true);
+    mb.addBox({-0.018f, 0.078f,  0.02f}, {0.018f, 0.098f, 0.12f}, plasmaCyan, 0.3f, 0.3f, 1.00f, 1.00f, false);
+    return std::move(mb.data);
+}
+
+// ============================================================================
 // 12. Centered Unit Cube [-0.5..+0.5]^3 for Deferred OBB Decal Projection
 // ============================================================================
 MeshData buildDecalCube() {
@@ -7270,9 +7582,15 @@ std::vector<MeshData> MeshGenerator::generateAllMeshes() {
     meshes[size_t(MeshID::DeliveryPackage)]   = buildDeliveryPackage();
     meshes[size_t(MeshID::RangerKiosk)]       = buildRangerKiosk();
     meshes[size_t(MeshID::SeaCave)]           = buildSeaCave();
-    meshes[size_t(MeshID::CoralReefCluster)]  = buildCoralReefCluster();
-    meshes[size_t(MeshID::Fish)]              = buildFish();
-    meshes[size_t(MeshID::WaterGrid)]         = buildWaterGrid();
+    meshes[size_t(MeshID::CoralReefCluster)]     = buildCoralReefCluster();
+    meshes[size_t(MeshID::Fish)]                 = buildFish();
+    meshes[size_t(MeshID::ParkElevatorPavilion)] = buildParkElevatorPavilion();
+    meshes[size_t(MeshID::ParkElevatorCabin)]    = buildParkElevatorCabin();
+    meshes[size_t(MeshID::UndergroundBase)]      = buildUndergroundBase();
+    meshes[size_t(MeshID::AnimalSloth)]          = buildAnimalSloth();
+    meshes[size_t(MeshID::SchoolBuilding)]       = buildSchoolBuilding();
+    meshes[size_t(MeshID::WeaponLaserGun)]       = buildWeaponLaserGun();
+    meshes[size_t(MeshID::WaterGrid)]            = buildWaterGrid();
     meshes[size_t(MeshID::TerrainPatch)]      = buildTerrainPatch();
     meshes[size_t(MeshID::DecalCube)]         = buildDecalCube();
 
