@@ -55,3 +55,8 @@ powershell -ExecutionPolicy Bypass -File build.ps1 -Config Release
 - **F10**: Simulated Gerstner Ocean & Harbor Water
 - **F11**: Physically Modelled Lens Flare, Anamorphic Glare & Bloom
 - **F12** / **Shift+F12**: Cycle 16 Live Offscreen & Post-Processing Buffer Visualizations (G-Buffer Albedo/Normals/PBR/Emissive/Velocity, Depth, SSAO, SSSS, SSR, Dynamic GI/Probe, Bloom, Glare/Flare Isolated, 2×2 CSM Cascades, 2×2 Split-Screen Inspector; **Backspace** resets to Final Output)
+
+## License
+
+This project is licensed under the **Apache License 2.0** — see [LICENSE](LICENSE) for full terms.
+
