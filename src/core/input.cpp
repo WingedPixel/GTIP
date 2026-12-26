@@ -12,6 +12,16 @@ void InputState::beginFrame() {
     m_mouseWheel = 0.0f;
 }
 
+void InputState::clearAll() {
+    m_down.fill(false);
+    m_prevDown.fill(false);
+    m_mouseDown.fill(false);
+    m_prevMouseDown.fill(false);
+    m_mouseDX = 0.0f;
+    m_mouseDY = 0.0f;
+    m_mouseWheel = 0.0f;
+}
+
 void InputState::onKeyDown(uint32_t vk) {
     if (vk < m_down.size()) {
         m_down[vk] = true;

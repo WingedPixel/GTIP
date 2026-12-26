@@ -15,7 +15,7 @@ layout(set = 1, binding = 0) uniform sampler2D uGBufAlbedo;
 layout(set = 1, binding = 1) uniform sampler2D uGBufNormal;
 layout(set = 1, binding = 2) uniform sampler2D uGBufMaterial;
 layout(set = 1, binding = 4) uniform sampler2D uDepthTex;
-layout(set = 1, binding = 5) uniform sampler2DArray uCsmShadowMap;
+layout(set = 1, binding = 5) uniform sampler2DArrayShadow uCsmShadowMap;
 layout(set = 1, binding = 7) uniform sampler2D uCloudTex;       // Half-res temporal SIGGRAPH volumetric clouds!
 layout(set = 1, binding = 8) uniform sampler2D uHdrSceneTex;
 layout(set = 1, binding = 9) uniform sampler2D uSsrTex;
@@ -50,7 +50,8 @@ float noise3D(vec3 p) {
 
 float henyeyGreenstein(float cosTheta, float g) {
     float g2 = g * g;
-    return (1.0 - g2) / max(4.0 * PI * pow(max(1.0 + g2 - 2.0 * g * cosTheta, 1e-4), 1.5), 1e-4);
+    float denom = max(1.0 + g2 - 2.0 * g * cosTheta, 1e-4);
+    return (1.0 - g2) / max(4.0 * PI * denom * sqrt(denom), 1e-4);
 }
 
 // Fast single-tap CSM lookup for volumetric sun shafts (god rays)
@@ -71,8 +72,8 @@ float sampleShadowFast(vec3 worldPos, float viewDist) {
     if (any(lessThan(shadowUV, vec2(0.002))) || any(greaterThan(shadowUV, vec2(0.998))) || lightNDC.z <= 0.0 || lightNDC.z >= 1.0) {
         return 1.0;
     }
-    float mapDepth = texture(uCsmShadowMap, vec3(shadowUV, float(cIdx))).r;
-    return (lightNDC.z - 0.0012 <= mapDepth) ? 1.0 : 0.0;
+    float mapDepth = texture(uCsmShadowMap, vec4(shadowUV, float(cIdx), clamp(lightNDC.z - 0.0012, 0.0, 1.0)));
+    return mapDepth;
 }
 
 vec3 evalStarfield(vec3 dir, float nightFactor, float time) {
@@ -156,7 +157,7 @@ void main() {
         vec3 moonDir = normalize(vec3(-sunDir.x, max(-sunDir.y, 0.28), -sunDir.z));
         float moonCos = max(dot(rayDir, moonDir), 0.0);
         float moonDisk = smoothstep(0.99945, 0.99975, moonCos) * 3.5;
-        float moonHalo = pow(moonCos, 32.0) * 0.22;
+        float moonHalo = pow8(pow2(pow2(moonCos))) * 0.22;
         sky += vec3(0.75, 0.84, 1.0) * (moonDisk + moonHalo) * nightFactor * clearSkyMask;
 
         // Subtle lightning flash brightening the stormy upper sky
@@ -197,7 +198,7 @@ void main() {
                 float sLinZ = linearizeDepth(texture(uDepthTex, sUV).r);
                 vec3 sN = normalize(texture(uGBufNormal, sUV).xyz);
                 float dWeight = exp(-abs(sLinZ - centerLinZ) / max(centerLinZ * 0.03, 0.15));
-                float nWeight = pow(max(dot(N, sN), 0.0), 8.0);
+                float nWeight = pow8(max(dot(N, sN), 0.0));
                 float w = dWeight * nWeight;
                 vec4 s = texture(uSsrTex, sUV);
                 ssrSum  += s.rgb * s.a * w;
@@ -211,8 +212,9 @@ void main() {
                 vec3 V = -rayDir;
                 float NdotV = max(dot(N, V), 0.001);
                 vec3 F0 = mix(vec3(0.04), gAlb, metallic);
-                vec3 F_base = F0 + (max(vec3(1.0 - roughness), F0) - F0) * pow(1.0 - NdotV, 5.0);
-                float coatF = (0.04 + 0.96 * pow(1.0 - NdotV, 5.0)) * coat;
+                float oneMinusNV5 = pow5(1.0 - NdotV);
+                vec3 F_base = F0 + (max(vec3(1.0 - roughness), F0) - F0) * oneMinusNV5;
+                float coatF = (0.04 + 0.96 * oneMinusNV5) * coat;
 
                 // Energy-conserving reflection weight (NEVER double-count F + coatF on architectural glass!)
                 bool isWindowGlass = (matType == 2 || matType == 3 || matType == 4) && (metallic < 0.25) && (roughness < 0.16);
@@ -232,47 +234,34 @@ void main() {
     // 3. Volumetric Height Fog, 3D Drifting Coastal Mist Banks, Dynamic Light Halos & CSM God Rays
     if (scene.featureFlags1.w > 0.5) {
         float fogDensity = max(scene.skyHorizonColor.w, 0.00015);
-        float maxFogDist = min(dist, 980.0);
+        float sunCos = max(dot(rayDir, sunDir), 0.0);
+        float miePhase = henyeyGreenstein(sunCos, mix(0.68, 0.48, fogWeather));
 
-        // Exponential height fog integrated along view ray (deeper vertical blanket during Foggy & Rainy weather!)
-        float hStart = max(camPos.y, 0.0);
-        float hEnd   = max(camPos.y + rayDir.y * maxFogDist, 0.0);
-        float heightFalloff = mix(0.018, 0.0085, max(fogWeather, rainInt * 0.75));
-        float avgHeightFactor = 0.5 * (exp(-hStart * heightFalloff) + exp(-hEnd * heightFalloff));
-
-        // 3D Drifting Marine Fog Banks when Foggy or Rainy (animated volumetric wisps rolling through streets!)
-        float bankMod = 1.0;
-        if (fogWeather > 0.05 || rainInt > 0.1) {
-            vec3 midP = camPos + rayDir * min(maxFogDist * 0.48, 140.0);
-            vec3 drift = vec3(scene.weatherWind.x, 0.0, scene.weatherWind.y) * (time * 0.55);
-            float nBankA = noise3D((midP + drift) * vec3(0.014, 0.032, 0.014));
-            float nBankB = noise3D((midP - drift * 0.6) * vec3(0.035, 0.06, 0.035));
-            float wisp = nBankA * 0.65 + nBankB * 0.35;
-            float bankAmp = max(fogWeather * 0.55, rainInt * 0.35);
-            bankMod = mix(1.0 - bankAmp * 0.45, 1.0 + bankAmp * 0.75, wisp);
-        }
-
-        float fogFactor = 1.0 - exp(-maxFogDist * fogDensity * avgHeightFactor * 1.18 * bankMod);
-        if (depth >= 0.9999) {
-            // In heavy Foggy weather, mist softly veils the lower sky & distant cloud bases
+        if (depth < 0.9999) {
+            // Shared exponential height fog, marine mist & aerial perspective matching water.frag (Graphics #3!)
+            color = evalAtmosphericFogAndMist(color, rayTarget, dist, -rayDir);
+        } else {
+            // Lower-sky horizon mist veil for sky pixels
+            float maxFogDist = 1450.0;
+            float hStart = max(camPos.y, 0.0);
+            float hEnd   = max(camPos.y + rayDir.y * maxFogDist, 0.0);
+            float heightFalloff = mix(0.018, 0.0085, max(fogWeather, rainInt * 0.75));
+            float avgHeightFactor = 0.5 * (exp(-hStart * heightFalloff) + exp(-hEnd * heightFalloff));
+            float fogFactor = 1.0 - exp(-maxFogDist * fogDensity * avgHeightFactor * 1.18);
             float skyVert = mix(0.18, 0.52, fogWeather);
             float skyCap  = mix(0.65, 0.94, max(fogWeather, rainInt * 0.55));
             fogFactor *= (1.0 - smoothstep(0.0, skyVert, rayDir.y)) * skyCap;
+            fogFactor = clamp(fogFactor, 0.0, mix(0.92, 0.985, fogWeather));
+
+            float sunCos3 = sunCos * sunCos * sunCos;
+            vec3 fogColor = mix(horizonCol, zenithCol * 0.78, clamp(rayDir.y * 1.8, 0.0, 1.0));
+            fogColor += sunCol * (sunInt * sunUp * (sunCos3 * sunCos3) * mix(0.35, 0.16, max(fogWeather, rainInt)));
+            fogColor += vec3(0.32, 0.40, 0.58) * (lightningFlash * 0.45);
+            color = mix(color, fogColor, fogFactor);
         }
-        fogFactor = clamp(fogFactor, 0.0, mix(0.92, 0.985, fogWeather));
 
-        float sunCos = max(dot(rayDir, sunDir), 0.0);
-        float miePhase = henyeyGreenstein(sunCos, mix(0.68, 0.48, fogWeather));
-        vec3 fogColor = mix(horizonCol, zenithCol * 0.78, clamp(rayDir.y * 1.8, 0.0, 1.0));
-        fogColor += sunCol * (sunInt * sunUp * pow(sunCos, 6.0) * mix(0.35, 0.16, max(fogWeather, rainInt)));
-        fogColor += vec3(0.32, 0.40, 0.58) * (lightningFlash * 0.45);
-
-        color = mix(color, fogColor, fogFactor);
-
-        // Volumetric Dynamic Light Scattering in Fog & Rain:
-        //  - Point lights (streetlamps/sirens): smooth spherical atmospheric mist halo
-        //  - Spotlights (car headlights): TRUE straight 3D ray-marched volumetric light cones (zero bending!)
-        float mistScatter = clamp(fogWeather * 0.85 + rainInt * 0.65, 0.0, 1.0);
+        // Volumetric Dynamic Light Scattering in Fog, Rain & Clear-Night Urban Dust (minMist = 0.14 at night!)
+        float mistScatter = clamp(max(fogWeather * 0.85 + rainInt * 0.65, nightFactor * 0.14), 0.0, 1.0);
         if (mistScatter > 0.05) {
             vec3 lightFogAccum = vec3(0.0);
             uint lCount = min(scene.lightCount, uint(MAX_DYNAMIC_LIGHTS));
@@ -356,7 +345,7 @@ void main() {
             for (int i = 0; i < SHAFT_STEPS; ++i) {
                 float t = (float(i) + jitter) * stepLen;
                 vec3 samplePos = camPos + rayDir * t;
-                float lit = sampleShadowFast(samplePos, t);
+                float lit = sampleShadowFast(samplePos, t) * sampleCloudShadow(samplePos, sunDir);
                 float hAtten = exp(-max(samplePos.y, 0.0) * 0.014);
                 shaftAccum += lit * hAtten;
             }

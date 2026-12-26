@@ -166,6 +166,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         const bool nowActive = (LOWORD(wParam) != WA_INACTIVE);
         state->active = nowActive;
         if (!nowActive) {
+            if (state->input) state->input->clearAll();
             state->applyCursorLock(false);
         }
         return 0;
@@ -173,6 +174,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
 
     case WM_KILLFOCUS:
         state->active = false;
+        if (state->input) state->input->clearAll();
         state->applyCursorLock(false);
         return 0;
 
@@ -1338,7 +1340,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR /*lp
             renderer.requestCaptureNextFrame();
         }
 
-        gtip::HUDState hud = game.hud();
+        gtip::HUDState& hud = game.mutableHud();
         if (!renderer.renderFrame(city, game, settings, dt, hud)) {
             logApp("ERROR: VulkanRenderer::renderFrame returned false; exiting.");
             exitCode = 3;

@@ -9,6 +9,7 @@ namespace gtip {
 class InputState {
 public:
     void beginFrame();
+    void clearAll();
     void onKeyDown(uint32_t vk);
     void onKeyUp(uint32_t vk);
     void onMouseMoveDelta(float dx, float dy);

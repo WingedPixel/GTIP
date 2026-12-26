@@ -66,7 +66,8 @@ void main() {
         float cNoise = fbmClouds(cloudUV * 2.2);
         float coverage = scene.featureFlags2.z;
         float cloudDensity = smoothstep(1.0 - coverage, 1.0 - coverage + 0.35, cNoise) * smoothstep(0.025, 0.20, dir.y);
-        float sunFwd = pow(max(dot(dir, sunDir), 0.0), 6.0);
+        float sd0 = max(dot(dir, sunDir), 0.0);
+        float sunFwd = pow2(sd0 * sd0 * sd0);
         vec3 cloudLit = mix(horizonCol * 0.55 + zenithCol * 0.30, sunCol * (1.25 + sunFwd * 1.45), dayFactor * 0.85);
         cloudLit += vec3(0.06, 0.08, 0.13) * nightFactor;
         col = mix(col, cloudLit, cloudDensity * 0.78);

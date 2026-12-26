@@ -6,10 +6,10 @@
 
 // ============================================================================
 // Startup GPU Compute Shader: Tessendorf / JONSWAP Multi-Cascade Initial Spectrum h0(k)
-// Generates 3 mutually incommensurate 1024x1024 ocean wave cascades:
-//   Layer 0: L = 420.0m  (Long sweeping ocean swells,    41.0 cm/texel)
-//   Layer 1: L = 135.0m  (Medium directional wind waves, 13.2 cm/texel)
-//   Layer 2: L =  34.0m  (Subtle glossy wind ripples,     3.3 cm/texel)
+// Generates 3 mutually incommensurate 256x256 ocean wave cascades:
+//   Layer 0: L = 420.0m  (Long sweeping ocean swells)
+//   Layer 1: L = 135.0m  (Medium directional wind waves)
+//   Layer 2: L =  34.0m  (Subtle glossy wind ripples)
 // Output RGBA16F: RG = h0(k), BA = conj(h0(-k))
 // Uses Parseval-exact continuous-to-discrete normalization (N-invariant physical meters!).
 // ============================================================================
@@ -17,7 +17,7 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 layout(set = 1, binding = 0, rgba16f) writeonly uniform image2DArray uOceanH0;
 
-const int N = 1024;
+const int N = 256;
 const float G_ACCEL = 9.81;
 
 vec4 hash43(vec3 p) {
@@ -63,7 +63,8 @@ float evalWaveSpectrum(vec2 k, int cascade) {
     float kDotW = dot(k / kLen, windDir);
 
     // Tight directional wind alignment produces recognizable parallel rolling ocean ridges instead of isotropic blobs
-    float dirFactor = (kDotW > 0.0) ? (0.08 + 0.92 * pow(kDotW, 6.0)) : (0.04 * pow(-kDotW, 4.0));
+    float kDotW2 = kDotW * kDotW;
+    float dirFactor = (kDotW > 0.0) ? (0.08 + 0.92 * (kDotW2 * kDotW2 * kDotW2)) : (0.04 * (kDotW2 * kDotW2));
 
     float phillips = ampScale * (exp(-1.0 / (k2 * L * L)) / k4) * dirFactor * exp(-k2 * smallCut * smallCut);
 
@@ -71,7 +72,7 @@ float evalWaveSpectrum(vec2 k, int cascade) {
     float omega = sqrt(G_ACCEL * kLen);
     float omegaP = 0.855 * G_ACCEL / windSpd;
     float sigma = (omega <= omegaP) ? 0.07 : 0.09;
-    float rJ = exp(-0.5 * pow((omega - omegaP) / max(sigma * omegaP, 1e-4), 2.0));
+    float rJ = exp(-0.5 * pow2((omega - omegaP) / max(sigma * omegaP, 1e-4)));
     float jonswap = pow(3.3, rJ);
 
     // Parseval-exact discrete spectral variance: P(k) * dk^2 (physical meters^2 independent of N!)

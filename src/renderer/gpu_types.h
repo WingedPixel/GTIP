@@ -28,6 +28,7 @@ struct alignas(16) SceneUBO {
     Mat4 prevViewProj;
     Mat4 projUnjittered;
     Mat4 viewProjUnjittered;
+    Mat4 invViewProjUnjittered;
 
     Vec4 cameraPosTime;       // xyz = camPos, w = timeSec
     Vec4 sunDirIntensity;     // xyz = sunDir (toward sun), w = sunIntensity
@@ -51,6 +52,9 @@ struct alignas(16) SceneUBO {
     Mat4 waterRangeMat;       // Screen-space projected ocean grid range matrix (uv in [0..1]^2 -> world frustum ray)
     Vec4 oceanRippleParams;   // xy = rippleWorldOriginXZ (snapped), z = rippleSpan (160m), w = invRippleSpan
     Vec4 oceanCascadeParams;  // x = L0 (260m), y = L1 (47m), z = L2 (11.3m), w = stormWaveScale
+    Vec4 activeShadowDirTime; // xyz = active CSM light dir (sun by day, moon at night), w = prevTimeSec (for foliage wind TAA!)
+    Vec4 indoorBoxesMin[4];   // 4 walk-in enterable hall interior/roof AABB mins (w = 1 if valid)
+    Vec4 indoorBoxesMax[4];   // 4 walk-in enterable hall interior/roof AABB maxs (w = roof top Y)
     uint32_t lightCount;
     uint32_t frameIndex;
     uint32_t debugViewMode;
@@ -67,8 +71,9 @@ struct alignas(16) GpuInstanceData {
     Mat4 model;
     Mat4 prevModel;
     Vec4 albedoTint;
-    Vec4 pbrParams;  // x=roughness, y=metallic, z=emissive, w=materialType
-    Vec4 animParams; // x=walkPhase, y=strideAmp, z=aimPitch/seed, w=skinFlag (>0.5 skinned)
+    Vec4 pbrParams;       // x=roughness, y=metallic, z=emissive, w=materialType
+    Vec4 animParams;      // x=walkPhase, y=strideAmp, z=aimPitch/seed, w=skinFlag (>0.5 skinned)
+    Vec4 prevAnimParams;  // Previous-frame animParams for exact TAA motion vectors
 };
 
 struct alignas(16) GpuDynamicLight {
@@ -135,6 +140,10 @@ struct alignas(16) ExposureBuffer {
     float minSceneDepth;
     float maxSceneDepth;
     uint32_t histogram[64];
+    float sunVisibility;      // Computed once per frame in auto_exposure.comp (replaces 3.69M/frame fetches in post_fx!)
+    float padExp0;
+    float padExp1;
+    float padExp2;
 };
 
 } // namespace gtip

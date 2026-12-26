@@ -15,8 +15,9 @@ struct GpuInstanceData {
     mat4 model;
     mat4 prevModel;
     vec4 albedoTint;
-    vec4 pbrParams;  // x=roughness, y=metallic, z=emissive, w=materialType
-    vec4 animParams; // x=walkPhase, y=strideAmp, z=aimPitch/seed, w=skinFlag (>0.5 skinned)
+    vec4 pbrParams;      // x=roughness, y=metallic, z=emissive, w=materialType
+    vec4 animParams;     // x=walkPhase, y=strideAmp, z=aimPitch/seed, w=skinFlag (>0.5 skinned)
+    vec4 prevAnimParams; // Previous-frame animParams for exact TAA motion vectors
 };
 
 struct GpuDynamicLight {
@@ -73,6 +74,7 @@ layout(set = 0, binding = 0, std140) uniform SceneUBO {
     mat4 prevViewProj;
     mat4 projUnjittered;
     mat4 viewProjUnjittered;
+    mat4 invViewProjUnjittered;
 
     vec4 cameraPosTime;       // xyz = camPos, w = timeSec
     vec4 sunDirIntensity;     // xyz = sunDir (toward sun), w = sunIntensity
@@ -96,6 +98,9 @@ layout(set = 0, binding = 0, std140) uniform SceneUBO {
     mat4 waterRangeMat;       // Screen-space projected ocean grid range matrix (uv in [0..1]^2 -> world frustum ray)
     vec4 oceanRippleParams;   // xy=rippleOriginXZ (snapped), z=rippleSpan (160m), w=invRippleSpan
     vec4 oceanCascadeParams;  // x=L0 (260m), y=L1 (47m), z=L2 (11.3m), w=stormWaveScale
+    vec4 activeShadowDirTime; // xyz=active CSM shadow dir (sun by day, moon at night), w=prevTimeSec
+    vec4 indoorBoxesMin[4];   // 4 enterable hall AABB mins (w > 0.5 valid)
+    vec4 indoorBoxesMax[4];   // 4 enterable hall AABB maxs (w = roof top Y)
     uint lightCount;
     uint frameIndex;
     uint debugViewMode;
@@ -126,6 +131,10 @@ layout(set = 0, binding = 5, std430) buffer ExposureSSBO {
     float minSceneDepth;
     float maxSceneDepth;
     uint histogram[64];
+    float sunVisibility;
+    float padExp0;
+    float padExp1;
+    float padExp2;
 } exposureData;
 
 // 8-layer 1024x1024 full-mipmap PBR Texture2DArrays (ZERO atlas mip-bleed!)
@@ -204,6 +213,11 @@ layout(push_constant) uniform PushDraw {
     float param0;
     float param1;
 } pc;
+
+// Fast integer-exponent power helpers (replace transcendental pow() ALU!)
+float pow2(float x) { return x * x; }
+float pow5(float x) { float x2 = x * x; return x2 * x2 * x; }
+float pow8(float x) { float x2 = x * x; float x4 = x2 * x2; return x4 * x4; }
 
 // ============================================================================
 // Procedural 10-Bone Smooth GPU Human Skinning (Shared by G-Buffer & CSM!)
@@ -474,7 +488,9 @@ void applyHumanSkinning(inout vec3 pos, inout vec3 nrm, vec4 boneData, vec4 anim
             vec3 neck = vec3(0.0, pivotY, pivotZ);
             if (groundTuck > 0.5) {
                 // Classic pigeon walking head-bob + periodic ground pecking dip!
-                float peckWave = pow(max(0.0, sin(phase * 0.38)), 6.0);
+                float pw = max(0.0, sin(phase * 0.38));
+                float pw2 = pw * pw;
+                float peckWave = pw2 * pw2 * pw2;
                 float bobZ = sin(phase * 2.0) * 0.022 * clamp(amp, 0.0, 1.0);
                 float peckPitch = peckWave * 0.68;
                 pos = rotXAround(pos, neck, peckPitch) + vec3(0.0, 0.0, bobZ);
@@ -553,6 +569,297 @@ void applyHumanSkinning(inout vec3 pos, inout vec3 nrm, vec4 boneData, vec4 anim
         pos = pA;
         nrm = normalize(nA);
     }
+}
+
+// Position-only skinning variants (skips all unused normal rotations for CSM shadows & prev-frame motion vectors!)
+vec3 evalSingleBonePosOnly(int boneId, vec3 p, float phase, float stride, float aimPitch) {
+    float s = sin(phase);
+    float c = cos(phase);
+    float bobY = abs(c) * 0.045 * stride;
+    float hipSwayX = s * 0.025 * stride;
+    float spineTwist = s * 0.14 * stride;
+    float breath = sin(phase * 0.35 + 1.0) * 0.008;
+
+    vec3 outP = p;
+    vec3 hipL = vec3(-0.105, 0.90, 0.0);
+    vec3 hipR = vec3( 0.105, 0.90, 0.0);
+    vec3 kneeL = vec3(-0.105, 0.48, 0.0);
+    vec3 kneeR = vec3( 0.105, 0.48, 0.0);
+    vec3 shL = vec3(-0.22, 1.40, 0.0);
+    vec3 shR = vec3( 0.22, 1.40, 0.0);
+    vec3 elbL = vec3(-0.24, 1.11, 0.0);
+    vec3 elbR = vec3( 0.24, 1.11, 0.0);
+    vec3 pelvis = vec3(0.0, 0.92, 0.0);
+    vec3 neck = vec3(0.0, 1.50, 0.0);
+
+    if (boneId == 0) {
+        outP += vec3(hipSwayX, bobY, 0.0);
+    } else if (boneId == 1) {
+        outP = rotYAround(outP, pelvis, spineTwist);
+        outP = rotXAround(outP, pelvis, 0.06 * stride + breath);
+        outP += vec3(hipSwayX * 0.8, bobY, 0.0);
+    } else if (boneId == 2) {
+        float headTurn = -spineTwist * 0.45;
+        outP = rotYAround(outP, neck, headTurn);
+        outP = rotXAround(outP, neck, clamp(aimPitch * 0.4, -0.35, 0.35));
+        outP += vec3(hipSwayX * 0.6, bobY, 0.0);
+    } else if (boneId == 3) {
+        float swing = -s * 0.58 * stride;
+        outP = rotXAround(outP, shL, swing);
+        outP = rotYAround(outP, pelvis, spineTwist);
+        outP += vec3(hipSwayX * 0.8, bobY, 0.0);
+    } else if (boneId == 4) {
+        float swing = -s * 0.58 * stride;
+        float bend = -(0.18 + max(0.0, -s) * 0.42) * stride;
+        outP = rotXAround(outP, elbL, bend);
+        outP = rotXAround(outP, shL, swing);
+        outP = rotYAround(outP, pelvis, spineTwist);
+        outP += vec3(hipSwayX * 0.8, bobY, 0.0);
+    } else if (boneId == 5) {
+        float swing = s * 0.58 * stride;
+        outP = rotXAround(outP, shR, swing);
+        outP = rotYAround(outP, pelvis, spineTwist);
+        outP += vec3(hipSwayX * 0.8, bobY, 0.0);
+    } else if (boneId == 6) {
+        float swing = s * 0.58 * stride;
+        float bend = -(0.18 + max(0.0, s) * 0.42) * stride;
+        outP = rotXAround(outP, elbR, bend);
+        outP = rotXAround(outP, shR, swing);
+        outP = rotYAround(outP, pelvis, spineTwist);
+        outP += vec3(hipSwayX * 0.8, bobY, 0.0);
+    } else if (boneId == 7) {
+        float swing = s * 0.62 * stride;
+        outP = rotXAround(outP, hipL, swing);
+        outP += vec3(hipSwayX, bobY, 0.0);
+    } else if (boneId == 8) {
+        float swing = s * 0.62 * stride;
+        float kneeBend = max(0.0, -c) * 0.68 * stride;
+        outP = rotXAround(outP, kneeL, kneeBend);
+        outP = rotXAround(outP, hipL, swing);
+        outP += vec3(hipSwayX, bobY, 0.0);
+    } else if (boneId == 9) {
+        float swing = -s * 0.62 * stride;
+        outP = rotXAround(outP, hipR, swing);
+        outP += vec3(hipSwayX, bobY, 0.0);
+    } else if (boneId == 10) {
+        float swing = -s * 0.62 * stride;
+        float kneeBend = max(0.0, c) * 0.68 * stride;
+        outP = rotXAround(outP, kneeR, kneeBend);
+        outP = rotXAround(outP, hipR, swing);
+        outP += vec3(hipSwayX, bobY, 0.0);
+    }
+    return outP;
+}
+
+vec3 evalRagdollBonePosOnly(int boneId, vec3 p, float flailPhase, float flailAmp, float seed, float blend) {
+    vec3 outP = p;
+    float r1 = sin(seed * 1.73 + 0.4);
+    float r2 = cos(seed * 2.41 + 1.1);
+    float r3 = sin(seed * 3.17 + 2.3);
+    float r4 = cos(seed * 4.09 + 0.7);
+    float flA = sin(flailPhase) * flailAmp;
+    float flB = cos(flailPhase * 1.23 + 0.9) * flailAmp;
+
+    vec3 hipL   = vec3(-0.105, 0.90, 0.0);
+    vec3 hipR   = vec3( 0.105, 0.90, 0.0);
+    vec3 kneeL  = vec3(-0.105, 0.48, 0.0);
+    vec3 kneeR  = vec3( 0.105, 0.48, 0.0);
+    vec3 shL    = vec3(-0.22, 1.40, 0.0);
+    vec3 shR    = vec3( 0.22, 1.40, 0.0);
+    vec3 elbL   = vec3(-0.24, 1.11, 0.0);
+    vec3 elbR   = vec3( 0.24, 1.11, 0.0);
+    vec3 pelvis = vec3(0.0, 0.92, 0.0);
+    vec3 neck   = vec3(0.0, 1.50, 0.0);
+
+    float spineYaw  = (r1 * 0.24 + flB * 0.18) * blend;
+    float spineBend = (r2 * 0.18 + flA * 0.16) * blend;
+
+    if (boneId == 1) {
+        outP = rotXAround(outP, pelvis, spineBend);
+        outP = rotYAround(outP, pelvis, spineYaw);
+    } else if (boneId == 2) {
+        float hZ = (r3 * 0.42 + flA * 0.28) * blend;
+        float hY = (r1 * 0.52 + flB * 0.25) * blend;
+        float hX = (0.18 + r2 * 0.28 + flB * 0.30) * blend;
+        outP = rotZAround(outP, neck, hZ);
+        outP = rotXAround(outP, neck, hX);
+        outP = rotYAround(outP, neck, hY);
+        outP = rotXAround(outP, pelvis, spineBend);
+        outP = rotYAround(outP, pelvis, spineYaw);
+    } else if (boneId == 3) {
+        float sZ = -(0.55 + 0.58 * abs(r1) + flA * 0.48) * blend;
+        float sX = (r2 * 0.65 + flB * 0.65) * blend;
+        outP = rotZAround(outP, shL, sZ);
+        outP = rotXAround(outP, shL, sX);
+        outP = rotXAround(outP, pelvis, spineBend);
+        outP = rotYAround(outP, pelvis, spineYaw);
+    } else if (boneId == 4) {
+        float sZ = -(0.55 + 0.58 * abs(r1) + flA * 0.48) * blend;
+        float sX = (r2 * 0.65 + flB * 0.65) * blend;
+        float eBend = -(0.35 + 0.65 * abs(r3) + abs(flB) * 0.45) * blend;
+        outP = rotXAround(outP, elbL, eBend);
+        outP = rotZAround(outP, shL, sZ);
+        outP = rotXAround(outP, shL, sX);
+        outP = rotXAround(outP, pelvis, spineBend);
+        outP = rotYAround(outP, pelvis, spineYaw);
+    } else if (boneId == 5) {
+        float sZ = (0.50 + 0.62 * abs(r2) - flB * 0.48) * blend;
+        float sX = (r4 * 0.72 - flA * 0.65) * blend;
+        outP = rotZAround(outP, shR, sZ);
+        outP = rotXAround(outP, shR, sX);
+        outP = rotXAround(outP, pelvis, spineBend);
+        outP = rotYAround(outP, pelvis, spineYaw);
+    } else if (boneId == 6) {
+        float sZ = (0.50 + 0.62 * abs(r2) - flB * 0.48) * blend;
+        float sX = (r4 * 0.72 - flA * 0.65) * blend;
+        float eBend = -(0.30 + 0.72 * abs(r4) + abs(flA) * 0.45) * blend;
+        outP = rotXAround(outP, elbR, eBend);
+        outP = rotZAround(outP, shR, sZ);
+        outP = rotXAround(outP, shR, sX);
+        outP = rotXAround(outP, pelvis, spineBend);
+        outP = rotYAround(outP, pelvis, spineYaw);
+    } else if (boneId == 7) {
+        float tZ = -(0.16 + 0.24 * abs(r3) + flA * 0.16) * blend;
+        float tX = (-0.15 + r1 * 0.42 + flB * 0.52) * blend;
+        outP = rotZAround(outP, hipL, tZ);
+        outP = rotXAround(outP, hipL, tX);
+    } else if (boneId == 8) {
+        float tZ = -(0.16 + 0.24 * abs(r3) + flA * 0.16) * blend;
+        float tX = (-0.15 + r1 * 0.42 + flB * 0.52) * blend;
+        float kBend = (0.28 + 0.85 * abs(r2) + abs(flA) * 0.42) * blend;
+        outP = rotXAround(outP, kneeL, kBend);
+        outP = rotZAround(outP, hipL, tZ);
+        outP = rotXAround(outP, hipL, tX);
+    } else if (boneId == 9) {
+        float tZ = (0.14 + 0.26 * abs(r4) - flB * 0.16) * blend;
+        float tX = (-0.12 - r2 * 0.40 - flA * 0.52) * blend;
+        outP = rotZAround(outP, hipR, tZ);
+        outP = rotXAround(outP, hipR, tX);
+    } else if (boneId == 10) {
+        float tZ = (0.14 + 0.26 * abs(r4) - flB * 0.16) * blend;
+        float tX = (-0.12 - r2 * 0.40 - flA * 0.52) * blend;
+        float kBend = (0.22 + 0.90 * abs(r1) + abs(flB) * 0.42) * blend;
+        outP = rotXAround(outP, kneeR, kBend);
+        outP = rotZAround(outP, hipR, tZ);
+        outP = rotXAround(outP, hipR, tX);
+    }
+    return outP;
+}
+
+vec3 applyHumanSkinningPosOnly(vec3 pos, vec4 boneData, vec4 animParams) {
+    if (animParams.w < 0.5) return pos;
+
+    // Mode 3: Avian
+    if (animParams.w > 2.5 && animParams.w < 3.5) {
+        int part = int(boneData.x + 0.5);
+        float pivotY = boneData.y;
+        float pivotZ = boneData.z;
+        float tipW   = boneData.w;
+        float phase  = animParams.x;
+        float amp    = animParams.y;
+        float groundTuck = animParams.z;
+
+        if (part == 1 || part == 2) {
+            float side = (part == 1) ? -1.0 : 1.0;
+            vec3 shoulder = vec3(side * 0.06, pivotY, pivotZ);
+            if (groundTuck > 0.5) {
+                vec3 q = pos - shoulder;
+                return shoulder + vec3(q.x * 0.14, q.y - abs(q.x) * 0.16, q.z - abs(q.x) * 0.58);
+            } else {
+                float flapAng = side * (sin(phase) * amp + sin(phase - 0.58) * amp * 0.38 * tipW);
+                return rotZAround(pos, shoulder, flapAng);
+            }
+        } else if (part == 3 && groundTuck > 0.5) {
+            vec3 neck = vec3(0.0, pivotY, pivotZ);
+            float pw = max(0.0, sin(phase * 0.38));
+            float pw2 = pw * pw;
+            float peckWave = pw2 * pw2 * pw2;
+            float bobZ = sin(phase * 2.0) * 0.022 * clamp(amp, 0.0, 1.0);
+            return rotXAround(pos, neck, peckWave * 0.68) + vec3(0.0, 0.0, bobZ);
+        }
+        return pos;
+    }
+
+    // Mode 4: Quadruped
+    if (animParams.w >= 3.5) {
+        int part = int(boneData.x + 0.5);
+        float pivotY = boneData.y;
+        float pivotZ = boneData.z;
+        float w = boneData.w;
+        float phase  = animParams.x;
+        float stride = clamp(animParams.y, 0.0, 1.4);
+        float graze  = clamp(animParams.z, 0.0, 0.85);
+
+        if (part >= 1 && part <= 4 && w > 0.001) {
+            float diagSign = (part == 1 || part == 4) ? 1.0 : -1.0;
+            float swing = sin(phase) * 0.38 * stride * diagSign * w;
+            return rotXAround(pos, vec3(pos.x, pivotY, pivotZ), swing);
+        } else if (part == 5 && w > 0.001) {
+            vec3 neckPiv = vec3(0.0, pivotY, pivotZ);
+            float headPitch = (graze + sin(phase * 0.5) * 0.05 * stride) * w;
+            float headYaw   = sin(phase * 0.35 + 1.2) * 0.10 * w;
+            return rotYAround(rotXAround(pos, neckPiv, headPitch), neckPiv, headYaw);
+        } else if (part == 6 && w > 0.001) {
+            vec3 tailPiv = vec3(0.0, pivotY, pivotZ);
+            float swish = sin(phase * 1.3 + 0.7) * 0.24 * w;
+            return rotYAround(pos, tailPiv, swish);
+        }
+        return pos;
+    }
+
+    float wA = boneData.y;
+    float wB = boneData.w;
+    float wSum = wA + wB;
+    if (wSum < 0.001) return pos;
+
+    if (animParams.w > 1.45) {
+        float ragBlend = clamp(animParams.w - 1.5, 0.0, 1.0);
+        float flailPhase = animParams.x;
+        float flailAmp   = clamp(animParams.y, 0.0, 1.5);
+        float poseSeed   = animParams.z;
+        vec3 pA = evalRagdollBonePosOnly(int(boneData.x + 0.5), pos, flailPhase, flailAmp, poseSeed, ragBlend);
+        if (wB > 0.001) {
+            vec3 pB = evalRagdollBonePosOnly(int(boneData.z + 0.5), pos, flailPhase, flailAmp, poseSeed, ragBlend);
+            return (pA * wA + pB * wB) / wSum;
+        }
+        return pA;
+    }
+
+    float phase = animParams.x;
+    float stride = clamp(animParams.y, 0.0, 1.35);
+    float aimPitch = animParams.z;
+    vec3 pA = evalSingleBonePosOnly(int(boneData.x + 0.5), pos, phase, stride, aimPitch);
+    if (wB > 0.001) {
+        vec3 pB = evalSingleBonePosOnly(int(boneData.z + 0.5), pos, phase, stride, aimPitch);
+        return (pA * wA + pB * wB) / wSum;
+    }
+    return pA;
+}
+
+// ============================================================================
+// Wind-Driven Procedural Foliage Sway (Shared by G-Buffer & CSM Shadows!)
+// ============================================================================
+vec3 evalFoliageWindOffset(vec3 worldPos, float localHeight, float timeSec) {
+    float h = max(localHeight, 0.0);
+    float flex = smoothstep(0.35, 2.2, h) * min(h * 0.14, 1.35);
+    if (flex < 0.001) return vec3(0.0);
+
+    vec2 wind = scene.weatherWind.xy;
+    float windSpd = length(wind);
+    vec2 windDir = (windSpd > 0.1) ? (wind / windSpd) : vec2(0.84, 0.54);
+    vec2 windPerp = vec2(-windDir.y, windDir.x);
+
+    float stormBoost = 1.0 + clamp(scene.weatherParams.x, 0.0, 1.0) * 1.45;
+    float amp = clamp(0.045 + windSpd * 0.018, 0.045, 0.42) * stormBoost;
+
+    float gustPhase = dot(worldPos.xz, windDir) * 0.11 - timeSec * (1.35 + windSpd * 0.12);
+    float primarySway = sin(gustPhase) * 0.65 + sin(gustPhase * 2.13 + 1.4) * 0.35;
+    float flutterPhase = dot(worldPos.xz, windPerp) * 0.65 + worldPos.y * 0.45 + timeSec * (3.1 + windSpd * 0.25);
+    float flutter = sin(flutterPhase) * 0.22;
+
+    vec2 offXZ = (windDir * (0.35 + primarySway) + windPerp * flutter) * (amp * flex);
+    float offY = -dot(offXZ, offXZ) * 0.18;
+    return vec3(offXZ.x, offY, offXZ.y);
 }
 
 // ============================================================================
@@ -654,7 +961,12 @@ vec3 evalAtmosphericSky(vec3 dir, vec3 sunDir, vec3 sunColor, vec3 zenithCol, ve
     }
 
     float sunCos = max(dot(d, normalize(sunDir)), 0.0);
-    float mieHalo = pow(sunCos, 12.0) * 0.45 + pow(sunCos, 128.0) * 1.8;
+    float sc2 = sunCos * sunCos;
+    float sc4 = sc2 * sc2;
+    float sc8 = sc4 * sc4;
+    float sc12 = sc8 * sc4;
+    float sc128 = pow8(pow2(sc8));
+    float mieHalo = sc12 * 0.45 + sc128 * 1.8;
     float sunDisk = smoothstep(0.99935, 0.99975, sunCos) * 28.0;
     float sunVis = smoothstep(-0.08, 0.08, sunDir.y);
     sky += sunColor * (mieHalo + sunDisk) * sunVis;
@@ -686,6 +998,82 @@ float evalOceanWave(vec2 xz, float time, out vec3 outNormal) {
 
     outNormal = normalize(vec3(-dh.x, 1.0, -dh.y));
     return h;
+}
+
+// ============================================================================
+// Indoor Hall & Coastal Bridge Underpass Shelter Check (Keeps Interiors Dry!)
+// ============================================================================
+bool isInsideRoofOrBridge(vec3 worldPos) {
+    for (int i = 0; i < 4; ++i) {
+        if (scene.indoorBoxesMin[i].w > 0.5) {
+            vec3 bMin = scene.indoorBoxesMin[i].xyz;
+            vec3 bMax = scene.indoorBoxesMax[i].xyz;
+            if (all(greaterThanEqual(worldPos, bMin)) && all(lessThanEqual(worldPos, bMax))) {
+                return true;
+            }
+        }
+    }
+    // Two Twin Coastal Arch Bridge spans: road decks shelter the underpasses below y < 8.7
+    if ((abs(worldPos.x - 288.0) < 10.2 || abs(worldPos.x - 432.0) < 10.2) &&
+        worldPos.z >= 234.0 && worldPos.z <= 342.0 && worldPos.y < 8.7) {
+        return true;
+    }
+    return false;
+}
+
+float _commonHash21(vec2 p) {
+    p = fract(p * vec2(127.1, 311.7));
+    p += dot(p, p + 34.23);
+    return fract(p.x * p.y);
+}
+
+float _commonNoise2D(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = _commonHash21(i);
+    float b = _commonHash21(i + vec2(1.0, 0.0));
+    float c = _commonHash21(i + vec2(0.0, 1.0));
+    float d = _commonHash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+// High-frequency world-space FBM (0.5 - 3.5 cycles/m) for crisp street puddle borders
+float _commonPuddleFbm(vec2 worldXZ) {
+    const mat2 r = mat2(0.80, 0.60, -0.60, 0.80);
+    float n0 = _commonNoise2D(worldXZ * 0.55);
+    vec2 p1 = r * (worldXZ * 1.45) + vec2(11.7, 5.3);
+    float n1 = _commonNoise2D(p1);
+    vec2 p2 = r * (p1 * 2.25) + vec2(17.1, 9.4);
+    float n2 = _commonNoise2D(p2);
+    return n0 * 0.52 + n1 * 0.31 + n2 * 0.17;
+}
+
+float _commonHash31(vec3 p) {
+    p = fract(p * vec3(443.897, 441.423, 437.195));
+    p += dot(p, p.yzx + 19.19);
+    return fract((p.x + p.y) * p.z);
+}
+
+float _commonNoise3D(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float n000 = _commonHash31(i + vec3(0, 0, 0));
+    float n100 = _commonHash31(i + vec3(1, 0, 0));
+    float n010 = _commonHash31(i + vec3(0, 1, 0));
+    float n110 = _commonHash31(i + vec3(1, 1, 0));
+    float n001 = _commonHash31(i + vec3(0, 0, 1));
+    float n101 = _commonHash31(i + vec3(1, 0, 1));
+    float n011 = _commonHash31(i + vec3(0, 1, 1));
+    float n111 = _commonHash31(i + vec3(1, 1, 1));
+    float nx00 = mix(n000, n100, f.x);
+    float nx10 = mix(n010, n110, f.x);
+    float nx01 = mix(n001, n101, f.x);
+    float nx11 = mix(n011, n111, f.x);
+    float nxy0 = mix(nx00, nx10, f.y);
+    float nxy1 = mix(nx01, nx11, f.y);
+    return mix(nxy0, nxy1, f.z);
 }
 
 // ============================================================================
@@ -728,7 +1116,7 @@ void applyRainWetnessPBR(
     int matType
 ) {
     float wetness = scene.weatherParams.y;
-    if (wetness < 0.005 || matType == 10) return; // Skip self-luminous neon
+    if (wetness < 0.005 || matType == 10 || isInsideRoofOrBridge(worldPos)) return; // Skip neon & sheltered interiors!
 
     float rainInt = scene.weatherParams.x;
     float time = scene.cameraPosTime.w;
@@ -760,7 +1148,13 @@ void applyRainWetnessPBR(
     // 2. Standing Rain Puddles on upward-facing surfaces (streets, sidewalks, bridges, flat plazas)
     if (upMask > 0.05 && matType != 6 && matType != 7 && matType != 8 && matType != 9) {
         float puddleThresh = 1.0 - wetness * 0.88;
-        float puddle = smoothstep(puddleThresh - 0.16, puddleThresh + 0.14, puddleBasin) * upMask * smoothstep(0.18, 0.55, wetness);
+        float puddle = 0.0;
+        if (puddleBasin > puddleThresh - 0.24) {
+            // High-frequency world-space FBM (0.5-3.5 cycles/m) sculpts crisp, organic street puddle shorelines!
+            float hiFbm = _commonPuddleFbm(worldPos.xz);
+            float modBasin = puddleBasin + (hiFbm - 0.5) * 0.28;
+            puddle = smoothstep(puddleThresh - 0.055, puddleThresh + 0.045, modBasin) * upMask * smoothstep(0.18, 0.55, wetness);
+        }
         if (puddle > 0.01) {
             albedo *= mix(1.0, 0.72, puddle * 0.65);
             roughness = mix(roughness, 0.028, puddle);
@@ -790,18 +1184,101 @@ void applyRainWetnessPBR(
 }
 
 // ============================================================================
-// Fast Real-Time Volumetric Cloud Shadow Projection onto City, Terrain & Water
+// 3D-Matched Real-Time Volumetric Cloud Shadow Projection (2-Tap 3D Shape LUT!)
 // ============================================================================
 float sampleCloudShadow(vec3 worldPos, vec3 sunDir) {
     if (scene.featureFlags1.z < 0.5 || sunDir.y < 0.04) return 1.0;
-    float tCloud = (1350.0 - worldPos.y) / max(sunDir.y, 0.18);
-    vec2 cloudXZ = worldPos.xz + sunDir.xz * tCloud;
-    vec2 wUV = (cloudXZ + scene.weatherWind.xy * (scene.cameraPosTime.w * 0.85)) * 0.000092 + vec2(0.17, 0.31);
+
+    float time = scene.cameraPosTime.w;
+    vec2 windVel = scene.weatherWind.xy;
+    float invSin = 1.0 / max(sunDir.y, 0.18);
+
+    // Mid-cloud weather coverage pre-check (matches volumetric_clouds.frag synoptic map)
+    float tMid = (1350.0 - worldPos.y) * invSin;
+    vec2 midXZ = worldPos.xz + sunDir.xz * tMid;
+    vec2 wUV = (midXZ + windVel * (time * 0.85)) * 0.000092 + vec2(0.17, 0.31);
     vec4 w = textureLod(uCloudWeatherTex, wUV, 1.0);
     float cov = clamp(scene.featureFlags2.z, 0.0, 1.0);
     float localCov = clamp(mix(w.r, 1.0, cov * 0.62) - (1.0 - cov) * 0.55, 0.0, 1.0);
-    float shadowMask = smoothstep(0.24, 0.78, localCov * (0.65 + 0.55 * w.b));
-    return mix(1.0, mix(0.42, 0.24, scene.weatherParams.x), shadowMask * smoothstep(0.04, 0.22, sunDir.y));
+    if (localCov < 0.04) return 1.0;
+
+    // 2 taps along sun ray through the 3D Perlin-Worley cloud deck (alt 1100m & 1750m)
+    float densAccum = 0.0;
+    const float tapAlt[2] = float[2](1100.0, 1750.0);
+    const float tapH[2]   = float[2](0.167,  0.476);
+    for (int i = 0; i < 2; ++i) {
+        float t = (tapAlt[i] - worldPos.y) * invSin;
+        vec3 p = worldPos + sunDir * t;
+        vec3 shearPos = p + vec3(windVel.x, 0.0, windVel.y) * (tapH[i] * 22.0 + time * 0.55);
+        vec3 shapeUVW = shearPos * vec3(0.00028, 0.00038, 0.00028);
+        vec4 shape = textureLod(uCloudShapeTex, shapeUVW, 1.0);
+        float lowFbm = shape.g * 0.625 + shape.b * 0.25 + shape.a * 0.125;
+        float lo = -(1.0 - lowFbm);
+        float baseC = clamp((shape.r - lo) / max(1.0 - lo, 1e-4), 0.0, 1.0);
+        float covC = clamp((baseC - (1.0 - localCov)) / max(localCov, 1e-4), 0.0, 1.0) * localCov;
+        densAccum += covC;
+    }
+
+    float cloudDensity = densAccum * 0.5 * (0.65 + 0.55 * w.b);
+    float shadowMask = smoothstep(0.06, 0.58, cloudDensity);
+    return mix(1.0, mix(0.42, 0.22, scene.weatherParams.x), shadowMask * smoothstep(0.04, 0.22, sunDir.y));
+}
+
+// ============================================================================
+// Shared Exponential Height Fog, 3D Drifting Marine Mist & Aerial Perspective
+// Used identically by BOTH volumetric_sky_fog.frag AND water.frag (Graphics #3)!
+//   V = normalize(camPos - worldPos) (point-to-camera unit vector)
+// ============================================================================
+vec3 evalAtmosphericFogAndMist(vec3 color, vec3 worldPos, float viewDist, vec3 V) {
+    if (scene.featureFlags1.w < 0.5) return color;
+
+    vec3 camPos = scene.cameraPosTime.xyz;
+    float time = scene.cameraPosTime.w;
+    vec3 rayDir = -V;
+
+    vec3 sunDir = normalize(scene.sunDirIntensity.xyz);
+    float sunInt = scene.sunDirIntensity.w;
+    vec3 sunCol = scene.sunColorTimeOfDay.rgb;
+    vec3 zenithCol = scene.skyZenithColor.rgb;
+    vec3 horizonCol = scene.skyHorizonColor.rgb;
+    float sunUp = smoothstep(-0.08, 0.14, sunDir.y);
+
+    float rainInt        = clamp(scene.weatherParams.x, 0.0, 1.0);
+    float fogWeather     = clamp(scene.weatherParams.z, 0.0, 1.0);
+    float lightningFlash = clamp(scene.weatherParams.w, 0.0, 1.0);
+
+    float fogDensity = max(scene.skyHorizonColor.w, 0.00015);
+    float maxFogDist = min(viewDist, 1450.0);
+
+    // Exponential height fog integrated along view ray
+    float hStart = max(camPos.y, 0.0);
+    float hEnd   = max(worldPos.y, 0.0);
+    float heightFalloff = mix(0.018, 0.0085, max(fogWeather, rainInt * 0.75));
+    float avgHeightFactor = 0.5 * (exp(-hStart * heightFalloff) + exp(-hEnd * heightFalloff));
+
+    // 3D Drifting Marine Fog Banks during Foggy or Rainy weather
+    float bankMod = 1.0;
+    if (fogWeather > 0.05 || rainInt > 0.1) {
+        vec3 midP = camPos + rayDir * min(maxFogDist * 0.48, 140.0);
+        vec3 drift = vec3(scene.weatherWind.x, 0.0, scene.weatherWind.y) * (time * 0.55);
+        float nBankA = _commonNoise3D((midP + drift) * vec3(0.014, 0.032, 0.014));
+        float nBankB = _commonNoise3D((midP - drift * 0.6) * vec3(0.035, 0.06, 0.035));
+        float wisp = nBankA * 0.65 + nBankB * 0.35;
+        float bankAmp = max(fogWeather * 0.55, rainInt * 0.35);
+        bankMod = mix(1.0 - bankAmp * 0.45, 1.0 + bankAmp * 0.75, wisp);
+    }
+
+    float fogFactor = 1.0 - exp(-maxFogDist * fogDensity * avgHeightFactor * 1.18 * bankMod);
+    fogFactor = clamp(fogFactor, 0.0, mix(0.92, 0.985, fogWeather));
+
+    float sunCos = max(dot(rayDir, sunDir), 0.0);
+    float sunCos3 = sunCos * sunCos * sunCos;
+    float sunGlow = sunCos3 * sunCos3; // sunCos^6 without transcendental pow()
+    vec3 fogColor = mix(horizonCol, zenithCol * 0.78, clamp(rayDir.y * 1.8, 0.0, 1.0));
+    fogColor += sunCol * (sunInt * sunUp * sunGlow * mix(0.35, 0.16, max(fogWeather, rainInt)));
+    fogColor += vec3(0.32, 0.40, 0.58) * (lightningFlash * 0.45);
+
+    return mix(color, fogColor, fogFactor);
 }
 
 // ============================================================================
@@ -897,4 +1374,47 @@ void evalOceanFftAndDynamicDisplacement(
     vec2 totalSlope = (nf0.xy * w0 + nf1.xy * w1 + nf2.xy * w2) * mix(0.35, 1.0, shoreCalm) + dynSlope * 0.72;
     outWaveNormal = normalize(vec3(-totalSlope.x, 1.0, -totalSlope.y));
     outCrestFoam = clamp((nf0.b * 0.45 + nf1.b * 0.35) * shoreCalm, 0.0, 1.0);
+}
+
+// Fast vertex-only ocean displacement (strips 7 unused normal/ripple-gradient fetches per vertex! GPU #M3)
+void evalOceanVertexDispOnly(
+    vec2 baseXZ,
+    float camDist,
+    out vec3 outDisp,
+    out float outCrestFoam,
+    out float outDynFoam
+) {
+    float L0 = max(scene.oceanCascadeParams.x, 10.0);
+    float L1 = max(scene.oceanCascadeParams.y, 4.0);
+    float L2 = max(scene.oceanCascadeParams.z, 2.0);
+
+    float w0 = 1.0 - smoothstep(600.0, 1650.0, camDist);
+    float w1 = 1.0 - smoothstep(180.0, 680.0,  camDist);
+    float w2 = 1.0 - smoothstep(45.0,  210.0,  camDist);
+
+    vec3 d0 = textureLod(uOceanDispArray, vec3(baseXZ / L0, 0.0), 0.0).xyz * w0;
+    vec3 d1 = textureLod(uOceanDispArray, vec3(baseXZ / L1, 1.0), 0.0).xyz * w1;
+    vec3 d2 = textureLod(uOceanDispArray, vec3(baseXZ / L2, 2.0), 0.0).xyz * w2;
+
+    // Gentle shallow-water damping near beaches/seawalls
+    vec2 hmUV = clamp((baseXZ - scene.terrainParams.xy) * scene.terrainParams.w, vec2(0.001), vec2(0.999));
+    float seabedH = textureLod(uHeightmap, hmUV, 1.0).r;
+    float shoreCalm = smoothstep(0.45, -1.85, seabedH);
+
+    // Single center tap of 256x256 Interactive Dynamic Height Field
+    vec2 ripUV = (baseXZ - scene.oceanRippleParams.xy) * scene.oceanRippleParams.w;
+    float dynH = 0.0;
+    outDynFoam = 0.0;
+    if (all(greaterThan(ripUV, vec2(0.01))) && all(lessThan(ripUV, vec2(0.99)))) {
+        float edge = min(min(ripUV.x, 1.0 - ripUV.x), min(ripUV.y, 1.0 - ripUV.y));
+        float mask = smoothstep(0.01, 0.09, edge);
+        vec4 rC = textureLod(uOceanRippleTex, ripUV, 0.0);
+        dynH = rC.r * mask;
+        outDynFoam = rC.b * mask;
+    }
+
+    vec3 fftDisp = (d0 + d1 + d2) * mix(0.28, 1.0, shoreCalm);
+    outDisp = fftDisp + vec3(0.0, dynH, 0.0);
+    // Exact folding Jacobian crest foam is evaluated per-pixel in water.frag
+    outCrestFoam = 0.0;
 }

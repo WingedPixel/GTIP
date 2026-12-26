@@ -6,14 +6,14 @@
 
 // ============================================================================
 // Per-Frame GPU Compute Shader: Analytical Slopes & Folding Jacobian Whitecap Foam
-// Reads 1024x1024x3 FFT displacement field -> writes RG=(dH/dx, dH/dz), B=Jacobian Foam, A=Height
+// Reads 256x256x3 FFT displacement field -> writes RG=(dH/dx, dH/dz), B=Jacobian Foam, A=Height
 // ============================================================================
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 layout(set = 1, binding = 1, rgba16f) writeonly uniform image2DArray uOceanNormFoamOut;
 layout(set = 1, binding = 3, rgba16f) readonly  uniform image2DArray uOceanDispIn;
 
-const int N = 1024;
+const int N = 256;
 
 void main() {
     ivec3 gid = ivec3(gl_GlobalInvocationID.xyz);

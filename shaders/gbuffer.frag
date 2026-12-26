@@ -91,9 +91,8 @@ vec3 evalParallaxInterior(
     vec2 dUvDy,
     out float outBlindFactor
 ) {
-    // Subdivide facade UVs into individual office / apartment / grand showcase rooms
-    vec2 roomGrid = (matType == 2) ? vec2(4.0, 4.0) :
-                    ((matType == 3) ? vec2(2.0, 2.0) : vec2(1.0, 1.0));
+    // Subdivide facade UVs into individual office / apartment / grand showcase rooms (Graphics #20)
+    vec2 roomGrid = (matType == 2 || matType == 3) ? vec2(4.0, 4.0) : vec2(2.0, 1.0);
 
     vec2 uvScaled   = uv * roomGrid;
     vec2 roomCellID = floor(uvScaled);
@@ -198,21 +197,56 @@ vec3 evalParallaxInterior(
         sampleDir.xz = vec2( sampleDir.z, -sampleDir.x);
     }
 
-    // Continuous hardware mip level computed from smooth UV derivatives (zero cell-edge seam artifacts!)
-    float footprint = max(dot(dUdx, dUdx), dot(dUdy, dUdy));
-    float cubeLod = clamp(0.5 * log2(max(footprint * 512.0 * 512.0, 1.0)), 0.0, 6.0);
-    vec3 roomSample = textureLod(uInteriorCubes, vec4(sampleDir, cubeLayer), cubeLod).rgb;
+    // Guard 3D cubemap interior fetch when room is sub-pixel at distance (GPU #H7)
+    vec3 shadedRoom = vec3(0.45);
+    if (parallaxWeight > 0.001) {
+        // Continuous hardware mip level computed from smooth UV derivatives (zero cell-edge seam artifacts!)
+        float footprint = max(dot(dUdx, dUdx), dot(dUdy, dUdy));
+        float cubeLod = clamp(0.5 * log2(max(footprint * 512.0 * 512.0, 1.0)), 0.0, 6.0);
+        vec4 roomTex = textureLod(uInteriorCubes, vec4(sampleDir, cubeLayer), cubeLod);
+        vec3 roomSample = roomTex.rgb;
 
-    // Realistic physical indoor illumination shading inside the room:
-    // Bright recessed ceiling troffers & monitor screens stay crisp while room walls/corners have natural falloff!
-    float sampleLuma = dot(roomSample, vec3(0.2126, 0.7152, 0.0722));
-    float ceilingMask = smoothstep(0.88, 0.98, hitDir.y);
-    float fixtureBoost = smoothstep(0.84, 0.96, sampleLuma) * (0.45 + 0.95 * ceilingMask);
-    // Natural inverse-distance interior shadow falloff deeper into the room
-    float roomShadow = clamp(1.0 - 0.24 * (1.0 - rawHitZ) * 0.5, 0.48, 1.0);
-    // Subtle corner & floor grounding occlusion
-    float wallCorner = clamp(1.0 - 0.16 * (rawHitX * rawHitX), 0.78, 1.0);
-    vec3 shadedRoom = roomSample * (roomShadow * wallCorner) * (1.0 + fixtureBoost);
+        // Explicit HDR light-fixture emissive mask from uInteriorCubes.a + ceiling troffer boost (Graphics #20)
+        float sampleLuma = dot(roomSample, vec3(0.2126, 0.7152, 0.0722));
+        float ceilingMask = smoothstep(0.88, 0.98, hitDir.y);
+        float explicitFixture = roomTex.a * smoothstep(0.35, 0.85, sampleLuma);
+        float fixtureBoost = explicitFixture * (0.75 + 0.95 * ceilingMask)
+                           + smoothstep(0.86, 0.97, sampleLuma) * ceilingMask * 0.45;
+
+        // Natural inverse-distance interior shadow falloff deeper into the room
+        float roomShadow = clamp(1.0 - 0.24 * (1.0 - rawHitZ) * 0.5, 0.48, 1.0);
+        // Subtle corner & floor grounding occlusion
+        float wallCorner = clamp(1.0 - 0.16 * (rawHitX * rawHitX), 0.78, 1.0);
+        shadedRoom = roomSample * (roomShadow * wallCorner) * (1.0 + fixtureBoost);
+
+        // Subtle mid-room (z = 0.0) depth card silhouette (desk/monitor/office partition parallax depth! Graphics #20)
+        float tMid = (0.0 - roomPos.z) / safeDir.z;
+        if (tMid > 0.0 && tMid < tHit) {
+            vec2 midXY = roomPos.xy + safeDir.xy * tMid;
+            if (abs(midXY.x) < 0.96 && abs(midXY.y) < 0.96) {
+                float deskTop = -0.32 + 0.10 * (rDepth - 0.5);
+                float deskSpan = smoothstep(0.86, 0.74, abs(midXY.x - (rFlip - 0.5) * 0.25));
+                float deskBody = smoothstep(deskTop + 0.04, deskTop - 0.02, midXY.y) * deskSpan;
+                // Monitor / framed prop silhouette perched on mid-room desk
+                float monX = (rFlip > 0.5 ? 0.18 : -0.18);
+                float monSil = smoothstep(0.26, 0.20, abs(midXY.x - monX))
+                             * smoothstep(deskTop - 0.02, deskTop + 0.02, midXY.y)
+                             * smoothstep(deskTop + 0.34, deskTop + 0.28, midXY.y);
+                float cardMask = clamp(max(deskBody, monSil), 0.0, 1.0) * 0.72;
+                vec3 cardCol = mix(vec3(0.14, 0.15, 0.17), vec3(0.26, 0.34, 0.44), monSil * 0.65);
+                shadedRoom = mix(shadedRoom, cardCol, cardMask);
+            }
+        }
+
+        // Daytime sun-facing room bounce onto near-window floors & walls (Graphics #20)
+        if (nightFactor < 0.85) {
+            vec3 sunDir = normalize(scene.sunDirIntensity.xyz);
+            float sunFace = max(dot(wallN, sunDir), 0.0) * smoothstep(-0.04, 0.18, sunDir.y);
+            float nearWin = smoothstep(-0.85, 0.55, rawHitZ);
+            float floorBounce = smoothstep(0.35, -0.85, hitDir.y);
+            shadedRoom += scene.sunColorTimeOfDay.rgb * (sunFace * nearWin * (0.20 + 0.35 * floorBounce) * (1.0 - nightFactor) * 0.55);
+        }
+    }
 
     // Venetian blinds covering top 0..42% of random office windows (skip on grand bank/jewelry storefronts)
     outBlindFactor = 0.0;
@@ -322,10 +356,18 @@ void main() {
         sampleUV = vWorldPos.xz * 0.14;
     }
 
-    // Hardware 16x Anisotropic mipmapped Texture2DArray sampling (ZERO atlas seams or strip squishing!)
-    vec4 texAlbedo = texture(uAlbedoArray, vec3(sampleUV, layer));
-    vec3 texNormal = texture(uNormalArray, vec3(sampleUV, layer)).xyz * 2.0 - 1.0;
-    vec4 texOrm    = texture(uOrmArray,    vec3(sampleUV, layer)); // R=AO, G=Roughness, B=Metallic, A=WindowMask
+    bool isSolidTrim = (matType >= 2 && matType <= 4) && (vAnimParams.x > 0.5);
+    bool skipPbrArray = (matType >= 16) || (matType == 8) || (matType == 9) || (matType == 10) || isSolidTrim;
+
+    // Hardware 16x Anisotropic mipmapped Texture2DArray sampling (guarded by matType! GPU #H7)
+    vec4 texAlbedo = vec4(1.0);
+    vec3 texNormal = vec3(0.0, 0.0, 1.0);
+    vec4 texOrm    = vec4(1.0, vPbrParams.x, vPbrParams.y, 0.0);
+    if (!skipPbrArray) {
+        texAlbedo = texture(uAlbedoArray, vec3(sampleUV, layer));
+        texNormal = texture(uNormalArray, vec3(sampleUV, layer)).xyz * 2.0 - 1.0;
+        texOrm    = texture(uOrmArray,    vec3(sampleUV, layer)); // R=AO, G=Roughness, B=Metallic, A=WindowMask
+    }
 
     // Base surface properties
     vec3 albedo = texAlbedo.rgb * vVertColor.rgb * vAlbedoTint.rgb;
@@ -350,10 +392,13 @@ void main() {
     float morningRamp = 1.0 - smoothstep(4.8, 7.4, tod);
     float nightFactor = clamp(max(eveningRamp, morningRamp), 0.0, 1.0);
 
-    // Street-level procedural weathering & splash grime (worldPos.y < 4.5)
+    // Street-level procedural weathering & splash grime (guarded by height & matType! GPU #H7)
     float streetHeightMask = 1.0 - smoothstep(0.0, 4.5, max(vWorldPos.y, 0.0));
-    float grimeNoise = fbm2(vWorldPos.xz * 0.16 + vec2(vWorldPos.y * 0.38, -vWorldPos.y * 0.24));
-    float streetGrime = streetHeightMask * smoothstep(0.28, 0.78, grimeNoise);
+    float streetGrime = 0.0;
+    if (streetHeightMask > 0.001 && matType >= 1 && matType <= 5) {
+        float grimeNoise = fbm2(vWorldPos.xz * 0.16 + vec2(vWorldPos.y * 0.38, -vWorldPos.y * 0.24));
+        streetGrime = streetHeightMask * smoothstep(0.28, 0.78, grimeNoise);
+    }
 
     // Material-specific AAA surface craft
     if (matType == 0) {
@@ -411,10 +456,9 @@ void main() {
         }
 
         // Only evaluate parallax interior mapping on vertical/facade window panes:
-        //   - Solid architectural trim (pilasters, cornices, structural mullions, doors -> vAnimParams.x > 0.5) NEVER gets windows!
+        //   - Solid architectural trim (pilasters, cornices, structural mullions, doors -> isSolidTrim) NEVER gets windows!
         //   - Combine mipmapped texOrm.a with a crisp band-limited analytical mullion/spandrel grid so distant
         //     skyscrapers (300m-1000m) retain distinct individual window bays & dark mullions instead of blurring to flat gray!
-        bool isSolidTrim = (vAnimParams.x > 0.5);
         float winMask = 0.0;
         if (!isSolidTrim && abs(Ngeom.y) < 0.62) {
             float texWin = clamp(texOrm.a, 0.0, 1.0);
@@ -442,7 +486,7 @@ void main() {
             // Physical dielectric exterior glass Fresnel (F0 = 0.04)
             // Grazing angles reflect sky/city; steeper angles transmit the lit 3D room interior!
             float NdotV = max(dot(Ngeom, V_world), 0.001);
-            float glassFresnel = 0.04 + 0.96 * pow(1.0 - NdotV, 5.0);
+            float glassFresnel = 0.04 + 0.96 * pow5(1.0 - NdotV);
             float glassTrans = clamp(1.0 - glassFresnel, 0.12, 0.96);
 
             vec3 glassTint = (matType == 2) ? vec3(0.025, 0.045, 0.075) :
@@ -501,24 +545,59 @@ void main() {
         coat = 0.0;
         normalStrength = 0.60;
     } else if (matType == 7) {
+        // Characters: preserve distinct skin/leather/denim roughness range (0.38..0.92, Graphics #19)
         float weave = mix(0.92, 1.06, texAlbedo.r);
         albedo = vVertColor.rgb * vAlbedoTint.rgb * weave;
-        roughness = clamp(mix(0.78, vPbrParams.x, 0.20), 0.74, 0.92);
-        metallic = 0.0;
+        roughness = clamp(mix(vPbrParams.x, texOrm.g, 0.25), 0.38, 0.92);
+        metallic = clamp(vPbrParams.y, 0.0, 0.35);
         coat = 0.18;
         normalStrength = 0.38;
     } else if (matType == 8) {
-        albedo = vVertColor.rgb * vAlbedoTint.rgb * mix(0.94, 1.06, texAlbedo.r);
-        vec3 flakeCoord = vWorldPos * 235.0;
-        float flakeX = hash21(floor(flakeCoord.xz + flakeCoord.y * 1.37)) - 0.5;
-        float flakeY = hash21(floor(flakeCoord.xy * 1.19 - flakeCoord.z * 0.93)) - 0.5;
-        float flakeSparkle = hash21(floor(flakeCoord.yz * 1.43 + flakeCoord.x * 1.11));
-        vec3 flakeNrm = normalize(vec3(flakeX * 0.11, flakeY * 0.11, 1.0));
-        texNormal = normalize(mix(texNormal, flakeNrm, 0.72));
-        normalStrength = 0.28 * mix(0.35, 1.0, microFade);
-        roughness = clamp(mix(0.12, 0.17, flakeSparkle), 0.10, 0.22);
-        metallic = clamp(max(vPbrParams.y, 0.52), 0.32, 0.90);
-        coat = 1.0;
+        // Per-part procedural vehicle materials via vAnimParams.w (inBoneData.w, Graphics #19)
+        albedo = vVertColor.rgb * vAlbedoTint.rgb;
+        if (vAnimParams.w > 0.5) {
+            int partId = int(round(vAnimParams.w));
+            if (partId == 1) {
+                // Dark tinted automotive glass
+                albedo *= vec3(0.08, 0.11, 0.14);
+                roughness = 0.06;
+                metallic  = 0.0;
+                coat      = 0.90;
+                normalStrength = 0.04;
+            } else if (partId == 2) {
+                // Matte carbon fiber / rubber trim & tires
+                roughness = 0.68;
+                metallic  = 0.05;
+                coat      = 0.0;
+                texNormal = vec3(evalMicroNormalDetail(vWorldPos, 4.5, 0.006 * microFade), 1.0);
+                normalStrength = 0.35;
+            } else if (partId == 3) {
+                // Polished automotive chrome
+                albedo = mix(vec3(0.88, 0.90, 0.94), albedo, 0.30);
+                roughness = 0.12;
+                metallic  = 0.96;
+                coat      = 0.20;
+                normalStrength = 0.08;
+            } else {
+                // Emissive LED headlights / taillights / lightbar (partId == 4)
+                roughness = 0.12;
+                metallic  = 0.05;
+                coat      = 0.85;
+                emissive  = max(vPbrParams.z, vAnimParams.z);
+                normalStrength = 0.05;
+            }
+        } else {
+            // Painted metallic-flake clearcoat body panels
+            vec3 flakeCoord = vWorldPos * 235.0;
+            float flakeX = hash21(floor(flakeCoord.xz + flakeCoord.y * 1.37)) - 0.5;
+            float flakeY = hash21(floor(flakeCoord.xy * 1.19 - flakeCoord.z * 0.93)) - 0.5;
+            float flakeSparkle = hash21(floor(flakeCoord.yz * 1.43 + flakeCoord.x * 1.11));
+            texNormal = normalize(vec3(flakeX * 0.11, flakeY * 0.11, 1.0));
+            normalStrength = 0.28 * mix(0.35, 1.0, microFade);
+            roughness = clamp(mix(0.12, 0.17, flakeSparkle), 0.10, 0.22);
+            metallic = clamp(max(vPbrParams.y, 0.52), 0.32, 0.90);
+            coat = 1.0;
+        }
     } else if (matType == 9) {
         albedo = mix(vec3(0.90, 0.92, 0.95), vVertColor.rgb * vAlbedoTint.rgb, 0.45);
         roughness = clamp(min(vPbrParams.x, 0.09), 0.04, 0.15);
@@ -581,6 +660,13 @@ void main() {
 
     // Apply World-Space Rain Wetness Map, porosity darkening, standing puddles & animated raindrop ripples!
     applyRainWetnessPBR(vWorldPos, N, albedo, roughness, coat, metallic, gbufMatType);
+
+    // Kaplanyan-Hill Geometric Specular Anti-Aliasing (prevents grazing specular fireflies on thin edges! Graphics #5)
+    vec3 dNdx = dFdx(N);
+    vec3 dNdy = dFdy(N);
+    float normalVar = dot(dNdx, dNdx) + dot(dNdy, dNdy);
+    float specAaVar = min(normalVar * 0.25, 0.18);
+    roughness = sqrt(clamp(roughness * roughness + specAaVar, 0.0016, 0.9604));
 
     // Unjittered screen-space motion vector: currUV - prevUV
     vec2 currNDC = vCurrClipUnjittered.xy / (abs(vCurrClipUnjittered.w) > 1e-5 ? vCurrClipUnjittered.w : 1e-5);

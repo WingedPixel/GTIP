@@ -7,6 +7,7 @@
 #include "../renderer/gpu_types.h"
 #include "../world/city.h"
 #include "../audio/audio_engine.h"
+#include <array>
 #include <vector>
 #include <cstdint>
 
@@ -65,7 +66,9 @@ struct Pedestrian {
     float yaw = 0.0f;
     float prevYaw = 0.0f;
     float walkPhase = 0.0f;
+    float prevWalkPhase = 0.0f;
     float strideAmp = 0.0f;
+    float prevStrideAmp = 0.0f;
     float health = 100.0f;
     float heightScale = 1.0f;
     Vec3 skinColor{0.82f, 0.64f, 0.52f};
@@ -96,8 +99,11 @@ struct Pedestrian {
     float ragVelPitch = 0.0f;
     float ragVelRoll = 0.0f;
     float ragBlend = 0.0f;
+    float prevRagBlend = 0.0f;
     float ragFlailPhase = 0.0f;
+    float prevRagFlailPhase = 0.0f;
     float ragFlailAmp = 0.0f;
+    float prevRagFlailAmp = 0.0f;
     float ragPoseSeed = 0.0f;
     float ragTimer = 0.0f;
     float ragImpactCooldown = 0.0f;
@@ -127,8 +133,11 @@ struct Animal {
     float prevYaw = 0.0f;
     float speed = 0.0f;
     float walkPhase = 0.0f;
+    float prevWalkPhase = 0.0f;
     float strideAmp = 0.0f;
+    float prevStrideAmp = 0.0f;
     float grazePitch = 0.0f;
+    float prevGrazePitch = 0.0f;
     float stateTimer = 0.0f;
     float scale = 1.0f;
     Vec3 tint{1.0f, 1.0f, 1.0f};
@@ -149,9 +158,13 @@ struct Bird {
     float yaw = 0.0f;
     float prevYaw = 0.0f;
     float pitch = 0.0f;
+    float prevPitch = 0.0f;
     float roll = 0.0f;
+    float prevRoll = 0.0f;
     float flapPhase = 0.0f;
+    float prevFlapPhase = 0.0f;
     float flapAmp = 0.0f;
+    float prevFlapAmp = 0.0f;
     float scale = 1.0f;
     float stateTimer = 0.0f;
     float orbitRadius = 35.0f;
@@ -173,12 +186,15 @@ struct Squirrel {
     float yaw = 0.0f;
     float prevYaw = 0.0f;
     float pitch = 0.0f;
+    float prevPitch = 0.0f;
     float trunkAngle = 0.0f;
     float climbH = 2.0f;
     float targetH = 3.2f;
     float branchFrac = 0.0f;
     float walkPhase = 0.0f;
+    float prevWalkPhase = 0.0f;
     float strideAmp = 0.0f;
+    float prevStrideAmp = 0.0f;
     float stateTimer = 0.0f;
     uint8_t mode = 0; // 0=climbing trunk, 1=perched twitching on branch, 2=scampering high
     Vec3 tint{1.0f, 1.0f, 1.0f};
@@ -209,6 +225,7 @@ struct RideRider {
     float yaw = 0.0f;
     float prevYaw = 0.0f;
     float cheerPhase = 0.0f;
+    float prevCheerPhase = 0.0f;
     float heightScale = 0.96f;
     Vec3 skinColor{0.84f, 0.65f, 0.52f};
     Vec3 shirtColor{0.92f, 0.30f, 0.34f};
@@ -270,6 +287,7 @@ public:
     // Frame outputs for Vulkan renderer
     const CameraState& camera() const { return m_camera; }
     const HUDState& hud() const { return m_hud; }
+    HUDState& mutableHud() { return m_hud; }
     const std::vector<RenderInstance>& dynamicInstances() const { return m_dynamicInstances; }
     const std::vector<DynamicLight>& dynamicLights() const { return m_dynamicLights; }
     const std::vector<ParticleVertex>& particleVertices() const { return m_particleVertices; }
@@ -309,11 +327,25 @@ private:
     float m_playerYaw = 0.0f;
     float m_playerPrevYaw = 0.0f;
     float m_playerWalkPhase = 0.0f;
+    float m_playerPrevWalkPhase = 0.0f;
     float m_playerStrideAmp = 0.0f;
+    float m_playerPrevStrideAmp = 0.0f;
+    float m_playerPrevAimPitch = 0.0f;
     bool m_playerGrounded = true;
     int m_activeVehicleIdx = -1; // index into m_vehicles (-1 if on foot)
     bool m_debugFlyMode = false;
     float m_debugFlySpeed = 36.0f;
+
+    // Weather & rain simulation timers (reset cleanly in init())
+    float m_lightningCooldown = 5.0f;
+    float m_lightningTimer = 0.0f;
+    float m_rainAccum = 0.0f;
+    float m_splatAccum = 0.0f;
+
+    // Frame counter & throttled audio proximity cache
+    uint32_t m_frameCounter = 0;
+    float m_oceanAudioTimer = 0.0f;
+    float m_cachedOceanProx = 0.0f;
 
     // Heist & Robbery state
     int m_playerCash = 500;
@@ -389,6 +421,57 @@ private:
     uint32_t m_decalRingCursor = 0;
     Vec4 m_boatWakeData{0.0f, 0.0f, 0.0f, 0.0f};
 
+    // Zero-allocation per-frame 64x64 flat spatial hash for dynamic vehicles & pedestrians
+    static constexpr int DYN_GRID_DIM = 64;
+    static constexpr int DYN_GRID_CELLS = DYN_GRID_DIM * DYN_GRID_DIM;
+    static constexpr float DYN_GRID_MIN = -1000.0f;
+    static constexpr float DYN_GRID_INV_CELL = static_cast<float>(DYN_GRID_DIM) / 2000.0f;
+
+    struct FlatSpatialGrid {
+        std::array<int32_t, DYN_GRID_CELLS> head{};
+        std::vector<int32_t> next;
+
+        void clear(size_t entityCount) {
+            head.fill(-1);
+            next.assign(entityCount, -1);
+        }
+        static int cellCoord(float v) {
+            int c = static_cast<int>(std::floor((v - DYN_GRID_MIN) * DYN_GRID_INV_CELL));
+            return std::clamp(c, 0, DYN_GRID_DIM - 1);
+        }
+        void insert(int32_t idx, float x, float z) {
+            const int cell = cellCoord(z) * DYN_GRID_DIM + cellCoord(x);
+            next[static_cast<size_t>(idx)] = head[static_cast<size_t>(cell)];
+            head[static_cast<size_t>(cell)] = idx;
+        }
+        template <typename Fn>
+        void query(float minX, float minZ, float maxX, float maxZ, Fn&& fn) const {
+            const int gx0 = cellCoord(minX);
+            const int gx1 = cellCoord(maxX);
+            const int gz0 = cellCoord(minZ);
+            const int gz1 = cellCoord(maxZ);
+            for (int gz = gz0; gz <= gz1; ++gz) {
+                const int row = gz * DYN_GRID_DIM;
+                for (int gx = gx0; gx <= gx1; ++gx) {
+                    for (int32_t idx = head[static_cast<size_t>(row + gx)]; idx >= 0; idx = next[static_cast<size_t>(idx)]) {
+                        fn(idx);
+                    }
+                }
+            }
+        }
+    };
+
+    FlatSpatialGrid m_vehGrid;
+    FlatSpatialGrid m_pedGrid;
+
+    struct LightCandidate { float dSq; size_t idx; };
+    std::vector<LightCandidate> m_lightCandidates;
+    std::vector<uint32_t> m_scratchPropIndices;
+    std::vector<uint32_t> m_scratchSignalIndices;
+    std::vector<uint32_t> m_scratchLampIndices;
+
+    void rebuildDynamicSpatialGrids();
+
     void spawnDynamicDecal(DecalType type, const Vec3& pos, const Vec3& normal, const Vec3& forwardHint,
                            float sizeX, float depthY, float sizeZ, const Vec4& colorAlpha,
                            float roughOverride, float normStr);
@@ -426,12 +509,15 @@ private:
     void spawnExplosion(const Vec3& pos, float scale = 1.0f, bool fromPlayer = true);
     void appendCharacterInstances(
         const Vec3& pos, const Vec3& prevPos, float yaw, float prevYaw,
-        float walkPhase, float strideAmp, float aimPitch, float heightScale,
+        float walkPhase, float prevWalkPhase, float strideAmp, float prevStrideAmp,
+        float aimPitch, float prevAimPitch, float heightScale,
         const Vec3& skinCol, const Vec3& shirtCol, const Vec3& pantsCol, const Vec3& hairCol,
         uint8_t hairStyle, uint8_t torsoStyle, bool drawWeapon,
         bool ragdolled = false, float ragPitch = 0.0f, float ragRoll = 0.0f,
         float prevRagPitch = 0.0f, float prevRagRoll = 0.0f,
-        float ragBlend = 0.0f, float ragFlailPhase = 0.0f, float ragFlailAmp = 0.0f, float ragPoseSeed = 0.0f);
+        float ragBlend = 0.0f, float prevRagBlend = 0.0f,
+        float ragFlailPhase = 0.0f, float prevRagFlailPhase = 0.0f,
+        float ragFlailAmp = 0.0f, float prevRagFlailAmp = 0.0f, float ragPoseSeed = 0.0f);
     void triggerPedRagdoll(Pedestrian& ped, const Vec3& impulseVel, float spinScale, bool killIfDead);
     void buildRenderOutputs(const GraphicsSettings& gfx);
 };

@@ -6,50 +6,50 @@
 
 // ============================================================================
 // Per-Frame GPU Compute 2D Radix-2 Shared-Memory IFFT for 3 Ocean Wave Cascades
-//   N = 1024 (log2 = 10 butterfly stages computed 100% in 24 KB on-chip shared memory!)
-//   local_size_x = 256 (each thread processes 2 disjoint butterfly pairs = 4 elements, 10 barriers total!)
+//   N = 256 (log2 = 8 butterfly stages computed 100% in 6 KB on-chip shared memory!)
+//   local_size_x = 256 (1 element/thread, 128 disjoint butterfly pairs/stage, 8 barriers total!)
 //   pc.cascadeIndex == 0: Time-evolve h0(k) -> Horizontal 1D IFFT (dy, dx, dz)
 //   pc.cascadeIndex == 1: Vertical 1D IFFT + checkerboard sign -> Final 3D Choppy Displacement!
-//   Dispatched with (1, 1024, 3) -> 3,072 workgroups (~0.4ms total on RTX 3060!)
+//   Dispatched with (1, 256, 3) -> 768 workgroups (16x faster than N=1024!)
 // ============================================================================
 layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
 
 layout(set = 1, binding = 0, rgba16f) readonly  uniform image2DArray uOceanH0;
 layout(set = 1, binding = 1, rgba16f) uniform image2DArray uOceanTemp0; // RG = dy_c, BA = dx_c
-layout(set = 1, binding = 2, rgba16f) uniform image2DArray uOceanTemp1; // RG = dz_c
+layout(set = 1, binding = 2, rg16f)   uniform image2DArray uOceanTemp1; // RG = dz_c
 layout(set = 1, binding = 3, rgba16f) writeonly uniform image2DArray uOceanDispOut;
 
-const uint N = 1024u;
-const uint LOG2_N = 10u;
+const uint N = 256u;
+const uint LOG2_N = 8u;
 const float G_ACCEL = 9.81;
 
-shared vec2 sDy[1024];
-shared vec2 sDx[1024];
-shared vec2 sDz[1024];
+shared vec2 sDy[256];
+shared vec2 sDx[256];
+shared vec2 sDz[256];
 
 vec2 cmul(vec2 a, vec2 b) {
     return vec2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x);
 }
 
-// Single-instruction hardware 10-bit bit-reversal for 1024-point Cooley-Tukey IFFT
-uint bitRev10(uint x) {
+// Single-instruction hardware 8-bit bit-reversal for 256-point Cooley-Tukey IFFT
+uint bitRev8(uint x) {
     return bitfieldReverse(x) >> (32u - LOG2_N);
 }
 
-void runSharedIFFT1024(uint tid) {
-    // 10 in-place radix-2 butterfly stages (512 disjoint pairs/stage -> 2 pairs per thread, race-free!)
+void runSharedIFFT256(uint tid) {
+    // 8 in-place radix-2 butterfly stages (128 disjoint pairs/stage -> 1 pair per thread < 128, race-free!)
     for (uint stage = 0u; stage < LOG2_N; ++stage) {
         uint halfSize = 1u << stage;
         uint fullSize = halfSize << 1u;
+        float angScale = (2.0 * PI) / float(fullSize);
 
-        for (uint p = 0u; p < 2u; ++p) {
-            uint pairIdx = tid + p * 256u; // [0..511]
-            uint group   = pairIdx >> stage;
-            uint local   = pairIdx & (halfSize - 1u);
-            uint i0      = group * fullSize + local;
-            uint i1      = i0 + halfSize;
+        if (tid < 128u) {
+            uint group = tid >> stage;
+            uint local = tid & (halfSize - 1u);
+            uint i0    = group * fullSize + local;
+            uint i1    = i0 + halfSize;
 
-            float ang = (2.0 * PI * float(local)) / float(fullSize);
+            float ang = angScale * float(local);
             vec2 tw = vec2(cos(ang), sin(ang));
 
             vec2 aDy = sDy[i0], tDy = cmul(tw, sDy[i1]);
@@ -81,70 +81,60 @@ void main() {
         float speedScale = 1.0 + 0.14 * (stormScale - 1.0);
         float ky = float(int(line) - int(N / 2u)) * dk;
 
-        for (uint e = 0u; e < 4u; ++e) {
-            uint idx = tid + e * 256u;
-            uint revX = bitRev10(idx);
-            ivec3 srcCoord = ivec3(int(revX), int(line), int(cascade));
-            vec4 h0 = imageLoad(uOceanH0, srcCoord);
+        uint revX = bitRev8(tid);
+        ivec3 srcCoord = ivec3(int(revX), int(line), int(cascade));
+        vec4 h0 = imageLoad(uOceanH0, srcCoord);
 
-            vec2 k = vec2(float(int(revX) - int(N / 2u)) * dk, ky);
-            float kLen = length(k);
-            float omega = sqrt(G_ACCEL * kLen);
-            float phase = omega * time * speedScale;
-            vec2 expPos = vec2(cos(phase),  sin(phase));
-            vec2 expNeg = vec2(cos(phase), -sin(phase));
+        vec2 k = vec2(float(int(revX) - int(N / 2u)) * dk, ky);
+        float kLen = length(k);
+        float omega = sqrt(G_ACCEL * kLen);
+        float phase = omega * time * speedScale;
+        float cp = cos(phase);
+        float sp = sin(phase);
+        vec2 expPos = vec2(cp,  sp);
+        vec2 expNeg = vec2(cp, -sp);
 
-            // h_tilde(k, t) = h0(k) * e^(i*w*t) + conj(h0(-k)) * e^(-i*w*t)
-            vec2 hTilde = cmul(h0.xy, expPos) + cmul(h0.zw, expNeg);
+        // h_tilde(k, t) = h0(k) * e^(i*w*t) + conj(h0(-k)) * e^(-i*w*t)
+        vec2 hTilde = cmul(h0.xy, expPos) + cmul(h0.zw, expNeg);
 
-            // Choppy horizontal displacement spectrum: D_xz(k, t) = -i * (k / |k|) * h_tilde(k, t)
-            vec2 kNorm = (kLen > 1e-5) ? (k / kLen) : vec2(0.0);
-            vec2 negIH = vec2(hTilde.y, -hTilde.x);
+        // Choppy horizontal displacement spectrum: D_xz(k, t) = -i * (k / |k|) * h_tilde(k, t)
+        vec2 kNorm = (kLen > 1e-5) ? (k / kLen) : vec2(0.0);
+        vec2 negIH = vec2(hTilde.y, -hTilde.x);
 
-            sDy[idx] = hTilde;
-            sDx[idx] = negIH * kNorm.x;
-            sDz[idx] = negIH * kNorm.y;
-        }
+        sDy[tid] = hTilde;
+        sDx[tid] = negIH * kNorm.x;
+        sDz[tid] = negIH * kNorm.y;
         barrier();
 
-        runSharedIFFT1024(tid);
+        runSharedIFFT256(tid);
 
-        for (uint e = 0u; e < 4u; ++e) {
-            uint idx = tid + e * 256u;
-            ivec3 dstCoord = ivec3(int(idx), int(line), int(cascade));
-            imageStore(uOceanTemp0, dstCoord, vec4(sDy[idx], sDx[idx]));
-            imageStore(uOceanTemp1, dstCoord, vec4(sDz[idx], 0.0, 0.0));
-        }
+        ivec3 dstCoord = ivec3(int(tid), int(line), int(cascade));
+        imageStore(uOceanTemp0, dstCoord, vec4(sDy[tid], sDx[tid]));
+        imageStore(uOceanTemp1, dstCoord, vec4(sDz[tid], 0.0, 0.0));
     } else {
         // ---- SUB-PASS B: Vertical 1D IFFT along Y + Final 3D Choppy Displacement ----
-        for (uint e = 0u; e < 4u; ++e) {
-            uint idx = tid + e * 256u;
-            uint revY = bitRev10(idx);
-            ivec3 srcCoord = ivec3(int(line), int(revY), int(cascade));
-            vec4 t0 = imageLoad(uOceanTemp0, srcCoord);
-            vec4 t1 = imageLoad(uOceanTemp1, srcCoord);
+        uint revY = bitRev8(tid);
+        ivec3 srcCoord = ivec3(int(line), int(revY), int(cascade));
+        vec4 t0 = imageLoad(uOceanTemp0, srcCoord);
+        vec4 t1 = imageLoad(uOceanTemp1, srcCoord);
 
-            sDy[idx] = t0.xy;
-            sDx[idx] = t0.zw;
-            sDz[idx] = t1.xy;
-        }
+        sDy[tid] = t0.xy;
+        sDx[tid] = t0.zw;
+        sDz[tid] = t1.xy;
         barrier();
 
-        runSharedIFFT1024(tid);
+        runSharedIFFT256(tid);
 
         // Cascade-specific choppiness lambda (sleek rolling swell crests, subtle glossy ripples)
         float chopLambda = (cascade == 0u) ? 1.25 : ((cascade == 1u) ? 0.85 : 0.50);
-        for (uint e = 0u; e < 4u; ++e) {
-            uint idx = tid + e * 256u;
-            // Centered spectrum checkerboard sign (-1)^(x + y); already in physical meters (Parseval-exact!)
-            float signFlip = (((line + idx) & 1u) != 0u) ? -1.0 : 1.0;
+        // Centered spectrum checkerboard sign (-1)^(x + y); already in physical meters (Parseval-exact!)
+        float signFlip = (((line + tid) & 1u) != 0u) ? -1.0 : 1.0;
 
-            float dy = clamp(sDy[idx].x * signFlip * stormScale, -1.8, 1.8);
-            float dx = clamp(sDx[idx].x * signFlip * chopLambda * stormScale, -2.2, 2.2);
-            float dz = clamp(sDz[idx].x * signFlip * chopLambda * stormScale, -2.2, 2.2);
+        float dy = clamp(sDy[tid].x * signFlip * stormScale, -1.8, 1.8);
+        float dx = clamp(sDx[tid].x * signFlip * chopLambda * stormScale, -2.2, 2.2);
+        float dz = clamp(sDz[tid].x * signFlip * chopLambda * stormScale, -2.2, 2.2);
 
-            ivec3 dstCoord = ivec3(int(line), int(idx), int(cascade));
-            imageStore(uOceanDispOut, dstCoord, vec4(dx, dy, dz, dy));
-        }
+        ivec3 dstCoord = ivec3(int(line), int(tid), int(cascade));
+        imageStore(uOceanDispOut, dstCoord, vec4(dx, dy, dz, dy));
     }
 }

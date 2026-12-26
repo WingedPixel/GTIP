@@ -564,8 +564,10 @@ bool readAccessorFloats(const GltfAccessor& acc,
     if (cSize == 0 || acc.numComponents == 0) return false;
     const size_t elemSize = size_t(cSize) * size_t(acc.numComponents);
     const size_t stride = (bv.byteStride != 0) ? bv.byteStride : elemSize;
-    const size_t offset = bv.byteOffset + acc.byteOffset + size_t(elemIndex) * stride;
-    if (offset + elemSize > binData.size()) return false;
+    const size_t relOffset = acc.byteOffset + size_t(elemIndex) * stride;
+    if (relOffset > bv.byteLength || elemSize > bv.byteLength - relOffset) return false;
+    const size_t offset = bv.byteOffset + relOffset;
+    if (offset > binData.size() || elemSize > binData.size() - offset) return false;
 
     const uint32_t n = std::min(acc.numComponents, maxComps);
     for (uint32_t c = 0; c < n; ++c) {
@@ -585,9 +587,12 @@ bool readAccessorIndex(const GltfAccessor& acc,
     const auto& bv = views[static_cast<size_t>(acc.bufferView)];
     const uint32_t cSize = componentByteSize(acc.componentType);
     if (cSize == 0) return false;
-    const size_t stride = (bv.byteStride != 0) ? bv.byteStride : size_t(cSize);
-    const size_t offset = bv.byteOffset + acc.byteOffset + size_t(elemIndex) * stride;
-    if (offset + cSize > binData.size()) return false;
+    const size_t elemSize = size_t(cSize);
+    const size_t stride = (bv.byteStride != 0) ? bv.byteStride : elemSize;
+    const size_t relOffset = acc.byteOffset + size_t(elemIndex) * stride;
+    if (relOffset > bv.byteLength || elemSize > bv.byteLength - relOffset) return false;
+    const size_t offset = bv.byteOffset + relOffset;
+    if (offset > binData.size() || elemSize > binData.size() - offset) return false;
     outIdx = readComponentUInt(binData.data() + offset, acc.componentType);
     return true;
 }

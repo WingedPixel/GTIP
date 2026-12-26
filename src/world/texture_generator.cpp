@@ -152,12 +152,12 @@ void generateLayerAsphalt(ProceduralTexture& alb, ProceduralTexture& nrm, Proced
             float wear = clampf(gauss(u - 0.18f, 0.045f) + gauss(u - 0.33f, 0.045f) +
                                 gauss(u - 0.67f, 0.045f) + gauss(u - 0.82f, 0.045f), 0.0f, 1.0f);
 
-            float tone = 0.135f + (macro - 0.5f) * 0.055f + (medium - 0.5f) * 0.045f + (grit - 0.5f) * 0.055f;
-            if (sparkle > 0.90f) tone += 0.060f;
-            else if (sparkle < 0.08f) tone -= 0.030f;
+            float tone = 0.245f + (macro - 0.5f) * 0.070f + (medium - 0.5f) * 0.055f + (grit - 0.5f) * 0.065f;
+            if (sparkle > 0.90f) tone += 0.075f;
+            else if (sparkle < 0.08f) tone -= 0.035f;
 
             tone *= (1.0f - 0.14f * wear);
-            tone = lerpf(tone, 0.065f, tarSeam * 0.85f);
+            tone = lerpf(tone, 0.135f, tarSeam * 0.85f);
 
             float r = tone * 0.98f;
             float g = tone * 1.00f;
@@ -182,9 +182,9 @@ void generateLayerAsphalt(ProceduralTexture& alb, ProceduralTexture& nrm, Proced
             float whiteMask = clampf(edgeL + edgeR, 0.0f, 1.0f) * (0.74f + 0.26f * paintWear);
 
             if (yellowMask > 0.001f) {
-                r = lerpf(r, 0.90f, yellowMask);
-                g = lerpf(g, 0.68f, yellowMask);
-                b = lerpf(b, 0.13f, yellowMask);
+                r = lerpf(r, 0.92f, yellowMask);
+                g = lerpf(g, 0.74f, yellowMask);
+                b = lerpf(b, 0.20f, yellowMask);
                 rough = lerpf(rough, 0.52f, yellowMask);
                 h += 0.025f * yellowMask;
             }
@@ -247,7 +247,7 @@ void generateLayerConcrete(ProceduralTexture& alb, ProceduralTexture& nrm, Proce
             float pit   = fastHash01(int(x), int(y), 733);
             float pitHole = (pit < 0.025f) ? 1.0f : 0.0f;
 
-            float base = 0.62f + (slabRand - 0.5f) * 0.075f + (macro - 0.5f) * 0.09f + (fine - 0.5f) * 0.045f;
+            float base = 0.60f + (slabRand - 0.5f) * 0.075f + (macro - 0.5f) * 0.085f + (fine - 0.5f) * 0.045f;
             base *= (1.0f - 0.12f * grime * (0.4f + 0.6f * macro));
             base *= (1.0f - 0.44f * seam);
             base *= (1.0f - 0.16f * pitHole);
@@ -327,9 +327,9 @@ void generateLayerGlassCurtainWall(ProceduralTexture& alb, ProceduralTexture& nr
                 h = 0.22f; // Recessed glass behind mullions
             } else if (isSpandrel) {
                 // Architectural structural spandrel beam between skyscraper stories
-                float seamLine = (std::abs(fv - 0.07f) < 0.010f) ? 0.75f : 1.0f;
+                float seamLine = (std::abs(fv - 0.07f) < 0.010f) ? 0.78f : 1.0f;
                 float grain = periodicNoisePow2(u, v, 64, 922);
-                float tone = (0.30f + 0.06f * grain) * seamLine;
+                float tone = (0.38f + 0.07f * grain) * seamLine;
                 r = tone * 0.94f;
                 g = tone * 0.98f;
                 b = tone * 1.06f;
@@ -405,8 +405,8 @@ void generateLayerBrickFacade(ProceduralTexture& alb, ProceduralTexture& nrm, Pr
                 bool mullionH   = (std::abs(fv - 0.48f) < 0.022f);
                 bool mullionV   = (std::abs(fu - 0.50f) < 0.018f);
                 if (frameOuter || mullionH || mullionV) {
-                    // Dark bronze/wood architectural window sash frame
-                    r = 0.22f; g = 0.21f; b = 0.20f;
+                    // Dark bronze/wood architectural window sash frame (sRGB-calibrated)
+                    r = 0.27f; g = 0.25f; b = 0.24f;
                     ao = 0.82f;
                     rough = 0.42f;
                     metal = 0.22f;
@@ -449,17 +449,17 @@ void generateLayerBrickFacade(ProceduralTexture& alb, ProceduralTexture& nrm, Pr
                 float tex   = periodicFbmPow2(u, v, 32, 3, 1163);
                 float weather = periodicNoisePow2(u, v, 8, 1171);
 
-                // Warm terracotta / heritage red-ochre / kiln-brown brick variation
-                float br = 0.56f + (bHash - 0.5f) * 0.22f + (tex - 0.5f) * 0.10f;
-                float bg = 0.27f + (bHash - 0.5f) * 0.12f + (tex - 0.5f) * 0.07f;
-                float bb = 0.20f + (bHash - 0.5f) * 0.09f + (tex - 0.5f) * 0.05f;
+                // Warm terracotta / heritage red-ochre / kiln-brown brick variation (sRGB-calibrated)
+                float br = 0.62f + (bHash - 0.5f) * 0.20f + (tex - 0.5f) * 0.10f;
+                float bg = 0.37f + (bHash - 0.5f) * 0.13f + (tex - 0.5f) * 0.07f;
+                float bb = 0.29f + (bHash - 0.5f) * 0.10f + (tex - 0.5f) * 0.05f;
                 float shade = 0.88f + 0.24f * weather;
                 br *= shade; bg *= shade; bb *= shade;
 
                 // Sandy light-gray mortar
-                float mr = 0.64f + (tex - 0.5f) * 0.08f;
-                float mg = 0.61f + (tex - 0.5f) * 0.08f;
-                float mb = 0.56f + (tex - 0.5f) * 0.08f;
+                float mr = 0.66f + (tex - 0.5f) * 0.08f;
+                float mg = 0.63f + (tex - 0.5f) * 0.08f;
+                float mb = 0.58f + (tex - 0.5f) * 0.08f;
 
                 r = lerpf(br, mr, mortar);
                 g = lerpf(bg, mg, mortar);
@@ -622,9 +622,9 @@ void generateLayerWoodMetal(ProceduralTexture& alb, ProceduralTexture& nrm, Proc
             float g = base * 0.96f;
             float b = base * 0.84f;
 
-            r = lerpf(r, 0.36f, bolt * 0.85f) * (1.0f - 0.52f * seam);
-            g = lerpf(g, 0.38f, bolt * 0.85f) * (1.0f - 0.52f * seam);
-            b = lerpf(b, 0.40f, bolt * 0.85f) * (1.0f - 0.52f * seam);
+            r = lerpf(r, 0.44f, bolt * 0.85f) * (1.0f - 0.46f * seam);
+            g = lerpf(g, 0.46f, bolt * 0.85f) * (1.0f - 0.46f * seam);
+            b = lerpf(b, 0.49f, bolt * 0.85f) * (1.0f - 0.46f * seam);
 
             float ao = clampf(lerpf(0.95f - 0.10f * (1.0f - rings), 0.36f, seam), 0.30f, 1.0f);
             float rough = lerpf(clampf(0.68f + (fiber - 0.5f) * 0.18f, 0.45f, 0.92f), 0.30f, bolt);
@@ -671,10 +671,10 @@ void generateLayerFoliage(ProceduralTexture& alb, ProceduralTexture& nrm, Proced
             float leafB  = std::sin((u * 16.0f - v * 24.0f + macro * 2.8f) * TWO_PI) * 0.5f + 0.5f;
             float canopy = std::max(leafA * 0.65f + fine * 0.35f, leafB * 0.65f + mid * 0.35f);
 
-            // Sunlit emerald & olive botanical foliage tones (bright enough to blend cleanly with vertex tints!)
-            float r = lerpf(0.32f, 0.62f, canopy * 0.65f + macro * 0.35f);
-            float g = lerpf(0.56f, 0.90f, canopy * 0.65f + macro * 0.35f);
-            float b = lerpf(0.24f, 0.44f, canopy * 0.60f + fine * 0.40f);
+            // Natural sRGB-calibrated botanical foliage & grass tones (~0.25-0.45 sRGB -> ~0.05-0.17 linear)
+            float r = lerpf(0.22f, 0.38f, canopy * 0.65f + macro * 0.35f);
+            float g = lerpf(0.32f, 0.50f, canopy * 0.65f + macro * 0.35f);
+            float b = lerpf(0.18f, 0.30f, canopy * 0.60f + fine * 0.40f);
 
             float ao = clampf(0.46f + 0.54f * canopy, 0.38f, 1.0f);
             float rough = clampf(0.76f - 0.16f * canopy + (fine - 0.5f) * 0.10f, 0.54f, 0.92f);
@@ -752,12 +752,12 @@ void generateLayerFabricSkin(ProceduralTexture& alb, ProceduralTexture& nrm, Pro
 //   Face 4 (+Z): front wall  (plaster, bookshelves/luxury showcase, artwork, blinds)
 //   Face 5 (-Z): back wall   (executive desk, glowing dual monitors, artwork, plant!)
 // ============================================================================
-inline void setCubePixel(ProceduralTexture& face, uint32_t x, uint32_t y, float r, float g, float b) {
+inline void setCubePixel(ProceduralTexture& face, uint32_t x, uint32_t y, float r, float g, float b, float emissiveMask = 0.0f) {
     size_t idx = (size_t(y) * CUBE_SIZE + x) * 4u;
     face.rgba[idx + 0] = toByte(r);
     face.rgba[idx + 1] = toByte(g);
     face.rgba[idx + 2] = toByte(b);
-    face.rgba[idx + 3] = 255;
+    face.rgba[idx + 3] = toByte(emissiveMask);
 }
 
 void paintOfficeWallBase(float u, float v, float& r, float& g, float& b, int wallSeed) {
@@ -815,17 +815,20 @@ void generateInteriorCubemapTheme(ProceduralTexture* faces, int theme) {
                 float g = (0.75f + (grain - 0.5f) * 0.06f) * (1.0f - 0.28f * gridBar);
                 float b = (0.72f + (grain - 0.5f) * 0.05f) * (1.0f - 0.28f * gridBar);
                 float glow = 0.0f;
+                float fixtureMask = 0.0f;
                 for (float lx : {0.28f, 0.72f}) {
                     for (float ly : {0.28f, 0.72f}) {
                         float dx = std::abs(u - lx), dy = std::abs(v - ly);
-                        if (dx < 0.115f && dy < 0.085f) glow = 1.0f;
-                        else {
+                        if (dx < 0.115f && dy < 0.085f) {
+                            glow = 1.0f;
+                            fixtureMask = 1.0f;
+                        } else {
                             float dist = std::hypot(std::max(0.0f, dx - 0.115f), std::max(0.0f, dy - 0.085f));
                             glow = std::max(glow, std::exp(-dist * 14.0f) * 0.52f);
                         }
                     }
                 }
-                setCubePixel(faces[2], x, y, lerpf(r, 1.00f, glow), lerpf(g, 0.97f, glow), lerpf(b, 0.89f, glow));
+                setCubePixel(faces[2], x, y, lerpf(r, 1.00f, glow), lerpf(g, 0.97f, glow), lerpf(b, 0.89f, glow), fixtureMask);
             }
         }
         // Face 3 (-Y): Warm Oak Hardwood + Slate Rug
@@ -859,6 +862,7 @@ void generateInteriorCubemapTheme(ProceduralTexture* faces, int theme) {
             for (uint32_t x = 0; x < CUBE_SIZE; ++x) {
                 float u = float(x) * invS;
                 float r, g, b;
+                float fixtureMask = 0.0f;
                 paintOfficeWallBase(u, v, r, g, b, 5);
                 float lampPool = std::exp(-std::hypot((u - 0.28f) * 1.1f, (v - 0.54f) * 1.3f) * 5.2f) * 0.35f;
                 r += lampPool * 1.0f; g += lampPool * 0.78f; b += lampPool * 0.42f;
@@ -887,18 +891,19 @@ void generateInteriorCubemapTheme(ProceduralTexture* faces, int theme) {
                             float su = (u - mx0) / 0.155f, sv = (v - 0.525f) / 0.12f;
                             float line = (std::sin(sv * 24.0f) > 0.2f && su > 0.15f && su < 0.85f) ? 1.0f : 0.0f;
                             r = lerpf(0.20f, 0.55f, line); g = lerpf(0.62f, 0.90f, line); b = lerpf(0.95f, 1.00f, line);
+                            fixtureMask = 1.0f;
                         }
                     }
                 }
-                if (u > 0.21f && u < 0.30f && v > 0.55f && v < 0.61f) { r = 1.00f; g = 0.88f; b = 0.52f; }
+                if (u > 0.21f && u < 0.30f && v > 0.55f && v < 0.61f) { r = 1.00f; g = 0.88f; b = 0.52f; fixtureMask = 1.0f; }
                 else if (std::abs(u - 0.255f) < 0.008f && v >= 0.61f && v < 0.685f) { r = 0.72f; g = 0.58f; b = 0.26f; }
-                if (u > 0.83f && u < 0.91f && v > 0.78f && v < 0.94f) { r = 0.76f; g = 0.74f; b = 0.70f; }
+                if (u > 0.83f && u < 0.91f && v > 0.78f && v < 0.94f) { r = 0.76f; g = 0.74f; b = 0.70f; fixtureMask = 0.0f; }
                 else {
                     float pd = std::hypot((u - 0.87f) * 1.4f, (v - 0.62f) * 0.85f);
                     float leafN = periodicNoisePow2(u * 4.0f, v * 4.0f, 16, 3401);
-                    if (pd < 0.105f + (leafN - 0.5f) * 0.035f) { r = 0.16f + 0.12f * leafN; g = 0.40f + 0.24f * leafN; b = 0.14f + 0.08f * leafN; }
+                    if (pd < 0.105f + (leafN - 0.5f) * 0.035f) { r = 0.16f + 0.12f * leafN; g = 0.40f + 0.24f * leafN; b = 0.14f + 0.08f * leafN; fixtureMask = 0.0f; }
                 }
-                setCubePixel(faces[5], x, y, r, g, b);
+                setCubePixel(faces[5], x, y, r, g, b, fixtureMask);
             }
         }
         // Face 0 (+X): Bookcase + Sofa
@@ -987,12 +992,17 @@ void generateInteriorCubemapTheme(ProceduralTexture* faces, int theme) {
                 float baffle = 0.5f + 0.5f * std::sin(u * 28.0f * TWO_PI);
                 float r = lerpf(0.32f, 0.44f, baffle), g = lerpf(0.35f, 0.48f, baffle), b = lerpf(0.40f, 0.54f, baffle);
                 float glow = 0.0f;
+                float fixtureMask = 0.0f;
                 for (float ly : {0.24f, 0.50f, 0.76f}) {
                     float dy = std::abs(v - ly);
-                    if (dy < 0.032f && u > 0.14f && u < 0.86f) glow = 1.0f;
-                    else if (u > 0.10f && u < 0.90f) glow = std::max(glow, std::exp(-dy * 22.0f) * 0.45f);
+                    if (dy < 0.032f && u > 0.14f && u < 0.86f) {
+                        glow = 1.0f;
+                        fixtureMask = 1.0f;
+                    } else if (u > 0.10f && u < 0.90f) {
+                        glow = std::max(glow, std::exp(-dy * 22.0f) * 0.45f);
+                    }
                 }
-                setCubePixel(faces[2], x, y, lerpf(r, 0.92f, glow), lerpf(g, 0.97f, glow), lerpf(b, 1.00f, glow));
+                setCubePixel(faces[2], x, y, lerpf(r, 0.92f, glow), lerpf(g, 0.97f, glow), lerpf(b, 1.00f, glow), fixtureMask);
             }
         }
         // Floor (-Y): Cool charcoal carpet tiles + central conference table shadow
@@ -1018,6 +1028,7 @@ void generateInteriorCubemapTheme(ProceduralTexture* faces, int theme) {
                     float cornerAO = smoothstep(0.0f, 0.14f, u) * smoothstep(0.0f, 0.14f, 1.0f - u);
                     float sh = lightFall * lerpf(0.70f, 1.0f, cornerAO);
                     float r = 0.62f * sh, g = 0.66f * sh, b = 0.72f * sh;
+                    float fixtureMask = 0.0f;
                     if (v > 0.93f) { r = 0.16f * sh; g = 0.18f * sh; b = 0.22f * sh; }
 
                     if (faceIdx == 5 || faceIdx == 0) {
@@ -1034,6 +1045,7 @@ void generateInteriorCubemapTheme(ProceduralTexture* faces, int theme) {
                                     r = 0.24f; g = 0.78f; b = 0.96f;
                                 }
                                 if (sv < 0.18f && su > 0.06f && su < 0.55f) { r = 0.82f; g = 0.92f; b = 1.0f; }
+                                fixtureMask = 1.0f;
                             }
                         }
                         // Long oak/glass conference table + ergonomic chairs
@@ -1041,6 +1053,7 @@ void generateInteriorCubemapTheme(ProceduralTexture* faces, int theme) {
                             r = (v < 0.76f) ? 0.50f : 0.22f;
                             g = (v < 0.76f) ? 0.44f : 0.24f;
                             b = (v < 0.76f) ? 0.36f : 0.28f;
+                            fixtureMask = 0.0f;
                         }
                     } else {
                         // Frosted glass office partition with dark aluminum mullions + hallway glow behind
@@ -1054,7 +1067,7 @@ void generateInteriorCubemapTheme(ProceduralTexture* faces, int theme) {
                             b = lerpf(0.58f, 0.78f, frost) * sh;
                         }
                     }
-                    setCubePixel(faces[faceIdx], x, y, r, g, b);
+                    setCubePixel(faces[faceIdx], x, y, r, g, b, fixtureMask);
                 }
             }
         }
@@ -1072,7 +1085,8 @@ void generateInteriorCubemapTheme(ProceduralTexture* faces, int theme) {
                 float lamp = smoothstep(0.16f, 0.07f, d);
                 float halo = std::exp(-d * 4.2f) * 0.55f;
                 float r = 0.56f + halo * 0.42f, g = 0.50f + halo * 0.34f, b = 0.42f + halo * 0.20f;
-                setCubePixel(faces[2], x, y, lerpf(r, 1.00f, lamp), lerpf(g, 0.90f, lamp), lerpf(b, 0.66f, lamp));
+                float fixtureMask = smoothstep(0.15f, 0.09f, d);
+                setCubePixel(faces[2], x, y, lerpf(r, 1.00f, lamp), lerpf(g, 0.90f, lamp), lerpf(b, 0.66f, lamp), fixtureMask);
             }
         }
         // Floor (-Y): Warm honey hardwood planks + cozy cream woven rug
@@ -1102,6 +1116,7 @@ void generateInteriorCubemapTheme(ProceduralTexture* faces, int theme) {
                     float corner = smoothstep(0.0f, 0.14f, u) * smoothstep(0.0f, 0.14f, 1.0f - u);
                     float sh = fall * lerpf(0.68f, 1.0f, corner);
                     float r = 0.78f * sh, g = 0.71f * sh, b = 0.61f * sh;
+                    float fixtureMask = 0.0f;
 
                     if (faceIdx == 5 || faceIdx == 0) {
                         // Warm exposed red-brown loft brick wall!
@@ -1115,13 +1130,14 @@ void generateInteriorCubemapTheme(ProceduralTexture* faces, int theme) {
                         // Warm glowing floor lamp in corner (u=0.20, v=0.38..0.94)
                         float lGlow = std::exp(-std::hypot((u - 0.20f) * 1.4f, (v - 0.42f) * 1.2f) * 4.5f) * 0.45f;
                         r += lGlow * 1.0f; g += lGlow * 0.72f; b += lGlow * 0.32f;
-                        if (u > 0.15f && u < 0.25f && v > 0.36f && v < 0.48f) { r = 1.0f; g = 0.88f; b = 0.54f; }
+                        if (u > 0.15f && u < 0.25f && v > 0.36f && v < 0.48f) { r = 1.0f; g = 0.88f; b = 0.54f; fixtureMask = 1.0f; }
                         else if (std::abs(u - 0.20f) < 0.008f && v >= 0.48f && v < 0.94f) { r = 0.22f; g = 0.18f; b = 0.14f; }
                         // Plush living-room sofa (u: 0.32..0.84, v: 0.64..0.94)
                         if (u > 0.32f && u < 0.84f && v > 0.64f && v < 0.94f) {
                             r = (v < 0.78f) ? 0.44f * sh : 0.38f * sh;
                             g = (v < 0.78f) ? 0.34f * sh : 0.28f * sh;
                             b = (v < 0.78f) ? 0.26f * sh : 0.22f * sh;
+                            fixtureMask = 0.0f;
                         }
                     } else {
                         // Modern kitchen counter + upper wood cabinets + glowing under-cabinet strip!
@@ -1132,14 +1148,16 @@ void generateInteriorCubemapTheme(ProceduralTexture* faces, int theme) {
                         }
                         if (u > 0.14f && u < 0.86f && v >= 0.46f && v < 0.495f) {
                             r = 1.0f; g = 0.88f; b = 0.62f; // Warm under-cabinet LED strip
+                            fixtureMask = 1.0f;
                         }
                         if (u > 0.14f && u < 0.86f && v > 0.66f && v < 0.94f) {
                             r = (v < 0.70f) ? 0.86f * sh : 0.32f * sh;
                             g = (v < 0.70f) ? 0.85f * sh : 0.34f * sh;
                             b = (v < 0.70f) ? 0.82f * sh : 0.36f * sh;
+                            fixtureMask = 0.0f;
                         }
                     }
-                    setCubePixel(faces[faceIdx], x, y, r, g, b);
+                    setCubePixel(faces[faceIdx], x, y, r, g, b, fixtureMask);
                 }
             }
         }
@@ -1160,7 +1178,8 @@ void generateInteriorCubemapTheme(ProceduralTexture* faces, int theme) {
             float r = lerpf(0.84f, 0.68f, beam) + halo * 0.30f;
             float g = lerpf(0.80f, 0.58f, beam) + halo * 0.24f;
             float b = lerpf(0.72f, 0.36f, beam) + halo * 0.12f;
-            setCubePixel(faces[2], x, y, lerpf(r, 1.00f, chand), lerpf(g, 0.92f, chand), lerpf(b, 0.68f, chand));
+            float fixtureMask = smoothstep(0.18f, 0.10f, d);
+            setCubePixel(faces[2], x, y, lerpf(r, 1.00f, chand), lerpf(g, 0.92f, chand), lerpf(b, 0.68f, chand), fixtureMask);
         }
     }
     // Floor (-Y): Polished cream & onyx checkerboard marble lobby floor
@@ -1190,6 +1209,7 @@ void generateInteriorCubemapTheme(ProceduralTexture* faces, int theme) {
                 float r = (0.76f + (vein - 0.5f) * 0.08f) * fall;
                 float g = (0.73f + (vein - 0.5f) * 0.08f) * fall;
                 float b = (0.65f + (vein - 0.5f) * 0.07f) * fall;
+                float fixtureMask = 0.0f;
                 // Brass architectural pilasters
                 if (u < 0.09f || u > 0.91f || std::abs(u - 0.50f) < 0.032f) {
                     r = 0.78f * fall; g = 0.62f * fall; b = 0.30f * fall;
@@ -1198,17 +1218,19 @@ void generateInteriorCubemapTheme(ProceduralTexture* faces, int theme) {
                 for (float cx : {0.29f, 0.71f}) {
                     if (std::abs(u - cx) < 0.13f && v > 0.22f && v < 0.78f) {
                         bool trim = (std::abs(u - cx) > 0.118f || v < 0.24f || v > 0.76f);
-                        if (trim) { r = 0.84f; g = 0.68f; b = 0.32f; }
+                        if (trim) { r = 0.84f; g = 0.68f; b = 0.32f; fixtureMask = 0.0f; }
                         else {
                             float spot = 1.0f - smoothstep(0.24f, 0.76f, v) * 0.45f;
                             r = 0.96f * spot; g = 0.88f * spot; b = 0.70f * spot;
-                            if (std::abs(u - cx) < 0.055f && v > 0.58f) { r = 0.14f; g = 0.15f; b = 0.20f; } // Velvet pedestal
-                            else if (std::hypot(u - cx, v - 0.51f) < 0.038f) { r = 1.00f; g = 0.92f; b = 0.48f; } // Gold/diamond piece
+                            // Top vitrine showcase spotlight bar
+                            if (v < 0.31f) fixtureMask = 1.0f;
+                            if (std::abs(u - cx) < 0.055f && v > 0.58f) { r = 0.14f; g = 0.15f; b = 0.20f; fixtureMask = 0.0f; } // Velvet pedestal
+                            else if (std::hypot(u - cx, v - 0.51f) < 0.038f) { r = 1.00f; g = 0.92f; b = 0.48f; fixtureMask = 1.0f; } // Gold/diamond piece
                         }
                     }
                 }
-                if (v > 0.92f) { r = 0.22f * fall; g = 0.19f * fall; b = 0.15f * fall; }
-                setCubePixel(faces[faceIdx], x, y, r, g, b);
+                if (v > 0.92f) { r = 0.22f * fall; g = 0.19f * fall; b = 0.15f * fall; fixtureMask = 0.0f; }
+                setCubePixel(faces[faceIdx], x, y, r, g, b, fixtureMask);
             }
         }
     }

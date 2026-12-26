@@ -17,7 +17,9 @@ constexpr float RAD2DEG = 180.0f / PI;
 inline float clampf(float v, float lo, float hi) { return std::max(lo, std::min(hi, v)); }
 inline float lerpf(float a, float b, float t) { return a + (b - a) * t; }
 inline float smoothstep(float e0, float e1, float x) {
-    float t = clampf((x - e0) / (e1 - e0), 0.0f, 1.0f);
+    const float span = e1 - e0;
+    if (std::abs(span) < 1e-6f) return (x < e0) ? 0.0f : 1.0f;
+    float t = clampf((x - e0) / span, 0.0f, 1.0f);
     return t * t * (3.0f - 2.0f * t);
 }
 inline float fractf(float x) { return x - std::floor(x); }
@@ -68,9 +70,12 @@ inline Vec3 normalize(const Vec3& v) {
 }
 inline Vec3 lerp(const Vec3& a, const Vec3& b, float t) { return a + (b - a) * t; }
 inline float distance(const Vec3& a, const Vec3& b) { return (a - b).length(); }
-inline float distanceXZ(const Vec3& a, const Vec3& b) {
+inline float distanceSqXZ(const Vec3& a, const Vec3& b) {
     float dx = a.x - b.x, dz = a.z - b.z;
-    return std::sqrt(dx * dx + dz * dz);
+    return dx * dx + dz * dz;
+}
+inline float distanceXZ(const Vec3& a, const Vec3& b) {
+    return std::sqrt(distanceSqXZ(a, b));
 }
 
 struct Vec4 {
@@ -135,13 +140,50 @@ struct alignas(16) Mat4 {
         return r;
     }
 
+    static Mat4 trsYaw(const Vec3& t, float yaw, const Vec3& s) {
+        Mat4 r;
+        const float cy = std::cos(yaw), sy = std::sin(yaw);
+        r.m[0] = cy * s.x;  r.m[1] = 0.0f; r.m[2]  = -sy * s.x; r.m[3]  = 0.0f;
+        r.m[4] = 0.0f;      r.m[5] = s.y;  r.m[6]  = 0.0f;      r.m[7]  = 0.0f;
+        r.m[8] = sy * s.z;  r.m[9] = 0.0f; r.m[10] =  cy * s.z; r.m[11] = 0.0f;
+        r.m[12] = t.x;      r.m[13] = t.y; r.m[14] = t.z;       r.m[15] = 1.0f;
+        return r;
+    }
+
     static Mat4 trs(const Vec3& t, float yaw, float pitch, float roll, const Vec3& s) {
-        return translate(t) * rotateY(yaw) * rotateX(pitch) * rotateZ(roll) * scale(s);
+        if (pitch == 0.0f && roll == 0.0f) {
+            return trsYaw(t, yaw, s);
+        }
+        const float cy = std::cos(yaw),   sy = std::sin(yaw);
+        const float cp = std::cos(pitch), sp = std::sin(pitch);
+        const float cr = std::cos(roll),  sr = std::sin(roll);
+        Mat4 r;
+        r.m[0]  = ( cy * cr + sy * sp * sr) * s.x;
+        r.m[1]  = ( cp * sr)                * s.x;
+        r.m[2]  = (-sy * cr + cy * sp * sr) * s.x;
+        r.m[3]  = 0.0f;
+        r.m[4]  = (-cy * sr + sy * sp * cr) * s.y;
+        r.m[5]  = ( cp * cr)                * s.y;
+        r.m[6]  = ( sy * sr + cy * sp * cr) * s.y;
+        r.m[7]  = 0.0f;
+        r.m[8]  = ( sy * cp)                * s.z;
+        r.m[9]  = (-sp)                     * s.z;
+        r.m[10] = ( cy * cp)                * s.z;
+        r.m[11] = 0.0f;
+        r.m[12] = t.x;
+        r.m[13] = t.y;
+        r.m[14] = t.z;
+        r.m[15] = 1.0f;
+        return r;
     }
 
     static Mat4 lookAt(const Vec3& eye, const Vec3& target, const Vec3& up) {
         Vec3 f = normalize(target - eye);
-        Vec3 r = normalize(cross(f, up));
+        Vec3 safeUp = up;
+        if (cross(f, safeUp).lengthSq() < 1e-6f) {
+            safeUp = (std::abs(f.y) < 0.9f) ? Vec3{0.0f, 1.0f, 0.0f} : Vec3{0.0f, 0.0f, 1.0f};
+        }
+        Vec3 r = normalize(cross(f, safeUp));
         Vec3 u = cross(r, f);
         Mat4 res;
         res.m[0] = r.x;  res.m[4] = r.y;  res.m[8]  = r.z;  res.m[12] = -dot(r, eye);

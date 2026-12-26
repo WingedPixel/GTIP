@@ -37,6 +37,8 @@
 #include <limits>
 #include <sstream>
 #include <string>
+#include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace gtip {
@@ -44,12 +46,12 @@ namespace gtip {
 namespace {
 
 constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
-constexpr uint32_t CSM_RESOLUTION = 4096;
-constexpr uint32_t ENV_PROBE_RESOLUTION = 512;
-constexpr uint32_t ENV_PROBE_MIP_LEVELS = 6; // 512, 256, 128, 64, 32, 16
+constexpr uint32_t CSM_RESOLUTION = 2048;
+constexpr uint32_t ENV_PROBE_RESOLUTION = 256;
+constexpr uint32_t ENV_PROBE_MIP_LEVELS = 5; // 256, 128, 64, 32, 16
 constexpr uint32_t MAX_PARTICLES = 4096;
 constexpr uint32_t MAX_HUD_VERTICES = 262144;
-constexpr uint32_t BLOOM_MIP_COUNT = 4;
+constexpr uint32_t BLOOM_MIP_COUNT = 6;
 
 struct HudVertex {
     Vec2 posNDC;
@@ -57,7 +59,7 @@ struct HudVertex {
 };
 
 static_assert(sizeof(Vertex) == 80, "gtip::Vertex must be 80 bytes");
-static_assert(sizeof(GpuInstanceData) == 176, "gtip::GpuInstanceData must be 176 bytes");
+static_assert(sizeof(GpuInstanceData) == 192, "gtip::GpuInstanceData must be 192 bytes");
 static_assert(sizeof(ParticleVertex) == 48, "gtip::ParticleVertex must be 48 bytes");
 static_assert(sizeof(HudVertex) == 24, "HudVertex must be 24 bytes");
 static_assert(sizeof(PushDraw) == 16, "PushDraw must be 16 bytes");
@@ -105,21 +107,29 @@ uint32_t calcMipLevels(uint32_t w, uint32_t h) {
     return static_cast<uint32_t>(std::floor(std::log2(static_cast<double>(maxDim)))) + 1u;
 }
 
-std::string formatCash(int amount) {
+std::string_view formatCashBuf(int amount, char* buf, size_t bufSize) {
+    if (bufSize < 4) return {};
     const bool neg = amount < 0;
-    const uint64_t absVal = neg ? static_cast<uint64_t>(-static_cast<int64_t>(amount))
-                                : static_cast<uint64_t>(amount);
-    const std::string digits = std::to_string(absVal);
-    std::string out;
-    out.reserve(digits.size() + digits.size() / 3 + 2);
-    if (neg) out.push_back('-');
-    out.push_back('$');
-    const size_t n = digits.size();
-    for (size_t i = 0; i < n; ++i) {
-        if (i > 0 && ((n - i) % 3 == 0)) out.push_back(',');
-        out.push_back(digits[i]);
+    uint64_t absVal = neg ? static_cast<uint64_t>(-static_cast<int64_t>(amount))
+                          : static_cast<uint64_t>(amount);
+    char rev[32];
+    size_t dLen = 0;
+    do {
+        rev[dLen++] = static_cast<char>('0' + (absVal % 10u));
+        absVal /= 10u;
+    } while (absVal > 0 && dLen < sizeof(rev));
+
+    size_t outLen = 0;
+    if (neg && outLen + 1 < bufSize) buf[outLen++] = '-';
+    if (outLen + 1 < bufSize) buf[outLen++] = '$';
+    for (size_t i = 0; i < dLen && outLen + 1 < bufSize; ++i) {
+        if (i > 0 && ((dLen - i) % 3 == 0) && outLen + 1 < bufSize) {
+            buf[outLen++] = ',';
+        }
+        buf[outLen++] = rev[dLen - 1 - i];
     }
-    return out;
+    buf[outLen] = '\0';
+    return std::string_view(buf, outLen);
 }
 
 std::string getExecutableDir() {
@@ -361,11 +371,11 @@ struct HudBuilder {
         pushTri(top, bot, left, col);
     }
 
-    float measureText(const std::string& s, float scale) const {
+    float measureText(std::string_view s, float scale) const {
         return static_cast<float>(s.size()) * 6.0f * scale;
     }
 
-    void addText(float x, float y, float scale, const std::string& s, const Vec4& col, bool shadow = true) {
+    void addText(float x, float y, float scale, std::string_view s, const Vec4& col, bool shadow = true) {
         if (shadow) {
             Vec4 sh{0.0f, 0.0f, 0.0f, col.w * 0.78f};
             addTextRaw(x + scale * 0.75f, y + scale * 0.75f, scale, s, sh);
@@ -373,16 +383,26 @@ struct HudBuilder {
         addTextRaw(x, y, scale, s, col);
     }
 
-    void addTextRaw(float x, float y, float scale, const std::string& s, const Vec4& col) {
+    void addTextRaw(float x, float y, float scale, std::string_view s, const Vec4& col) {
         float cursorX = x;
         for (char ch : s) {
             const uint8_t* rows = getGlyph5x7(ch);
             for (int row = 0; row < 7; ++row) {
                 uint8_t bits = rows[row];
                 if (bits == 0) continue;
-                for (int colIdx = 0; colIdx < 5; ++colIdx) {
+                int colIdx = 0;
+                while (colIdx < 5) {
                     if (bits & (1u << (4 - colIdx))) {
-                        addRect(cursorX + float(colIdx) * scale, y + float(row) * scale, scale, scale, col);
+                        const int runStart = colIdx;
+                        while (colIdx < 5 && (bits & (1u << (4 - colIdx)))) {
+                            ++colIdx;
+                        }
+                        addRect(cursorX + float(runStart) * scale,
+                                y + float(row) * scale,
+                                float(colIdx - runStart) * scale,
+                                scale, col);
+                    } else {
+                        ++colIdx;
                     }
                 }
             }
@@ -440,10 +460,12 @@ struct FrameData {
     GpuBuffer rvtBakeJobsSSBO;
     GpuBuffer rvtPageTableStaging;
     GpuBuffer oceanInteractorSSBO;
+    GpuBuffer exposureReadbackSSBO;
     GpuBuffer particleVB;
     GpuBuffer hudVB;
 
     VkDescriptorSet set0 = VK_NULL_HANDLE;
+    uint32_t boundRippleIdx = 0;
 };
 
 } // namespace
@@ -492,9 +514,15 @@ struct VulkanRenderer::Impl {
     // Headless & windowed screenshot readback staging buffer
     std::vector<GpuImage> offscreenTargets;
     GpuBuffer offscreenReadbackBuf;
+    std::vector<uint8_t> lastCapturedRgba;
+    uint32_t lastCapturedW = 0;
+    uint32_t lastCapturedH = 0;
     bool swapchainSupportsTransferSrc = false;
     bool captureNextFrame = false;
     bool hasCapturedFrame = false;
+
+    // Disk-backed pipeline cache
+    VkPipelineCache pipelineCache = VK_NULL_HANDLE;
 
     // Samplers
     VkSampler samplerLinearRepeat = VK_NULL_HANDLE;
@@ -517,6 +545,11 @@ struct VulkanRenderer::Impl {
     GpuBuffer vertexBuffer;
     GpuBuffer indexBuffer;
     std::array<MeshSlice, static_cast<size_t>(MeshID::Count)> meshSlices{};
+    struct MeshBounds {
+        Vec3 center{0.0f, 0.0f, 0.0f};
+        float radius = 1.0f;
+    };
+    std::array<MeshBounds, static_cast<size_t>(MeshID::Count)> meshBounds{};
 
     GpuImage albedoArray;
     GpuImage normalArray;
@@ -526,22 +559,21 @@ struct VulkanRenderer::Impl {
     GpuImage terrainHeightmapTex;
     GpuImage rvtPageTable;        // 256x256 RGBA8_UINT indirection table (R=slotX, G=slotY, B=residentMip)
     GpuImage rvtPhysAlbedo;       // 4096x4096 RGBA8_UNORM physical tile cache (16x16 x 256^2 tiles, Albedo+AO)
-    GpuImage rvtPhysNormalRough;  // 4096x4096 RGBA8_UNORM physical tile cache (16x16 x 256^2 tiles, NormXZ+Rough+Grass)
+    GpuImage rvtPhysNormalRough;  // 4096x4096 RGBA16_UNORM physical tile cache (16x16 x 256^2 tiles, NormXZ+Rough+Grass)
     GpuImage cloudShapeTex3D;     // 128^3 RGBA8_UNORM Perlin-Worley + 3-Octave Worley FBM (Nubis)
     GpuImage cloudDetailTex3D;    // 64^3 RGBA8_UNORM High-Freq Worley Erosion + 3D Curl Warp
     GpuImage cloudWeatherTex2D;   // 512^2 RGBA8_UNORM Synoptic Coverage / CloudType / Precip / Cirrus
     GpuImage wetnessMapTex;       // 1024^2 RGBA8_UNORM Heightmap-Derived Puddle Basin / Porosity / Runoff / Drying
-    // Real-Time 3-Cascade 1024x1024x3 GPU 2D FFT Ocean + 256x256 Interactive Dynamic Object Ripple Height Field!
-    static constexpr uint32_t OCEAN_FFT_SIZE = 1024;
-    static constexpr uint32_t OCEAN_NORM_MIPS = 5; // 1024 -> 512 -> 256 -> 128 -> 64 hardware trilinear mips!
-    GpuImage oceanH0Tex;          // 1024x1024x3 RGBA16F static initial Phillips/JONSWAP spectrum h0(k), conj(h0(-k))
-    GpuImage oceanFftTemp0;       // 1024x1024x3 RGBA16F ping-pong horizontal IFFT intermediate (dy_c, dx_c)
-    GpuImage oceanFftTemp1;       // 1024x1024x3 RGBA16F ping-pong horizontal IFFT intermediate (dz_c)
-    GpuImage oceanDispArray;      // 1024x1024x3 RGBA16F choppy 3D displacement (dx, dy, dz, dy)
-    GpuImage oceanNormFoamArray;  // 1024x1024x3 RGBA16F (5 mips) analytical slopes + Jacobian folding foam
+    // Real-Time 3-Cascade 256x256x3 GPU 2D FFT Ocean + 256x256 Interactive Dynamic Object Ripple Height Field!
+    static constexpr uint32_t OCEAN_FFT_SIZE = 256;
+    static constexpr uint32_t OCEAN_NORM_MIPS = 5; // 256 -> 128 -> 64 -> 32 -> 16 hardware trilinear mips!
+    GpuImage oceanH0Tex;          // 256x256x3 RGBA16F static initial Phillips/JONSWAP spectrum h0(k), conj(h0(-k))
+    GpuImage oceanFftTemp0;       // 256x256x3 RGBA16F ping-pong horizontal IFFT intermediate (dy_c, dx_c)
+    GpuImage oceanFftTemp1;       // 256x256x3 RG16F   ping-pong horizontal IFFT intermediate (dz_c)
+    GpuImage oceanDispArray;      // 256x256x3 RGBA16F choppy 3D displacement (dx, dy, dz, dy)
+    GpuImage oceanNormFoamArray;  // 256x256x3 RGBA16F (5 mips) analytical slopes + Jacobian folding foam
     VkImageView oceanNormFoamMip0View = VK_NULL_HANDLE; // Mip-0 storage view for ocean_fft_normals.comp
-    GpuImage oceanRipplePrev;     // 256x256   RGBA16F previous-step dynamic height field PDE state
-    GpuImage oceanRippleCurr;     // 256x256   RGBA16F current-step dynamic height field + wake foam
+    GpuImage oceanRippleTex[2];   // 256x256   RGBA16F true ping-pong dynamic height field PDE state
     GpuImage assetAlbedoArray;    // 1024^2xN  RGBA8_UNORM imported .glb embedded Albedo(sRGB)+Roughness(A)
     GpuImage dummyWhiteTex;
     GpuImage dummyBlackTex;
@@ -562,6 +594,7 @@ struct VulkanRenderer::Impl {
     std::array<VkDescriptorSet, ENV_PROBE_MIP_LEVELS> set2EnvPrefilterMip{};
     Vec3 activeProbeOrigin{0.0f, 6.0f, 0.0f};
     Vec3 pendingProbeOrigin{0.0f, 6.0f, 0.0f};
+    uint32_t probeFaceCursor = 0;
     bool probeInitialized = false;
 
     // Resize-dependent render targets
@@ -571,30 +604,33 @@ struct VulkanRenderer::Impl {
     GpuImage gbufVelocity;
     GpuImage depthTex;
     GpuImage sceneDepthCopy;
-    GpuImage ssaoRaw;
-    GpuImage ssaoBlur;
-    GpuImage ssrTex;
+    GpuImage ssaoRaw;             // Half-res RGBA16F (.r = AO, .gba = bentNormal.xyz)
+    GpuImage ssaoTemp;            // Half-res RGBA16F horizontal separable blur intermediate
+    GpuImage ssaoBlur;            // Half-res RGBA16F vertical separable blur output
+    GpuImage ssrTex;              // Half-res RGBA16F screen-space reflections
     GpuImage cloudHistory[2];     // Half-res temporal-reprojected SIGGRAPH volumetric clouds (RGBA16F)
-    GpuImage hdrLit;
-    GpuImage hdrComposite;
-    GpuImage taaHistory[2];
-    GpuImage bloomMip[BLOOM_MIP_COUNT];
+    GpuImage hdrLit;              // B10G11R11_UFLOAT_PACK32
+    GpuImage hdrComposite;        // B10G11R11_UFLOAT_PACK32
+    GpuImage taaHistory[2];       // B10G11R11_UFLOAT_PACK32
+    GpuImage bloomMip[BLOOM_MIP_COUNT]; // 6-mip B10G11R11_UFLOAT_PACK32
 
     // Pre-baked descriptor sets for Set 1 (hazard-free per pass)
     VkDescriptorSet set1Decal = VK_NULL_HANDLE;
     VkDescriptorSet set1SsaoGen = VK_NULL_HANDLE;
-    VkDescriptorSet set1SsaoBlur = VK_NULL_HANDLE;
+    VkDescriptorSet set1SsaoBlurH = VK_NULL_HANDLE;
+    VkDescriptorSet set1SsaoBlurV = VK_NULL_HANDLE;
     VkDescriptorSet set1Deferred = VK_NULL_HANDLE;
     VkDescriptorSet set1Ssr = VK_NULL_HANDLE;
     VkDescriptorSet set1Cloud[2] = {};
     VkDescriptorSet set1Volumetric[2] = {};
     VkDescriptorSet set1Water = VK_NULL_HANDLE;
     VkDescriptorSet set1Taa[2] = {};
-    VkDescriptorSet set1PostFx[2] = {}; // also used for auto_exposure (reads taaHistory[curr] on both binding 8 & 10)
+    VkDescriptorSet set1PostFx[2] = {}; // also used for auto_exposure (reads taaHistory[curr] + depthTex)
 
     // Pre-baked Set 2 compute storage image descriptor sets
     VkDescriptorSet set2EnvProbe = VK_NULL_HANDLE;
     VkDescriptorSet set2SsaoRaw = VK_NULL_HANDLE;
+    VkDescriptorSet set2SsaoTemp = VK_NULL_HANDLE;
     VkDescriptorSet set2SsaoBlur = VK_NULL_HANDLE;
     VkDescriptorSet set2RvtBake = VK_NULL_HANDLE;
     VkDescriptorSet set2CloudShape3D = VK_NULL_HANDLE;
@@ -602,14 +638,19 @@ struct VulkanRenderer::Impl {
     VkDescriptorSet set2WeatherWetness = VK_NULL_HANDLE;
     VkDescriptorSet set2OceanFft = VK_NULL_HANDLE;
     VkDescriptorSet set2OceanNormals = VK_NULL_HANDLE;
-    VkDescriptorSet set2OceanRipple = VK_NULL_HANDLE;
+    VkDescriptorSet set2OceanRipple[2] = {};
     bool cloudHistoryValid = false;
     bool waterProjectedVisible = true;
+    bool oceanFftInitialized = false;
     int32_t prevRippleOriginTX = 0;
     int32_t prevRippleOriginTZ = 0;
     float rippleShiftX = 0.0f;
     float rippleShiftZ = 0.0f;
+    float rippleAccum = 0.0f;
+    uint32_t rippleCurrIdx = 0;
+    int pendingRippleSteps = 0;
     bool rippleInitialized = false;
+    bool rippleSimInitialized = false;
 
     // Runtime Virtual Texturing (RVT) CPU LRU Page Cache Manager (64K virtual domain, 256 physical 256^2 slots)
     static constexpr uint32_t RVT_CACHE_SLOTS_X  = 16;
@@ -618,12 +659,20 @@ struct VulkanRenderer::Impl {
     static constexpr uint32_t RVT_TILE_SIZE      = 256;
     static constexpr uint32_t RVT_ATLAS_SIZE     = RVT_CACHE_SLOTS_X * RVT_TILE_SIZE;     // 4096
     static constexpr uint32_t RVT_PAGE_TABLE_DIM = 256;
+    static constexpr uint32_t RVT_HASH_SIZE      = 512u;
+    static constexpr uint32_t RVT_HASH_MASK      = RVT_HASH_SIZE - 1u;
+    static constexpr uint32_t RVT_HASH_EMPTY     = UINT32_MAX;
+    static constexpr uint32_t RVT_HASH_TOMBSTONE = UINT32_MAX - 1u;
     struct RvtSlotState {
         uint32_t pageKey = UINT32_MAX; // (mip << 16) | (vz << 8) | vx
         uint32_t lastUsedFrame = 0;
         bool pinned = false;
     };
     std::array<RvtSlotState, RVT_TOTAL_SLOTS> rvtSlots{};
+    std::array<uint32_t, RVT_HASH_SIZE> rvtHashKeys{};
+    std::array<int16_t, RVT_HASH_SIZE> rvtHashSlots{};
+    std::array<uint32_t, RVT_FEEDBACK_SLOTS> rvtFeedbackCpu{};
+    std::vector<uint32_t> rvtMissingKeys;
     std::vector<uint32_t> rvtPageTableCpu;
     std::vector<GpuRvtBakeJob> rvtPendingBakes;
     uint32_t rvtBakeCount = 0;
@@ -643,7 +692,9 @@ struct VulkanRenderer::Impl {
     // Temporal / camera history
     Mat4 prevViewProjUnjittered = Mat4::identity();
     Vec2 prevJitterNDC{0.0f, 0.0f};
+    float prevSimTime = 0.0f;
     bool hasPrevViewProj = false;
+    bool hasPrevSimTime = false;
     float fpsSmooth = 60.0f;
     float frameMsSmooth = 16.6f;
 
@@ -680,10 +731,11 @@ struct VulkanRenderer::Impl {
     VkPipeline pipeTerrainProbe = VK_NULL_HANDLE;
     VkPipeline pipeShadowCsm = VK_NULL_HANDLE;
     VkPipeline pipeTerrainShadow = VK_NULL_HANDLE;
+    VkPipeline pipeDepthPrepass = VK_NULL_HANDLE;
+    VkPipeline pipeTerrainDepthPrepass = VK_NULL_HANDLE;
     VkPipeline pipeGBuffer = VK_NULL_HANDLE;
     VkPipeline pipeTerrainGBuffer = VK_NULL_HANDLE;
     VkPipeline pipeDecalAlbedoNorm = VK_NULL_HANDLE;
-    VkPipeline pipeDecalPbrProps = VK_NULL_HANDLE;
     VkPipeline pipeDeferredLighting = VK_NULL_HANDLE;
     VkPipeline pipeSsr = VK_NULL_HANDLE;
     VkPipeline pipeVolumetricClouds = VK_NULL_HANDLE;
@@ -699,6 +751,23 @@ struct VulkanRenderer::Impl {
     VkPipeline pipeWireWater = VK_NULL_HANDLE;
     VkPipeline pipeHud = VK_NULL_HANDLE;
 
+    // Persistent pre-bucketed static instances + O(1) dirty-slot patching
+    struct CachedStaticInst {
+        GpuInstanceData gpu;
+        Vec3 worldCenter{0.0f, 0.0f, 0.0f};
+        float worldRadius = 1.0f;
+        bool castShadow = true;
+        bool active = true;
+    };
+    struct StaticSlotRef {
+        uint16_t meshIdx = 0;
+        uint32_t slotIdx = UINT32_MAX;
+    };
+    std::array<std::vector<CachedStaticInst>, static_cast<size_t>(MeshID::Count)> staticMeshBuckets;
+    std::vector<StaticSlotRef> staticIdxToSlot;
+    std::vector<uint32_t> dirtyStaticIndicesScratch;
+    bool staticBucketsBuilt = false;
+
     // CPU-side reusable scratch containers to avoid per-frame allocations
     std::vector<GpuInstanceData> cpuInstances;
     std::vector<GpuTerrainNode> cpuTerrainCamNodes;
@@ -707,12 +776,22 @@ struct VulkanRenderer::Impl {
     uint32_t terrainGlobalOffset = 0;
     uint32_t terrainGlobalCount = 0;
     std::vector<GpuDecalInstance> cpuDecals;
+    std::vector<uint32_t> decalQueryScratch;
     uint32_t activeDecalCount = 0;
     std::vector<HudVertex> cpuHudVerts;
-    std::array<std::vector<const RenderInstance*>, static_cast<size_t>(MeshID::Count)> meshBuckets;
+    std::array<std::vector<const RenderInstance*>, static_cast<size_t>(MeshID::Count)> dynMeshBuckets;
+    std::vector<GpuInstanceData> tmpCamNonShadow;
+    std::vector<GpuInstanceData> tmpCamShadow;
+    std::vector<GpuInstanceData> tmpOffscreenShadow;
+    // Per-MeshID A-B-C layout in frame.instanceSSBO:
+    //   [bucketOffset .. +bucketCamCount)                = Main camera frustum-culled (A + B)
+    //   [bucketShadowOffset .. +bucketShadowCount)        = Shadow casters incl. behind-camera (B + C)
+    //   [bucketOffset .. +bucketAllCount)                 = All active uploaded (A + B + C, for 360 probe)
     std::array<uint32_t, static_cast<size_t>(MeshID::Count)> bucketOffset{};
-    std::array<uint32_t, static_cast<size_t>(MeshID::Count)> bucketTotalCount{};
+    std::array<uint32_t, static_cast<size_t>(MeshID::Count)> bucketCamCount{};
+    std::array<uint32_t, static_cast<size_t>(MeshID::Count)> bucketShadowOffset{};
     std::array<uint32_t, static_cast<size_t>(MeshID::Count)> bucketShadowCount{};
+    std::array<uint32_t, static_cast<size_t>(MeshID::Count)> bucketAllCount{};
 
     // ========================================================================
     // Memory & Resource Helpers
@@ -739,20 +818,42 @@ struct VulkanRenderer::Impl {
         uint32_t memType = findMemoryType(req.memoryTypeBits, props);
         if (memType == UINT32_MAX) {
             logMsg("ERROR: findMemoryType failed for buffer");
+            destroyBuffer(outBuf);
             return false;
         }
 
         VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
         mai.allocationSize = req.size;
         mai.memoryTypeIndex = memType;
-        if (!vkCheck(vkAllocateMemory(device, &mai, nullptr, &outBuf.memory), "vkAllocateMemory(buffer)")) return false;
-        if (!vkCheck(vkBindBufferMemory(device, outBuf.buffer, outBuf.memory, 0), "vkBindBufferMemory")) return false;
+        if (!vkCheck(vkAllocateMemory(device, &mai, nullptr, &outBuf.memory), "vkAllocateMemory(buffer)")) {
+            destroyBuffer(outBuf);
+            return false;
+        }
+        if (!vkCheck(vkBindBufferMemory(device, outBuf.buffer, outBuf.memory, 0), "vkBindBufferMemory")) {
+            destroyBuffer(outBuf);
+            return false;
+        }
         outBuf.size = size;
 
         if (persistentMap) {
-            if (!vkCheck(vkMapMemory(device, outBuf.memory, 0, size, 0, &outBuf.mapped), "vkMapMemory")) return false;
+            if (!vkCheck(vkMapMemory(device, outBuf.memory, 0, size, 0, &outBuf.mapped), "vkMapMemory")) {
+                destroyBuffer(outBuf);
+                return false;
+            }
         }
         return true;
+    }
+
+    // Prefer HOST_CACHED memory for GPU->CPU readback buffers (avoids slow uncached WC reads!)
+    bool createHostCachedBuffer(VkDeviceSize size, VkBufferUsageFlags usage, GpuBuffer& outBuf) {
+        const VkMemoryPropertyFlags cachedProps =
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+        if (createBuffer(size, usage, cachedProps, outBuf, true)) {
+            return true;
+        }
+        const VkMemoryPropertyFlags fallbackProps =
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        return createBuffer(size, usage, fallbackProps, outBuf, true);
     }
 
     void destroyBuffer(GpuBuffer& b) {
@@ -801,14 +902,21 @@ struct VulkanRenderer::Impl {
         uint32_t memType = findMemoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
         if (memType == UINT32_MAX) {
             logMsg("ERROR: findMemoryType failed for image");
+            destroyImage(outImg);
             return false;
         }
 
         VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
         mai.allocationSize = req.size;
         mai.memoryTypeIndex = memType;
-        if (!vkCheck(vkAllocateMemory(device, &mai, nullptr, &outImg.memory), "vkAllocateMemory(image)")) return false;
-        if (!vkCheck(vkBindImageMemory(device, outImg.image, outImg.memory, 0), "vkBindImageMemory")) return false;
+        if (!vkCheck(vkAllocateMemory(device, &mai, nullptr, &outImg.memory), "vkAllocateMemory(image)")) {
+            destroyImage(outImg);
+            return false;
+        }
+        if (!vkCheck(vkBindImageMemory(device, outImg.image, outImg.memory, 0), "vkBindImageMemory")) {
+            destroyImage(outImg);
+            return false;
+        }
 
         VkImageViewCreateInfo ivci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
         ivci.image = outImg.image;
@@ -820,7 +928,10 @@ struct VulkanRenderer::Impl {
         ivci.subresourceRange.baseArrayLayer = 0;
         ivci.subresourceRange.layerCount = outImg.layers;
 
-        if (!vkCheck(vkCreateImageView(device, &ivci, nullptr, &outImg.view), "vkCreateImageView")) return false;
+        if (!vkCheck(vkCreateImageView(device, &ivci, nullptr, &outImg.view), "vkCreateImageView")) {
+            destroyImage(outImg);
+            return false;
+        }
         return true;
     }
 
@@ -851,13 +962,20 @@ struct VulkanRenderer::Impl {
         uint32_t memType = findMemoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
         if (memType == UINT32_MAX) {
             logMsg("ERROR: findMemoryType failed for 3D image");
+            destroyImage(outImg);
             return false;
         }
         VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
         mai.allocationSize = req.size;
         mai.memoryTypeIndex = memType;
-        if (!vkCheck(vkAllocateMemory(device, &mai, nullptr, &outImg.memory), "vkAllocateMemory(3D)")) return false;
-        if (!vkCheck(vkBindImageMemory(device, outImg.image, outImg.memory, 0), "vkBindImageMemory(3D)")) return false;
+        if (!vkCheck(vkAllocateMemory(device, &mai, nullptr, &outImg.memory), "vkAllocateMemory(3D)")) {
+            destroyImage(outImg);
+            return false;
+        }
+        if (!vkCheck(vkBindImageMemory(device, outImg.image, outImg.memory, 0), "vkBindImageMemory(3D)")) {
+            destroyImage(outImg);
+            return false;
+        }
 
         VkImageViewCreateInfo ivci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
         ivci.image = outImg.image;
@@ -868,7 +986,10 @@ struct VulkanRenderer::Impl {
         ivci.subresourceRange.levelCount = 1u;
         ivci.subresourceRange.baseArrayLayer = 0;
         ivci.subresourceRange.layerCount = 1u;
-        if (!vkCheck(vkCreateImageView(device, &ivci, nullptr, &outImg.view), "vkCreateImageView(3D)")) return false;
+        if (!vkCheck(vkCreateImageView(device, &ivci, nullptr, &outImg.view), "vkCreateImageView(3D)")) {
+            destroyImage(outImg);
+            return false;
+        }
         return true;
     }
 
@@ -905,13 +1026,19 @@ struct VulkanRenderer::Impl {
     }
 
     bool endOneTimeCommands(VkCommandBuffer cmd) {
-        vkEndCommandBuffer(cmd);
+        if (!vkCheck(vkEndCommandBuffer(cmd), "vkEndCommandBuffer(oneTime)")) {
+            vkFreeCommandBuffers(device, commandPool, 1, &cmd);
+            return false;
+        }
         VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
         si.commandBufferCount = 1;
         si.pCommandBuffers = &cmd;
         VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
         VkFence fence = VK_NULL_HANDLE;
-        if (!vkCheck(vkCreateFence(device, &fci, nullptr, &fence), "vkCreateFence(oneTime)")) return false;
+        if (!vkCheck(vkCreateFence(device, &fci, nullptr, &fence), "vkCreateFence(oneTime)")) {
+            vkFreeCommandBuffers(device, commandPool, 1, &cmd);
+            return false;
+        }
         bool ok = vkCheck(vkQueueSubmit(graphicsQueue, 1, &si, fence), "vkQueueSubmit(oneTime)");
         if (ok) {
             vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX);
@@ -919,6 +1046,33 @@ struct VulkanRenderer::Impl {
         vkDestroyFence(device, fence, nullptr);
         vkFreeCommandBuffers(device, commandPool, 1, &cmd);
         return ok;
+    }
+
+    VkImageMemoryBarrier2 makeImageBarrier(GpuImage& img, VkImageLayout newLayout,
+                                           VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess,
+                                           VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess,
+                                           VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT) {
+        VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+        b.srcStageMask = (img.layout == VK_IMAGE_LAYOUT_UNDEFINED) ? VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT : srcStage;
+        b.srcAccessMask = (img.layout == VK_IMAGE_LAYOUT_UNDEFINED) ? 0 : srcAccess;
+        b.dstStageMask = dstStage;
+        b.dstAccessMask = dstAccess;
+        b.oldLayout = img.layout;
+        b.newLayout = newLayout;
+        b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.image = img.image;
+        b.subresourceRange = {aspect, 0u, img.mipLevels, 0u, img.layers};
+        img.layout = newLayout;
+        return b;
+    }
+
+    void flushImageBarriers(VkCommandBuffer cmd, const VkImageMemoryBarrier2* barriers, uint32_t count) {
+        if (count == 0) return;
+        VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        dep.imageMemoryBarrierCount = count;
+        dep.pImageMemoryBarriers = barriers;
+        vkCmdPipelineBarrier2(cmd, &dep);
     }
 
     void transitionImageRaw(VkCommandBuffer cmd, VkImage image, VkImageLayout oldLayout, VkImageLayout newLayout,
@@ -1426,12 +1580,13 @@ struct VulkanRenderer::Impl {
             vkGetPhysicalDeviceProperties(dev, &props);
             if (props.apiVersion < VK_API_VERSION_1_3) continue;
 
-            // Check required Vulkan 1.3 features
+            // Check required Vulkan 1.3 & core features
             VkPhysicalDeviceVulkan13Features feat13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
             VkPhysicalDeviceFeatures2 feat2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
             feat2.pNext = &feat13;
             vkGetPhysicalDeviceFeatures2(dev, &feat2);
-            if (!feat13.dynamicRendering || !feat13.synchronization2) continue;
+            if (!feat13.dynamicRendering || !feat13.synchronization2 || !feat13.shaderDemoteToHelperInvocation) continue;
+            if (!feat2.features.independentBlend || !feat2.features.fragmentStoresAndAtomics || !feat2.features.imageCubeArray) continue;
 
             // Check swapchain extension only in windowed mode
             if (!headless) {
@@ -1540,9 +1695,9 @@ struct VulkanRenderer::Impl {
         enable2.pNext = &enable13;
         enable2.features.samplerAnisotropy = samplerAnisotropySupported ? VK_TRUE : VK_FALSE;
         enable2.features.fillModeNonSolid = fillModeNonSolidSupported ? VK_TRUE : VK_FALSE;
-        enable2.features.independentBlend = supportedFeatures.independentBlend;
-        enable2.features.fragmentStoresAndAtomics = supportedFeatures.fragmentStoresAndAtomics;
-        enable2.features.imageCubeArray = supportedFeatures.imageCubeArray;
+        enable2.features.independentBlend = VK_TRUE;
+        enable2.features.fragmentStoresAndAtomics = VK_TRUE;
+        enable2.features.imageCubeArray = VK_TRUE;
 
         const char* devExts[] = { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
 
@@ -1614,11 +1769,13 @@ struct VulkanRenderer::Impl {
 
         sci.magFilter = VK_FILTER_LINEAR;
         sci.minFilter = VK_FILTER_LINEAR;
+        sci.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
         sci.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
         sci.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
         sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
         sci.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;
-        sci.compareEnable = VK_FALSE; // Shaders sample depth manually with PCF
+        sci.compareEnable = VK_TRUE;
+        sci.compareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
         if (!vkCheck(vkCreateSampler(device, &sci, nullptr, &samplerShadow), "vkCreateSampler(shadow)")) return false;
         return true;
     }
@@ -1695,11 +1852,11 @@ struct VulkanRenderer::Impl {
         std::array<VkDescriptorPoolSize, 4> poolSizes = {{
             {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 16},
             {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 48},
-            {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 608},
-            {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 96}
+            {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 640},
+            {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 128}
         }};
         VkDescriptorPoolCreateInfo dpci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-        dpci.maxSets = 112;
+        dpci.maxSets = 128;
         dpci.poolSizeCount = static_cast<uint32_t>(poolSizes.size());
         dpci.pPoolSizes = poolSizes.data();
         if (!vkCheck(vkCreateDescriptorPool(device, &dpci, nullptr, &descriptorPool), "vkCreateDescriptorPool")) return false;
@@ -1720,7 +1877,113 @@ struct VulkanRenderer::Impl {
     // ========================================================================
     // Static Procedural Assets (Meshes, PBR Textures, Persistent SSBOs)
     // ========================================================================
-    bool createStaticResources(const CityWorld& city) {
+    void computeInstanceSphere(uint32_t meshIdx, const Mat4& model, Vec3& outCenter, float& outRadius, bool& outActive) const {
+        const MeshBounds& mb = meshBounds[meshIdx];
+        outCenter = model.transformPoint(mb.center);
+        const float sx = std::sqrt(model.m[0] * model.m[0] + model.m[1] * model.m[1] + model.m[2] * model.m[2]);
+        const float sy = std::sqrt(model.m[4] * model.m[4] + model.m[5] * model.m[5] + model.m[6] * model.m[6]);
+        const float sz = std::sqrt(model.m[8] * model.m[8] + model.m[9] * model.m[9] + model.m[10] * model.m[10]);
+        const float maxS = std::max(sx, std::max(sy, sz));
+        outRadius = mb.radius * maxS;
+        outActive = (maxS > 1e-4f);
+    }
+
+    void rebuildStaticBuckets(const CityWorld& city) {
+        for (auto& b : staticMeshBuckets) b.clear();
+        const auto& src = city.staticInstances();
+        staticIdxToSlot.assign(src.size(), StaticSlotRef{});
+        for (size_t i = 0; i < src.size(); ++i) {
+            const RenderInstance& inst = src[i];
+            const uint32_t m = static_cast<uint32_t>(inst.mesh);
+            if (m >= static_cast<uint32_t>(MeshID::Count)) continue;
+            CachedStaticInst entry{};
+            entry.gpu.model = inst.model;
+            entry.gpu.prevModel = inst.prevModel;
+            entry.gpu.albedoTint = inst.albedoTint;
+            entry.gpu.pbrParams = inst.pbrParams;
+            entry.gpu.animParams = inst.animParams;
+            entry.gpu.prevAnimParams = inst.animParams; // Static instances: prevAnimParams = animParams
+            entry.castShadow = inst.castShadow;
+            computeInstanceSphere(m, inst.model, entry.worldCenter, entry.worldRadius, entry.active);
+            const uint32_t slotIdx = static_cast<uint32_t>(staticMeshBuckets[m].size());
+            staticMeshBuckets[m].push_back(entry);
+            staticIdxToSlot[i] = {static_cast<uint16_t>(m), slotIdx};
+        }
+        staticBucketsBuilt = true;
+    }
+
+    void rvtHashReset() {
+        rvtHashKeys.fill(RVT_HASH_EMPTY);
+        rvtHashSlots.fill(-1);
+    }
+
+    void rvtHashRebuildFromSlots() {
+        rvtHashReset();
+        for (uint32_t s = 0; s < RVT_TOTAL_SLOTS; ++s) {
+            const uint32_t key = rvtSlots[s].pageKey;
+            if (key == UINT32_MAX) continue;
+            uint32_t idx = hashU32(key) & RVT_HASH_MASK;
+            while (rvtHashKeys[idx] != RVT_HASH_EMPTY) {
+                idx = (idx + 1u) & RVT_HASH_MASK;
+            }
+            rvtHashKeys[idx] = key;
+            rvtHashSlots[idx] = static_cast<int16_t>(s);
+        }
+    }
+
+    int rvtHashFind(uint32_t key) const {
+        uint32_t idx = hashU32(key) & RVT_HASH_MASK;
+        for (uint32_t probe = 0; probe < RVT_HASH_SIZE; ++probe) {
+            const uint32_t k = rvtHashKeys[idx];
+            if (k == key) return static_cast<int>(rvtHashSlots[idx]);
+            if (k == RVT_HASH_EMPTY) return -1;
+            idx = (idx + 1u) & RVT_HASH_MASK;
+        }
+        return -1;
+    }
+
+    void rvtHashErase(uint32_t key) {
+        if (key == UINT32_MAX) return;
+        uint32_t idx = hashU32(key) & RVT_HASH_MASK;
+        for (uint32_t probe = 0; probe < RVT_HASH_SIZE; ++probe) {
+            const uint32_t k = rvtHashKeys[idx];
+            if (k == key) {
+                rvtHashKeys[idx] = RVT_HASH_TOMBSTONE;
+                rvtHashSlots[idx] = -1;
+                return;
+            }
+            if (k == RVT_HASH_EMPTY) return;
+            idx = (idx + 1u) & RVT_HASH_MASK;
+        }
+    }
+
+    void rvtHashInsert(uint32_t key, int slot) {
+        uint32_t idx = hashU32(key) & RVT_HASH_MASK;
+        uint32_t firstTomb = UINT32_MAX;
+        for (uint32_t probe = 0; probe < RVT_HASH_SIZE; ++probe) {
+            const uint32_t k = rvtHashKeys[idx];
+            if (k == key) {
+                rvtHashSlots[idx] = static_cast<int16_t>(slot);
+                return;
+            }
+            if (k == RVT_HASH_TOMBSTONE && firstTomb == UINT32_MAX) {
+                firstTomb = idx;
+            }
+            if (k == RVT_HASH_EMPTY) {
+                const uint32_t dst = (firstTomb != UINT32_MAX) ? firstTomb : idx;
+                rvtHashKeys[dst] = key;
+                rvtHashSlots[dst] = static_cast<int16_t>(slot);
+                if (probe > 48u) {
+                    rvtHashRebuildFromSlots();
+                }
+                return;
+            }
+            idx = (idx + 1u) & RVT_HASH_MASK;
+        }
+        rvtHashRebuildFromSlots();
+    }
+
+    bool createStaticResources(CityWorld& city) {
         // 1. Unified Vertex + Index Buffer from MeshGenerator + Drop-In glTF 2.0 (.glb) Vehicle Overrides
         auto meshes = MeshGenerator::generateAllMeshes();
         {
@@ -1737,11 +2000,31 @@ struct VulkanRenderer::Impl {
             slice.firstIndex = static_cast<uint32_t>(allIndices.size());
             slice.indexCount = static_cast<uint32_t>(meshes[i].indices.size());
             meshSlices[i] = slice;
+
+            // Precompute exact local bounding sphere for fast CPU frustum / cascade culling
+            if (!meshes[i].vertices.empty()) {
+                Vec3 mn{ 1e30f,  1e30f,  1e30f};
+                Vec3 mx{-1e30f, -1e30f, -1e30f};
+                for (const auto& v : meshes[i].vertices) {
+                    mn.x = std::min(mn.x, v.pos.x); mn.y = std::min(mn.y, v.pos.y); mn.z = std::min(mn.z, v.pos.z);
+                    mx.x = std::max(mx.x, v.pos.x); mx.y = std::max(mx.y, v.pos.y); mx.z = std::max(mx.z, v.pos.z);
+                }
+                Vec3 center = (mn + mx) * 0.5f;
+                float rSq = 0.0f;
+                for (const auto& v : meshes[i].vertices) {
+                    rSq = std::max(rSq, (v.pos - center).lengthSq());
+                }
+                meshBounds[i] = {center, std::max(0.25f, std::sqrt(rSq))};
+            }
+
             allVerts.insert(allVerts.end(), meshes[i].vertices.begin(), meshes[i].vertices.end());
             allIndices.insert(allIndices.end(), meshes[i].indices.begin(), meshes[i].indices.end());
         }
         logMsg("Uploaded procedural meshes: " + std::to_string(allVerts.size()) + " vertices, " +
                std::to_string(allIndices.size()) + " indices.");
+
+        // Pre-bucket CityWorld static instances ONCE at startup for zero-rebuild per-frame updates!
+        rebuildStaticBuckets(city);
 
         if (!uploadToDeviceBuffer(allVerts.data(), allVerts.size() * sizeof(Vertex),
                                   VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, vertexBuffer)) return false;
@@ -1750,12 +2033,12 @@ struct VulkanRenderer::Impl {
 
         // 2. Procedural Mipmapped PBR Texture2DArrays (8x 1024^2), Interior Cubemap (6x 512^2) + Blue Noise + 1x1 Dummies
         auto texSet = TextureGenerator::generateAll();
-        if (!uploadTexture2DArrayWithMips(texSet.albedoLayers, VK_FORMAT_R8G8B8A8_UNORM, albedoArray)) return false;
+        if (!uploadTexture2DArrayWithMips(texSet.albedoLayers, VK_FORMAT_R8G8B8A8_SRGB,  albedoArray)) return false;
         if (!uploadTexture2DArrayWithMips(texSet.normalLayers, VK_FORMAT_R8G8B8A8_UNORM, normalArray)) return false;
         if (!uploadTexture2DArrayWithMips(texSet.ormLayers,    VK_FORMAT_R8G8B8A8_UNORM, ormArray))    return false;
         if (!uploadTexture2D(texSet.blueNoise.width, texSet.blueNoise.height,
                              texSet.blueNoise.rgba.data(), VK_FORMAT_R8G8B8A8_UNORM, blueNoiseTex)) return false;
-        if (!uploadCubemapArrayWithMips(texSet.interiorCubeArrayFaces, VK_FORMAT_R8G8B8A8_UNORM, interiorCube)) return false;
+        if (!uploadCubemapArrayWithMips(texSet.interiorCubeArrayFaces, VK_FORMAT_R8G8B8A8_SRGB, interiorCube)) return false;
         logMsg("Uploaded mipmapped PBR Texture2DArrays (" + std::to_string(albedoArray.width) + "x" +
                std::to_string(albedoArray.height) + "x" + std::to_string(albedoArray.layers) + ", " +
                std::to_string(albedoArray.mipLevels) + " mips, " +
@@ -1794,11 +2077,12 @@ struct VulkanRenderer::Impl {
                                               VK_IMAGE_VIEW_TYPE_2D_ARRAY, 0, assetAlbedoArray)) return false;
         }
 
-        // 2b. Upload 1024x1024 RGBA16F Carved Heightmap Terrain Texture (R=height, G=nx, B=nz, A=biome)
+        // 2b. Upload 4096x4096 RGBA16F Carved Heightmap Terrain Texture (R=height, G=nx, B=nz, A=biome)
         const auto& hmGpu = city.terrainHeightmapRgba16f();
         if (hmGpu.size() == size_t(CityWorld::HEIGHTMAP_RES) * CityWorld::HEIGHTMAP_RES * 4u) {
             if (!uploadTexture2DRgba16f(CityWorld::HEIGHTMAP_RES, CityWorld::HEIGHTMAP_RES,
                                         hmGpu.data(), terrainHeightmapTex)) return false;
+            city.releaseGpuHeightmapCpuCopy(); // Immediately reclaim ~128 MB CPU staging memory!
             logMsg("Uploaded CDLOD Quadtree Heightmap (" + std::to_string(CityWorld::HEIGHTMAP_RES) + "x" +
                    std::to_string(CityWorld::HEIGHTMAP_RES) + " RGBA16F, " +
                    std::to_string(terrainHeightmapTex.mipLevels) + " mips, " +
@@ -1816,14 +2100,16 @@ struct VulkanRenderer::Impl {
         if (!createImage(RVT_ATLAS_SIZE, RVT_ATLAS_SIZE, 1, VK_FORMAT_R8G8B8A8_UNORM,
                          VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                          VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, rvtPhysAlbedo, 1)) return false;
-        if (!createImage(RVT_ATLAS_SIZE, RVT_ATLAS_SIZE, 1, VK_FORMAT_R8G8B8A8_UNORM,
+        if (!createImage(RVT_ATLAS_SIZE, RVT_ATLAS_SIZE, 1, VK_FORMAT_R16G16B16A16_UNORM,
                          VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                          VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, rvtPhysNormalRough, 1)) return false;
         rvtPageTableCpu.assign(size_t(RVT_PAGE_TABLE_DIM) * RVT_PAGE_TABLE_DIM, (8u << 16u) | (255u << 24u));
         rvtSlots.fill(RvtSlotState{});
+        rvtHashReset();
+        rvtMissingKeys.reserve(512);
         rvtInitialized = false;
         rvtPhysReady = false;
-        logMsg("Allocated Runtime Virtual Texturing (RVT) cache: 64K virtual domain, 256x256 Page Table, 2x 4096x4096 physical caches (256x 256^2 tiles w/ 4px 16x-AF gutter).");
+        logMsg("Allocated Runtime Virtual Texturing (RVT) cache: 64K virtual domain, 256x256 Page Table, 2x 4096x4096 physical caches (RGBA8 + RGBA16_UNORM, 256x 256^2 tiles w/ 4px 16x-AF gutter).");
 
         // 2d. SIGGRAPH Nubis 3D Volumetric Cloud Noise LUTs (128^3 + 64^3), 512^2 Weather Map & 1024^2 World-Space Wetness Map!
         if (!createImage3D(128, 128, 128, VK_FORMAT_R8G8B8A8_UNORM,
@@ -1837,14 +2123,14 @@ struct VulkanRenderer::Impl {
                          VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                          VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, wetnessMapTex, 1)) return false;
 
-        // 2e. Real-Time 3-Cascade 1024x1024x3 GPU 2D FFT Ocean + 256x256 Interactive Dynamic Height Field!
+        // 2e. Real-Time 3-Cascade 256x256x3 GPU 2D FFT Ocean + 256x256 Interactive Dynamic Height Field!
         if (!createImage(OCEAN_FFT_SIZE, OCEAN_FFT_SIZE, 3, VK_FORMAT_R16G16B16A16_SFLOAT,
                          VK_IMAGE_USAGE_STORAGE_BIT,
                          VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D_ARRAY, 0, oceanH0Tex, 1)) return false;
         if (!createImage(OCEAN_FFT_SIZE, OCEAN_FFT_SIZE, 3, VK_FORMAT_R16G16B16A16_SFLOAT,
                          VK_IMAGE_USAGE_STORAGE_BIT,
                          VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D_ARRAY, 0, oceanFftTemp0, 1)) return false;
-        if (!createImage(OCEAN_FFT_SIZE, OCEAN_FFT_SIZE, 3, VK_FORMAT_R16G16B16A16_SFLOAT,
+        if (!createImage(OCEAN_FFT_SIZE, OCEAN_FFT_SIZE, 3, VK_FORMAT_R16G16_SFLOAT,
                          VK_IMAGE_USAGE_STORAGE_BIT,
                          VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D_ARRAY, 0, oceanFftTemp1, 1)) return false;
         if (!createImage(OCEAN_FFT_SIZE, OCEAN_FFT_SIZE, 3, VK_FORMAT_R16G16B16A16_SFLOAT,
@@ -1866,16 +2152,13 @@ struct VulkanRenderer::Impl {
             nvci.subresourceRange.layerCount = 3;
             if (!vkCheck(vkCreateImageView(device, &nvci, nullptr, &oceanNormFoamMip0View), "oceanNormFoamMip0View")) return false;
         }
-        if (!createImage(256, 256, 1, VK_FORMAT_R16G16B16A16_SFLOAT,
-                         VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-                             VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-                         VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, oceanRipplePrev, 1)) return false;
-        if (!createImage(256, 256, 1, VK_FORMAT_R16G16B16A16_SFLOAT,
-                         VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-                             VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-                         VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, oceanRippleCurr, 1)) return false;
+        for (int r = 0; r < 2; ++r) {
+            if (!createImage(256, 256, 1, VK_FORMAT_R16G16B16A16_SFLOAT,
+                             VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                             VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, oceanRippleTex[r], 1)) return false;
+        }
 
-        // 3. Persistent Device-Local GIProbeBuffer & ExposureSSBO
+        // 3. Persistent Device-Local GIProbeBuffer & ExposureSSBO (per-frame HOST_CACHED readback copy eliminates cross-frame races!)
         std::vector<GpuGIProbe> initProbes(GI_PROBE_COUNT);
         for (auto& p : initProbes) {
             p.shR = {0.30f, 0.0f, 0.08f, 0.0f};
@@ -1891,11 +2174,10 @@ struct VulkanRenderer::Impl {
         initExp.adaptedExposure = 1.0f;
         initExp.minSceneDepth = 0.35f;
         initExp.maxSceneDepth = 280.0f;
-        // Host-visible coherent SSBO enables zero-stall GPU->CPU SDSM depth bounds & exposure readback!
-        if (!createBuffer(sizeof(ExposureBuffer), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                          VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                          exposureSSBO, true)) return false;
-        std::memcpy(exposureSSBO.mapped, &initExp, sizeof(ExposureBuffer));
+        initExp.sunVisibility = 1.0f;
+        if (!uploadToDeviceBuffer(&initExp, sizeof(ExposureBuffer),
+                                  VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                                  exposureSSBO)) return false;
 
         // 4. Fixed-Size CSM Shadow Map (2048x2048, 4 layers, D32_SFLOAT)
         if (!createImage(CSM_RESOLUTION, CSM_RESOLUTION, MAX_CSM_CASCADES, VK_FORMAT_D32_SFLOAT,
@@ -1970,14 +2252,17 @@ struct VulkanRenderer::Impl {
             if (!createBuffer(sizeof(GpuDynamicLight) * MAX_DYNAMIC_LIGHTS, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, hostProps, f.lightSSBO, true)) return false;
             if (!createBuffer(sizeof(GpuTerrainNode) * MAX_TERRAIN_NODES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, hostProps, f.terrainNodeSSBO, true)) return false;
             if (!createBuffer(sizeof(GpuDecalInstance) * MAX_DECALS, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, hostProps, f.decalSSBO, true)) return false;
-            if (!createBuffer(sizeof(uint32_t) * RVT_FEEDBACK_SLOTS, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, hostProps, f.rvtFeedbackSSBO, true)) return false;
+            if (!createHostCachedBuffer(sizeof(uint32_t) * RVT_FEEDBACK_SLOTS, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, f.rvtFeedbackSSBO)) return false;
             std::memset(f.rvtFeedbackSSBO.mapped, 0, sizeof(uint32_t) * RVT_FEEDBACK_SLOTS);
             if (!createBuffer(sizeof(GpuRvtBakeJob) * RVT_MAX_BAKES_PER_FRAME, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, hostProps, f.rvtBakeJobsSSBO, true)) return false;
             if (!createBuffer(sizeof(uint32_t) * RVT_PAGE_TABLE_DIM * RVT_PAGE_TABLE_DIM, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, hostProps, f.rvtPageTableStaging, true)) return false;
             if (!createBuffer(sizeof(GpuOceanInteractorBuffer), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, hostProps, f.oceanInteractorSSBO, true)) return false;
             std::memset(f.oceanInteractorSSBO.mapped, 0, sizeof(GpuOceanInteractorBuffer));
+            if (!createHostCachedBuffer(sizeof(ExposureBuffer), VK_BUFFER_USAGE_TRANSFER_DST_BIT, f.exposureReadbackSSBO)) return false;
+            std::memcpy(f.exposureReadbackSSBO.mapped, &initExp, sizeof(ExposureBuffer));
             if (!createBuffer(sizeof(ParticleVertex) * MAX_PARTICLES, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, hostProps, f.particleVB, true)) return false;
             if (!createBuffer(sizeof(HudVertex) * MAX_HUD_VERTICES, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, hostProps, f.hudVB, true)) return false;
+            f.boundRippleIdx = 0;
 
             VkCommandBufferAllocateInfo cbai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
             cbai.commandPool = commandPool;
@@ -2024,7 +2309,7 @@ struct VulkanRenderer::Impl {
                 {samplerAnisoClamp,     wetnessMapTex.view,       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 22
                 {samplerLinearRepeat3D, oceanDispArray.view,      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 23
                 {samplerLinearRepeat3D, oceanNormFoamArray.view,  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 24
-                {samplerLinearClamp,    oceanRippleCurr.view,     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 25
+                {samplerLinearClamp,    oceanRippleTex[0].view,   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 25
                 {samplerLinearRepeat,   assetAlbedoArray.view,    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}  // binding 27 (16x AF!)
             };
 
@@ -2095,7 +2380,8 @@ struct VulkanRenderer::Impl {
         // Allocate reusable Set 1 / Set 2 / Bloom descriptor sets (updated whenever targets are created/resized)
         set1Decal = allocSet(set1SceneLayout);
         set1SsaoGen = allocSet(set1SceneLayout);
-        set1SsaoBlur = allocSet(set1SceneLayout);
+        set1SsaoBlurH = allocSet(set1SceneLayout);
+        set1SsaoBlurV = allocSet(set1SceneLayout);
         set1Deferred = allocSet(set1SceneLayout);
         set1Ssr = allocSet(set1SceneLayout);
         set1Cloud[0] = allocSet(set1SceneLayout);
@@ -2111,6 +2397,7 @@ struct VulkanRenderer::Impl {
 
         set2EnvProbe = allocSet(set2ComputeLayout);
         set2SsaoRaw = allocSet(set2ComputeLayout);
+        set2SsaoTemp = allocSet(set2ComputeLayout);
         set2SsaoBlur = allocSet(set2ComputeLayout);
         set2RvtBake = allocSet(set2ComputeLayout);
         set2CloudShape3D = allocSet(set2ComputeLayout);
@@ -2118,7 +2405,8 @@ struct VulkanRenderer::Impl {
         set2WeatherWetness = allocSet(set2ComputeLayout);
         set2OceanFft = allocSet(set2OceanLayout);
         set2OceanNormals = allocSet(set2OceanLayout);
-        set2OceanRipple = allocSet(set2ComputeLayout);
+        set2OceanRipple[0] = allocSet(set2ComputeLayout);
+        set2OceanRipple[1] = allocSet(set2ComputeLayout);
         for (uint32_t m = 0; m < ENV_PROBE_MIP_LEVELS; ++m) {
             set2EnvPrefilterMip[m] = allocSet(set2ComputeLayout);
         }
@@ -2158,15 +2446,12 @@ struct VulkanRenderer::Impl {
                 swapchainImageViews[i] = offscreenTargets[i].view;
             }
             const VkDeviceSize readbackBytes = VkDeviceSize(width) * VkDeviceSize(height) * 4u;
-            if (!createBuffer(readbackBytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                              VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                              offscreenReadbackBuf, true)) {
+            if (!createHostCachedBuffer(readbackBytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, offscreenReadbackBuf)) {
                 return false;
             }
-            hasCapturedFrame = false;
             logMsg("Created headless offscreen render targets (" + std::to_string(width) + "x" +
                    std::to_string(height) + " RGBA8_UNORM x" + std::to_string(MAX_FRAMES_IN_FLIGHT) +
-                   " + host-visible readback staging buffer).");
+                   " + host-cached readback staging buffer).");
             return true;
         }
 
@@ -2176,6 +2461,10 @@ struct VulkanRenderer::Impl {
         }
         uint32_t fmtCount = 0;
         vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, surface, &fmtCount, nullptr);
+        if (fmtCount == 0) {
+            logMsg("ERROR: No swapchain surface formats available.");
+            return false;
+        }
         std::vector<VkSurfaceFormatKHR> formats(fmtCount);
         vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, surface, &fmtCount, formats.data());
 
@@ -2191,13 +2480,15 @@ struct VulkanRenderer::Impl {
 
         uint32_t pmCount = 0;
         vkGetPhysicalDeviceSurfacePresentModesKHR(physicalDevice, surface, &pmCount, nullptr);
-        std::vector<VkPresentModeKHR> modes(pmCount);
-        vkGetPhysicalDeviceSurfacePresentModesKHR(physicalDevice, surface, &pmCount, modes.data());
         VkPresentModeKHR chosenMode = VK_PRESENT_MODE_FIFO_KHR;
-        for (auto m : modes) {
-            if (m == VK_PRESENT_MODE_MAILBOX_KHR) {
-                chosenMode = m;
-                break;
+        if (pmCount > 0) {
+            std::vector<VkPresentModeKHR> modes(pmCount);
+            vkGetPhysicalDeviceSurfacePresentModesKHR(physicalDevice, surface, &pmCount, modes.data());
+            for (auto m : modes) {
+                if (m == VK_PRESENT_MODE_MAILBOX_KHR) {
+                    chosenMode = m;
+                    break;
+                }
             }
         }
 
@@ -2267,22 +2558,43 @@ struct VulkanRenderer::Impl {
                 return false;
             }
         }
-        // Allocate host-visible readback staging buffer for instant windowed bug-report screenshots!
+        // Allocate host-cached readback staging buffer for instant windowed bug-report screenshots!
         if (swapchainSupportsTransferSrc) {
             const VkDeviceSize readbackBytes = VkDeviceSize(width) * VkDeviceSize(height) * 4u;
-            if (!createBuffer(readbackBytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                              VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                              offscreenReadbackBuf, true)) {
+            if (!createHostCachedBuffer(readbackBytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, offscreenReadbackBuf)) {
                 logMsg("WARNING: Failed to allocate windowed screenshot readback buffer; in-game screenshot capture disabled.");
             }
         }
-        hasCapturedFrame = false;
         return true;
+    }
+
+    void copyReadbackToLastCaptured() {
+        if (!offscreenReadbackBuf.mapped) return;
+        const uint32_t cw = swapchainExtent.width;
+        const uint32_t ch = swapchainExtent.height;
+        const size_t pxCount = size_t(cw) * size_t(ch);
+        const size_t bytes = pxCount * 4u;
+        lastCapturedRgba.resize(bytes);
+        lastCapturedW = cw;
+        lastCapturedH = ch;
+        const auto* src = static_cast<const uint8_t*>(offscreenReadbackBuf.mapped);
+        const bool isBgra = (swapchainFormat == VK_FORMAT_B8G8R8A8_UNORM ||
+                             swapchainFormat == VK_FORMAT_B8G8R8A8_SRGB);
+        if (isBgra) {
+            for (size_t p = 0; p < pxCount; ++p) {
+                lastCapturedRgba[p * 4u + 0u] = src[p * 4u + 2u];
+                lastCapturedRgba[p * 4u + 1u] = src[p * 4u + 1u];
+                lastCapturedRgba[p * 4u + 2u] = src[p * 4u + 0u];
+                lastCapturedRgba[p * 4u + 3u] = 255u;
+            }
+        } else {
+            std::memcpy(lastCapturedRgba.data(), src, bytes);
+        }
+        hasCapturedFrame = true;
     }
 
     void destroySwapchainOnly() {
         destroyBuffer(offscreenReadbackBuf);
-        hasCapturedFrame = false;
         if (headless) {
             for (auto& img : offscreenTargets) {
                 destroyImage(img);
@@ -2329,23 +2641,25 @@ struct VulkanRenderer::Impl {
                          VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                          VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, sceneDepthCopy)) return false;
 
-        if (!createImage(w, h, 1, VK_FORMAT_R16_SFLOAT, storageSampled, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, ssaoRaw)) return false;
-        if (!createImage(w, h, 1, VK_FORMAT_R16_SFLOAT, storageSampled, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, ssaoBlur)) return false;
+        const uint32_t halfW = std::max(1u, w / 2u);
+        const uint32_t halfH = std::max(1u, h / 2u);
 
-        if (!createImage(w, h, 1, VK_FORMAT_R16G16B16A16_SFLOAT, colorSampled, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, ssrTex)) return false;
-        const uint32_t cw = std::max(1u, w / 2u);
-        const uint32_t ch = std::max(1u, h / 2u);
-        if (!createImage(cw, ch, 1, VK_FORMAT_R16G16B16A16_SFLOAT, colorSampled | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, cloudHistory[0])) return false;
-        if (!createImage(cw, ch, 1, VK_FORMAT_R16G16B16A16_SFLOAT, colorSampled | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, cloudHistory[1])) return false;
-        if (!createImage(w, h, 1, VK_FORMAT_R16G16B16A16_SFLOAT, colorSampled, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, hdrLit)) return false;
-        if (!createImage(w, h, 1, VK_FORMAT_R16G16B16A16_SFLOAT, colorSampled, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, hdrComposite)) return false;
-        if (!createImage(w, h, 1, VK_FORMAT_R16G16B16A16_SFLOAT, colorSampled | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, taaHistory[0])) return false;
-        if (!createImage(w, h, 1, VK_FORMAT_R16G16B16A16_SFLOAT, colorSampled | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, taaHistory[1])) return false;
+        if (!createImage(halfW, halfH, 1, VK_FORMAT_R16G16B16A16_SFLOAT, storageSampled, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, ssaoRaw)) return false;
+        if (!createImage(halfW, halfH, 1, VK_FORMAT_R16G16B16A16_SFLOAT, storageSampled, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, ssaoTemp)) return false;
+        if (!createImage(halfW, halfH, 1, VK_FORMAT_R16G16B16A16_SFLOAT, storageSampled, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, ssaoBlur)) return false;
 
-        uint32_t bw = std::max(1u, w / 2);
-        uint32_t bh = std::max(1u, h / 2);
+        if (!createImage(halfW, halfH, 1, VK_FORMAT_R16G16B16A16_SFLOAT, colorSampled, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, ssrTex)) return false;
+        if (!createImage(halfW, halfH, 1, VK_FORMAT_R16G16B16A16_SFLOAT, colorSampled | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, cloudHistory[0])) return false;
+        if (!createImage(halfW, halfH, 1, VK_FORMAT_R16G16B16A16_SFLOAT, colorSampled | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, cloudHistory[1])) return false;
+        if (!createImage(w, h, 1, VK_FORMAT_B10G11R11_UFLOAT_PACK32, colorSampled, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, hdrLit)) return false;
+        if (!createImage(w, h, 1, VK_FORMAT_B10G11R11_UFLOAT_PACK32, colorSampled, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, hdrComposite)) return false;
+        if (!createImage(w, h, 1, VK_FORMAT_B10G11R11_UFLOAT_PACK32, colorSampled | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, taaHistory[0])) return false;
+        if (!createImage(w, h, 1, VK_FORMAT_B10G11R11_UFLOAT_PACK32, colorSampled | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, taaHistory[1])) return false;
+
+        uint32_t bw = halfW;
+        uint32_t bh = halfH;
         for (uint32_t i = 0; i < BLOOM_MIP_COUNT; ++i) {
-            if (!createImage(bw, bh, 1, VK_FORMAT_R16G16B16A16_SFLOAT, colorSampled,
+            if (!createImage(bw, bh, 1, VK_FORMAT_B10G11R11_UFLOAT_PACK32, colorSampled,
                              VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, bloomMip[i])) return false;
             bw = std::max(1u, bw / 2);
             bh = std::max(1u, bh / 2);
@@ -2397,6 +2711,7 @@ struct VulkanRenderer::Impl {
         destroyImage(depthTex);
         destroyImage(sceneDepthCopy);
         destroyImage(ssaoRaw);
+        destroyImage(ssaoTemp);
         destroyImage(ssaoBlur);
         destroyImage(ssrTex);
         destroyImage(cloudHistory[0]);
@@ -2417,14 +2732,16 @@ struct VulkanRenderer::Impl {
                         VkImageView hdrSceneView,
                         VkImageView ssrView,
                         VkImageView taaHistView,
-                        VkImageView bloomView) {
+                        VkImageView bloomView,
+                        VkSampler csmSampler = VK_NULL_HANDLE) {
+        VkSampler chosenShadowSamp = (csmSampler != VK_NULL_HANDLE) ? csmSampler : samplerShadow;
         VkDescriptorImageInfo infos[13] = {
             {samplerNearestClamp, gbufAlbedo.view,   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 0
             {samplerNearestClamp, gbufNormal.view,   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 1
             {samplerNearestClamp, gbufMaterial.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 2
             {samplerNearestClamp, gbufVelocity.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 3
             {samplerNearestClamp, depthView,         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 4
-            {samplerShadow,       csmShadowMap.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 5
+            {chosenShadowSamp,    csmShadowMap.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 5
             {samplerLinearClamp,  ssaoView,          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 6
             {samplerLinearClamp,  ssssView,          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 7
             {samplerLinearClamp,  hdrSceneView,      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 8
@@ -2477,22 +2794,23 @@ struct VulkanRenderer::Impl {
         VkImageView wht = dummyWhiteTex.view;
         VkImageView blk = dummyBlackTex.view;
 
-        // Hazard-free Deferred Decal Set 1: binds dummy textures to 0..3 (never samples active G-Buffer MRTs!) and sceneDepthCopy to binding 4
+        // Hazard-free Deferred Decal Set 1: binds dummy textures to 0..3 (never samples active G-Buffer MRTs!)
+        // and binds depthTex directly in DEPTH_READ_ONLY_OPTIMAL so decals read depth with ZERO copy while Hi-Z depth-tests!
         {
             VkDescriptorImageInfo decInfos[13] = {
-                {samplerNearestClamp, wht,                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 0
-                {samplerNearestClamp, wht,                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 1
-                {samplerNearestClamp, wht,                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 2
-                {samplerNearestClamp, blk,                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 3
-                {samplerNearestClamp, sceneDepthCopy.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 4 (copied depth!)
-                {samplerShadow,       csmShadowMap.view,   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 5
-                {samplerLinearClamp,  wht,                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 6
-                {samplerLinearClamp,  wht,                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 7
-                {samplerLinearClamp,  blk,                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 8
-                {samplerLinearClamp,  blk,                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 9
-                {samplerLinearClamp,  blk,                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 10
-                {samplerLinearClamp,  blk,                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 11
-                {samplerCubeLinear,   envProbeCube.view,   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}  // 12
+                {samplerNearestClamp, wht,               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 0
+                {samplerNearestClamp, wht,               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 1
+                {samplerNearestClamp, wht,               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 2
+                {samplerNearestClamp, blk,               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 3
+                {samplerNearestClamp, depthTex.view,     VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL},  // 4 (read-only depth attachment!)
+                {samplerShadow,       csmShadowMap.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 5
+                {samplerLinearClamp,  wht,               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 6
+                {samplerLinearClamp,  wht,               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 7
+                {samplerLinearClamp,  blk,               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 8
+                {samplerLinearClamp,  blk,               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 9
+                {samplerLinearClamp,  blk,               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 10
+                {samplerLinearClamp,  blk,               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // 11
+                {samplerCubeLinear,   envProbeCube.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}  // 12
             };
             std::array<VkWriteDescriptorSet, 13> dw{};
             for (uint32_t i = 0; i < 13; ++i) {
@@ -2506,28 +2824,29 @@ struct VulkanRenderer::Impl {
             vkUpdateDescriptorSets(device, static_cast<uint32_t>(dw.size()), dw.data(), 0, nullptr);
         }
 
-        writeSceneSet1(set1SsaoGen,        depthTex.view, wht,           wht,                   blk,               blk,         blk,                blk);
-        writeSceneSet1(set1SsaoBlur,       depthTex.view, ssaoRaw.view,  wht,                   blk,               blk,         blk,                blk);
-        writeSceneSet1(set1Deferred,       depthTex.view, ssaoBlur.view, wht,                   blk,               blk,         blk,                blk);
-        writeSceneSet1(set1Ssr,            depthTex.view, ssaoBlur.view, wht,                   hdrLit.view,       blk,         blk,                blk);
+        writeSceneSet1(set1SsaoGen,        depthTex.view, wht,           wht,                   blk,               blk,         blk,                blk, samplerShadow);
+        writeSceneSet1(set1SsaoBlurH,      depthTex.view, ssaoRaw.view,  wht,                   blk,               blk,         blk,                blk, samplerShadow);
+        writeSceneSet1(set1SsaoBlurV,      depthTex.view, ssaoTemp.view, wht,                   blk,               blk,         blk,                blk, samplerShadow);
+        writeSceneSet1(set1Deferred,       depthTex.view, ssaoBlur.view, wht,                   blk,               blk,         blk,                blk, samplerShadow);
+        writeSceneSet1(set1Ssr,            depthTex.view, ssaoBlur.view, wht,                   hdrLit.view,       blk,         blk,                blk, samplerShadow);
         // Temporal Volumetric Clouds: curr=0 reads prev=1 on binding 7; curr=1 reads prev=0 on binding 7
-        writeSceneSet1(set1Cloud[0],       depthTex.view, ssaoBlur.view, cloudHistory[1].view,  blk,               blk,         blk,                blk);
-        writeSceneSet1(set1Cloud[1],       depthTex.view, ssaoBlur.view, cloudHistory[0].view,  blk,               blk,         blk,                blk);
-        // Volumetric Sky & Fog: reads freshly rendered cloudHistory[curr] on binding 7
-        writeSceneSet1(set1Volumetric[0],  depthTex.view, ssaoBlur.view, cloudHistory[0].view,  hdrLit.view,       ssrTex.view, blk,                blk);
-        writeSceneSet1(set1Volumetric[1],  depthTex.view, ssaoBlur.view, cloudHistory[1].view,  hdrLit.view,       ssrTex.view, blk,                blk);
-        writeSceneSet1(set1Water,          sceneDepthCopy.view, ssaoBlur.view, wht,             hdrLit.view,       ssrTex.view, blk,                blk);
+        writeSceneSet1(set1Cloud[0],       depthTex.view, ssaoBlur.view, cloudHistory[1].view,  blk,               blk,         blk,                blk, samplerShadow);
+        writeSceneSet1(set1Cloud[1],       depthTex.view, ssaoBlur.view, cloudHistory[0].view,  blk,               blk,         blk,                blk, samplerShadow);
+        // Volumetric Sky & Fog: reads freshly rendered cloudHistory[curr] on binding 7 + hardware PCF CSM
+        writeSceneSet1(set1Volumetric[0],  depthTex.view, ssaoBlur.view, cloudHistory[0].view,  hdrLit.view,       ssrTex.view, blk,                blk, samplerShadow);
+        writeSceneSet1(set1Volumetric[1],  depthTex.view, ssaoBlur.view, cloudHistory[1].view,  hdrLit.view,       ssrTex.view, blk,                blk, samplerShadow);
+        writeSceneSet1(set1Water,          sceneDepthCopy.view, ssaoBlur.view, wht,             hdrLit.view,       ssrTex.view, blk,                blk, samplerShadow);
 
         // TAA: curr=0 reads prev=1; curr=1 reads prev=0
-        writeSceneSet1(set1Taa[0],         depthTex.view, ssaoBlur.view, wht,                   hdrComposite.view, ssrTex.view, taaHistory[1].view, blk);
-        writeSceneSet1(set1Taa[1],         depthTex.view, ssaoBlur.view, wht,                   hdrComposite.view, ssrTex.view, taaHistory[0].view, blk);
+        writeSceneSet1(set1Taa[0],         depthTex.view, ssaoBlur.view, wht,                   hdrComposite.view, ssrTex.view, taaHistory[1].view, blk, samplerShadow);
+        writeSceneSet1(set1Taa[1],         depthTex.view, ssaoBlur.view, wht,                   hdrComposite.view, ssrTex.view, taaHistory[0].view, blk, samplerShadow);
 
-        // AutoExposure & PostFX: binds taaHistory[curr] + cloudHistory[curr] (for F12 Debug View 16) + bloomMip[0]
-        writeSceneSet1(set1PostFx[0],      depthTex.view, ssaoBlur.view, cloudHistory[0].view,  taaHistory[0].view, ssrTex.view, taaHistory[0].view, bloomMip[0].view);
-        writeSceneSet1(set1PostFx[1],      depthTex.view, ssaoBlur.view, cloudHistory[1].view,  taaHistory[1].view, ssrTex.view, taaHistory[1].view, bloomMip[0].view);
+        // AutoExposure & PostFX: binds taaHistory[curr] + depthTex (binding 4) + raw CSM depth via samplerNearestClamp (NO compareEnable for Debug View 14!) + cloudHistory[curr] + bloomMip[0]
+        writeSceneSet1(set1PostFx[0],      depthTex.view, ssaoBlur.view, cloudHistory[0].view,  taaHistory[0].view, ssrTex.view, taaHistory[0].view, bloomMip[0].view, samplerNearestClamp);
+        writeSceneSet1(set1PostFx[1],      depthTex.view, ssaoBlur.view, cloudHistory[1].view,  taaHistory[1].view, ssrTex.view, taaHistory[1].view, bloomMip[0].view, samplerNearestClamp);
 
-        // Prefilter source Set 1: override binding 12 (uEnvProbeCube) to read envProbeRaw (512^2x6 mipmapped 3D capture!)
-        writeSceneSet1(set1EnvRawRead, depthTex.view, wht, wht, blk, blk, blk, blk);
+        // Prefilter source Set 1: override binding 12 (uEnvProbeCube) to read envProbeRaw (256^2x6 mipmapped 3D capture!)
+        writeSceneSet1(set1EnvRawRead, depthTex.view, wht, wht, blk, blk, blk, blk, samplerShadow);
         {
             VkDescriptorImageInfo rawCubeInfo{samplerCubeLinear, envProbeRaw.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
             VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
@@ -2542,12 +2861,14 @@ struct VulkanRenderer::Impl {
         // Compute Set 2 storage images
         writeComputeSet2(set2EnvProbe, ssaoRaw.view, envProbeMipStorageViews[0]);
         writeComputeSet2(set2SsaoRaw,  ssaoRaw.view, envProbeMipStorageViews[0]);
+        writeComputeSet2(set2SsaoTemp, ssaoTemp.view, envProbeMipStorageViews[0]);
         writeComputeSet2(set2SsaoBlur, ssaoBlur.view, envProbeMipStorageViews[0]);
         writeComputeSet2(set2RvtBake,  rvtPhysAlbedo.view, rvtPhysNormalRough.view);
         writeComputeSet2(set2CloudShape3D,   cloudShapeTex3D.view,  cloudDetailTex3D.view);
         writeComputeSet2(set2CloudDetail3D,  cloudDetailTex3D.view, cloudShapeTex3D.view);
         writeComputeSet2(set2WeatherWetness, cloudWeatherTex2D.view, wetnessMapTex.view);
-        writeComputeSet2(set2OceanRipple,    oceanRipplePrev.view, oceanRippleCurr.view);
+        writeComputeSet2(set2OceanRipple[0], oceanRippleTex[0].view, oceanRippleTex[1].view);
+        writeComputeSet2(set2OceanRipple[1], oceanRippleTex[1].view, oceanRippleTex[0].view);
         {
             auto writeOceanSet2 = [&](VkDescriptorSet dst, VkImageView v0, VkImageView v1, VkImageView v2, VkImageView v3) {
                 VkDescriptorImageInfo infos[4] = {
@@ -2583,23 +2904,71 @@ struct VulkanRenderer::Impl {
     }
 
     // ========================================================================
-    // Shader Loading & Pipeline Construction (Vulkan 1.3/1.4 Dynamic Rendering)
+    // Shader Loading, Pipeline Cache & Pipeline Construction (Vulkan 1.3/1.4)
     // ========================================================================
-    VkShaderModule createShaderModule(const std::string& name, uint32_t* lsX = nullptr, uint32_t* lsY = nullptr, uint32_t* lsZ = nullptr) {
+    struct CachedShaderMod {
+        VkShaderModule mod = VK_NULL_HANDLE;
+        uint32_t lsX = 8, lsY = 8, lsZ = 1;
+    };
+    std::unordered_map<std::string, CachedShaderMod> shaderModCache;
+
+    void clearShaderModuleCache() {
+        for (auto& kv : shaderModCache) {
+            if (kv.second.mod) {
+                vkDestroyShaderModule(device, kv.second.mod, nullptr);
+            }
+        }
+        shaderModCache.clear();
+    }
+
+    void loadPipelineCacheFromDisk() {
+        if (pipelineCache != VK_NULL_HANDLE) return;
+        std::vector<uint8_t> cacheData;
+        readBinaryFile("build/gtip_pipeline_cache.bin", cacheData);
+        VkPipelineCacheCreateInfo pcci{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+        pcci.initialDataSize = cacheData.size();
+        pcci.pInitialData = cacheData.empty() ? nullptr : cacheData.data();
+        if (!vkCheck(vkCreatePipelineCache(device, &pcci, nullptr, &pipelineCache), "vkCreatePipelineCache")) {
+            pipelineCache = VK_NULL_HANDLE;
+        }
+    }
+
+    void savePipelineCacheToDisk() const {
+        if (pipelineCache == VK_NULL_HANDLE) return;
+        size_t dataSize = 0;
+        if (vkGetPipelineCacheData(device, pipelineCache, &dataSize, nullptr) != VK_SUCCESS || dataSize == 0) return;
+        std::vector<uint8_t> bytes(dataSize);
+        if (vkGetPipelineCacheData(device, pipelineCache, &dataSize, bytes.data()) != VK_SUCCESS) return;
+        std::ofstream ofs("build/gtip_pipeline_cache.bin", std::ios::binary | std::ios::trunc);
+        if (ofs.is_open()) {
+            ofs.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(dataSize));
+        }
+    }
+
+    VkShaderModule getOrCreateShaderModule(const std::string& name, uint32_t* lsX = nullptr, uint32_t* lsY = nullptr, uint32_t* lsZ = nullptr) {
+        auto it = shaderModCache.find(name);
+        if (it != shaderModCache.end()) {
+            if (lsX) *lsX = it->second.lsX;
+            if (lsY) *lsY = it->second.lsY;
+            if (lsZ) *lsZ = it->second.lsZ;
+            return it->second.mod;
+        }
         std::vector<uint8_t> bytes;
         std::string foundPath;
         if (!loadShaderBytes(name, bytes, foundPath)) return VK_NULL_HANDLE;
-        if (lsX && lsY && lsZ) {
-            extractSpirvLocalSize(bytes, *lsX, *lsY, *lsZ);
-        }
+        CachedShaderMod entry{};
+        extractSpirvLocalSize(bytes, entry.lsX, entry.lsY, entry.lsZ);
         VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
         ci.codeSize = bytes.size();
         ci.pCode = reinterpret_cast<const uint32_t*>(bytes.data());
-        VkShaderModule mod = VK_NULL_HANDLE;
-        if (!vkCheck(vkCreateShaderModule(device, &ci, nullptr, &mod), ("vkCreateShaderModule(" + name + ")").c_str())) {
+        if (!vkCheck(vkCreateShaderModule(device, &ci, nullptr, &entry.mod), ("vkCreateShaderModule(" + name + ")").c_str())) {
             return VK_NULL_HANDLE;
         }
-        return mod;
+        shaderModCache.emplace(name, entry);
+        if (lsX) *lsX = entry.lsX;
+        if (lsY) *lsY = entry.lsY;
+        if (lsZ) *lsZ = entry.lsZ;
+        return entry.mod;
     }
 
     bool createPipelineLayouts() {
@@ -2631,7 +3000,7 @@ struct VulkanRenderer::Impl {
 
     bool createComputePipeline(const std::string& shaderName, VkPipelineLayout layout, ComputePipelineObj& out) {
         out.layout = layout;
-        VkShaderModule mod = createShaderModule(shaderName, &out.localSizeX, &out.localSizeY, &out.localSizeZ);
+        VkShaderModule mod = getOrCreateShaderModule(shaderName, &out.localSizeX, &out.localSizeY, &out.localSizeZ);
         if (!mod) return false;
 
         VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
@@ -2641,10 +3010,8 @@ struct VulkanRenderer::Impl {
         ci.stage.pName = "main";
         ci.layout = layout;
 
-        bool ok = vkCheck(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &out.pipeline),
-                          ("createComputePipeline(" + shaderName + ")").c_str());
-        vkDestroyShaderModule(device, mod, nullptr);
-        return ok;
+        return vkCheck(vkCreateComputePipelines(device, pipelineCache, 1, &ci, nullptr, &out.pipeline),
+                       ("createComputePipeline(" + shaderName + ")").c_str());
     }
 
     struct GraphicsPipeDesc {
@@ -2668,23 +3035,27 @@ struct VulkanRenderer::Impl {
     };
 
     bool createGraphicsPipeline(const GraphicsPipeDesc& d, VkPipeline& outPipe) {
-        VkShaderModule vertMod = createShaderModule(d.vertName);
-        VkShaderModule fragMod = createShaderModule(d.fragName);
-        if (!vertMod || !fragMod) {
-            if (vertMod) vkDestroyShaderModule(device, vertMod, nullptr);
-            if (fragMod) vkDestroyShaderModule(device, fragMod, nullptr);
-            return false;
+        VkShaderModule vertMod = getOrCreateShaderModule(d.vertName);
+        if (!vertMod) return false;
+        VkShaderModule fragMod = VK_NULL_HANDLE;
+        if (!d.fragName.empty()) {
+            fragMod = getOrCreateShaderModule(d.fragName);
+            if (!fragMod) return false;
         }
 
         VkPipelineShaderStageCreateInfo stages[2]{};
+        uint32_t stageCount = 1;
         stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
         stages[0].module = vertMod;
         stages[0].pName = "main";
-        stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-        stages[1].module = fragMod;
-        stages[1].pName = "main";
+        if (fragMod) {
+            stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+            stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+            stages[1].module = fragMod;
+            stages[1].pName = "main";
+            stageCount = 2;
+        }
 
         VkVertexInputBindingDescription binding{};
         std::vector<VkVertexInputAttributeDescription> attrs;
@@ -2803,7 +3174,7 @@ struct VulkanRenderer::Impl {
 
         VkGraphicsPipelineCreateInfo gpci{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
         gpci.pNext = &rendInfo;
-        gpci.stageCount = 2;
+        gpci.stageCount = stageCount;
         gpci.pStages = stages;
         gpci.pVertexInputState = &vis;
         gpci.pInputAssemblyState = &ias;
@@ -2815,15 +3186,18 @@ struct VulkanRenderer::Impl {
         gpci.pDynamicState = &dyns;
         gpci.layout = d.layout;
 
-        bool ok = vkCheck(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &gpci, nullptr, &outPipe),
-                          ("createGraphicsPipeline(" + d.vertName + "+" + d.fragName + ")").c_str());
-        vkDestroyShaderModule(device, vertMod, nullptr);
-        vkDestroyShaderModule(device, fragMod, nullptr);
-        return ok;
+        return vkCheck(vkCreateGraphicsPipelines(device, pipelineCache, 1, &gpci, nullptr, &outPipe),
+                       ("createGraphicsPipeline(" + d.vertName + "+" + (d.fragName.empty() ? "depth_only" : d.fragName) + ")").c_str());
     }
 
     bool createAllPipelines() {
+        loadPipelineCacheFromDisk();
         if (!createPipelineLayouts()) return false;
+
+        struct CacheGuard {
+            Impl* self;
+            ~CacheGuard() { self->clearShaderModuleCache(); }
+        } guard{this};
 
         // Compute pipelines
         if (!createComputePipeline("cloud_lut_gen.comp",       layoutSet0ComputePush,  pipeCloudLutGen)) return false;
@@ -2882,7 +3256,7 @@ struct VulkanRenderer::Impl {
             if (!createGraphicsPipeline(d, pipeTerrainProbe)) return false;
         }
 
-        // 1. Shadow CSM (Geometry + CDLOD Quadtree Terrain)
+        // 1. Shadow CSM (Geometry: FRONT_BIT culling + tight bias eliminates peter-panning; Terrain: BACK_BIT)
         {
             GraphicsPipeDesc d;
             d.vertName = "shadow_csm.vert";
@@ -2891,8 +3265,10 @@ struct VulkanRenderer::Impl {
             d.depthFormat = VK_FORMAT_D32_SFLOAT;
             d.depthTest = true;
             d.depthWrite = true;
-            d.cullMode = VK_CULL_MODE_NONE;
+            d.cullMode = VK_CULL_MODE_FRONT_BIT;
             d.depthBias = true;
+            d.depthBiasConst = 0.65f;
+            d.depthBiasSlope = 1.25f;
             d.vertexMode = GraphicsPipeDesc::VertexMode::Mesh3D;
             if (!createGraphicsPipeline(d, pipeShadowCsm)) return false;
         }
@@ -2904,12 +3280,41 @@ struct VulkanRenderer::Impl {
             d.depthFormat = VK_FORMAT_D32_SFLOAT;
             d.depthTest = true;
             d.depthWrite = true;
-            d.cullMode = VK_CULL_MODE_NONE;
+            d.cullMode = VK_CULL_MODE_BACK_BIT;
             d.depthBias = true;
+            d.depthBiasConst = 1.25f;
+            d.depthBiasSlope = 2.0f;
             d.vertexMode = GraphicsPipeDesc::VertexMode::Mesh3D;
             if (!createGraphicsPipeline(d, pipeTerrainShadow)) return false;
         }
-        // 2. G-Buffer (4 MRTs + Depth: Geometry + CDLOD Quadtree Terrain)
+        // 1b. Depth-Only Z-Prepass (Major Opaque Occluders + Terrain -> 100% Hardware Early-Z Rejection in G-Buffer!)
+        {
+            GraphicsPipeDesc d;
+            d.vertName = "gbuffer.vert";
+            d.fragName = "";
+            d.layout = layoutSet0Push;
+            d.depthFormat = VK_FORMAT_D32_SFLOAT;
+            d.depthTest = true;
+            d.depthWrite = true;
+            d.depthCompare = VK_COMPARE_OP_LESS;
+            d.cullMode = VK_CULL_MODE_BACK_BIT;
+            d.vertexMode = GraphicsPipeDesc::VertexMode::Mesh3D;
+            if (!createGraphicsPipeline(d, pipeDepthPrepass)) return false;
+        }
+        {
+            GraphicsPipeDesc d;
+            d.vertName = "terrain.vert";
+            d.fragName = "";
+            d.layout = layoutSet0Push;
+            d.depthFormat = VK_FORMAT_D32_SFLOAT;
+            d.depthTest = true;
+            d.depthWrite = true;
+            d.depthCompare = VK_COMPARE_OP_LESS;
+            d.cullMode = VK_CULL_MODE_BACK_BIT;
+            d.vertexMode = GraphicsPipeDesc::VertexMode::Mesh3D;
+            if (!createGraphicsPipeline(d, pipeTerrainDepthPrepass)) return false;
+        }
+        // 2. G-Buffer (4 MRTs + Depth: Geometry + CDLOD Quadtree Terrain, LESS_OR_EQUAL against prepass!)
         {
             GraphicsPipeDesc d;
             d.vertName = "gbuffer.vert";
@@ -2924,6 +3329,7 @@ struct VulkanRenderer::Impl {
             d.depthFormat = VK_FORMAT_D32_SFLOAT;
             d.depthTest = true;
             d.depthWrite = true;
+            d.depthCompare = VK_COMPARE_OP_LESS_OR_EQUAL;
             d.cullMode = VK_CULL_MODE_BACK_BIT;
             d.vertexMode = GraphicsPipeDesc::VertexMode::Mesh3D;
             if (!createGraphicsPipeline(d, pipeGBuffer)) return false;
@@ -2942,78 +3348,79 @@ struct VulkanRenderer::Impl {
             d.depthFormat = VK_FORMAT_D32_SFLOAT;
             d.depthTest = true;
             d.depthWrite = true;
+            d.depthCompare = VK_COMPARE_OP_LESS_OR_EQUAL;
             d.cullMode = VK_CULL_MODE_BACK_BIT;
             d.vertexMode = GraphicsPipeDesc::VertexMode::Mesh3D;
             if (!createGraphicsPipeline(d, pipeTerrainGBuffer)) return false;
         }
-        // 2b. Deferred G-Buffer Decals (Pass 3b: OBB projection with back-face rendering & exact PBR blending!)
+        // 2b. Single-Pass 3-MRT Deferred G-Buffer Decals (OBB back-face + Hi-Z GREATER_OR_EQUAL depth culling!)
         {
             GraphicsPipeDesc d;
             d.vertName = "decal.vert";
             d.fragName = "decal_albedo_norm.frag";
             d.layout = layoutSet0Set1Push;
-            d.colorFormats = {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R16G16B16A16_SFLOAT};
-            d.depthTest = false;
+            d.colorFormats = {
+                VK_FORMAT_R8G8B8A8_UNORM,
+                VK_FORMAT_R16G16B16A16_SFLOAT,
+                VK_FORMAT_R8G8B8A8_UNORM
+            };
+            d.depthFormat = VK_FORMAT_D32_SFLOAT;
+            d.depthTest = true;
             d.depthWrite = false;
-            d.cullMode = VK_CULL_MODE_FRONT_BIT; // Render OBB back faces so decals render even when camera is inside box!
+            d.depthCompare = VK_COMPARE_OP_GREATER_OR_EQUAL;
+            d.cullMode = VK_CULL_MODE_FRONT_BIT; // Render OBB back faces so decals work inside box + Hi-Z rejects occluded boxes!
             d.vertexMode = GraphicsPipeDesc::VertexMode::Mesh3D;
-            VkPipelineColorBlendAttachmentState baRgb{};
-            baRgb.blendEnable = VK_TRUE;
-            baRgb.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
-            baRgb.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-            baRgb.colorBlendOp = VK_BLEND_OP_ADD;
-            baRgb.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
-            baRgb.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-            baRgb.alphaBlendOp = VK_BLEND_OP_ADD;
-            baRgb.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT;
-            d.customBlends = {baRgb, baRgb};
+
+            // Att 0 (gbufAlbedo): color SRC_ALPHA/ONE_MINUS_SRC_ALPHA/ADD, preserve underlying baked AO in A
+            VkPipelineColorBlendAttachmentState baAlbedoRgbOnly{};
+            baAlbedoRgbOnly.blendEnable = VK_TRUE;
+            baAlbedoRgbOnly.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+            baAlbedoRgbOnly.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+            baAlbedoRgbOnly.colorBlendOp = VK_BLEND_OP_ADD;
+            baAlbedoRgbOnly.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+            baAlbedoRgbOnly.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            baAlbedoRgbOnly.alphaBlendOp = VK_BLEND_OP_ADD;
+            baAlbedoRgbOnly.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+                                             VK_COLOR_COMPONENT_B_BIT;
+
+            // Att 1 (gbufNormal): color SRC_ALPHA/ONE_MINUS_SRC_ALPHA/ADD, alpha ONE/ONE/MIN (roughness override)
+            VkPipelineColorBlendAttachmentState baRgbMinA{};
+            baRgbMinA.blendEnable = VK_TRUE;
+            baRgbMinA.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+            baRgbMinA.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+            baRgbMinA.colorBlendOp = VK_BLEND_OP_ADD;
+            baRgbMinA.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            baRgbMinA.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            baRgbMinA.alphaBlendOp = VK_BLEND_OP_MIN;
+            baRgbMinA.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+                                       VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+
+            // Att 2 (gbufMaterial): color ONE/ONE/MAX, alpha ONE/ONE/MAX (metallic/wetness/coat/emissive boost!)
+            VkPipelineColorBlendAttachmentState baMaxAll{};
+            baMaxAll.blendEnable = VK_TRUE;
+            baMaxAll.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+            baMaxAll.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+            baMaxAll.colorBlendOp = VK_BLEND_OP_MAX;
+            baMaxAll.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            baMaxAll.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            baMaxAll.alphaBlendOp = VK_BLEND_OP_MAX;
+            baMaxAll.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+                                      VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+
+            d.customBlends = {baAlbedoRgbOnly, baRgbMinA, baMaxAll};
             if (!createGraphicsPipeline(d, pipeDecalAlbedoNorm)) return false;
         }
-        {
-            GraphicsPipeDesc d;
-            d.vertName = "decal.vert";
-            d.fragName = "decal_pbr.frag";
-            d.layout = layoutSet0Set1Push;
-            d.colorFormats = {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R8G8B8A8_UNORM};
-            d.depthTest = false;
-            d.depthWrite = false;
-            d.cullMode = VK_CULL_MODE_FRONT_BIT;
-            d.vertexMode = GraphicsPipeDesc::VertexMode::Mesh3D;
-            // Att 0: gbufAlbedo.a (AO) via MIN; Att 1: gbufNormal.a (Roughness) via MIN; Att 2: gbufMaterial.r/a (Metallic/Coat) via MAX
-            VkPipelineColorBlendAttachmentState baMinA{};
-            baMinA.blendEnable = VK_TRUE;
-            baMinA.srcColorBlendFactor = VK_BLEND_FACTOR_ZERO;
-            baMinA.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
-            baMinA.colorBlendOp = VK_BLEND_OP_ADD;
-            baMinA.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-            baMinA.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-            baMinA.alphaBlendOp = VK_BLEND_OP_MIN;
-            baMinA.colorWriteMask = VK_COLOR_COMPONENT_A_BIT;
-
-            VkPipelineColorBlendAttachmentState baMaxRA{};
-            baMaxRA.blendEnable = VK_TRUE;
-            baMaxRA.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
-            baMaxRA.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
-            baMaxRA.colorBlendOp = VK_BLEND_OP_MAX;
-            baMaxRA.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-            baMaxRA.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-            baMaxRA.alphaBlendOp = VK_BLEND_OP_MAX;
-            baMaxRA.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_A_BIT;
-
-            d.customBlends = {baMinA, baMinA, baMaxRA};
-            if (!createGraphicsPipeline(d, pipeDecalPbrProps)) return false;
-        }
-        // 3. Deferred Lighting
+        // 3. Deferred Lighting (B10G11R11 HDR)
         {
             GraphicsPipeDesc d;
             d.vertName = "fullscreen.vert";
             d.fragName = "deferred_lighting.frag";
             d.layout = layoutSet0Set1Push;
-            d.colorFormats = {VK_FORMAT_R16G16B16A16_SFLOAT};
+            d.colorFormats = {VK_FORMAT_B10G11R11_UFLOAT_PACK32};
             d.cullMode = VK_CULL_MODE_NONE;
             if (!createGraphicsPipeline(d, pipeDeferredLighting)) return false;
         }
-        // 4. SSR
+        // 4. Half-Res SSR (RGBA16F)
         {
             GraphicsPipeDesc d;
             d.vertName = "fullscreen.vert";
@@ -3023,7 +3430,7 @@ struct VulkanRenderer::Impl {
             d.cullMode = VK_CULL_MODE_NONE;
             if (!createGraphicsPipeline(d, pipeSsr)) return false;
         }
-        // 4b. Half-Res SIGGRAPH Temporal Volumetric Clouds (Nubis / Nubis Evolved / Frostbite Multi-Scattering)
+        // 4b. Half-Res SIGGRAPH Temporal Volumetric Clouds (RGBA16F)
         {
             GraphicsPipeDesc d;
             d.vertName = "fullscreen.vert";
@@ -3033,38 +3440,52 @@ struct VulkanRenderer::Impl {
             d.cullMode = VK_CULL_MODE_NONE;
             if (!createGraphicsPipeline(d, pipeVolumetricClouds)) return false;
         }
-        // 5. Volumetric Sky / Bilateral Cloud Composite / 3D Fog / God Rays
+        // 5. Volumetric Sky / Bilateral Cloud Composite / 3D Fog / God Rays (B10G11R11 HDR)
         {
             GraphicsPipeDesc d;
             d.vertName = "fullscreen.vert";
             d.fragName = "volumetric_sky_fog.frag";
             d.layout = layoutSet0Set1Push;
-            d.colorFormats = {VK_FORMAT_R16G16B16A16_SFLOAT};
+            d.colorFormats = {VK_FORMAT_B10G11R11_UFLOAT_PACK32};
             d.cullMode = VK_CULL_MODE_NONE;
             if (!createGraphicsPipeline(d, pipeVolumetricSkyFog)) return false;
         }
-        // 6. Gerstner Ocean & Harbor Water
+        // 6. FFT Ocean & Harbor Water (2 MRTs: hdrComposite B10G11R11 + gbufVelocity R16G16F!)
         {
             GraphicsPipeDesc d;
             d.vertName = "water.vert";
             d.fragName = "water.frag";
             d.layout = layoutSet0Set1Push;
-            d.colorFormats = {VK_FORMAT_R16G16B16A16_SFLOAT};
+            d.colorFormats = {VK_FORMAT_B10G11R11_UFLOAT_PACK32, VK_FORMAT_R16G16_SFLOAT};
             d.depthFormat = VK_FORMAT_D32_SFLOAT;
             d.depthTest = true;
             d.depthWrite = true;
             d.cullMode = VK_CULL_MODE_NONE;
             d.vertexMode = GraphicsPipeDesc::VertexMode::Mesh3D;
-            d.blendMode = GraphicsPipeDesc::BlendMode::Alpha;
+            VkPipelineColorBlendAttachmentState baWaterCol{};
+            baWaterCol.blendEnable = VK_TRUE;
+            baWaterCol.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+            baWaterCol.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+            baWaterCol.colorBlendOp = VK_BLEND_OP_ADD;
+            baWaterCol.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            baWaterCol.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+            baWaterCol.alphaBlendOp = VK_BLEND_OP_ADD;
+            baWaterCol.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+                                        VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+            VkPipelineColorBlendAttachmentState baWaterVel{};
+            baWaterVel.blendEnable = VK_FALSE;
+            baWaterVel.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+                                        VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+            d.customBlends = {baWaterCol, baWaterVel};
             if (!createGraphicsPipeline(d, pipeWater)) return false;
         }
-        // 7. HDR Billboard Particles
+        // 7. HDR Billboard Particles (Rendered AFTER TAA onto taaHistory B10G11R11!)
         {
             GraphicsPipeDesc d;
             d.vertName = "particles.vert";
             d.fragName = "particles.frag";
             d.layout = layoutSet0Push;
-            d.colorFormats = {VK_FORMAT_R16G16B16A16_SFLOAT};
+            d.colorFormats = {VK_FORMAT_B10G11R11_UFLOAT_PACK32};
             d.depthFormat = VK_FORMAT_D32_SFLOAT;
             d.depthTest = true;
             d.depthWrite = false;
@@ -3073,23 +3494,23 @@ struct VulkanRenderer::Impl {
             d.blendMode = GraphicsPipeDesc::BlendMode::Alpha;
             if (!createGraphicsPipeline(d, pipeParticles)) return false;
         }
-        // 8. TAA
+        // 8. TAA (B10G11R11)
         {
             GraphicsPipeDesc d;
             d.vertName = "fullscreen.vert";
             d.fragName = "taa.frag";
             d.layout = layoutSet0Set1Push;
-            d.colorFormats = {VK_FORMAT_R16G16B16A16_SFLOAT};
+            d.colorFormats = {VK_FORMAT_B10G11R11_UFLOAT_PACK32};
             d.cullMode = VK_CULL_MODE_NONE;
             if (!createGraphicsPipeline(d, pipeTaa)) return false;
         }
-        // 9. Bloom Downsample & Upsample
+        // 9. 6-Mip Bloom Downsample & Upsample (B10G11R11)
         {
             GraphicsPipeDesc d;
             d.vertName = "fullscreen.vert";
             d.fragName = "bloom_downsample.frag";
             d.layout = layoutSet0BloomPush;
-            d.colorFormats = {VK_FORMAT_R16G16B16A16_SFLOAT};
+            d.colorFormats = {VK_FORMAT_B10G11R11_UFLOAT_PACK32};
             d.cullMode = VK_CULL_MODE_NONE;
             if (!createGraphicsPipeline(d, pipeBloomDown)) return false;
 
@@ -3145,6 +3566,7 @@ struct VulkanRenderer::Impl {
             if (!createGraphicsPipeline(d, pipeHud)) return false;
         }
 
+        savePipelineCacheToDisk();
         return true;
     }
 
@@ -3170,10 +3592,11 @@ struct VulkanRenderer::Impl {
         killP(pipeTerrainProbe);
         killP(pipeShadowCsm);
         killP(pipeTerrainShadow);
+        killP(pipeDepthPrepass);
+        killP(pipeTerrainDepthPrepass);
         killP(pipeGBuffer);
         killP(pipeTerrainGBuffer);
         killP(pipeDecalAlbedoNorm);
-        killP(pipeDecalPbrProps);
         killP(pipeDeferredLighting);
         killP(pipeSsr);
         killP(pipeVolumetricClouds);
@@ -3199,17 +3622,54 @@ struct VulkanRenderer::Impl {
         killL(layoutSet0OceanPush);
         killL(layoutSet0BloomPush);
         killL(layoutEmpty);
+        if (pipelineCache) {
+            vkDestroyPipelineCache(device, pipelineCache, nullptr);
+            pipelineCache = VK_NULL_HANDLE;
+        }
     }
 
     bool recreateSwapchainAndTargets() {
-        if (width == 0 || height == 0) return false;
+        if (width == 0 || height == 0) {
+            framebufferResized = true;
+            return false;
+        }
+        // C++ #1: Query surface capabilities BEFORE destroying old swapchain/targets to prevent 0x0 minimized crash!
+        if (!headless) {
+            VkSurfaceCapabilitiesKHR caps{};
+            if (!vkCheck(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physicalDevice, surface, &caps), "recreateGetSurfaceCaps")) {
+                framebufferResized = true;
+                return false;
+            }
+            VkExtent2D cand{};
+            if (caps.currentExtent.width != UINT32_MAX) {
+                cand = caps.currentExtent;
+            } else {
+                cand.width = std::clamp(width, caps.minImageExtent.width, caps.maxImageExtent.width);
+                cand.height = std::clamp(height, caps.minImageExtent.height, caps.maxImageExtent.height);
+            }
+            if (cand.width == 0 || cand.height == 0) {
+                framebufferResized = true;
+                return false;
+            }
+        }
+
         vkDeviceWaitIdle(device);
         const VkFormat prevSwapFmt = swapchainFormat;
         destroyScreenRenderTargets();
         destroySwapchainOnly();
-        if (!createSwapchain()) return false;
-        if (!createScreenRenderTargets()) return false;
+        if (!createSwapchain()) {
+            framebufferResized = true;
+            return false;
+        }
+        if (!createScreenRenderTargets()) {
+            framebufferResized = true;
+            return false;
+        }
         if (swapchainFormat != prevSwapFmt) {
+            struct CacheGuard {
+                Impl* self;
+                ~CacheGuard() { self->clearShaderModuleCache(); }
+            } guard{this};
             // Rebuild swapchain-format-dependent pipelines if surface format changed
             if (pipePostFx)      { vkDestroyPipeline(device, pipePostFx, nullptr);      pipePostFx = VK_NULL_HANDLE; }
             if (pipeWireMesh)    { vkDestroyPipeline(device, pipeWireMesh, nullptr);    pipeWireMesh = VK_NULL_HANDLE; }
@@ -3374,6 +3834,22 @@ struct VulkanRenderer::Impl {
         }
 
         // Fill SceneUBO
+        const Mat4 invMainVP = viewProjUnjit.inverse();
+        // Ensure shadow casting light direction stays above horizon (sun by day, moon at night)
+        Vec3 activeShadowDir = sunDir;
+        if (activeShadowDir.y < 0.14f) {
+            if (sunDir.y < -0.05f) {
+                activeShadowDir = normalize(Vec3{-sunDir.x, std::max(0.28f, -sunDir.y), -sunDir.z});
+            } else {
+                activeShadowDir = normalize(Vec3{sunDir.x, 0.14f, sunDir.z});
+            }
+        }
+        const float curSimTime = game.simTime();
+        if (!hasPrevSimTime) {
+            prevSimTime = curSimTime;
+            hasPrevSimTime = true;
+        }
+
         SceneUBO ubo{};
         ubo.view = view;
         ubo.proj = proj;
@@ -3384,8 +3860,9 @@ struct VulkanRenderer::Impl {
         ubo.prevViewProj = prevViewProjUnjittered;
         ubo.projUnjittered = projUnjit;
         ubo.viewProjUnjittered = viewProjUnjit;
+        ubo.invViewProjUnjittered = invMainVP;
 
-        ubo.cameraPosTime = Vec4(cam.position, game.simTime());
+        ubo.cameraPosTime = Vec4(cam.position, curSimTime);
         ubo.sunDirIntensity = Vec4(sunDir, sunIntensity);
         ubo.sunColorTimeOfDay = Vec4(sunColor, tod);
         ubo.skyZenithColor = Vec4(zenithCol, ambientBoost);
@@ -3394,10 +3871,20 @@ struct VulkanRenderer::Impl {
                                     static_cast<float>(swapchainExtent.width),
                                     static_cast<float>(swapchainExtent.height));
         ubo.prevJitterNearFar = Vec4(prevJitterNDC.x, prevJitterNDC.y, cam.nearZ, cam.farZ);
-        ubo.giGridMin = Vec4(-CityWorld::CITY_HALF_EXTENT, 0.0f, -CityWorld::CITY_HALF_EXTENT,
-                             (CityWorld::CITY_HALF_EXTENT * 2.0f) / float(GI_GRID_X));
-        ubo.giGridMax = Vec4(CityWorld::CITY_HALF_EXTENT, 155.0f, CityWorld::CITY_HALF_EXTENT,
-                             155.0f / float(GI_GRID_Y));
+
+        // Camera-centered Dynamic GI Probe Grid snapped to cell increments (~32m XZ, ~19.2m Y!)
+        {
+            constexpr float GI_HALF_XZ = 240.0f;
+            constexpr float GI_MIN_Y = -4.0f;
+            constexpr float GI_MAX_Y = 92.0f;
+            const float cellXZ = (GI_HALF_XZ * 2.0f) / static_cast<float>(GI_GRID_X - 1u);
+            const float cellY  = (GI_MAX_Y - GI_MIN_Y) / static_cast<float>(GI_GRID_Y - 1u);
+            const float snapX  = std::floor(cam.position.x / cellXZ + 0.5f) * cellXZ;
+            const float snapZ  = std::floor(cam.position.z / cellXZ + 0.5f) * cellXZ;
+            ubo.giGridMin = Vec4(snapX - GI_HALF_XZ, GI_MIN_Y, snapZ - GI_HALF_XZ, cellXZ);
+            ubo.giGridMax = Vec4(snapX + GI_HALF_XZ, GI_MAX_Y, snapZ + GI_HALF_XZ, cellY);
+        }
+
         ubo.featureFlags0 = Vec4(
             settings.enableDynamicGI ? 1.0f : 0.0f,
             settings.enableCSM ? 1.0f : 0.0f,
@@ -3413,15 +3900,20 @@ struct VulkanRenderer::Impl {
             settings.enableAutoExposure ? 1.0f : 0.0f,
             settings.cloudCoverage,
             settings.exposureBias);
-        // Update amortized 6-frame live 3D reflection probe anchor & parallax bounding box
-        const uint32_t probeFaceToCapture = frameCounter % 6u;
+
+        // Double-buffered amortized 6-frame live 256^2 3D reflection probe anchor (publishes atomically on face 5 -> ZERO tearing!)
         const float camTerrainH = city.getGroundHeight(cam.position.x, cam.position.z);
         const Vec3 camProbeAnchor{cam.position.x, std::max(cam.position.y + 1.2f, camTerrainH + 2.6f), cam.position.z};
         if (!probeInitialized) {
             pendingProbeOrigin = camProbeAnchor;
             activeProbeOrigin = camProbeAnchor;
-        } else if (probeFaceToCapture == 0u) {
-            pendingProbeOrigin = camProbeAnchor;
+        } else {
+            if (probeFaceCursor == 0u) {
+                pendingProbeOrigin = camProbeAnchor;
+            } else if (probeFaceCursor == 5u) {
+                // Pass 1 will complete face 5 and publish envProbeCube BEFORE Pass 5 Deferred Lighting samples it
+                activeProbeOrigin = pendingProbeOrigin;
+            }
         }
 
         ubo.boatWakePosDir = game.boatWakeData();
@@ -3438,12 +3930,33 @@ struct VulkanRenderer::Impl {
         ubo.weatherWind    = Vec4(settings.windSpeedX, settings.windSpeedZ,
                                   clampf(settings.cloudTypeBias, 0.0f, 1.0f),
                                   cloudHistoryValid ? 1.0f : 0.0f);
+        ubo.activeShadowDirTime = Vec4(activeShadowDir.x, activeShadowDir.y, activeShadowDir.z, prevSimTime);
+
+        // Populate 4 walk-in enterable hall AABBs for accurate indoor rain/sky/lighting masking
+        const auto& enterables = city.enterableBuildings();
+        for (size_t i = 0; i < 4; ++i) {
+            if (i < enterables.size()) {
+                const auto& eb = enterables[i];
+                ubo.indoorBoxesMin[i] = Vec4(
+                    eb.center.x - eb.interiorHalfW - 1.5f,
+                    eb.floorY - 0.5f,
+                    eb.center.z - eb.interiorHalfD - 1.5f,
+                    1.0f);
+                ubo.indoorBoxesMax[i] = Vec4(
+                    eb.center.x + eb.interiorHalfW + 1.5f,
+                    eb.floorY + 10.6f,
+                    eb.center.z + eb.interiorHalfD + 1.5f,
+                    eb.floorY + 10.6f);
+            } else {
+                ubo.indoorBoxesMin[i] = Vec4(0.0f, 0.0f, 0.0f, 0.0f);
+                ubo.indoorBoxesMax[i] = Vec4(0.0f, 0.0f, 0.0f, 0.0f);
+            }
+        }
 
         // Screen-Space Projected Grid Ocean Projector (Claes Johanson Projected Grid Concept)
         {
             const float yMinPlane = -3.8f;
             const float yMaxPlane =  3.8f;
-            const Mat4 invMainVP = viewProjUnjit.inverse();
             Vec3 frustumCorners[8];
             int ci = 0;
             for (int iz = 0; iz < 2; ++iz) {
@@ -3551,7 +4064,27 @@ struct VulkanRenderer::Impl {
         }
 
         // Camera-anchored, texel-snapped 256x256 Interactive Dynamic Ocean Height Field (160m x 160m, 0.625m/texel)
+        // Fixed 60 Hz PDE accumulator (max 2 steps/frame) + true ping-pong descriptor swap (ZERO vkCmdCopyImage!)
         {
+            const bool willRunWaterSim = settings.enableWater && (waterProjectedVisible || !oceanFftInitialized);
+            pendingRippleSteps = 0;
+            if (willRunWaterSim) {
+                if (!rippleSimInitialized) {
+                    pendingRippleSteps = 1;
+                    rippleSimInitialized = true;
+                } else {
+                    rippleAccum += clampf(dt, 0.0f, 0.1f);
+                    constexpr float kRippleFixedDt = 1.0f / 60.0f;
+                    while (rippleAccum >= kRippleFixedDt && pendingRippleSteps < 2) {
+                        rippleAccum -= kRippleFixedDt;
+                        ++pendingRippleSteps;
+                    }
+                    if (rippleAccum > kRippleFixedDt * 2.0f) {
+                        rippleAccum = kRippleFixedDt * 2.0f;
+                    }
+                }
+            }
+
             constexpr float RIPPLE_SPAN = 160.0f;
             constexpr float RIPPLE_TEXEL = RIPPLE_SPAN / 256.0f; // 0.625m
             const int32_t originTX = static_cast<int32_t>(std::floor((cam.position.x - RIPPLE_SPAN * 0.5f) / RIPPLE_TEXEL));
@@ -3562,15 +4095,32 @@ struct VulkanRenderer::Impl {
                 rippleShiftX = 0.0f;
                 rippleShiftZ = 0.0f;
                 rippleInitialized = true;
-            } else {
+            } else if (pendingRippleSteps > 0) {
                 rippleShiftX = static_cast<float>(originTX - prevRippleOriginTX);
                 rippleShiftZ = static_cast<float>(originTZ - prevRippleOriginTZ);
                 prevRippleOriginTX = originTX;
                 prevRippleOriginTZ = originTZ;
+            } else {
+                rippleShiftX = 0.0f;
+                rippleShiftZ = 0.0f;
             }
+
+            const uint32_t finalRippleIdx = (rippleCurrIdx + static_cast<uint32_t>(pendingRippleSteps)) & 1u;
+            if (frame.boundRippleIdx != finalRippleIdx) {
+                VkDescriptorImageInfo ripInfo{samplerLinearClamp, oceanRippleTex[finalRippleIdx].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+                VkWriteDescriptorSet rw{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+                rw.dstSet = frame.set0;
+                rw.dstBinding = 25;
+                rw.descriptorCount = 1;
+                rw.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+                rw.pImageInfo = &ripInfo;
+                vkUpdateDescriptorSets(device, 1, &rw, 0, nullptr);
+                frame.boundRippleIdx = finalRippleIdx;
+            }
+
             ubo.oceanRippleParams = Vec4(
-                static_cast<float>(originTX) * RIPPLE_TEXEL,
-                static_cast<float>(originTZ) * RIPPLE_TEXEL,
+                static_cast<float>(prevRippleOriginTX) * RIPPLE_TEXEL,
+                static_cast<float>(prevRippleOriginTZ) * RIPPLE_TEXEL,
                 RIPPLE_SPAN,
                 1.0f / RIPPLE_SPAN);
 
@@ -3595,18 +4145,24 @@ struct VulkanRenderer::Impl {
 
         prevViewProjUnjittered = viewProjUnjit;
         prevJitterNDC = jitterNDC;
+        prevSimTime = curSimTime;
 
-        // Compute 4-Cascade Shadow Map Matrices (4096x4096x4 + GPU Depth-Analysis SDSM + Tight Light-Space Fit!)
-        if (exposureSSBO.mapped && frameCounter > 2u) {
-            const auto* expRead = reinterpret_cast<const ExposureBuffer*>(exposureSSBO.mapped);
+        // Compute 4-Cascade Shadow Map Matrices (2048x2048x4 + Race-Free Per-Frame SDSM Readback + Rotation-Invariant Sphere Fit!)
+        if (frame.exposureReadbackSSBO.mapped && frameCounter > 2u) {
+            const auto* expRead = reinterpret_cast<const ExposureBuffer*>(frame.exposureReadbackSSBO.mapped);
             const float gpuMinZ = expRead->minSceneDepth;
             const float gpuMaxZ = expRead->maxSceneDepth;
             if (std::isfinite(gpuMinZ) && std::isfinite(gpuMaxZ) && gpuMaxZ > gpuMinZ + 2.0f) {
                 const float targetNear = clampf(gpuMinZ * 0.85f, cam.nearZ, 16.0f);
                 const float targetFar  = clampf(gpuMaxZ * 1.12f, std::max(targetNear + 48.0f, 65.0f), 320.0f);
-                const float alpha = clampf(dt * 5.0f, 0.05f, 0.35f);
-                sdsmNearSmooth = lerpf(sdsmNearSmooth, targetNear, alpha);
-                sdsmFarSmooth  = lerpf(sdsmFarSmooth,  targetFar,  alpha);
+                const float alpha = clampf(dt * 4.0f, 0.04f, 0.25f);
+                // Deadband hysteresis keeps cascade splits stable during camera rotation (zero shadow edge shimmer!)
+                if (std::abs(targetNear - sdsmNearSmooth) > 0.75f) {
+                    sdsmNearSmooth = lerpf(sdsmNearSmooth, targetNear, alpha);
+                }
+                if (std::abs(targetFar - sdsmFarSmooth) > 8.0f) {
+                    sdsmFarSmooth = lerpf(sdsmFarSmooth, targetFar, alpha);
+                }
             }
             if (std::isfinite(expRead->adaptedExposure) && expRead->adaptedExposure > 0.01f) {
                 adaptedExposureEV = std::log2(expRead->adaptedExposure);
@@ -3629,15 +4185,7 @@ struct VulkanRenderer::Impl {
         }
         csm.splitDepths = Vec4(splits[0], splits[1], splits[2], splits[3]);
 
-        // Ensure shadow casting light direction stays above horizon to avoid degenerate ortho matrices
-        Vec3 lightDir = sunDir;
-        if (lightDir.y < 0.14f) {
-            if (sunDir.y < -0.05f) {
-                lightDir = normalize(Vec3{-sunDir.x, std::max(0.28f, -sunDir.y), -sunDir.z});
-            } else {
-                lightDir = normalize(Vec3{sunDir.x, 0.14f, sunDir.z});
-            }
-        }
+        const Vec3 lightDir = activeShadowDir;
         const Vec3 refUp = (std::abs(lightDir.y) > 0.95f) ? Vec3{0.0f, 0.0f, 1.0f} : Vec3{0.0f, 1.0f, 0.0f};
         const Vec3 lightFwd = normalize(-lightDir);
         const Vec3 lightRight = normalize(cross(lightFwd, refUp));
@@ -3666,21 +4214,12 @@ struct VulkanRenderer::Impl {
             }
             center = center * (1.0f / 8.0f);
 
-            // Tight light-space AABB blended conservatively with sphere + discrete 0.5m quantization & texel snapping
-            float minLX =  1e30f, maxLX = -1e30f;
-            float minLY =  1e30f, maxLY = -1e30f;
+            // Pure rotation-invariant bounding sphere radius quantized to 0.5m (NO camera-angle-dependent AABB blend!)
             float sphereR = 0.0f;
             for (int i = 0; i < 8; ++i) {
-                Vec3 rel = corners[i] - center;
-                sphereR = std::max(sphereR, rel.length());
-                float lx = dot(rel, lightRight);
-                float ly = dot(rel, lightUp);
-                minLX = std::min(minLX, lx); maxLX = std::max(maxLX, lx);
-                minLY = std::min(minLY, ly); maxLY = std::max(maxLY, ly);
+                sphereR = std::max(sphereR, (corners[i] - center).length());
             }
-            float aabbR = std::max((maxLX - minLX) * 0.5f, (maxLY - minLY) * 0.5f);
-            float radius = lerpf(aabbR, sphereR, 0.35f);
-            radius = std::max(6.0f, std::ceil(radius * 2.0f) * 0.5f);
+            const float radius = std::max(6.0f, std::ceil(sphereR * 2.0f) * 0.5f);
 
             // Texel-snap cascade center in light basis to eliminate shadow edge swimming
             const float texelSize = (radius * 2.0f) / static_cast<float>(CSM_RESOLUTION);
@@ -3742,14 +4281,19 @@ struct VulkanRenderer::Impl {
                         terrainGlobalCount * sizeof(GpuTerrainNode));
         }
 
-        // Gather & distance-cull Static City Decals + Live Dynamic Gameplay Decals (skidmarks, bullets, explosions)
+        // Spatial-grid query for Static City Decals (zero brute-force full-city scan!) + Dynamic Gameplay Decals
         cpuDecals.clear();
-        auto ingestDecals = [&](const std::vector<DecalInstance>& src, float maxDistSq) {
-            for (const auto& d : src) {
+        {
+            const auto& staticDecals = city.staticDecals();
+            city.queryStaticDecals(cam.position.x, cam.position.z, 265.0f, decalQueryScratch);
+            constexpr float kStaticMaxDistSq = 265.0f * 265.0f;
+            for (uint32_t idx : decalQueryScratch) {
                 if (cpuDecals.size() >= MAX_DECALS) break;
-                float dx = d.model.m[12] - cam.position.x;
-                float dz = d.model.m[14] - cam.position.z;
-                if (dx * dx + dz * dz > maxDistSq) continue;
+                if (idx >= staticDecals.size()) continue;
+                const auto& d = staticDecals[idx];
+                const float dx = d.model.m[12] - cam.position.x;
+                const float dz = d.model.m[14] - cam.position.z;
+                if (dx * dx + dz * dz > kStaticMaxDistSq) continue;
                 GpuDecalInstance gd{};
                 gd.model = d.model;
                 gd.invModel = d.invModel;
@@ -3757,29 +4301,34 @@ struct VulkanRenderer::Impl {
                 gd.params = Vec4(static_cast<float>(d.type), d.roughnessOverride, d.normalStrength, d.seed);
                 cpuDecals.push_back(gd);
             }
-        };
-        ingestDecals(city.staticDecals(), 265.0f * 265.0f);
-        ingestDecals(game.dynamicDecals(), 320.0f * 320.0f);
+            constexpr float kDynMaxDistSq = 320.0f * 320.0f;
+            for (const auto& d : game.dynamicDecals()) {
+                if (cpuDecals.size() >= MAX_DECALS) break;
+                const float dx = d.model.m[12] - cam.position.x;
+                const float dz = d.model.m[14] - cam.position.z;
+                if (dx * dx + dz * dz > kDynMaxDistSq) continue;
+                GpuDecalInstance gd{};
+                gd.model = d.model;
+                gd.invModel = d.invModel;
+                gd.colorAlpha = d.colorAlpha;
+                gd.params = Vec4(static_cast<float>(d.type), d.roughnessOverride, d.normalStrength, d.seed);
+                cpuDecals.push_back(gd);
+            }
+        }
         activeDecalCount = static_cast<uint32_t>(cpuDecals.size());
         if (activeDecalCount > 0) {
             std::memcpy(frame.decalSSBO.mapped, cpuDecals.data(), activeDecalCount * sizeof(GpuDecalInstance));
         }
 
-        // Update Runtime Virtual Texturing (RVT) LRU Physical Cache & Queue GPU Tile Bakes!
+        // Update Runtime Virtual Texturing (RVT) LRU Physical Cache (O(1) hash table + HOST_CACHED bulk readback!)
         {
             rvtPendingBakes.clear();
             auto makeKey = [](uint32_t mip, uint32_t vx, uint32_t vz) -> uint32_t {
                 return (mip << 16u) | (vz << 8u) | vx;
             };
-            auto findSlot = [&](uint32_t key) -> int {
-                for (uint32_t s = 0; s < RVT_TOTAL_SLOTS; ++s) {
-                    if (rvtSlots[s].pageKey == key) return static_cast<int>(s);
-                }
-                return -1;
-            };
             auto allocateAndQueue = [&](uint32_t key, bool pinSlot) {
                 if (rvtPendingBakes.size() >= RVT_MAX_BAKES_PER_FRAME) return;
-                int existing = findSlot(key);
+                const int existing = rvtHashFind(key);
                 if (existing >= 0) {
                     rvtSlots[static_cast<size_t>(existing)].lastUsedFrame = frameCounter;
                     if (pinSlot) rvtSlots[static_cast<size_t>(existing)].pinned = true;
@@ -3800,9 +4349,14 @@ struct VulkanRenderer::Impl {
                 }
                 if (chosen < 0) return;
 
+                const uint32_t oldKey = rvtSlots[static_cast<size_t>(chosen)].pageKey;
+                if (oldKey != UINT32_MAX) {
+                    rvtHashErase(oldKey);
+                }
                 rvtSlots[static_cast<size_t>(chosen)].pageKey = key;
                 rvtSlots[static_cast<size_t>(chosen)].lastUsedFrame = frameCounter;
                 rvtSlots[static_cast<size_t>(chosen)].pinned = pinSlot;
+                rvtHashInsert(key, chosen);
 
                 GpuRvtBakeJob job{};
                 job.physSlotX = static_cast<uint32_t>(chosen) % RVT_CACHE_SLOTS_X;
@@ -3814,6 +4368,7 @@ struct VulkanRenderer::Impl {
             };
 
             if (!rvtInitialized) {
+                rvtHashReset();
                 // Frame 0 warm-up: pin overview hierarchy (Mip 8 + Mip 7 + Mip 6 = 21 tiles) + camera look-ahead tiles!
                 allocateAndQueue(makeKey(8, 0, 0), true);
                 for (uint32_t z = 0; z < 2; ++z)
@@ -3823,7 +4378,6 @@ struct VulkanRenderer::Impl {
                     for (uint32_t x = 0; x < 4; ++x)
                         allocateAndQueue(makeKey(6, x, z), true);
 
-                // Warm up around camera look-ahead target (on ground ~35m ahead) so Frame 1 is immediately sharp!
                 Vec3 lookPt = cam.position + cam.forward * 38.0f;
                 float cu = clampf((lookPt.x - CityWorld::TERRAIN_MIN) / CityWorld::TERRAIN_SPAN, 0.0f, 0.9999f);
                 float cv = clampf((lookPt.z - CityWorld::TERRAIN_MIN) / CityWorld::TERRAIN_SPAN, 0.0f, 0.9999f);
@@ -3842,49 +4396,46 @@ struct VulkanRenderer::Impl {
                 }
                 rvtInitialized = true;
             } else {
-                // Read ALL GPU feedback requests across the entire viewport (never drop bottom/center tiles!)
-                auto* fb = static_cast<uint32_t*>(frame.rvtFeedbackSSBO.mapped);
-                std::vector<uint32_t> missingKeys;
-                missingKeys.reserve(512);
+                // Bulk-copy GPU feedback buffer into L1-cached array and zero GPU buffer immediately!
+                std::memcpy(rvtFeedbackCpu.data(), frame.rvtFeedbackSSBO.mapped, sizeof(rvtFeedbackCpu));
+                std::memset(frame.rvtFeedbackSSBO.mapped, 0, sizeof(rvtFeedbackCpu));
+                rvtMissingKeys.clear();
                 for (uint32_t i = 0; i < RVT_FEEDBACK_SLOTS; ++i) {
-                    uint32_t val = fb[i];
-                    fb[i] = 0u; // Clear immediately for upcoming frame's feedback writes!
+                    const uint32_t val = rvtFeedbackCpu[i];
                     if ((val & 0x80000000u) == 0u) continue;
-                    uint32_t mip = (val >> 16u) & 0xFFu;
-                    uint32_t vz  = (val >> 8u)  & 0xFFu;
-                    uint32_t vx  = val & 0xFFu;
+                    const uint32_t mip = (val >> 16u) & 0xFFu;
+                    const uint32_t vz  = (val >> 8u)  & 0xFFu;
+                    const uint32_t vx  = val & 0xFFu;
                     if (mip > 8u) continue;
-                    uint32_t dim = RVT_PAGE_TABLE_DIM >> mip;
+                    const uint32_t dim = RVT_PAGE_TABLE_DIM >> mip;
                     if (vx >= dim || vz >= dim) continue;
 
-                    uint32_t key = makeKey(mip, vx, vz);
-                    int slot = findSlot(key);
+                    const uint32_t key = makeKey(mip, vx, vz);
+                    const int slot = rvtHashFind(key);
                     if (slot >= 0) {
                         rvtSlots[static_cast<size_t>(slot)].lastUsedFrame = frameCounter;
                     } else {
-                        missingKeys.push_back(key);
+                        rvtMissingKeys.push_back(key);
                     }
-                    // Keep parent hierarchy warm AND stream missing parent mips so there is NEVER an M1->M5 cliff jump!
                     if (mip < 6u) {
-                        uint32_t pKey = makeKey(mip + 1u, vx >> 1u, vz >> 1u);
-                        int pSlot = findSlot(pKey);
+                        const uint32_t pKey = makeKey(mip + 1u, vx >> 1u, vz >> 1u);
+                        const int pSlot = rvtHashFind(pKey);
                         if (pSlot >= 0) {
                             rvtSlots[static_cast<size_t>(pSlot)].lastUsedFrame = frameCounter;
                         } else {
-                            missingKeys.push_back(pKey);
+                            rvtMissingKeys.push_back(pKey);
                         }
                     }
                 }
-                if (!missingKeys.empty()) {
-                    // Deduplicate & sort coarsest mip first so progressive streaming fills smoothly without tile cliffs!
-                    std::sort(missingKeys.begin(), missingKeys.end(), [](uint32_t a, uint32_t b) {
+                if (!rvtMissingKeys.empty()) {
+                    std::sort(rvtMissingKeys.begin(), rvtMissingKeys.end(), [](uint32_t a, uint32_t b) {
                         uint32_t ma = (a >> 16u) & 0xFFu;
                         uint32_t mb = (b >> 16u) & 0xFFu;
                         return (ma != mb) ? (ma > mb) : (a < b);
                     });
-                    missingKeys.erase(std::unique(missingKeys.begin(), missingKeys.end()), missingKeys.end());
+                    rvtMissingKeys.erase(std::unique(rvtMissingKeys.begin(), rvtMissingKeys.end()), rvtMissingKeys.end());
                     constexpr uint32_t RVT_STREAM_BUDGET = 24u;
-                    for (uint32_t key : missingKeys) {
+                    for (uint32_t key : rvtMissingKeys) {
                         if (rvtPendingBakes.size() >= RVT_STREAM_BUDGET) break;
                         allocateAndQueue(key, false);
                     }
@@ -3924,67 +4475,178 @@ struct VulkanRenderer::Impl {
             }
         }
 
-        // Batch Static & Dynamic RenderInstances by MeshID (with shadow casters first per bucket)
-        for (auto& b : meshBuckets) b.clear();
-        auto ingest = [&](const std::vector<RenderInstance>& list) {
-            for (const auto& inst : list) {
-                const uint32_t m = static_cast<uint32_t>(inst.mesh);
-                if (m < static_cast<uint32_t>(MeshID::Count)) {
-                    meshBuckets[m].push_back(&inst);
+        // Persistent Static Buckets + O(1) Dirty-Slot Patching + CPU Frustum/Shadow/Small-Prop Culling!
+        {
+            const auto& staticSrc = city.staticInstances();
+            if (!staticBucketsBuilt || staticIdxToSlot.size() != staticSrc.size()) {
+                rebuildStaticBuckets(city);
+            } else if (city.consumeDirtyStaticInstances(dirtyStaticIndicesScratch)) {
+                for (uint32_t idx : dirtyStaticIndicesScratch) {
+                    if (idx >= staticSrc.size() || idx >= staticIdxToSlot.size()) continue;
+                    const StaticSlotRef ref = staticIdxToSlot[idx];
+                    if (ref.slotIdx == UINT32_MAX) continue;
+                    const RenderInstance& inst = staticSrc[idx];
+                    CachedStaticInst& dst = staticMeshBuckets[ref.meshIdx][ref.slotIdx];
+                    dst.gpu.model = inst.model;
+                    dst.gpu.prevModel = inst.prevModel;
+                    dst.gpu.albedoTint = inst.albedoTint;
+                    dst.gpu.pbrParams = inst.pbrParams;
+                    dst.gpu.animParams = inst.animParams;
+                    dst.gpu.prevAnimParams = inst.animParams;
+                    dst.castShadow = inst.castShadow;
+                    computeInstanceSphere(ref.meshIdx, inst.model, dst.worldCenter, dst.worldRadius, dst.active);
                 }
             }
-        };
-        ingest(city.staticInstances());
-        ingest(game.dynamicInstances());
 
-        cpuInstances.clear();
-        constexpr uint32_t waterMeshIdx = static_cast<uint32_t>(MeshID::WaterGrid);
-
-        for (uint32_t m = 0; m < static_cast<uint32_t>(MeshID::Count); ++m) {
-            bucketOffset[m] = static_cast<uint32_t>(cpuInstances.size());
-            bucketShadowCount[m] = 0;
-            bucketTotalCount[m] = 0;
-
-            if (m == waterMeshIdx) continue; // Handled separately below for Pass 8
-
-            const auto& bucket = meshBuckets[m];
-            // Pass 1: shadow casters
-            for (const RenderInstance* inst : bucket) {
-                if (!inst->castShadow) continue;
-                if (cpuInstances.size() + 2 >= MAX_INSTANCES) break;
-                cpuInstances.push_back({inst->model, inst->prevModel, inst->albedoTint, inst->pbrParams, inst->animParams});
-                bucketShadowCount[m]++;
-                bucketTotalCount[m]++;
+            // Bucket dynamic instances by MeshID
+            for (auto& b : dynMeshBuckets) b.clear();
+            for (const auto& inst : game.dynamicInstances()) {
+                const uint32_t m = static_cast<uint32_t>(inst.mesh);
+                if (m < static_cast<uint32_t>(MeshID::Count)) {
+                    dynMeshBuckets[m].push_back(&inst);
+                }
             }
-            // Pass 2: non-shadow casters
-            for (const RenderInstance* inst : bucket) {
-                if (inst->castShadow) continue;
-                if (cpuInstances.size() + 2 >= MAX_INSTANCES) break;
-                cpuInstances.push_back({inst->model, inst->prevModel, inst->albedoTint, inst->pbrParams, inst->animParams});
-                bucketTotalCount[m]++;
-            }
-        }
 
-        // Append WaterGrid instance(s) at the end of InstanceBuffer
-        outWaterInstanceOffset = static_cast<uint32_t>(cpuInstances.size());
-        outWaterInstanceCount = 0;
-        const auto& waterBucket = meshBuckets[waterMeshIdx];
-        if (!waterBucket.empty()) {
-            for (const RenderInstance* inst : waterBucket) {
+            // Extract 6 normalized Vulkan clip-space frustum planes from viewProjUnjit
+            Vec4 frustumPlanes[6];
+            {
+                const float* M = viewProjUnjit.m;
+                auto makePlane = [](float a, float b, float c, float d) -> Vec4 {
+                    const float invLen = 1.0f / std::max(std::sqrt(a * a + b * b + c * c), 1e-6f);
+                    return {a * invLen, b * invLen, c * invLen, d * invLen};
+                };
+                frustumPlanes[0] = makePlane(M[3] + M[0], M[7] + M[4], M[11] + M[8],  M[15] + M[12]); // Left
+                frustumPlanes[1] = makePlane(M[3] - M[0], M[7] - M[4], M[11] - M[8],  M[15] - M[12]); // Right
+                frustumPlanes[2] = makePlane(M[3] + M[1], M[7] + M[5], M[11] + M[9],  M[15] + M[13]); // Bottom
+                frustumPlanes[3] = makePlane(M[3] - M[1], M[7] - M[5], M[11] - M[9],  M[15] - M[13]); // Top
+                frustumPlanes[4] = makePlane(M[2],        M[6],        M[10],         M[14]);         // Near (z >= 0)
+                frustumPlanes[5] = makePlane(M[3] - M[2], M[7] - M[6], M[11] - M[10], M[15] - M[14]); // Far  (z <= w)
+            }
+            auto sphereInFrustum = [&](const Vec3& c, float r) -> bool {
+                for (int p = 0; p < 6; ++p) {
+                    const float dist = frustumPlanes[p].x * c.x + frustumPlanes[p].y * c.y +
+                                       frustumPlanes[p].z * c.z + frustumPlanes[p].w;
+                    if (dist < -r) return false;
+                }
+                return true;
+            };
+
+            const float shadowRange = shadowFar + 85.0f;
+            const float probeRange  = 460.0f;
+            constexpr float kSmallPropDistSq = 180.0f * 180.0f;
+            constexpr uint32_t waterMeshIdx = static_cast<uint32_t>(MeshID::WaterGrid);
+
+            cpuInstances.clear();
+            for (uint32_t m = 0; m < static_cast<uint32_t>(MeshID::Count); ++m) {
+                bucketOffset[m] = static_cast<uint32_t>(cpuInstances.size());
+                bucketCamCount[m] = 0;
+                bucketShadowOffset[m] = bucketOffset[m];
+                bucketShadowCount[m] = 0;
+                bucketAllCount[m] = 0;
+                if (m == waterMeshIdx) continue;
+
+                tmpCamNonShadow.clear();
+                tmpCamShadow.clear();
+                tmpOffscreenShadow.clear();
+
+                // 1. Pre-bucketed static instances
+                const auto& stBucket = staticMeshBuckets[m];
+                for (const CachedStaticInst& e : stBucket) {
+                    if (!e.active) continue;
+                    const float dx = e.worldCenter.x - cam.position.x;
+                    const float dy = e.worldCenter.y - cam.position.y;
+                    const float dz = e.worldCenter.z - cam.position.z;
+                    const float distSq = dx * dx + dy * dy + dz * dz;
+                    // Skip tiny props beyond 180m in all passes
+                    if (e.worldRadius < 1.5f && distSq > kSmallPropDistSq) continue;
+
+                    const float cullR = e.worldRadius + 1.5f;
+                    const bool inCam = sphereInFrustum(e.worldCenter, cullR);
+                    if (inCam) {
+                        if (e.castShadow) tmpCamShadow.push_back(e.gpu);
+                        else              tmpCamNonShadow.push_back(e.gpu);
+                    } else if (e.castShadow) {
+                        const float maxKeepR = ((e.worldRadius >= 3.5f) ? probeRange : shadowRange) + e.worldRadius;
+                        if (distSq <= maxKeepR * maxKeepR) {
+                            tmpOffscreenShadow.push_back(e.gpu);
+                        }
+                    }
+                }
+
+                // 2. Dynamic instances (cars, peds, animals, birds, projectiles)
+                const auto& dyBucket = dynMeshBuckets[m];
+                for (const RenderInstance* inst : dyBucket) {
+                    Vec3 wc;
+                    float wr = 1.0f;
+                    bool active = true;
+                    computeInstanceSphere(m, inst->model, wc, wr, active);
+                    if (!active) continue;
+                    const float dx = wc.x - cam.position.x;
+                    const float dy = wc.y - cam.position.y;
+                    const float dz = wc.z - cam.position.z;
+                    const float distSq = dx * dx + dy * dy + dz * dz;
+                    if (wr < 1.5f && distSq > kSmallPropDistSq) continue;
+
+                    const float cullR = wr + 2.5f; // Extra margin for GPU-skinned limbs/wings
+                    const bool inCam = sphereInFrustum(wc, cullR);
+                    GpuInstanceData gpu{inst->model, inst->prevModel, inst->albedoTint,
+                                        inst->pbrParams, inst->animParams, inst->prevAnimParams};
+                    if (inCam) {
+                        if (inst->castShadow) tmpCamShadow.push_back(gpu);
+                        else                  tmpCamNonShadow.push_back(gpu);
+                    } else if (inst->castShadow) {
+                        const float maxKeepR = shadowRange + wr;
+                        if (distSq <= maxKeepR * maxKeepR) {
+                            tmpOffscreenShadow.push_back(gpu);
+                        }
+                    }
+                }
+
+                // Emit A-B-C contiguous layout into cpuInstances:
+                //   A = tmpCamNonShadow, B = tmpCamShadow, C = tmpOffscreenShadow
+                const uint32_t room = (MAX_INSTANCES > cpuInstances.size() + 2u)
+                                    ? static_cast<uint32_t>(MAX_INSTANCES - cpuInstances.size() - 2u) : 0u;
+                const uint32_t nA = std::min<uint32_t>(static_cast<uint32_t>(tmpCamNonShadow.size()), room);
+                const uint32_t nB = std::min<uint32_t>(static_cast<uint32_t>(tmpCamShadow.size()), room - nA);
+                const uint32_t nC = std::min<uint32_t>(static_cast<uint32_t>(tmpOffscreenShadow.size()), room - nA - nB);
+
+                if (nA > 0) cpuInstances.insert(cpuInstances.end(), tmpCamNonShadow.begin(), tmpCamNonShadow.begin() + nA);
+                if (nB > 0) cpuInstances.insert(cpuInstances.end(), tmpCamShadow.begin(), tmpCamShadow.begin() + nB);
+                if (nC > 0) cpuInstances.insert(cpuInstances.end(), tmpOffscreenShadow.begin(), tmpOffscreenShadow.begin() + nC);
+
+                bucketCamCount[m]     = nA + nB;
+                bucketShadowOffset[m] = bucketOffset[m] + nA;
+                bucketShadowCount[m]  = nB + nC;
+                bucketAllCount[m]     = nA + nB + nC;
+            }
+
+            // Append WaterGrid instance(s) at the end of InstanceBuffer
+            outWaterInstanceOffset = static_cast<uint32_t>(cpuInstances.size());
+            outWaterInstanceCount = 0;
+            const auto& stWater = staticMeshBuckets[waterMeshIdx];
+            const auto& dyWater = dynMeshBuckets[waterMeshIdx];
+            for (const CachedStaticInst& e : stWater) {
                 if (cpuInstances.size() >= MAX_INSTANCES) break;
-                cpuInstances.push_back({inst->model, inst->prevModel, inst->albedoTint, inst->pbrParams, inst->animParams});
+                cpuInstances.push_back(e.gpu);
                 outWaterInstanceCount++;
             }
-        } else if (cpuInstances.size() < MAX_INSTANCES) {
-            // Synthesize default ocean water instance if CityWorld didn't push one
-            GpuInstanceData waterInst{};
-            waterInst.model = Mat4::translate(Vec3{0.0f, CityWorld::WATER_LEVEL, 0.0f});
-            waterInst.prevModel = waterInst.model;
-            waterInst.albedoTint = Vec4(0.05f, 0.24f, 0.36f, 1.0f);
-            waterInst.pbrParams = Vec4(0.06f, 0.0f, 0.0f, 0.0f);
-            waterInst.animParams = Vec4(0.0f, 0.0f, 0.0f, 0.0f);
-            cpuInstances.push_back(waterInst);
-            outWaterInstanceCount = 1;
+            for (const RenderInstance* inst : dyWater) {
+                if (cpuInstances.size() >= MAX_INSTANCES) break;
+                cpuInstances.push_back({inst->model, inst->prevModel, inst->albedoTint,
+                                        inst->pbrParams, inst->animParams, inst->prevAnimParams});
+                outWaterInstanceCount++;
+            }
+            if (outWaterInstanceCount == 0 && cpuInstances.size() < MAX_INSTANCES) {
+                GpuInstanceData waterInst{};
+                waterInst.model = Mat4::translate(Vec3{0.0f, CityWorld::WATER_LEVEL, 0.0f});
+                waterInst.prevModel = waterInst.model;
+                waterInst.albedoTint = Vec4(0.05f, 0.24f, 0.36f, 1.0f);
+                waterInst.pbrParams = Vec4(0.06f, 0.0f, 0.0f, 0.0f);
+                waterInst.animParams = Vec4(0.0f, 0.0f, 0.0f, 0.0f);
+                waterInst.prevAnimParams = waterInst.animParams;
+                cpuInstances.push_back(waterInst);
+                outWaterInstanceCount = 1;
+            }
         }
 
         if (!cpuInstances.empty()) {
@@ -4068,8 +4730,9 @@ struct VulkanRenderer::Impl {
                 hb.addStar(sx, starY, 15.0f, 6.8f, starCol);
             }
 
-            // Cash readout in crisp emerald green
-            const std::string cashStr = formatCash(hud.cash);
+            // Cash readout in crisp emerald green (stack-formatted, zero heap allocations)
+            char cashBuf[32];
+            const std::string_view cashStr = formatCashBuf(hud.cash, cashBuf, sizeof(cashBuf));
             hb.addText(px + 14.0f, py + 46.0f, 2.4f, cashStr, colEmerald);
 
             // Score readout alongside cash
@@ -4144,6 +4807,9 @@ struct VulkanRenderer::Impl {
             // Live GTA-style road & forest dirt-trail network directly on the circular minimap radar!
             {
                 const float clipR = radarR - 5.0f;
+                const float clipRSq = clipR * clipR;
+                const float roadCullRSq = (clipR + 28.0f) * (clipR + 28.0f);
+                const float dirtCullRSq = (clipR + 18.0f) * (clipR + 18.0f);
                 const auto& rNodes = city.roadNodes();
                 const auto& rEdges = city.roadEdges();
                 const Vec4 colGridRoad{0.44f, 0.48f, 0.54f, 0.72f};
@@ -4154,11 +4820,11 @@ struct VulkanRenderer::Impl {
                     if (e.u < 0 || e.v < 0) continue;
                     Vec2 ra = worldToRadar(rNodes[size_t(e.u)].pos.x, rNodes[size_t(e.u)].pos.y);
                     Vec2 rb = worldToRadar(rNodes[size_t(e.v)].pos.x, rNodes[size_t(e.v)].pos.y);
-                    if (ra.length() > clipR + 28.0f && rb.length() > clipR + 28.0f) continue;
-                    float la = ra.length();
-                    float lb = rb.length();
-                    if (la > clipR) ra = ra * (clipR / la);
-                    if (lb > clipR) rb = rb * (clipR / lb);
+                    const float laSq = ra.lengthSq();
+                    const float lbSq = rb.lengthSq();
+                    if (laSq > roadCullRSq && lbSq > roadCullRSq) continue;
+                    if (laSq > clipRSq) ra = ra * (clipR / std::sqrt(laSq));
+                    if (lbSq > clipRSq) rb = rb * (clipR / std::sqrt(lbSq));
                     hb.addLine({cx + ra.x, cy + ra.y}, {cx + rb.x, cy + rb.y},
                                e.isGrid ? 3.0f : 2.2f, e.isGrid ? colGridRoad : colWindRoad);
                 }
@@ -4166,11 +4832,11 @@ struct VulkanRenderer::Impl {
                 for (const auto& dtSeg : city.dirtTrails()) {
                     Vec2 ra = worldToRadar(dtSeg.a.x, dtSeg.a.y);
                     Vec2 rb = worldToRadar(dtSeg.b.x, dtSeg.b.y);
-                    if (ra.length() > clipR + 18.0f && rb.length() > clipR + 18.0f) continue;
-                    float la = ra.length();
-                    float lb = rb.length();
-                    if (la > clipR) ra = ra * (clipR / la);
-                    if (lb > clipR) rb = rb * (clipR / lb);
+                    const float laSq = ra.lengthSq();
+                    const float lbSq = rb.lengthSq();
+                    if (laSq > dirtCullRSq && lbSq > dirtCullRSq) continue;
+                    if (laSq > clipRSq) ra = ra * (clipR / std::sqrt(laSq));
+                    if (lbSq > clipRSq) rb = rb * (clipR / std::sqrt(lbSq));
                     hb.addLine({cx + ra.x, cy + ra.y}, {cx + rb.x, cy + rb.y}, 1.6f, colDirtTrail);
                 }
             }
@@ -4390,7 +5056,7 @@ struct VulkanRenderer::Impl {
             if (hud.debugFlyMode) {
                 // Minimalist cyan inspection center dot + unobtrusive bottom-center control strip
                 hb.addRect(cx - 2.0f, cy - 2.0f, 4.0f, 4.0f, colCyan);
-                const std::string flyHint = "DEBUG FLY  |  WASD: MOVE  |  SPACE/CTRL: UP/DN  |  SHIFT/ALT: FAST/SLOW  |  WHEEL: SPEED  |  N: EXIT";
+                static constexpr std::string_view flyHint = "DEBUG FLY  |  WASD: MOVE  |  SPACE/CTRL: UP/DN  |  SHIFT/ALT: FAST/SLOW  |  WHEEL: SPEED  |  N: EXIT";
                 const float hsc = 1.45f;
                 const float htw = hb.measureText(flyHint, hsc);
                 const float hbw = htw + 24.0f;
@@ -4475,8 +5141,10 @@ struct VulkanRenderer::Impl {
             if (hud.robbingActive) {
                 const float progress = clampf(hud.robberyProgress, 0.0f, 1.0f);
                 const float pulse = 0.5f + 0.5f * std::sin(simTime * 7.5f);
-                const std::string targetTitle = "ROBBING " +
-                    (hud.robberyTargetName.empty() ? std::string("VAULT") : hud.robberyTargetName);
+                char targetTitleBuf[96];
+                std::snprintf(targetTitleBuf, sizeof(targetTitleBuf), "ROBBING %s",
+                              hud.robberyTargetName.empty() ? "VAULT" : hud.robberyTargetName.c_str());
+                const std::string_view targetTitle(targetTitleBuf);
                 char pctBuf[16];
                 std::snprintf(pctBuf, sizeof(pctBuf), "%3d%%", static_cast<int>(std::round(progress * 100.0f)));
 
@@ -4536,9 +5204,9 @@ struct VulkanRenderer::Impl {
 
             hb.addText(px + 12.0f, py + 11.0f, 1.8f, "GTIP // VULKAN 1.4 AAA DYNAMIC ENGINE", colGold);
 
-            std::string gpuLine = "GPU: " + gpuDeviceName;
-            if (gpuLine.size() > 42) gpuLine = gpuLine.substr(0, 42);
-            hb.addText(px + 12.0f, py + 32.0f, 1.5f, gpuLine, colWhite);
+            char gpuBuf[64];
+            std::snprintf(gpuBuf, sizeof(gpuBuf), "GPU: %.37s", gpuDeviceName.c_str());
+            hb.addText(px + 12.0f, py + 32.0f, 1.5f, gpuBuf, colWhite);
 
             char perfBuf[128];
             std::snprintf(perfBuf, sizeof(perfBuf), "FPS: %5.1f  |  FRAME: %5.2f MS  |  RES: %ux%u",
@@ -4602,9 +5270,9 @@ struct VulkanRenderer::Impl {
             hb.addRect(dd.x, dd.y, dd.w, 2.5f, activeDbg ? colCyan : colGold);
             hb.addRectOutline(dd.x, dd.y, dd.w, dd.headerH, 1.2f, hdrBorder);
 
-            std::string hdrTxt = std::string("DEBUG [F12]: ") + getDebugViewLabel(settings.debugViewMode);
-            if (hdrTxt.size() > 41) hdrTxt = hdrTxt.substr(0, 41);
-            hb.addText(dd.x + 10.0f, dd.y + 9.0f, 1.38f, hdrTxt, activeDbg ? colCyan : colWhite, false);
+            char hdrBuf[64];
+            std::snprintf(hdrBuf, sizeof(hdrBuf), "DEBUG [F12]: %.28s", getDebugViewLabel(settings.debugViewMode));
+            hb.addText(dd.x + 10.0f, dd.y + 9.0f, 1.38f, hdrBuf, activeDbg ? colCyan : colWhite, false);
 
             // Crisp vector dropdown chevron button on the right side of the header
             const float btnX = dd.x + dd.w - 26.0f;
@@ -4695,9 +5363,9 @@ struct VulkanRenderer::Impl {
         // Prominent Top-Center Wireframe Mode Indicator when Wireframe or Dark Magenta Overlay is active!
         if (settings.wireframeMode != WireframeMode::Off && !settings.debugMenuOpen) {
             const bool isOverlay = (settings.wireframeMode == WireframeMode::MagentaOverlay);
-            const std::string wireTxt = isOverlay
-                ? "WIREFRAME [Z]: DARK MAGENTA OVERLAY  (BKSP RESET)"
-                : "WIREFRAME [Z]: PURE WIREFRAME WORLD  (BKSP RESET)";
+            const std::string_view wireTxt = isOverlay
+                ? std::string_view("WIREFRAME [Z]: DARK MAGENTA OVERLAY  (BKSP RESET)")
+                : std::string_view("WIREFRAME [Z]: PURE WIREFRAME WORLD  (BKSP RESET)");
             const float wy = showDebugDropdownBar ? 46.0f : 14.0f;
             const float dw = std::min(W - 40.0f, static_cast<float>(wireTxt.size()) * 9.5f + 26.0f);
             const float dx = (W - dw) * 0.5f;
@@ -4715,15 +5383,16 @@ struct VulkanRenderer::Impl {
     }
 
     // ========================================================================
-    // Full 13-Pass AAA Vulkan 1.4 Dynamic Rendering Frame Execution
+    // Full AAA Vulkan 1.4 Dynamic Rendering Frame Execution
     // ========================================================================
     bool renderFrame(const CityWorld& city, const GameWorld& game,
                      const GraphicsSettings& settings, float dt, HUDState& hudOut) {
         if (!initialized) return false;
         if (width == 0 || height == 0) return true; // Window minimized
-        if (framebufferResized) {
+        if (framebufferResized || (!headless && swapchain == VK_NULL_HANDLE)) {
             if (!recreateSwapchainAndTargets()) return true;
         }
+        if (!headless && swapchain == VK_NULL_HANDLE) return true;
 
         FrameData& frame = frames[currentFrame];
         vkWaitForFences(device, 1, &frame.inFlightFence, VK_TRUE, UINT64_MAX);
@@ -4743,8 +5412,6 @@ struct VulkanRenderer::Impl {
                 return false;
             }
         }
-
-        vkResetFences(device, 1, &frame.inFlightFence);
 
         // Update telemetry in hudOut
         hudOut.fps = fpsSmooth;
@@ -4781,17 +5448,19 @@ struct VulkanRenderer::Impl {
                 vkCmdCopyBufferToImage(cmd, frame.rvtPageTableStaging.buffer, rvtPageTable.image,
                                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &cp);
             }
-            transitionImage(cmd, rvtPageTable, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                            VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-
-            // Transition 4096x4096 physical tile caches -> GENERAL, bake requested 256^2 tiles, -> SHADER_READ_ONLY_OPTIMAL
-            transitionImage(cmd, rvtPhysAlbedo, VK_IMAGE_LAYOUT_GENERAL,
-                            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
-                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-            transitionImage(cmd, rvtPhysNormalRough, VK_IMAGE_LAYOUT_GENERAL,
-                            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
-                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+            // Batch pageTable -> SHADER_READ + physical caches -> GENERAL into a single barrier!
+            VkImageMemoryBarrier2 rvtPreBarriers[3] = {
+                makeImageBarrier(rvtPageTable, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                 VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                 VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT),
+                makeImageBarrier(rvtPhysAlbedo, VK_IMAGE_LAYOUT_GENERAL,
+                                 VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
+                                 VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT),
+                makeImageBarrier(rvtPhysNormalRough, VK_IMAGE_LAYOUT_GENERAL,
+                                 VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
+                                 VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT)
+            };
+            flushImageBarriers(cmd, rvtPreBarriers, 3);
 
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeRvtBakeTile.pipeline);
             VkDescriptorSet rvtSets[2] = {frame.set0, set2RvtBake};
@@ -4799,32 +5468,47 @@ struct VulkanRenderer::Impl {
             PushDraw rvtPc{};
             rvtPc.cascadeIndex = rvtBakeCount;
             vkCmdPushConstants(cmd, pipeRvtBakeTile.layout, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &rvtPc);
-            vkCmdDispatch(cmd, RVT_TILE_SIZE / 8u, RVT_TILE_SIZE / 8u, rvtBakeCount);
+            vkCmdDispatch(cmd, divUp(RVT_TILE_SIZE, pipeRvtBakeTile.localSizeX),
+                          divUp(RVT_TILE_SIZE, pipeRvtBakeTile.localSizeY), rvtBakeCount);
 
-            transitionImage(cmd, rvtPhysAlbedo, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-            transitionImage(cmd, rvtPhysNormalRough, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+            VkImageMemoryBarrier2 rvtPostBarriers[2] = {
+                makeImageBarrier(rvtPhysAlbedo, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                 VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                                 VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT),
+                makeImageBarrier(rvtPhysNormalRough, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                 VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                                 VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT)
+            };
+            flushImageBarriers(cmd, rvtPostBarriers, 2);
             rvtPhysReady = true;
         }
 
         // --------------------------------------------------------------------
-        // PASS 0b: GPU Compute — 3-Cascade 1024x1024x3 2D FFT Ocean Wave Simulation
+        // PASS 0b: GPU Compute — 3-Cascade 256x256x3 2D FFT Ocean Wave Simulation
         //          & Analytical Slopes / Jacobian Whitecap Foam + 5-Mip Trilinear Chain!
+        //          (Skipped whenever !waterProjectedVisible after frame 0 init!)
         // --------------------------------------------------------------------
-        if (settings.enableWater) {
+        const bool willRunWaterSim = settings.enableWater && (waterProjectedVisible || !oceanFftInitialized);
+        if (willRunWaterSim) {
             const VkPipelineStageFlags2 waterSampleStages =
                 VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
 
-            transitionImage(cmd, oceanDispArray, VK_IMAGE_LAYOUT_GENERAL,
-                            waterSampleStages | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
-                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-            transitionImageRaw(cmd, oceanNormFoamArray.image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
-                               waterSampleStages | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
-                               VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                               VK_IMAGE_ASPECT_COLOR_BIT, 3u, 0u, 1u, 0u);
+            VkImageMemoryBarrier2 oceanPreBarriers[2]{};
+            oceanPreBarriers[0] = makeImageBarrier(oceanDispArray, VK_IMAGE_LAYOUT_GENERAL,
+                                                   waterSampleStages, 0,
+                                                   VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+            oceanPreBarriers[1].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+            oceanPreBarriers[1].srcStageMask = waterSampleStages;
+            oceanPreBarriers[1].srcAccessMask = 0;
+            oceanPreBarriers[1].dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+            oceanPreBarriers[1].dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+            oceanPreBarriers[1].oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            oceanPreBarriers[1].newLayout = VK_IMAGE_LAYOUT_GENERAL;
+            oceanPreBarriers[1].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            oceanPreBarriers[1].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            oceanPreBarriers[1].image = oceanNormFoamArray.image;
+            oceanPreBarriers[1].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 3u};
+            flushImageBarriers(cmd, oceanPreBarriers, 2);
 
             auto syncOceanCompute = [&]() {
                 VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
@@ -4838,41 +5522,62 @@ struct VulkanRenderer::Impl {
                 vkCmdPipelineBarrier2(cmd, &dep);
             };
 
-            // 0b-1: Horizontal 1D 1024-pt IFFT + Dispersion Evolution (1, 1024, 3)
+            // 0b-1: Horizontal 1D 256-pt IFFT + Dispersion Evolution (1, 256, 3)
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeOceanFftStep.pipeline);
             VkDescriptorSet fftSets[2] = {frame.set0, set2OceanFft};
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeOceanFftStep.layout, 0, 2, fftSets, 0, nullptr);
             PushDraw fftPc{};
             fftPc.cascadeIndex = 0u;
+            fftPc.param0 = 0.0f;
             vkCmdPushConstants(cmd, pipeOceanFftStep.layout, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &fftPc);
             vkCmdDispatch(cmd, 1u, OCEAN_FFT_SIZE, 3u);
             syncOceanCompute();
 
-            // 0b-2: Vertical 1D 1024-pt IFFT + Choppy 3D Displacement Output (1, 1024, 3)
+            // 0b-2: Vertical 1D 256-pt IFFT + Choppy 3D Displacement Output (1, 256, 3)
             fftPc.cascadeIndex = 1u;
+            fftPc.param0 = 1.0f;
             vkCmdPushConstants(cmd, pipeOceanFftStep.layout, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &fftPc);
             vkCmdDispatch(cmd, 1u, OCEAN_FFT_SIZE, 3u);
             syncOceanCompute();
 
-            // 0b-3: Analytical Slopes & Horizontal Folding Jacobian Whitecap Foam (128, 128, 3)
+            // 0b-3: Analytical Slopes & Horizontal Folding Jacobian Whitecap Foam (16, 16, 3)
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeOceanFftNormals.pipeline);
             VkDescriptorSet normSets[2] = {frame.set0, set2OceanNormals};
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeOceanFftNormals.layout, 0, 2, normSets, 0, nullptr);
-            vkCmdDispatch(cmd, OCEAN_FFT_SIZE / 8u, OCEAN_FFT_SIZE / 8u, 3u);
+            vkCmdDispatch(cmd,
+                          divUp(OCEAN_FFT_SIZE, pipeOceanFftNormals.localSizeX),
+                          divUp(OCEAN_FFT_SIZE, pipeOceanFftNormals.localSizeY),
+                          3u);
 
-            transitionImage(cmd, oceanDispArray, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                            waterSampleStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+            // 0b-4: Transition dispArray -> SHADER_READ + generate 5-level hardware trilinear mip chain (256 -> 16)
+            VkImageMemoryBarrier2 oceanMipPrep[3]{};
+            oceanMipPrep[0] = makeImageBarrier(oceanDispArray, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                               VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                                               waterSampleStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+            oceanMipPrep[1].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+            oceanMipPrep[1].srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+            oceanMipPrep[1].srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+            oceanMipPrep[1].dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+            oceanMipPrep[1].dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+            oceanMipPrep[1].oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+            oceanMipPrep[1].newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+            oceanMipPrep[1].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            oceanMipPrep[1].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            oceanMipPrep[1].image = oceanNormFoamArray.image;
+            oceanMipPrep[1].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 3u};
 
-            // 0b-4: Generate 5-level hardware trilinear mip chain (1024 -> 512 -> 256 -> 128 -> 64) for alias-free horizon glints!
-            transitionImageRaw(cmd, oceanNormFoamArray.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                               VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                               VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
-                               VK_IMAGE_ASPECT_COLOR_BIT, 3u, 0u, 1u, 0u);
-            transitionImageRaw(cmd, oceanNormFoamArray.image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                               waterSampleStages | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
-                               VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                               VK_IMAGE_ASPECT_COLOR_BIT, 3u, 1u, OCEAN_NORM_MIPS - 1u, 0u);
+            oceanMipPrep[2].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+            oceanMipPrep[2].srcStageMask = waterSampleStages;
+            oceanMipPrep[2].srcAccessMask = 0;
+            oceanMipPrep[2].dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+            oceanMipPrep[2].dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+            oceanMipPrep[2].oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            oceanMipPrep[2].newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            oceanMipPrep[2].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            oceanMipPrep[2].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            oceanMipPrep[2].image = oceanNormFoamArray.image;
+            oceanMipPrep[2].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 1u, OCEAN_NORM_MIPS - 1u, 0u, 3u};
+            flushImageBarriers(cmd, oceanMipPrep, 3);
 
             int32_t mipDim = static_cast<int32_t>(OCEAN_FFT_SIZE);
             for (uint32_t m = 1u; m < OCEAN_NORM_MIPS; ++m) {
@@ -4887,106 +5592,162 @@ struct VulkanRenderer::Impl {
                 vkCmdBlitImage(cmd, oceanNormFoamArray.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                                oceanNormFoamArray.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_LINEAR);
 
-                transitionImageRaw(cmd, oceanNormFoamArray.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                   VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
-                                   waterSampleStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                                   VK_IMAGE_ASPECT_COLOR_BIT, 3u, m - 1u, 1u, 0u);
+                VkImageMemoryBarrier2 mipDone[2]{};
+                mipDone[0].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+                mipDone[0].srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+                mipDone[0].srcAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+                mipDone[0].dstStageMask = waterSampleStages;
+                mipDone[0].dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+                mipDone[0].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+                mipDone[0].newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                mipDone[0].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                mipDone[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                mipDone[0].image = oceanNormFoamArray.image;
+                mipDone[0].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, m - 1u, 1u, 0u, 3u};
+
+                mipDone[1].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+                mipDone[1].srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+                mipDone[1].srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+                mipDone[1].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                mipDone[1].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                mipDone[1].image = oceanNormFoamArray.image;
+                mipDone[1].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, m, 1u, 0u, 3u};
+                mipDone[1].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
                 if (m + 1u < OCEAN_NORM_MIPS) {
-                    transitionImageRaw(cmd, oceanNormFoamArray.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                                       VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                                       VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
-                                       VK_IMAGE_ASPECT_COLOR_BIT, 3u, m, 1u, 0u);
+                    mipDone[1].dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+                    mipDone[1].dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+                    mipDone[1].newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
                 } else {
-                    transitionImageRaw(cmd, oceanNormFoamArray.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                       VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                                       waterSampleStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                                       VK_IMAGE_ASPECT_COLOR_BIT, 3u, m, 1u, 0u);
+                    mipDone[1].dstStageMask = waterSampleStages;
+                    mipDone[1].dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+                    mipDone[1].newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
                 }
+                flushImageBarriers(cmd, mipDone, 2);
                 mipDim = nextDim;
             }
             oceanNormFoamArray.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            oceanFftInitialized = true;
 
             // --------------------------------------------------------------------
-            // PASS 0c: GPU Compute — 256x256 Interactive Dynamic Ocean Height-Field PDE Solver
-            //          (Boats, Swimming Player, Vehicles, Floating Ragdolls, Bullets & Explosions!)
+            // PASS 0c: GPU Compute — Fixed-60Hz Ping-Pong 256x256 Interactive Dynamic Ocean Ripple PDE!
+            //          (True ping-pong descriptor sets -> ZERO vkCmdCopyImage EVER!)
             // --------------------------------------------------------------------
-            transitionImage(cmd, oceanRippleCurr, VK_IMAGE_LAYOUT_GENERAL,
-                            waterSampleStages | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
-                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+            if (pendingRippleSteps > 0) {
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeOceanRippleSim.pipeline);
+                for (int step = 0; step < pendingRippleSteps; ++step) {
+                    const uint32_t srcIdx = rippleCurrIdx;
+                    const uint32_t dstIdx = 1u - rippleCurrIdx;
+                    GpuImage& srcImg = oceanRippleTex[srcIdx];
+                    GpuImage& dstImg = oceanRippleTex[dstIdx];
 
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeOceanRippleSim.pipeline);
-            VkDescriptorSet ripSets[2] = {frame.set0, set2OceanRipple};
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeOceanRippleSim.layout, 0, 2, ripSets, 0, nullptr);
-            PushDraw ripPc{};
-            ripPc.param0 = rippleShiftX;
-            ripPc.param1 = rippleShiftZ;
-            vkCmdPushConstants(cmd, pipeOceanRippleSim.layout, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &ripPc);
-            vkCmdDispatch(cmd, 256u / 8u, 256u / 8u, 1u);
+                    VkImageMemoryBarrier2 ripPre[2]{};
+                    ripPre[0].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+                    ripPre[0].oldLayout = srcImg.layout;
+                    ripPre[0].newLayout = VK_IMAGE_LAYOUT_GENERAL;
+                    if (srcImg.layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+                        ripPre[0].srcStageMask = waterSampleStages;
+                        ripPre[0].srcAccessMask = 0;
+                    } else {
+                        ripPre[0].srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+                        ripPre[0].srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+                    }
+                    ripPre[0].dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+                    ripPre[0].dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
+                    ripPre[0].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                    ripPre[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                    ripPre[0].image = srcImg.image;
+                    ripPre[0].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u};
+                    srcImg.layout = VK_IMAGE_LAYOUT_GENERAL;
 
-            // Copy updated ripple height field -> oceanRipplePrev for next frame's PDE step (zero Set 0 rebind!)
-            transitionImage(cmd, oceanRippleCurr, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                            VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
-            transitionImage(cmd, oceanRipplePrev, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT,
-                            VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-            {
-                VkImageCopy rc{};
-                rc.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
-                rc.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
-                rc.extent = {256u, 256u, 1u};
-                vkCmdCopyImage(cmd, oceanRippleCurr.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                               oceanRipplePrev.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &rc);
+                    ripPre[1].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+                    ripPre[1].oldLayout = dstImg.layout;
+                    ripPre[1].newLayout = VK_IMAGE_LAYOUT_GENERAL;
+                    if (dstImg.layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+                        ripPre[1].srcStageMask = waterSampleStages;
+                        ripPre[1].srcAccessMask = 0;
+                    } else {
+                        ripPre[1].srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+                        ripPre[1].srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+                    }
+                    ripPre[1].dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+                    ripPre[1].dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+                    ripPre[1].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                    ripPre[1].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                    ripPre[1].image = dstImg.image;
+                    ripPre[1].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u};
+                    dstImg.layout = VK_IMAGE_LAYOUT_GENERAL;
+                    flushImageBarriers(cmd, ripPre, 2);
+
+                    VkDescriptorSet ripSets[2] = {frame.set0, set2OceanRipple[srcIdx]};
+                    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeOceanRippleSim.layout, 0, 2, ripSets, 0, nullptr);
+                    PushDraw ripPc{};
+                    ripPc.param0 = (step == 0) ? rippleShiftX : 0.0f;
+                    ripPc.param1 = (step == 0) ? rippleShiftZ : 0.0f;
+                    vkCmdPushConstants(cmd, pipeOceanRippleSim.layout, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &ripPc);
+                    vkCmdDispatch(cmd,
+                                  divUp(256u, pipeOceanRippleSim.localSizeX),
+                                  divUp(256u, pipeOceanRippleSim.localSizeY),
+                                  1u);
+                    rippleCurrIdx = dstIdx;
+                }
+                transitionImage(cmd, oceanRippleTex[rippleCurrIdx], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                                waterSampleStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
             }
-            transitionImage(cmd, oceanRippleCurr, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                            VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
-                            waterSampleStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-            transitionImage(cmd, oceanRipplePrev, VK_IMAGE_LAYOUT_GENERAL,
-                            VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         }
 
         // --------------------------------------------------------------------
-        // PASS 1: Dynamic 3D GI Probes + Amortized Live 512x512 3D Cubemap Capture + 6-Mip GGX Prefilter!
+        // PASS 1: Camera-Centered 3D GI Probes + Double-Buffered 256^2 Live Reflection Probe!
         // --------------------------------------------------------------------
-        // 1a. Update 16x6x16 3D Dynamic GI Irradiance Probe Grid
+        // C++ #2: Explicit FRAGMENT_SHADER -> COMPUTE_SHADER barrier before overwriting giProbeSSBO!
+        bufferBarrier(cmd, giProbeSSBO.buffer, giProbeSSBO.size,
+                      VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT,
+                      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+
+        // 1a. Update 16x6x16 Camera-Centered 3D Dynamic GI Irradiance Probe Grid: (GI_PROBE_COUNT/64, 1, 1) = (24, 1, 1)
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeGiSkyProbes.pipeline);
         {
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeGiSkyProbes.layout, 0, 1, &frame.set0, 0, nullptr);
             PushDraw pc{};
             pc.cascadeIndex = 1; // 3D GI grid update
             vkCmdPushConstants(cmd, pipeGiSkyProbes.layout, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &pc);
-            vkCmdDispatch(cmd,
-                          divUp(GI_GRID_X, pipeGiSkyProbes.localSizeX),
-                          divUp(GI_GRID_Y, pipeGiSkyProbes.localSizeY),
-                          divUp(GI_GRID_Z, pipeGiSkyProbes.localSizeZ));
+            const uint32_t groupThreads = std::max(1u, pipeGiSkyProbes.localSizeX * pipeGiSkyProbes.localSizeY * pipeGiSkyProbes.localSizeZ);
+            vkCmdDispatch(cmd, divUp(GI_PROBE_COUNT, groupThreads), 1u, 1u);
         }
         bufferBarrier(cmd, giProbeSSBO.buffer, giProbeSSBO.size,
                       VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
                       VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
 
-        // 1b. Live 3D Scene Reflection Probe Capture (all 6 faces on first frame, then 1 amortized face/frame!)
-        const uint32_t firstFace = probeInitialized ? (frameCounter % 6u) : 0u;
+        // 1b. Double-Buffered Live 256x256 3D Reflection Probe Capture
+        //     Frame 0: captures all 6 faces & prefilters immediately.
+        //     Frame >= 1: captures 1 face/frame into envProbeRaw, and atomically publishes all 6 faces
+        //     to envProbeCube when face 5 finishes -> ZERO face-edge tearing!
+        const uint32_t firstFace = probeInitialized ? probeFaceCursor : 0u;
         const uint32_t faceCount = probeInitialized ? 1u : 6u;
+        const bool publishProbeCube = (!probeInitialized) || (probeFaceCursor == 5u);
         const VkImageLayout rawOldLayout = probeInitialized ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
         const VkImageLayout cubeOldLayout = probeInitialized ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
 
-        transitionImage(cmd, envProbeDepth, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
-                        VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
-                        VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-                        VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT,
-                        VK_IMAGE_ASPECT_DEPTH_BIT);
-
         transitionImageRaw(cmd, envProbeRaw.image, rawOldLayout, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                           VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
+                           probeInitialized ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
                            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                            VK_IMAGE_ASPECT_COLOR_BIT, faceCount, 0u, 1u, firstFace);
 
         setViewportScissor(cmd, ENV_PROBE_RESOLUTION, ENV_PROBE_RESOLUTION);
-        const VkDeviceSize probeVbOff = 0;
+        const VkDeviceSize vbOffset = 0;
 
         for (uint32_t fi = 0; fi < faceCount; ++fi) {
             const uint32_t f = firstFace + fi;
+            // C++ #3: Explicit depth barrier on envProbeDepth BEFORE EVERY face (both frame 0 faces 1..5 AND frame >= 1!)
+            const bool depthWasUndef = (envProbeDepth.layout == VK_IMAGE_LAYOUT_UNDEFINED);
+            transitionImageRaw(cmd, envProbeDepth.image, envProbeDepth.layout, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                               depthWasUndef ? VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT : VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                               depthWasUndef ? 0 : VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                               VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                               VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                               VK_IMAGE_ASPECT_DEPTH_BIT);
+            envProbeDepth.layout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+
             VkRenderingAttachmentInfo colAtt{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
             colAtt.imageView = envProbeRawFaceViews[f];
             colAtt.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -5008,21 +5769,22 @@ struct VulkanRenderer::Impl {
             pri.pDepthAttachment = &depAtt;
             vkCmdBeginRendering(cmd, &pri);
 
+            // Hoist invariant descriptor/VB/IB binds ONCE per probe face (all 3 probe pipelines share layoutSet0Push!)
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layoutSet0Push, 0, 1, &frame.set0, 0, nullptr);
+            vkCmdBindVertexBuffers(cmd, 0, 1, &vertexBuffer.buffer, &vbOffset);
+            vkCmdBindIndexBuffer(cmd, indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
+
             // Sky + clouds background into cubemap face
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeProbeSky);
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layoutSet0Push, 0, 1, &frame.set0, 0, nullptr);
             PushDraw skyPc{};
             skyPc.cascadeIndex = f;
             vkCmdPushConstants(cmd, layoutSet0Push, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &skyPc);
             vkCmdDraw(cmd, 3, 1, 0, 0);
 
-            // Dynamic Quadtree Terrain in 512x512 reflection probe capture
+            // Dynamic Quadtree Terrain in 256x256 reflection probe capture
             const uint32_t terrainMeshIdx = static_cast<uint32_t>(MeshID::TerrainPatch);
             if (terrainGlobalCount > 0 && meshSlices[terrainMeshIdx].indexCount > 0) {
                 vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeTerrainProbe);
-                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layoutSet0Push, 0, 1, &frame.set0, 0, nullptr);
-                vkCmdBindVertexBuffers(cmd, 0, 1, &vertexBuffer.buffer, &probeVbOff);
-                vkCmdBindIndexBuffer(cmd, indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
                 PushDraw tPc{};
                 tPc.instanceOffset = terrainGlobalOffset;
                 tPc.cascadeIndex = f;
@@ -5031,14 +5793,12 @@ struct VulkanRenderer::Impl {
                                  meshSlices[terrainMeshIdx].firstIndex, meshSlices[terrainMeshIdx].vertexOffset, 0);
             }
 
-            // Actual 3D city geometry (skyscrapers, streets, stores, trees, cars, boats)
+            // 3D city geometry (skip tiny sub-pixel props < 1.8m radius in 256x256 probe!)
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeProbeCapture);
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layoutSet0Push, 0, 1, &frame.set0, 0, nullptr);
-            vkCmdBindVertexBuffers(cmd, 0, 1, &vertexBuffer.buffer, &probeVbOff);
-            vkCmdBindIndexBuffer(cmd, indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
             for (uint32_t m = 0; m < static_cast<uint32_t>(MeshID::Count); ++m) {
                 if (m == static_cast<uint32_t>(MeshID::WaterGrid)) continue;
-                const uint32_t cnt = bucketTotalCount[m];
+                if (meshBounds[m].radius < 1.8f) continue;
+                const uint32_t cnt = bucketAllCount[m];
                 if (cnt == 0 || meshSlices[m].indexCount == 0) continue;
                 PushDraw drawPc{};
                 drawPc.instanceOffset = bucketOffset[m];
@@ -5049,102 +5809,159 @@ struct VulkanRenderer::Impl {
             vkCmdEndRendering(cmd);
         }
 
-        // 1c. Copy captured mip 0 -> envProbeCube mip 0 (mirror roughness=0), then generate mips 1..5 on envProbeRaw!
-        transitionImageRaw(cmd, envProbeRaw.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                           VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                           VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
-                           VK_IMAGE_ASPECT_COLOR_BIT, faceCount, 0u, 1u, firstFace);
-        transitionImageRaw(cmd, envProbeCube.image, cubeOldLayout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                           VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
-                           VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                           VK_IMAGE_ASPECT_COLOR_BIT, faceCount, 0u, 1u, firstFace);
-        {
-            VkImageCopy cp{};
-            cp.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, firstFace, faceCount};
-            cp.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, firstFace, faceCount};
-            cp.extent = {ENV_PROBE_RESOLUTION, ENV_PROBE_RESOLUTION, 1u};
-            vkCmdCopyImage(cmd, envProbeRaw.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                           envProbeCube.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &cp);
-        }
-        transitionImageRaw(cmd, envProbeCube.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                           VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                           VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                           VK_IMAGE_ASPECT_COLOR_BIT, faceCount, 0u, 1u, firstFace);
-
-        // Generate mips 1..5 on envProbeRaw via vkCmdBlitImage for Filtered Importance Sampling in GGX prefilter
-        transitionImageRaw(cmd, envProbeRaw.image, rawOldLayout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                           VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
-                           VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                           VK_IMAGE_ASPECT_COLOR_BIT, faceCount, 1u, ENV_PROBE_MIP_LEVELS - 1u, firstFace);
-
-        int32_t mipW = static_cast<int32_t>(ENV_PROBE_RESOLUTION);
-        for (uint32_t m = 1u; m < ENV_PROBE_MIP_LEVELS; ++m) {
-            const int32_t nextW = std::max(1, mipW / 2);
-            VkImageBlit blit{};
-            blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, m - 1u, firstFace, faceCount};
-            blit.srcOffsets[1]  = {mipW, mipW, 1};
-            blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, m, firstFace, faceCount};
-            blit.dstOffsets[1]  = {nextW, nextW, 1};
-            vkCmdBlitImage(cmd,
-                           envProbeRaw.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                           envProbeRaw.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                           1, &blit, VK_FILTER_LINEAR);
-
-            transitionImageRaw(cmd, envProbeRaw.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                               VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
-                               VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                               VK_IMAGE_ASPECT_COLOR_BIT, faceCount, m - 1u, 1u, firstFace);
-            if (m + 1u < ENV_PROBE_MIP_LEVELS) {
-                transitionImageRaw(cmd, envProbeRaw.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                                   VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+        if (!publishProbeCube) {
+            // Faces 0..4: store into SHADER_READ_ONLY_OPTIMAL until face 5 completes the consistent 6-face snapshot!
+            transitionImageRaw(cmd, envProbeRaw.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                               VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                               VK_PIPELINE_STAGE_2_TRANSFER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                               VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                               VK_IMAGE_ASPECT_COLOR_BIT, 1u, 0u, 1u, firstFace);
+        } else {
+            // 1c. Atomically publish all 6 consistent faces of envProbeRaw -> envProbeCube (mip 0 copy + mips 1..4 GGX prefilter!)
+            if (!probeInitialized) {
+                // Frame 0: all 6 layers of mip 0 are in COLOR_ATTACHMENT_OPTIMAL
+                transitionImageRaw(cmd, envProbeRaw.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                   VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                                    VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
-                                   VK_IMAGE_ASPECT_COLOR_BIT, faceCount, m, 1u, firstFace);
+                                   VK_IMAGE_ASPECT_COLOR_BIT, 6u, 0u, 1u, 0u);
             } else {
-                transitionImageRaw(cmd, envProbeRaw.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                   VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                                   VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                                   VK_IMAGE_ASPECT_COLOR_BIT, faceCount, m, 1u, firstFace);
+                // Frame >= 1, face 5: layers 0..4 are SHADER_READ_ONLY_OPTIMAL, layer 5 is COLOR_ATTACHMENT_OPTIMAL
+                VkImageMemoryBarrier2 rawPub[2]{};
+                rawPub[0].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+                rawPub[0].srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+                rawPub[0].srcAccessMask = 0;
+                rawPub[0].dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+                rawPub[0].dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+                rawPub[0].oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                rawPub[0].newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+                rawPub[0].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                rawPub[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                rawPub[0].image = envProbeRaw.image;
+                rawPub[0].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 5u};
+
+                rawPub[1].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+                rawPub[1].srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+                rawPub[1].srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+                rawPub[1].dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+                rawPub[1].dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+                rawPub[1].oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                rawPub[1].newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+                rawPub[1].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                rawPub[1].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                rawPub[1].image = envProbeRaw.image;
+                rawPub[1].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 5u, 1u};
+                flushImageBarriers(cmd, rawPub, 2);
             }
-            mipW = nextW;
+
+            transitionImageRaw(cmd, envProbeCube.image, cubeOldLayout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                               probeInitialized ? VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT : VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
+                               VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                               VK_IMAGE_ASPECT_COLOR_BIT, 6u, 0u, 1u, 0u);
+            {
+                VkImageCopy cp{};
+                cp.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 6u};
+                cp.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 6u};
+                cp.extent = {ENV_PROBE_RESOLUTION, ENV_PROBE_RESOLUTION, 1u};
+                vkCmdCopyImage(cmd, envProbeRaw.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                               envProbeCube.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &cp);
+            }
+            transitionImageRaw(cmd, envProbeCube.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                               VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                               VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                               VK_IMAGE_ASPECT_COLOR_BIT, 6u, 0u, 1u, 0u);
+
+            // Generate mips 1..4 on envProbeRaw via vkCmdBlitImage for Filtered Importance Sampling in GGX prefilter
+            transitionImageRaw(cmd, envProbeRaw.image, rawOldLayout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                               probeInitialized ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
+                               VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                               VK_IMAGE_ASPECT_COLOR_BIT, 6u, 1u, ENV_PROBE_MIP_LEVELS - 1u, 0u);
+
+            int32_t mipW = static_cast<int32_t>(ENV_PROBE_RESOLUTION);
+            for (uint32_t m = 1u; m < ENV_PROBE_MIP_LEVELS; ++m) {
+                const int32_t nextW = std::max(1, mipW / 2);
+                VkImageBlit blit{};
+                blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, m - 1u, 0u, 6u};
+                blit.srcOffsets[1]  = {mipW, mipW, 1};
+                blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, m, 0u, 6u};
+                blit.dstOffsets[1]  = {nextW, nextW, 1};
+                vkCmdBlitImage(cmd,
+                               envProbeRaw.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                               envProbeRaw.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                               1, &blit, VK_FILTER_LINEAR);
+
+                VkImageMemoryBarrier2 pMipB[2]{};
+                pMipB[0].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+                pMipB[0].srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+                pMipB[0].srcAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+                pMipB[0].dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+                pMipB[0].dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+                pMipB[0].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+                pMipB[0].newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                pMipB[0].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                pMipB[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                pMipB[0].image = envProbeRaw.image;
+                pMipB[0].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, m - 1u, 1u, 0u, 6u};
+
+                pMipB[1].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+                pMipB[1].srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+                pMipB[1].srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+                pMipB[1].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                pMipB[1].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                pMipB[1].image = envProbeRaw.image;
+                pMipB[1].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, m, 1u, 0u, 6u};
+                pMipB[1].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+                if (m + 1u < ENV_PROBE_MIP_LEVELS) {
+                    pMipB[1].dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+                    pMipB[1].dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+                    pMipB[1].newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+                } else {
+                    pMipB[1].dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+                    pMipB[1].dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+                    pMipB[1].newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                }
+                flushImageBarriers(cmd, pMipB, 2);
+                mipW = nextW;
+            }
+            envProbeRaw.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+            // 1d. True GPU Split-Sum GGX Importance-Sampled Prefilter for mips 1..4 of envProbeCube (all 6 faces)!
+            transitionImageRaw(cmd, envProbeCube.image, cubeOldLayout, VK_IMAGE_LAYOUT_GENERAL,
+                               probeInitialized ? VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT : VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
+                               VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                               VK_IMAGE_ASPECT_COLOR_BIT, 6u, 1u, ENV_PROBE_MIP_LEVELS - 1u, 0u);
+
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeEnvPrefilter.pipeline);
+            for (uint32_t m = 1u; m < ENV_PROBE_MIP_LEVELS; ++m) {
+                const uint32_t mSize = std::max(1u, ENV_PROBE_RESOLUTION >> m);
+                VkDescriptorSet pfSets[3] = {frame.set0, set1EnvRawRead, set2EnvPrefilterMip[m]};
+                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeEnvPrefilter.layout, 0, 3, pfSets, 0, nullptr);
+                PushDraw pfPc{};
+                pfPc.cascadeIndex = 6u; // All 6 faces at consistent pendingProbeOrigin
+                pfPc.param0 = static_cast<float>(m) / static_cast<float>(ENV_PROBE_MIP_LEVELS - 1u); // roughness 0.25..1.0
+                pfPc.param1 = static_cast<float>(ENV_PROBE_RESOLUTION);
+                vkCmdPushConstants(cmd, pipeEnvPrefilter.layout, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &pfPc);
+                vkCmdDispatch(cmd,
+                              divUp(mSize, pipeEnvPrefilter.localSizeX),
+                              divUp(mSize, pipeEnvPrefilter.localSizeY),
+                              6u);
+            }
+
+            transitionImageRaw(cmd, envProbeCube.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                               VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                               VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                               VK_IMAGE_ASPECT_COLOR_BIT, 6u, 1u, ENV_PROBE_MIP_LEVELS - 1u, 0u);
+            envProbeCube.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         }
-        envProbeRaw.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
-        // 1d. True GPU Split-Sum GGX Importance-Sampled Prefilter for mips 1..5 of envProbeCube!
-        // Transition all 6 cube layers of mips 1..5 to match the 6-layer image2DArray storage view cleanly.
-        transitionImageRaw(cmd, envProbeCube.image, cubeOldLayout, VK_IMAGE_LAYOUT_GENERAL,
-                           VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
-                           VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                           VK_IMAGE_ASPECT_COLOR_BIT, 6u, 1u, ENV_PROBE_MIP_LEVELS - 1u, 0u);
-
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeEnvPrefilter.pipeline);
-        for (uint32_t m = 1u; m < ENV_PROBE_MIP_LEVELS; ++m) {
-            const uint32_t mSize = std::max(1u, ENV_PROBE_RESOLUTION >> m);
-            VkDescriptorSet pfSets[3] = {frame.set0, set1EnvRawRead, set2EnvPrefilterMip[m]};
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeEnvPrefilter.layout, 0, 3, pfSets, 0, nullptr);
-            PushDraw pfPc{};
-            pfPc.cascadeIndex = (faceCount == 6u) ? 6u : firstFace;
-            pfPc.param0 = static_cast<float>(m) / static_cast<float>(ENV_PROBE_MIP_LEVELS - 1u); // roughness 0.2..1.0
-            pfPc.param1 = static_cast<float>(ENV_PROBE_RESOLUTION);
-            vkCmdPushConstants(cmd, pipeEnvPrefilter.layout, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &pfPc);
-            vkCmdDispatch(cmd,
-                          divUp(mSize, pipeEnvPrefilter.localSizeX),
-                          divUp(mSize, pipeEnvPrefilter.localSizeY),
-                          (faceCount == 6u) ? 6u : 1u);
-        }
-
-        transitionImageRaw(cmd, envProbeCube.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                           VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                           VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                           VK_IMAGE_ASPECT_COLOR_BIT, 6u, 1u, ENV_PROBE_MIP_LEVELS - 1u, 0u);
-        envProbeCube.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-
-        if (!probeInitialized || (firstFace == 5u)) {
-            activeProbeOrigin = pendingProbeOrigin;
+        if (!probeInitialized) {
             probeInitialized = true;
+            probeFaceCursor = 0u;
+        } else {
+            probeFaceCursor = (probeFaceCursor + 1u) % 6u;
         }
 
         // --------------------------------------------------------------------
-        // PASS 2: Graphics — Cascaded Shadow Maps (4 cascades @ 2048x2048)
+        // PASS 2: Graphics — Cascaded Shadow Maps (4 cascades @ 2048x2048, hardware PCF!)
         // --------------------------------------------------------------------
         transitionImage(cmd, csmShadowMap, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
                         VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
@@ -5152,10 +5969,8 @@ struct VulkanRenderer::Impl {
                         VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
                         VK_IMAGE_ASPECT_DEPTH_BIT);
 
-        VkDeviceSize vbOffset = 0;
         vkCmdBindVertexBuffers(cmd, 0, 1, &vertexBuffer.buffer, &vbOffset);
         vkCmdBindIndexBuffer(cmd, indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeShadowCsm);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layoutSet0Push, 0, 1, &frame.set0, 0, nullptr);
         setViewportScissor(cmd, CSM_RESOLUTION, CSM_RESOLUTION);
 
@@ -5177,8 +5992,10 @@ struct VulkanRenderer::Impl {
                 vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeShadowCsm);
                 for (uint32_t m = 0; m < static_cast<uint32_t>(MeshID::Count); ++m) {
                     if (bucketShadowCount[m] == 0 || meshSlices[m].indexCount == 0) continue;
+                    // Cull tiny props from distant cascades 2..3 (sub-texel shadow casters!)
+                    if (c >= 2u && meshBounds[m].radius < 1.8f) continue;
                     PushDraw p{};
-                    p.instanceOffset = bucketOffset[m];
+                    p.instanceOffset = bucketShadowOffset[m];
                     p.cascadeIndex = c;
                     vkCmdPushConstants(cmd, layoutSet0Push, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &p);
                     vkCmdDrawIndexed(cmd, meshSlices[m].indexCount, bucketShadowCount[m],
@@ -5198,37 +6015,113 @@ struct VulkanRenderer::Impl {
             vkCmdEndRendering(cmd);
         }
 
-        transitionImage(cmd, csmShadowMap, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                        VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-                        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                        VK_IMAGE_ASPECT_DEPTH_BIT);
-
-        // --------------------------------------------------------------------
-        // PASS 3: Graphics — G-Buffer (4 MRTs + Depth)
-        // --------------------------------------------------------------------
-        transitionImage(cmd, gbufAlbedo,   VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
-        transitionImage(cmd, gbufNormal,   VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
-        transitionImage(cmd, gbufMaterial, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
-        transitionImage(cmd, gbufVelocity, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
-        transitionImage(cmd, depthTex,     VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
-
+        // Batch CSM -> SHADER_READ + depthTex -> DEPTH_ATTACHMENT for Depth Prepass!
         {
-            VkRenderingAttachmentInfo colorAtts[4]{};
-            VkImageView gbufViews[4] = {gbufAlbedo.view, gbufNormal.view, gbufMaterial.view, gbufVelocity.view};
-            for (int i = 0; i < 4; ++i) {
-                colorAtts[i].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-                colorAtts[i].imageView = gbufViews[i];
-                colorAtts[i].imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-                colorAtts[i].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-                colorAtts[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-                colorAtts[i].clearValue.color = {{0.0f, 0.0f, 0.0f, 0.0f}};
-            }
+            VkImageMemoryBarrier2 preZBarriers[2] = {
+                makeImageBarrier(csmShadowMap, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                 VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                                 VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                                 VK_IMAGE_ASPECT_DEPTH_BIT),
+                makeImageBarrier(depthTex, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                                 VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, 0,
+                                 VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                                 VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                                 VK_IMAGE_ASPECT_DEPTH_BIT)
+            };
+            flushImageBarriers(cmd, preZBarriers, 2);
+        }
+
+        // --------------------------------------------------------------------
+        // PASS 2b: Graphics — Lightweight Depth-Only Z-Prepass (Terrain + Major Opaque Occluders)
+        //          Primes Hi-Z so Pass 3 G-Buffer achieves ~100% hardware early-Z rejection!
+        // --------------------------------------------------------------------
+        {
             VkRenderingAttachmentInfo depthAtt{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
             depthAtt.imageView = depthTex.view;
             depthAtt.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
             depthAtt.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
             depthAtt.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
             depthAtt.clearValue.depthStencil = {1.0f, 0};
+
+            VkRenderingInfo zri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+            zri.renderArea = {{0, 0}, {W, H}};
+            zri.layerCount = 1;
+            zri.pDepthAttachment = &depthAtt;
+            vkCmdBeginRendering(cmd, &zri);
+
+            setViewportScissor(cmd, W, H);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layoutSet0Push, 0, 1, &frame.set0, 0, nullptr);
+            vkCmdBindVertexBuffers(cmd, 0, 1, &vertexBuffer.buffer, &vbOffset);
+            vkCmdBindIndexBuffer(cmd, indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
+
+            const uint32_t terrainMeshIdx = static_cast<uint32_t>(MeshID::TerrainPatch);
+            if (terrainCamCount > 0 && meshSlices[terrainMeshIdx].indexCount > 0) {
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeTerrainDepthPrepass);
+                PushDraw tp{};
+                tp.instanceOffset = 0;
+                vkCmdPushConstants(cmd, layoutSet0Push, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &tp);
+                vkCmdDrawIndexed(cmd, meshSlices[terrainMeshIdx].indexCount, terrainCamCount,
+                                 meshSlices[terrainMeshIdx].firstIndex, meshSlices[terrainMeshIdx].vertexOffset, 0);
+            }
+
+            static constexpr MeshID kPrepassMeshes[] = {
+                MeshID::GroundQuad, MeshID::RoadSegment, MeshID::SidewalkBlock,
+                MeshID::SkyscraperTower, MeshID::SkyscraperGlass, MeshID::MidriseBuilding,
+                MeshID::VillaBuilding, MeshID::WarehouseBuilding, MeshID::BankBuilding,
+                MeshID::JewelryStore, MeshID::CornerStore, MeshID::BridgeDeck,
+                MeshID::PierWood, MeshID::EnterableHall, MeshID::PoliceStation
+            };
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeDepthPrepass);
+            for (MeshID mid : kPrepassMeshes) {
+                const uint32_t m = static_cast<uint32_t>(mid);
+                if (bucketCamCount[m] == 0 || meshSlices[m].indexCount == 0) continue;
+                PushDraw p{};
+                p.instanceOffset = bucketOffset[m];
+                vkCmdPushConstants(cmd, layoutSet0Push, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &p);
+                vkCmdDrawIndexed(cmd, meshSlices[m].indexCount, bucketCamCount[m],
+                                 meshSlices[m].firstIndex, meshSlices[m].vertexOffset, 0);
+            }
+            vkCmdEndRendering(cmd);
+        }
+
+        // --------------------------------------------------------------------
+        // PASS 3: Graphics — G-Buffer (4 MRTs + Prepassed Depth, 100% Frustum-Culled!)
+        // --------------------------------------------------------------------
+        {
+            const VkPipelineStageFlags2 prevRead = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+            VkImageMemoryBarrier2 gbufPre[5] = {
+                makeImageBarrier(gbufAlbedo,   VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, prevRead, 0, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT),
+                makeImageBarrier(gbufNormal,   VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, prevRead, 0, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT),
+                makeImageBarrier(gbufMaterial, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, prevRead, 0, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT),
+                makeImageBarrier(gbufVelocity, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, prevRead, 0, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT),
+                makeImageBarrier(depthTex,     VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                                 VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                                 VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                                 VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                                 VK_IMAGE_ASPECT_DEPTH_BIT)
+            };
+            flushImageBarriers(cmd, gbufPre, 5);
+        }
+
+        {
+            const VkAttachmentLoadOp gbufLoadOp = (settings.debugViewMode == 0)
+                                                ? VK_ATTACHMENT_LOAD_OP_DONT_CARE
+                                                : VK_ATTACHMENT_LOAD_OP_CLEAR;
+            VkRenderingAttachmentInfo colorAtts[4]{};
+            VkImageView gbufViews[4] = {gbufAlbedo.view, gbufNormal.view, gbufMaterial.view, gbufVelocity.view};
+            for (int i = 0; i < 4; ++i) {
+                colorAtts[i].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+                colorAtts[i].imageView = gbufViews[i];
+                colorAtts[i].imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                colorAtts[i].loadOp = gbufLoadOp;
+                colorAtts[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+                colorAtts[i].clearValue.color = {{0.0f, 0.0f, 0.0f, 0.0f}};
+            }
+            VkRenderingAttachmentInfo depthAtt{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+            depthAtt.imageView = depthTex.view;
+            depthAtt.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+            depthAtt.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD; // Keep prepassed Hi-Z depth!
+            depthAtt.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
 
             VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
             ri.renderArea = {{0, 0}, {W, H}};
@@ -5254,78 +6147,66 @@ struct VulkanRenderer::Impl {
                                  meshSlices[terrainMeshIdx].firstIndex, meshSlices[terrainMeshIdx].vertexOffset, 0);
             }
 
-            // 3b. Instanced City, Buildings, Roads, Vehicles, Characters & Props -> G-Buffer
+            // 3b. Frustum-Culled Instanced City, Buildings, Roads, Vehicles, Characters & Props -> G-Buffer
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeGBuffer);
-
             for (uint32_t m = 0; m < static_cast<uint32_t>(MeshID::Count); ++m) {
-                if (bucketTotalCount[m] == 0 || meshSlices[m].indexCount == 0) continue;
+                if (bucketCamCount[m] == 0 || meshSlices[m].indexCount == 0) continue;
                 PushDraw p{};
                 p.instanceOffset = bucketOffset[m];
                 vkCmdPushConstants(cmd, layoutSet0Push, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &p);
-                vkCmdDrawIndexed(cmd, meshSlices[m].indexCount, bucketTotalCount[m],
+                vkCmdDrawIndexed(cmd, meshSlices[m].indexCount, bucketCamCount[m],
                                  meshSlices[m].firstIndex, meshSlices[m].vertexOffset, 0);
             }
             vkCmdEndRendering(cmd);
         }
 
-        // Copy opaque scene depth -> sceneDepthCopy for hazard-free underwater refraction in Pass 8
-        transitionImage(cmd, depthTex, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                        VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-                        VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
-        transitionImage(cmd, sceneDepthCopy, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
-                        VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
-        {
-            VkImageCopy cp{};
-            cp.srcSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
-            cp.dstSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
-            cp.extent = {W, H, 1};
-            vkCmdCopyImage(cmd, depthTex.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                           sceneDepthCopy.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &cp);
-        }
-        transitionImage(cmd, sceneDepthCopy, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                        VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
-
         // --------------------------------------------------------------------
-        // PASS 3b: Graphics — Deferred G-Buffer Decals (Crosswalks, Manholes, Puddles,
-        //          Cracks, Grime + Live Drift Skidmarks, Bullet Holes & Blast Craters!)
+        // PASS 3b: Graphics — Single-Pass 3-MRT Deferred G-Buffer Decals
+        //          Reads depthTex directly in DEPTH_READ_ONLY_OPTIMAL (ZERO depth copy!)
+        //          + Hi-Z GREATER_OR_EQUAL depth culling rejects occluded OBBs!
         // --------------------------------------------------------------------
         const uint32_t decalCubeIdx = static_cast<uint32_t>(MeshID::DecalCube);
         if (activeDecalCount > 0 && meshSlices[decalCubeIdx].indexCount > 0) {
-            auto syncGbufColorAttach = [&]() {
-                VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
-                mb.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
-                mb.srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
-                mb.dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
-                mb.dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
-                VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-                dep.memoryBarrierCount = 1;
-                dep.pMemoryBarriers = &mb;
-                vkCmdPipelineBarrier2(cmd, &dep);
+            VkImageMemoryBarrier2 decPre[4] = {
+                makeImageBarrier(gbufAlbedo,   VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                 VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                                 VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT),
+                makeImageBarrier(gbufNormal,   VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                 VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                                 VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT),
+                makeImageBarrier(gbufMaterial, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                 VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                                 VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT),
+                makeImageBarrier(depthTex,     VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL,
+                                 VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                                 VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                                 VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                                 VK_IMAGE_ASPECT_DEPTH_BIT)
             };
-            syncGbufColorAttach();
+            flushImageBarriers(cmd, decPre, 4);
 
-            // Sub-pass 3b-1: Blend Albedo RGB + World Normal RGB into gbufAlbedo & gbufNormal
-            VkRenderingAttachmentInfo decAtts1[2]{};
-            decAtts1[0].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-            decAtts1[0].imageView = gbufAlbedo.view;
-            decAtts1[0].imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-            decAtts1[0].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-            decAtts1[0].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            VkRenderingAttachmentInfo decAtts[3]{};
+            VkImageView decViews[3] = {gbufAlbedo.view, gbufNormal.view, gbufMaterial.view};
+            for (int i = 0; i < 3; ++i) {
+                decAtts[i].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+                decAtts[i].imageView = decViews[i];
+                decAtts[i].imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                decAtts[i].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+                decAtts[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            }
+            VkRenderingAttachmentInfo decDep{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+            decDep.imageView = depthTex.view;
+            decDep.imageLayout = VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL;
+            decDep.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+            decDep.storeOp = VK_ATTACHMENT_STORE_OP_NONE;
 
-            decAtts1[1].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-            decAtts1[1].imageView = gbufNormal.view;
-            decAtts1[1].imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-            decAtts1[1].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-            decAtts1[1].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-
-            VkRenderingInfo dri1{VK_STRUCTURE_TYPE_RENDERING_INFO};
-            dri1.renderArea = {{0, 0}, {W, H}};
-            dri1.layerCount = 1;
-            dri1.colorAttachmentCount = 2;
-            dri1.pColorAttachments = decAtts1;
-            vkCmdBeginRendering(cmd, &dri1);
+            VkRenderingInfo dri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+            dri.renderArea = {{0, 0}, {W, H}};
+            dri.layerCount = 1;
+            dri.colorAttachmentCount = 3;
+            dri.pColorAttachments = decAtts;
+            dri.pDepthAttachment = &decDep;
+            vkCmdBeginRendering(cmd, &dri);
 
             setViewportScissor(cmd, W, H);
             VkDescriptorSet decSets[2] = {frame.set0, set1Decal};
@@ -5338,49 +6219,34 @@ struct VulkanRenderer::Impl {
             vkCmdDrawIndexed(cmd, meshSlices[decalCubeIdx].indexCount, activeDecalCount,
                              meshSlices[decalCubeIdx].firstIndex, meshSlices[decalCubeIdx].vertexOffset, 0);
             vkCmdEndRendering(cmd);
-
-            syncGbufColorAttach();
-
-            // Sub-pass 3b-2: Blend AO (MIN), Roughness (MIN), Metallic & Clearcoat (MAX)
-            VkRenderingAttachmentInfo decAtts2[3]{};
-            decAtts2[0] = decAtts1[0];
-            decAtts2[1] = decAtts1[1];
-            decAtts2[2].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-            decAtts2[2].imageView = gbufMaterial.view;
-            decAtts2[2].imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-            decAtts2[2].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-            decAtts2[2].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-
-            VkRenderingInfo dri2{VK_STRUCTURE_TYPE_RENDERING_INFO};
-            dri2.renderArea = {{0, 0}, {W, H}};
-            dri2.layerCount = 1;
-            dri2.colorAttachmentCount = 3;
-            dri2.pColorAttachments = decAtts2;
-            vkCmdBeginRendering(cmd, &dri2);
-
-            setViewportScissor(cmd, W, H);
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeDecalPbrProps);
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layoutSet0Set1Push, 0, 2, decSets, 0, nullptr);
-            vkCmdBindVertexBuffers(cmd, 0, 1, &vertexBuffer.buffer, &vbOffset);
-            vkCmdBindIndexBuffer(cmd, indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
-            vkCmdPushConstants(cmd, layoutSet0Set1Push, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &decPc);
-            vkCmdDrawIndexed(cmd, meshSlices[decalCubeIdx].indexCount, activeDecalCount,
-                             meshSlices[decalCubeIdx].firstIndex, meshSlices[decalCubeIdx].vertexOffset, 0);
-            vkCmdEndRendering(cmd);
         }
 
-        // Transition G-Buffer & Depth -> SHADER_READ_ONLY_OPTIMAL
-        const VkPipelineStageFlags2 readStages = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
-        transitionImage(cmd, gbufAlbedo,   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, readStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-        transitionImage(cmd, gbufNormal,   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, readStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-        transitionImage(cmd, gbufMaterial, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, readStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-        transitionImage(cmd, gbufVelocity, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, readStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-        transitionImage(cmd, depthTex,     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, readStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
+        // Batched transition of G-Buffer & Depth -> SHADER_READ_ONLY_OPTIMAL
+        {
+            const VkPipelineStageFlags2 readStages = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+            const bool decalsRan = (depthTex.layout == VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL);
+            VkImageMemoryBarrier2 gbufPost[5] = {
+                makeImageBarrier(gbufAlbedo,   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, readStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT),
+                makeImageBarrier(gbufNormal,   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, readStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT),
+                makeImageBarrier(gbufMaterial, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, readStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT),
+                makeImageBarrier(gbufVelocity, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, readStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT),
+                makeImageBarrier(depthTex,     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                 decalsRan ? (VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT)
+                                           : VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                                 decalsRan ? 0 : VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                                 readStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                                 VK_IMAGE_ASPECT_DEPTH_BIT)
+            };
+            flushImageBarriers(cmd, gbufPost, 5);
+        }
 
         // --------------------------------------------------------------------
-        // PASS 4: Compute — SSAO -> SSAO Bilateral Blur -> SSSS Contact Shadows
+        // PASS 4: Compute — Half-Res VBAO w/ Bent Normals -> 2-Pass Separable Blur -> SDSM Reduce
         // --------------------------------------------------------------------
-        // 4a. SSAO -> ssaoRaw
+        const uint32_t aoW = ssaoRaw.width;
+        const uint32_t aoH = ssaoRaw.height;
+
+        // 4a. Half-Res VBAO + Bent Normals -> ssaoRaw (RGBA16F)
         transitionImage(cmd, ssaoRaw, VK_IMAGE_LAYOUT_GENERAL,
                         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
                         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
@@ -5388,27 +6254,61 @@ struct VulkanRenderer::Impl {
         {
             VkDescriptorSet sets[3] = {frame.set0, set1SsaoGen, set2SsaoRaw};
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeSsao.layout, 0, 3, sets, 0, nullptr);
-            vkCmdDispatch(cmd, divUp(W, pipeSsao.localSizeX), divUp(H, pipeSsao.localSizeY), 1);
+            vkCmdDispatch(cmd, divUp(aoW, pipeSsao.localSizeX), divUp(aoH, pipeSsao.localSizeY), 1);
         }
-        transitionImage(cmd, ssaoRaw, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        {
+            VkImageMemoryBarrier2 aoB1[2] = {
+                makeImageBarrier(ssaoRaw, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                 VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                                 VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT),
+                makeImageBarrier(ssaoTemp, VK_IMAGE_LAYOUT_GENERAL,
+                                 VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, 0,
+                                 VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT)
+            };
+            flushImageBarriers(cmd, aoB1, 2);
+        }
 
-        // 4b. SSAO Blur -> ssaoBlur
-        transitionImage(cmd, ssaoBlur, VK_IMAGE_LAYOUT_GENERAL,
-                        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
-                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        // 4b-1. Separable Bilateral Blur Horizontal (cascadeIndex = 0): ssaoRaw -> ssaoTemp
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeSsaoBlur.pipeline);
         {
-            VkDescriptorSet sets[3] = {frame.set0, set1SsaoBlur, set2SsaoBlur};
+            VkDescriptorSet sets[3] = {frame.set0, set1SsaoBlurH, set2SsaoTemp};
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeSsaoBlur.layout, 0, 3, sets, 0, nullptr);
-            vkCmdDispatch(cmd, divUp(W, pipeSsaoBlur.localSizeX), divUp(H, pipeSsaoBlur.localSizeY), 1);
+            PushDraw blurPc{};
+            blurPc.cascadeIndex = 0u;
+            vkCmdPushConstants(cmd, pipeSsaoBlur.layout, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &blurPc);
+            vkCmdDispatch(cmd, divUp(aoW, pipeSsaoBlur.localSizeX), divUp(aoH, pipeSsaoBlur.localSizeY), 1);
+        }
+        {
+            VkImageMemoryBarrier2 aoB2[2] = {
+                makeImageBarrier(ssaoTemp, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                 VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                                 VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT),
+                makeImageBarrier(ssaoBlur, VK_IMAGE_LAYOUT_GENERAL,
+                                 VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
+                                 VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT)
+            };
+            flushImageBarriers(cmd, aoB2, 2);
+        }
+
+        // 4b-2. Separable Bilateral Blur Vertical (cascadeIndex = 1): ssaoTemp -> ssaoBlur
+        {
+            VkDescriptorSet sets[3] = {frame.set0, set1SsaoBlurV, set2SsaoBlur};
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeSsaoBlur.layout, 0, 3, sets, 0, nullptr);
+            PushDraw blurPc{};
+            blurPc.cascadeIndex = 1u;
+            vkCmdPushConstants(cmd, pipeSsaoBlur.layout, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &blurPc);
+            vkCmdDispatch(cmd, divUp(aoW, pipeSsaoBlur.localSizeX), divUp(aoH, pipeSsaoBlur.localSizeY), 1);
         }
         transitionImage(cmd, ssaoBlur, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
                         VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 
-        // 4c. GPU Depth-Buffer Analysis for SDSM (writes minSceneDepth / maxSceneDepth into exposureSSBO)
+        // 4c. GPU Depth-Buffer Analysis for SDSM (C++ #2: explicit barrier before writing exposureSSBO!)
+        bufferBarrier(cmd, exposureSSBO.buffer, exposureSSBO.size,
+                      VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                      VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_TRANSFER_READ_BIT,
+                      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                      VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeCsmDepthReduce.pipeline);
         {
             VkDescriptorSet sets[2] = {frame.set0, set1SsaoGen};
@@ -5417,8 +6317,8 @@ struct VulkanRenderer::Impl {
         }
         bufferBarrier(cmd, exposureSSBO.buffer, exposureSSBO.size,
                       VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_HOST_BIT,
-                      VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_HOST_READ_BIT);
+                      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                      VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
 
         // Helper for Fullscreen Triangle Graphics Passes
         auto runFullscreenPass = [&](GpuImage& dst, VkPipeline pipe, VkPipelineLayout layout,
@@ -5454,7 +6354,7 @@ struct VulkanRenderer::Impl {
         };
 
         // --------------------------------------------------------------------
-        // PASS 5: Graphics — Deferred PBR Lighting -> hdrLit
+        // PASS 5: Graphics — Deferred PBR Lighting -> hdrLit (B10G11R11)
         // --------------------------------------------------------------------
         runFullscreenPass(hdrLit, pipeDeferredLighting, layoutSet0Set1Push, set1Deferred);
         transitionImage(cmd, hdrLit, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
@@ -5462,7 +6362,7 @@ struct VulkanRenderer::Impl {
                         VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 
         // --------------------------------------------------------------------
-        // PASS 6: Graphics — Screen-Space Reflections (SSR) -> ssrTex
+        // PASS 6: Graphics — Half-Res Screen-Space Reflections (SSR) -> ssrTex
         // --------------------------------------------------------------------
         runFullscreenPass(ssrTex, pipeSsr, layoutSet0Set1Push, set1Ssr);
         transitionImage(cmd, ssrTex, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
@@ -5483,28 +6383,70 @@ struct VulkanRenderer::Impl {
         runFullscreenPass(hdrComposite, pipeVolumetricSkyFog, layoutSet0Set1Push, set1Volumetric[taaCurr]);
 
         // --------------------------------------------------------------------
-        // PASS 8: Graphics — Gerstner Ocean & Harbor Water onto hdrComposite
-        // (Reads hdrLit + sceneDepthCopy; writes hdrComposite + depthTex!)
+        // PASS 8: Graphics — Conditional FFT Ocean & Harbor Water (2 MRTs: hdrComposite + gbufVelocity!)
+        //         Conditional depthTex -> sceneDepthCopy copy ONLY when water actually renders!
         // --------------------------------------------------------------------
-        transitionImageRaw(cmd, hdrComposite.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                           VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                           VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                           VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                           VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                           VK_IMAGE_ASPECT_COLOR_BIT);
-        transitionImage(cmd, depthTex, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
-                        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                        VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-                        VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-                        VK_IMAGE_ASPECT_DEPTH_BIT);
-
         const uint32_t waterMeshIdx = static_cast<uint32_t>(MeshID::WaterGrid);
-        if (settings.enableWater && waterProjectedVisible && waterInstCount > 0 && meshSlices[waterMeshIdx].indexCount > 0) {
-            VkRenderingAttachmentInfo colAtt{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-            colAtt.imageView = hdrComposite.view;
-            colAtt.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-            colAtt.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-            colAtt.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        const bool drawWater = settings.enableWater && waterProjectedVisible &&
+                               waterInstCount > 0 && meshSlices[waterMeshIdx].indexCount > 0;
+        if (drawWater) {
+            // Conditional opaque scene depth copy for underwater refraction (C++ #3: include COMPUTE_SHADER in srcStage!)
+            {
+                VkImageMemoryBarrier2 copyPre[2] = {
+                    makeImageBarrier(depthTex, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
+                                     VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
+                                     VK_IMAGE_ASPECT_DEPTH_BIT),
+                    makeImageBarrier(sceneDepthCopy, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                     VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
+                                     VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                     VK_IMAGE_ASPECT_DEPTH_BIT)
+                };
+                flushImageBarriers(cmd, copyPre, 2);
+            }
+            {
+                VkImageCopy cp{};
+                cp.srcSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
+                cp.dstSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
+                cp.extent = {W, H, 1};
+                vkCmdCopyImage(cmd, depthTex.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                               sceneDepthCopy.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &cp);
+            }
+            {
+                VkImageMemoryBarrier2 waterPre[4] = {
+                    makeImageBarrier(sceneDepthCopy, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                     VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                     VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                                     VK_IMAGE_ASPECT_DEPTH_BIT),
+                    makeImageBarrier(depthTex, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                                     VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
+                                     VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                                     VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                                     VK_IMAGE_ASPECT_DEPTH_BIT),
+                    makeImageBarrier(hdrComposite, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                     VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                                     VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                     VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT),
+                    makeImageBarrier(gbufVelocity, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                     VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, 0,
+                                     VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                     VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT)
+                };
+                flushImageBarriers(cmd, waterPre, 4);
+            }
+
+            VkRenderingAttachmentInfo colAtts[2]{};
+            colAtts[0].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+            colAtts[0].imageView = hdrComposite.view;
+            colAtts[0].imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            colAtts[0].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+            colAtts[0].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+
+            colAtts[1].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+            colAtts[1].imageView = gbufVelocity.view;
+            colAtts[1].imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            colAtts[1].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+            colAtts[1].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
 
             VkRenderingAttachmentInfo depAtt{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
             depAtt.imageView = depthTex.view;
@@ -5515,8 +6457,8 @@ struct VulkanRenderer::Impl {
             VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
             ri.renderArea = {{0, 0}, {W, H}};
             ri.layerCount = 1;
-            ri.colorAttachmentCount = 1;
-            ri.pColorAttachments = &colAtt;
+            ri.colorAttachmentCount = 2;
+            ri.pColorAttachments = colAtts;
             ri.pDepthAttachment = &depAtt;
             vkCmdBeginRendering(cmd, &ri);
 
@@ -5533,34 +6475,62 @@ struct VulkanRenderer::Impl {
             vkCmdDrawIndexed(cmd, meshSlices[waterMeshIdx].indexCount, waterInstCount,
                              meshSlices[waterMeshIdx].firstIndex, meshSlices[waterMeshIdx].vertexOffset, 0);
             vkCmdEndRendering(cmd);
+
+            // Transition hdrComposite, gbufVelocity, and depthTex -> SHADER_READ_ONLY_OPTIMAL for TAA, AutoExposure & PostFX
+            VkImageMemoryBarrier2 waterPost[3] = {
+                makeImageBarrier(hdrComposite, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                 VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                                 VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT),
+                makeImageBarrier(gbufVelocity, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                 VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                                 VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT),
+                makeImageBarrier(depthTex, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                 VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                                 VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                                 VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                                 VK_IMAGE_ASPECT_DEPTH_BIT)
+            };
+            flushImageBarriers(cmd, waterPost, 3);
+        } else {
+            transitionImage(cmd, hdrComposite, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         }
 
         // --------------------------------------------------------------------
-        // PASS 9: Graphics — HDR Billboard Particles onto hdrComposite
+        // PASS 10: Graphics — Temporal Anti-Aliasing (TAA) -> taaHistory[taaCurr]
+        // --------------------------------------------------------------------
+        runFullscreenPass(taaHistory[taaCurr], pipeTaa, layoutSet0Set1Push, set1Taa[taaCurr]);
+
+        // --------------------------------------------------------------------
+        // PASS 9: Graphics — HDR Billboard Particles Rendered AFTER TAA onto taaHistory[taaCurr]!
+        //         (Unjittered particles: crisp rain/sparks/muzzle flashes with ZERO TAA smear!)
         // --------------------------------------------------------------------
         if (particleCount > 0) {
-            transitionImageRaw(cmd, hdrComposite.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                               VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                               VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                               VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                               VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                               VK_IMAGE_ASPECT_COLOR_BIT);
-            transitionImageRaw(cmd, depthTex.image, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
-                               VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
-                               VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-                               VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT,
-                               VK_IMAGE_ASPECT_DEPTH_BIT);
+            VkImageMemoryBarrier2 partPre[2] = {
+                makeImageBarrier(taaHistory[taaCurr], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                 VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                                 VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                 VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT),
+                makeImageBarrier(depthTex, VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL,
+                                 VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
+                                 VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                                 VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT,
+                                 VK_IMAGE_ASPECT_DEPTH_BIT)
+            };
+            flushImageBarriers(cmd, partPre, 2);
+
             VkRenderingAttachmentInfo colAtt{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-            colAtt.imageView = hdrComposite.view;
+            colAtt.imageView = taaHistory[taaCurr].view;
             colAtt.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             colAtt.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
             colAtt.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
 
             VkRenderingAttachmentInfo depAtt{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
             depAtt.imageView = depthTex.view;
-            depAtt.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+            depAtt.imageLayout = VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL;
             depAtt.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-            depAtt.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            depAtt.storeOp = VK_ATTACHMENT_STORE_OP_NONE;
 
             VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
             ri.renderArea = {{0, 0}, {W, H}};
@@ -5577,28 +6547,29 @@ struct VulkanRenderer::Impl {
             vkCmdBindVertexBuffers(cmd, 0, 1, &frame.particleVB.buffer, &pOff);
             vkCmdDraw(cmd, 6, particleCount, 0, 0);
             vkCmdEndRendering(cmd);
+
+            VkImageMemoryBarrier2 partPost[2] = {
+                makeImageBarrier(taaHistory[taaCurr], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                 VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                                 VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                                 VK_ACCESS_2_SHADER_SAMPLED_READ_BIT),
+                makeImageBarrier(depthTex, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                 VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                                 VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT,
+                                 VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                                 VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                                 VK_IMAGE_ASPECT_DEPTH_BIT)
+            };
+            flushImageBarriers(cmd, partPost, 2);
+        } else {
+            transitionImage(cmd, taaHistory[taaCurr], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                            VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         }
 
-        // Transition hdrComposite & depthTex -> SHADER_READ_ONLY_OPTIMAL for TAA & PostFX
-        transitionImage(cmd, hdrComposite, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-        transitionImage(cmd, depthTex, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                        VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-                        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                        VK_IMAGE_ASPECT_DEPTH_BIT);
-
         // --------------------------------------------------------------------
-        // PASS 10: Graphics — Temporal Anti-Aliasing (TAA) -> taaHistory[curr]
-        // --------------------------------------------------------------------
-        runFullscreenPass(taaHistory[taaCurr], pipeTaa, layoutSet0Set1Push, set1Taa[taaCurr]);
-        transitionImage(cmd, taaHistory[taaCurr], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-                        VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-
-        // --------------------------------------------------------------------
-        // PASS 11: Compute Auto-Exposure + 4-Level Dual-Kawase Bloom Chain
+        // PASS 11: Compute Auto-Exposure (w/ 5-tap sunVisibility!) + 6-Mip Dual-Kawase Bloom Chain
         // --------------------------------------------------------------------
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeAutoExposure.pipeline);
         {
@@ -5609,11 +6580,21 @@ struct VulkanRenderer::Impl {
             vkCmdPushConstants(cmd, pipeAutoExposure.layout, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &pae);
             vkCmdDispatch(cmd, 1, 1, 1);
         }
+        // C++ #2: Make exposureSSBO visible to PostFX fragment shader + transfer copy into race-free per-frame readback buffer!
         bufferBarrier(cmd, exposureSSBO.buffer, exposureSSBO.size,
                       VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                      VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+                      VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                      VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT);
+        {
+            VkBufferCopy expCopy{};
+            expCopy.size = sizeof(ExposureBuffer);
+            vkCmdCopyBuffer(cmd, exposureSSBO.buffer, frame.exposureReadbackSSBO.buffer, 1, &expCopy);
+        }
+        bufferBarrier(cmd, frame.exposureReadbackSSBO.buffer, frame.exposureReadbackSSBO.size,
+                      VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                      VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
 
-        // Bloom Downsample (4 steps)
+        // Bloom Downsample (6 steps)
         for (uint32_t i = 0; i < BLOOM_MIP_COUNT; ++i) {
             const uint32_t srcW = (i == 0) ? W : bloomMip[i - 1].width;
             const uint32_t srcH = (i == 0) ? H : bloomMip[i - 1].height;
@@ -5629,7 +6610,7 @@ struct VulkanRenderer::Impl {
                             VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         }
 
-        // Bloom Upsample (3 steps, additive blend)
+        // Bloom Upsample (5 steps, additive blend)
         for (int i = static_cast<int>(BLOOM_MIP_COUNT) - 2; i >= 0; --i) {
             const uint32_t srcIdx = static_cast<uint32_t>(i + 1);
             const uint32_t dstIdx = static_cast<uint32_t>(i);
@@ -5645,14 +6626,26 @@ struct VulkanRenderer::Impl {
         }
 
         // --------------------------------------------------------------------
-        // PASS 12: Graphics — Post FX (Tonemap + Bloom + Lens Flare) -> Swapchain / Offscreen Target
+        // PASS 12 (+ Merged Pass 13 HUD when Wireframe is Off!):
+        // Post FX (Tonemap + 6-Mip Bloom + Lens Flare) -> Swapchain / Offscreen Target
         // --------------------------------------------------------------------
-        transitionImageRaw(cmd, swapchainImages[imageIndex], swapchainLayouts[imageIndex],
-                           VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                           VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT, 0,
-                           VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                           VK_IMAGE_ASPECT_COLOR_BIT);
-        swapchainLayouts[imageIndex] = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        {
+            // C++ #3: Windowed swapchain acquire waits on COLOR_ATTACHMENT_OUTPUT_BIT -> match exact srcStage!
+            const VkPipelineStageFlags2 swapSrcStage = headless
+                ? ((swapchainLayouts[imageIndex] == VK_IMAGE_LAYOUT_UNDEFINED)
+                       ? VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT
+                       : (VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT))
+                : VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+            transitionImageRaw(cmd, swapchainImages[imageIndex], swapchainLayouts[imageIndex],
+                               VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                               swapSrcStage, 0,
+                               VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                               VK_IMAGE_ASPECT_COLOR_BIT);
+            swapchainLayouts[imageIndex] = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        }
+
+        const bool drawWireframe = (settings.wireframeMode != WireframeMode::Off) && fillModeNonSolidSupported &&
+                                   pipeWireMesh && pipeWireTerrain && pipeWireWater;
 
         {
             VkRenderingAttachmentInfo att{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
@@ -5673,14 +6666,21 @@ struct VulkanRenderer::Impl {
             VkDescriptorSet sets[2] = {frame.set0, set1PostFx[taaCurr]};
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layoutSet0Set1Push, 0, 2, sets, 0, nullptr);
             vkCmdDraw(cmd, 3, 1, 0, 0);
+
+            // CPU #14: Merge PostFX + HUD into ONE render pass when wireframe is off (zero mid-pass barrier!)
+            if (!drawWireframe && hudVertCount > 0) {
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeHud);
+                VkDeviceSize hudOff = 0;
+                vkCmdBindVertexBuffers(cmd, 0, 1, &frame.hudVB.buffer, &hudOff);
+                vkCmdDraw(cmd, hudVertCount, 1, 0, 0);
+            }
             vkCmdEndRendering(cmd);
         }
 
         // --------------------------------------------------------------------
-        // PASS 12b: Graphics — World Wireframe View (Mode 1: Pure Wireframe | Mode 2: Dark Magenta Overlay)
+        // PASS 12b + 13 (Only when Wireframe Mode is active): Wireframe World + HUD
         // --------------------------------------------------------------------
-        if (settings.wireframeMode != WireframeMode::Off && fillModeNonSolidSupported &&
-            pipeWireMesh && pipeWireTerrain && pipeWireWater) {
+        if (drawWireframe) {
             const bool isOverlay = (settings.wireframeMode == WireframeMode::MagentaOverlay);
 
             transitionImageRaw(cmd, swapchainImages[imageIndex], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
@@ -5690,7 +6690,7 @@ struct VulkanRenderer::Impl {
                                VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                                VK_IMAGE_ASPECT_COLOR_BIT);
             transitionImage(cmd, depthTex, VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL,
-                            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
                             VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
                             VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT,
                             VK_IMAGE_ASPECT_DEPTH_BIT);
@@ -5735,21 +6735,20 @@ struct VulkanRenderer::Impl {
                                  meshSlices[terrainMeshIdx].firstIndex, meshSlices[terrainMeshIdx].vertexOffset, 0);
             }
 
-            // 2. All Instanced City, Buildings, Roads, Bridges, Vehicles, Skinned Characters & Props Wireframe
+            // 2. Frustum-Culled Instanced City, Buildings, Roads, Bridges, Vehicles, Characters & Props Wireframe
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeWireMesh);
             for (uint32_t m = 0; m < static_cast<uint32_t>(MeshID::Count); ++m) {
-                if (bucketTotalCount[m] == 0 || meshSlices[m].indexCount == 0) continue;
+                if (bucketCamCount[m] == 0 || meshSlices[m].indexCount == 0) continue;
                 PushDraw mp{};
                 mp.instanceOffset = bucketOffset[m];
                 mp.param0 = wireModeParam;
                 vkCmdPushConstants(cmd, layoutSet0Push, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &mp);
-                vkCmdDrawIndexed(cmd, meshSlices[m].indexCount, bucketTotalCount[m],
+                vkCmdDrawIndexed(cmd, meshSlices[m].indexCount, bucketCamCount[m],
                                  meshSlices[m].firstIndex, meshSlices[m].vertexOffset, 0);
             }
 
             // 3. Simulated Screen-Space Projected FFT Ocean Water Wireframe
-            const uint32_t waterMeshIdx = static_cast<uint32_t>(MeshID::WaterGrid);
-            if (settings.enableWater && waterProjectedVisible && waterInstCount > 0 && meshSlices[waterMeshIdx].indexCount > 0) {
+            if (drawWater) {
                 vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeWireWater);
                 PushDraw wp{};
                 wp.instanceOffset = waterInstOffset;
@@ -5764,39 +6763,37 @@ struct VulkanRenderer::Impl {
             transitionImage(cmd, depthTex, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                             VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
                             VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT,
-                            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                            VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
                             VK_IMAGE_ASPECT_DEPTH_BIT);
-        }
 
-        // --------------------------------------------------------------------
-        // PASS 13: Graphics — 2D Vector + 5x7 Pixel Font HUD -> Swapchain
-        // --------------------------------------------------------------------
-        if (hudVertCount > 0) {
-            transitionImageRaw(cmd, swapchainImages[imageIndex], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                               VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                               VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                               VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                               VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                               VK_IMAGE_ASPECT_COLOR_BIT);
-            VkRenderingAttachmentInfo att{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-            att.imageView = swapchainImageViews[imageIndex];
-            att.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-            att.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-            att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            if (hudVertCount > 0) {
+                transitionImageRaw(cmd, swapchainImages[imageIndex], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                   VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                   VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                                   VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                   VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                                   VK_IMAGE_ASPECT_COLOR_BIT);
+                VkRenderingAttachmentInfo att{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+                att.imageView = swapchainImageViews[imageIndex];
+                att.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                att.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+                att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
 
-            VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
-            ri.renderArea = {{0, 0}, {W, H}};
-            ri.layerCount = 1;
-            ri.colorAttachmentCount = 1;
-            ri.pColorAttachments = &att;
-            vkCmdBeginRendering(cmd, &ri);
+                VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+                ri.renderArea = {{0, 0}, {W, H}};
+                ri.layerCount = 1;
+                ri.colorAttachmentCount = 1;
+                ri.pColorAttachments = &att;
+                vkCmdBeginRendering(cmd, &ri);
 
-            setViewportScissor(cmd, W, H);
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeHud);
-            VkDeviceSize hudOff = 0;
-            vkCmdBindVertexBuffers(cmd, 0, 1, &frame.hudVB.buffer, &hudOff);
-            vkCmdDraw(cmd, hudVertCount, 1, 0, 0);
-            vkCmdEndRendering(cmd);
+                setViewportScissor(cmd, W, H);
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeHud);
+                VkDeviceSize hudOff = 0;
+                vkCmdBindVertexBuffers(cmd, 0, 1, &frame.hudVB.buffer, &hudOff);
+                vkCmdDraw(cmd, hudVertCount, 1, 0, 0);
+                vkCmdEndRendering(cmd);
+            }
         }
 
         const bool doReadback = headless && captureNextFrame && offscreenReadbackBuf.buffer && offscreenReadbackBuf.mapped;
@@ -5822,6 +6819,9 @@ struct VulkanRenderer::Impl {
 
             if (!vkCheck(vkEndCommandBuffer(cmd), "vkEndCommandBuffer")) return false;
 
+            // C++ #25: Reset fence immediately before vkQueueSubmit (never leave fence unsignaled on earlier error!)
+            vkResetFences(device, 1, &frame.inFlightFence);
+
             VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
             submit.commandBufferCount = 1;
             submit.pCommandBuffers = &cmd;
@@ -5829,7 +6829,7 @@ struct VulkanRenderer::Impl {
 
             if (doReadback) {
                 vkWaitForFences(device, 1, &frame.inFlightFence, VK_TRUE, UINT64_MAX);
-                hasCapturedFrame = true;
+                copyReadbackToLastCaptured();
                 captureNextFrame = false;
             }
         } else {
@@ -5869,6 +6869,9 @@ struct VulkanRenderer::Impl {
 
             if (!vkCheck(vkEndCommandBuffer(cmd), "vkEndCommandBuffer")) return false;
 
+            // C++ #25: Reset fence immediately before vkQueueSubmit
+            vkResetFences(device, 1, &frame.inFlightFence);
+
             // Submit & Present
             VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
             VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
@@ -5881,9 +6884,10 @@ struct VulkanRenderer::Impl {
             submit.pSignalSemaphores = &swapchainRenderFinished[imageIndex];
             if (!vkCheck(vkQueueSubmit(graphicsQueue, 1, &submit, frame.inFlightFence), "vkQueueSubmit")) return false;
 
+            // C++ #10: Copy captured screenshot to CPU memory BEFORE vkQueuePresentKHR (survives swapchain recreation!)
             if (doWindowReadback) {
                 vkWaitForFences(device, 1, &frame.inFlightFence, VK_TRUE, UINT64_MAX);
-                hasCapturedFrame = true;
+                copyReadbackToLastCaptured();
                 captureNextFrame = false;
             }
 
@@ -5976,62 +6980,62 @@ struct VulkanRenderer::Impl {
                         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
                         sampleStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 
-        // 4. Startup 3-Cascade 1024x1024x3 Tessendorf/JONSWAP Ocean FFT Initial Spectrum h0(k) + Zero Ripple Buffers!
-        transitionImage(cmd, oceanH0Tex, VK_IMAGE_LAYOUT_GENERAL,
-                        VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
-                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-        transitionImage(cmd, oceanFftTemp0, VK_IMAGE_LAYOUT_GENERAL,
-                        VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
-                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-        transitionImage(cmd, oceanFftTemp1, VK_IMAGE_LAYOUT_GENERAL,
-                        VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
-                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        // 4. Startup 3-Cascade 256x256x3 Tessendorf/JONSWAP Ocean FFT Initial Spectrum h0(k) + Zero Ripple Buffers!
+        {
+            VkImageMemoryBarrier2 oceanInitB[3] = {
+                makeImageBarrier(oceanH0Tex, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT),
+                makeImageBarrier(oceanFftTemp0, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT),
+                makeImageBarrier(oceanFftTemp1, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT)
+            };
+            flushImageBarriers(cmd, oceanInitB, 3);
+        }
 
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeOceanFftInit.pipeline);
         {
             VkDescriptorSet sets[2] = {frames[0].set0, set2OceanFft};
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeOceanFftInit.layout, 0, 2, sets, 0, nullptr);
-            vkCmdDispatch(cmd, OCEAN_FFT_SIZE / 8u, OCEAN_FFT_SIZE / 8u, 3u);
+            vkCmdDispatch(cmd,
+                          divUp(OCEAN_FFT_SIZE, pipeOceanFftInit.localSizeX),
+                          divUp(OCEAN_FFT_SIZE, pipeOceanFftInit.localSizeY),
+                          3u);
         }
 
         VkClearColorValue zeroClear{};
         VkImageSubresourceRange arrRange{VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 3u};
         VkImageSubresourceRange arrNormRange{VK_IMAGE_ASPECT_COLOR_BIT, 0u, OCEAN_NORM_MIPS, 0u, 3u};
         VkImageSubresourceRange singleRange{VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u};
-        transitionImage(cmd, oceanDispArray, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                        VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
-                        VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-        transitionImage(cmd, oceanNormFoamArray, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                        VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
-                        VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-        transitionImage(cmd, oceanRipplePrev, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                        VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
-                        VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-        transitionImage(cmd, oceanRippleCurr, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                        VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
-                        VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        {
+            VkImageMemoryBarrier2 clrPre[4] = {
+                makeImageBarrier(oceanDispArray, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT),
+                makeImageBarrier(oceanNormFoamArray, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT),
+                makeImageBarrier(oceanRippleTex[0], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT),
+                makeImageBarrier(oceanRippleTex[1], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT)
+            };
+            flushImageBarriers(cmd, clrPre, 4);
+        }
         vkCmdClearColorImage(cmd, oceanDispArray.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zeroClear, 1, &arrRange);
         vkCmdClearColorImage(cmd, oceanNormFoamArray.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zeroClear, 1, &arrNormRange);
-        vkCmdClearColorImage(cmd, oceanRipplePrev.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zeroClear, 1, &singleRange);
-        vkCmdClearColorImage(cmd, oceanRippleCurr.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zeroClear, 1, &singleRange);
+        vkCmdClearColorImage(cmd, oceanRippleTex[0].image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zeroClear, 1, &singleRange);
+        vkCmdClearColorImage(cmd, oceanRippleTex[1].image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zeroClear, 1, &singleRange);
 
         const VkPipelineStageFlags2 oceanSampleStages =
             VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
-        transitionImage(cmd, oceanDispArray, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                        VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                        oceanSampleStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-        transitionImage(cmd, oceanNormFoamArray, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                        VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                        oceanSampleStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-        transitionImage(cmd, oceanRipplePrev, VK_IMAGE_LAYOUT_GENERAL,
-                        VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        transitionImage(cmd, oceanRippleCurr, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                        VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                        oceanSampleStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        {
+            VkImageMemoryBarrier2 clrPost[4] = {
+                makeImageBarrier(oceanDispArray, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, oceanSampleStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT),
+                makeImageBarrier(oceanNormFoamArray, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, oceanSampleStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT),
+                makeImageBarrier(oceanRippleTex[0], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, oceanSampleStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT),
+                makeImageBarrier(oceanRippleTex[1], VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT)
+            };
+            flushImageBarriers(cmd, clrPost, 4);
+        }
+        rippleCurrIdx = 0u;
+        rippleAccum = 0.0f;
+        rippleSimInitialized = false;
+        oceanFftInitialized = false;
 
         if (!endOneTimeCommands(cmd)) return false;
-        logMsg("Baked SIGGRAPH Nubis Volumetric Cloud LUTs (128^3 Perlin-Worley + 64^3 Worley/Curl + 512^2 Weather), 1024^2 Wetness Map & 3-Cascade 1024^2x3 FFT Ocean Spectrum.");
+        logMsg("Baked SIGGRAPH Nubis Volumetric Cloud LUTs (128^3 Perlin-Worley + 64^3 Worley/Curl + 512^2 Weather), 1024^2 Wetness Map & 3-Cascade 256^2x3 FFT Ocean Spectrum.");
         return true;
     }
 
@@ -6062,6 +7066,7 @@ struct VulkanRenderer::Impl {
             destroyBuffer(f.rvtBakeJobsSSBO);
             destroyBuffer(f.rvtPageTableStaging);
             destroyBuffer(f.oceanInteractorSSBO);
+            destroyBuffer(f.exposureReadbackSSBO);
             destroyBuffer(f.particleVB);
             destroyBuffer(f.hudVB);
         }
@@ -6099,8 +7104,8 @@ struct VulkanRenderer::Impl {
         destroyImage(oceanFftTemp1);
         destroyImage(oceanDispArray);
         destroyImage(oceanNormFoamArray);
-        destroyImage(oceanRipplePrev);
-        destroyImage(oceanRippleCurr);
+        destroyImage(oceanRippleTex[0]);
+        destroyImage(oceanRippleTex[1]);
         destroyImage(assetAlbedoArray);
         destroyImage(dummyWhiteTex);
         destroyImage(dummyBlackTex);
@@ -6157,7 +7162,7 @@ VulkanRenderer::~VulkanRenderer() {
     m_impl = nullptr;
 }
 
-bool VulkanRenderer::init(HWND hwnd, uint32_t width, uint32_t height, const CityWorld& city) {
+bool VulkanRenderer::init(HWND hwnd, uint32_t width, uint32_t height, CityWorld& city) {
     RendererConfig cfg{};
     cfg.hwnd = hwnd;
     cfg.width = width;
@@ -6167,7 +7172,7 @@ bool VulkanRenderer::init(HWND hwnd, uint32_t width, uint32_t height, const City
     return init(cfg, city);
 }
 
-bool VulkanRenderer::init(const RendererConfig& cfg, const CityWorld& city) {
+bool VulkanRenderer::init(const RendererConfig& cfg, CityWorld& city) {
     m_impl->hwnd = cfg.hwnd;
     m_impl->width = std::max(1u, cfg.width);
     m_impl->height = std::max(1u, cfg.height);
@@ -6202,27 +7207,13 @@ void VulkanRenderer::requestCaptureNextFrame() {
 }
 
 bool VulkanRenderer::captureLastFrameRGBA(std::vector<uint8_t>& outRgba, uint32_t& outW, uint32_t& outH) const {
-    if (!m_impl || !m_impl->hasCapturedFrame || !m_impl->offscreenReadbackBuf.mapped) {
+    if (!m_impl || !m_impl->hasCapturedFrame || m_impl->lastCapturedRgba.empty() ||
+        m_impl->lastCapturedW == 0 || m_impl->lastCapturedH == 0) {
         return false;
     }
-    outW = m_impl->swapchainExtent.width;
-    outH = m_impl->swapchainExtent.height;
-    const size_t pxCount = size_t(outW) * size_t(outH);
-    const size_t bytes = pxCount * 4u;
-    outRgba.resize(bytes);
-    const auto* src = static_cast<const uint8_t*>(m_impl->offscreenReadbackBuf.mapped);
-    const bool isBgra = (m_impl->swapchainFormat == VK_FORMAT_B8G8R8A8_UNORM ||
-                         m_impl->swapchainFormat == VK_FORMAT_B8G8R8A8_SRGB);
-    if (isBgra) {
-        for (size_t p = 0; p < pxCount; ++p) {
-            outRgba[p * 4u + 0u] = src[p * 4u + 2u];
-            outRgba[p * 4u + 1u] = src[p * 4u + 1u];
-            outRgba[p * 4u + 2u] = src[p * 4u + 0u];
-            outRgba[p * 4u + 3u] = 255u;
-        }
-    } else {
-        std::memcpy(outRgba.data(), src, bytes);
-    }
+    outW = m_impl->lastCapturedW;
+    outH = m_impl->lastCapturedH;
+    outRgba = m_impl->lastCapturedRgba;
     return true;
 }
 

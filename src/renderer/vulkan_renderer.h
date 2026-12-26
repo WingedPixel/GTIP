@@ -26,9 +26,13 @@ class VulkanRenderer {
 public:
     VulkanRenderer();
     ~VulkanRenderer();
+    VulkanRenderer(const VulkanRenderer&) = delete;
+    VulkanRenderer& operator=(const VulkanRenderer&) = delete;
+    VulkanRenderer(VulkanRenderer&&) = delete;
+    VulkanRenderer& operator=(VulkanRenderer&&) = delete;
 
-    bool init(HWND hwnd, uint32_t width, uint32_t height, const CityWorld& city);
-    bool init(const RendererConfig& cfg, const CityWorld& city);
+    bool init(HWND hwnd, uint32_t width, uint32_t height, CityWorld& city);
+    bool init(const RendererConfig& cfg, CityWorld& city);
     void shutdown();
     void onResize(uint32_t width, uint32_t height);
 

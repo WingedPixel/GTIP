@@ -9,8 +9,8 @@
 // into two 4096x4096 physical tile caches (Albedo+AO & WorldNormalXZ+Roughness+GrassMask).
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
-layout(set = 1, binding = 0, rgba8) uniform writeonly image2D uOutRvtAlbedo;
-layout(set = 1, binding = 1, rgba8) uniform writeonly image2D uOutRvtNormalRough;
+layout(set = 1, binding = 0, rgba8)  uniform writeonly image2D uOutRvtAlbedo;
+layout(set = 1, binding = 1, rgba16) uniform writeonly image2D uOutRvtNormalRough;
 
 const float RVT_TILE_SIZE   = 256.0;
 const float RVT_TILE_INNER  = 248.0;
@@ -58,7 +58,8 @@ vec2 evalMicroBump(vec2 p, float eps, float strength) {
 
 void sampleTriplanarRockRvt(vec3 worldPos, vec3 N, float macroVar, float mipLod,
                             out vec3 outAlb, out vec3 outWorldBump, out float outRough) {
-    vec3 w = pow(abs(N), vec3(4.0));
+    vec3 n2 = N * N;
+    vec3 w = n2 * n2;
     w /= max(w.x + w.y + w.z, 1e-4);
 
     vec2 uvX = worldPos.zy * vec2(0.11, 0.16);
@@ -128,83 +129,7 @@ void main() {
     float biome = clamp(hm.a, 0.0, 1.0);
     float slope = 1.0 - clamp(N.y, 0.0, 1.0);
 
-    // Exact Nyquist band-limiting per procedural frequency so coarse RVT mips match fine mips' EXACT mean color
-    // (eliminates aliased blocky pebbles & brightness jumps across RVT tile borders!)
-    float texLod = clamp(log2(max(texelMeters * 0.13 * 1024.0, 1.0)), 0.0, 9.0);
-    float detailFade = 1.0 - smoothstep(0.08, 0.36, texelMeters);
-    float fineBand   = 1.0 - smoothstep(0.18, 0.70, texelMeters); // Nyquist limit for 0.45 cycles/m noise
-    float pebbleBand = 1.0 - smoothstep(0.04, 0.18, texelMeters); // Nyquist limit for 2.80 cycles/m pebble grain
-
-    float macroVar = rvtFbm(worldXZ * 0.014);
-    float midVar   = rvtFbm(worldXZ * 0.068 + vec2(17.3, -9.1));
-    float fineVar  = mix(0.5, rvtNoise2D(worldXZ * 0.45), fineBand);
-
-    // 1. Coastal Hillside Grass & Sunlit Meadow (dual rotated scales, anti-tiled & mip-consistent!)
-    vec2 uvGrassA = worldXZ * 0.13;
-    vec2 uvGrassB = mat2(0.7986, 0.6018, -0.6018, 0.7986) * (worldXZ * 0.043) + vec2(4.7, 2.3);
-    vec3 gTexA = textureLod(uAlbedoArray, vec3(uvGrassA, 6.0), texLod).rgb;
-    vec3 gTexB = textureLod(uAlbedoArray, vec3(uvGrassB, 6.0), max(texLod - 1.6, 0.0)).rgb;
-    float gDetail = dot(mix(gTexA, gTexB, 0.50), vec3(0.30, 0.59, 0.11));
-    float gMod = clamp(0.74 + gDetail * 0.56, 0.65, 1.25);
-
-    vec3 lushValleyGrass = vec3(0.24, 0.39, 0.14);
-    vec3 sunlitHillGrass = vec3(0.42, 0.47, 0.20);
-    vec3 dryMeadowPatch  = vec3(0.50, 0.46, 0.25);
-    float dryMask = smoothstep(0.42, 0.78, macroVar) * smoothstep(8.0, 38.0, height);
-    vec3 grassCol = mix(lushValleyGrass, sunlitHillGrass, smoothstep(0.22, 0.78, midVar));
-    grassCol = mix(grassCol, dryMeadowPatch, dryMask * 0.65);
-    vec3 grassAlb = grassCol * gMod * mix(0.86, 1.12, fineVar);
-
-    vec3 gNrmA = textureLod(uNormalArray, vec3(uvGrassA, 6.0), texLod).xyz * 2.0 - 1.0;
-    vec3 gNrmB = textureLod(uNormalArray, vec3(uvGrassB, 6.0), max(texLod - 1.5, 0.0)).xyz * 2.0 - 1.0;
-    vec3 grassNrm = normalize(mix(gNrmA, gNrmB, 0.5) + vec3(evalMicroBump(worldXZ * 2.6, 0.15, 0.14 * detailFade), 0.0));
-    float grassRough = clamp(0.84 + (midVar - 0.5) * 0.12 + dryMask * 0.06, 0.74, 0.96);
-
-    // 2. Urban Carved Building Pad & Courtyard Concrete (0.14 metric scale matches SidewalkBlock!)
-    vec2 uvConc = worldXZ * 0.14;
-    vec3 concTex = textureLod(uAlbedoArray, vec3(uvConc, 1.0), texLod).rgb;
-    vec3 concNrm = textureLod(uNormalArray, vec3(uvConc, 1.0), texLod).xyz * 2.0 - 1.0;
-    vec3 concOrm = textureLod(uOrmArray,    vec3(uvConc, 1.0), texLod).rgb;
-    // Baked urban plaza micro-weathering & mossy expansion seams
-    float mossPatch = smoothstep(0.68, 0.90, midVar) * (1.0 - concOrm.r) * 0.55;
-    vec3 urbanAlb = concTex * mix(vec3(0.80, 0.79, 0.77), vec3(0.96, 0.95, 0.92), macroVar);
-    urbanAlb = mix(urbanAlb, vec3(0.26, 0.34, 0.18), mossPatch);
-    float urbanRough = clamp(concOrm.g * 0.92, 0.62, 0.94);
-
-    // 3. Coastal Beach Sand & Wave-Washed Wet Shoreline
-    float sandRipple = sin(worldXZ.x * 1.4 + worldXZ.y * 0.8 + midVar * 4.5) * 0.04 * detailFade;
-    float sandGrain = rvtNoise2D(worldXZ * 3.8) * 0.08 * detailFade + midVar * 0.10;
-    vec3 drySandAlb = vec3(0.76, 0.68, 0.52) * (0.90 + sandGrain + sandRipple);
-    vec3 wetSandAlb = vec3(0.28, 0.27, 0.22) * (0.88 + sandGrain);
-    float wetFactor = 1.0 - smoothstep(-0.15, 1.35, height);
-    vec3 sandAlb = mix(drySandAlb, wetSandAlb, wetFactor);
-    float sandRough = mix(0.86, 0.20, wetFactor * smoothstep(-1.4, 0.25, height));
-    vec2 sandBump = evalMicroBump(worldXZ * 1.8, 0.12, 0.09 * detailFade);
-    vec3 sandNrm = normalize(vec3(sandBump.x, sandBump.y, 1.0));
-
-    // 3b. Forest Packed-Earth & Gravel Dirt Trails (biome ~ 0.80..1.00, Nyquist band-limited -> ZERO blocky pixels!)
-    float dirtPebble = mix(0.5, rvtNoise2D(worldXZ * 2.8), pebbleBand);
-    float dirtClump  = rvtFbm(worldXZ * 0.22 + vec2(31.4, -19.2));
-    vec3 richEarth   = vec3(0.30, 0.19, 0.11);
-    vec3 dustyTrail  = vec3(0.45, 0.33, 0.20);
-    vec3 pebbleTint  = vec3(0.52, 0.45, 0.36);
-    vec3 dirtAlb = mix(richEarth, dustyTrail, smoothstep(0.22, 0.78, dirtClump));
-    dirtAlb = mix(dirtAlb, pebbleTint, smoothstep(0.74, 0.94, dirtPebble) * 0.28 * pebbleBand);
-    dirtAlb *= mix(0.86, 1.14, fineVar);
-    vec2 dirtBump = evalMicroBump(worldXZ * 2.2, 0.14, 0.20 * pebbleBand)
-                  + evalMicroBump(worldXZ * 0.55, 0.22, 0.12 * detailFade);
-    vec3 dirtNrm = normalize(vec3(dirtBump.x, dirtBump.y, 1.0));
-    float dirtRough = clamp(0.88 + (0.5 - dirtPebble) * 0.12, 0.78, 0.97);
-
-    // 4. Steep Slope / Carved Retaining Embankment Triplanar Bedrock
-    vec3 rockAlb, rockWorldBump;
-    float rockRough;
-    sampleTriplanarRockRvt(worldPos, N, macroVar, texLod, rockAlb, rockWorldBump, rockRough);
-
-    // 5-band artifact-free Biome weights:
-    //   0.00 = seabed, 0.22 = beach sand, 0.46 = urban concrete, 0.74 = grass/forest floor, 1.00 = forest dirt trail!
-    // Placing Dirt Trail (1.00) directly adjacent to Grass (0.74) ensures bilinear filtering & feathered trail edges
-    // blend purely between forest grass and packed earth with ZERO urban concrete halo artifacts!
+    // Compute 5-band Biome & Cliff Rock weights FIRST so inactive biomes skip all texture fetches & FBM! (GPU #M7)
     float wSand  = 1.0 - smoothstep(0.24, 0.36, biome);
     float wUrban = smoothstep(0.24, 0.36, biome) * (1.0 - smoothstep(0.54, 0.66, biome));
     float wGrass = smoothstep(0.54, 0.66, biome) * (1.0 - smoothstep(0.80, 0.94, biome));
@@ -218,24 +143,125 @@ void main() {
     wUrban = (wUrban / udgSum) * rem;
     wGrass = (wGrass / udgSum) * rem;
 
-    vec3 baseAlb = sandAlb * wSand + dirtAlb * wDirt + urbanAlb * wUrban + grassAlb * wGrass;
-    float baseRough = sandRough * wSand + dirtRough * wDirt + urbanRough * wUrban + grassRough * wGrass;
-    vec3 flatDetailNrm = normalize(sandNrm * wSand + dirtNrm * wDirt + concNrm * wUrban + grassNrm * wGrass);
-
-    vec3 T = normalize(vec3(1.0, 0.0, 0.0) - N * N.x);
-    vec3 B = normalize(cross(N, T));
-    vec3 flatWorldN = normalize(N + (T * flatDetailNrm.x + B * flatDetailNrm.y) * (0.44 * detailFade));
-
     // Keep dirt trails intact on mountain grades (rock only takes over on sheer cliffs!)
     float rockSlopeStart = mix(0.11, 0.34, wDirt);
     float rockSlopeEnd   = mix(0.28, 0.52, wDirt);
     float rockWeight = smoothstep(rockSlopeStart, rockSlopeEnd, slope) * smoothstep(0.5, 2.2, height);
-    baseAlb   = mix(baseAlb, rockAlb, rockWeight);
-    baseRough = mix(baseRough, rockRough, rockWeight);
-    vec3 rockWorldN = normalize(N + rockWorldBump * (0.60 * detailFade));
-    vec3 finalN = normalize(mix(flatWorldN, rockWorldN, rockWeight));
 
-    float urbanAO = mix(1.0, concOrm.r, wUrban * (1.0 - rockWeight));
+    // Exact Nyquist band-limiting per procedural frequency so coarse RVT mips match fine mips' EXACT mean color
+    float texLod = clamp(log2(max(texelMeters * 0.13 * 1024.0, 1.0)), 0.0, 9.0);
+    float detailFade = 1.0 - smoothstep(0.08, 0.36, texelMeters);
+    float fineBand   = 1.0 - smoothstep(0.18, 0.70, texelMeters);
+    float pebbleBand = 1.0 - smoothstep(0.04, 0.18, texelMeters);
+
+    float macroVar = rvtFbm(worldXZ * 0.014);
+    float midVar   = rvtFbm(worldXZ * 0.068 + vec2(17.3, -9.1));
+    float fineVar  = (wGrass > 0.001 || wDirt > 0.001) ? mix(0.5, rvtNoise2D(worldXZ * 0.45), fineBand) : 0.5;
+
+    vec3  baseAlb       = vec3(0.0);
+    float baseRough     = 0.0;
+    vec3  flatDetailSum = vec3(0.0);
+    float urbanConcAO   = 1.0;
+
+    // 1. Coastal Hillside Grass & Sunlit Meadow
+    if (wGrass > 0.001 && rockWeight < 0.999) {
+        vec2 uvGrassA = worldXZ * 0.13;
+        vec2 uvGrassB = mat2(0.7986, 0.6018, -0.6018, 0.7986) * (worldXZ * 0.043) + vec2(4.7, 2.3);
+        vec3 gTexA = textureLod(uAlbedoArray, vec3(uvGrassA, 6.0), texLod).rgb;
+        vec3 gTexB = textureLod(uAlbedoArray, vec3(uvGrassB, 6.0), max(texLod - 1.6, 0.0)).rgb;
+        float gDetail = dot(mix(gTexA, gTexB, 0.50), vec3(0.30, 0.59, 0.11));
+        float gMod = clamp(0.74 + gDetail * 0.56, 0.65, 1.25);
+
+        vec3 lushValleyGrass = vec3(0.24, 0.39, 0.14);
+        vec3 sunlitHillGrass = vec3(0.42, 0.47, 0.20);
+        vec3 dryMeadowPatch  = vec3(0.50, 0.46, 0.25);
+        float dryMask = smoothstep(0.42, 0.78, macroVar) * smoothstep(8.0, 38.0, height);
+        vec3 grassCol = mix(lushValleyGrass, sunlitHillGrass, smoothstep(0.22, 0.78, midVar));
+        grassCol = mix(grassCol, dryMeadowPatch, dryMask * 0.65);
+        vec3 grassAlb = grassCol * gMod * mix(0.86, 1.12, fineVar);
+
+        vec3 gNrmA = textureLod(uNormalArray, vec3(uvGrassA, 6.0), texLod).xyz * 2.0 - 1.0;
+        vec3 gNrmB = textureLod(uNormalArray, vec3(uvGrassB, 6.0), max(texLod - 1.5, 0.0)).xyz * 2.0 - 1.0;
+        vec3 grassNrm = normalize(mix(gNrmA, gNrmB, 0.5) + vec3(evalMicroBump(worldXZ * 2.6, 0.15, 0.14 * detailFade), 0.0));
+        float grassRough = clamp(0.84 + (midVar - 0.5) * 0.12 + dryMask * 0.06, 0.74, 0.96);
+
+        baseAlb       += grassAlb * wGrass;
+        baseRough     += grassRough * wGrass;
+        flatDetailSum += grassNrm * wGrass;
+    }
+
+    // 2. Urban Carved Building Pad & Courtyard Concrete
+    if (wUrban > 0.001 && rockWeight < 0.999) {
+        vec2 uvConc = worldXZ * 0.14;
+        vec3 concTex = textureLod(uAlbedoArray, vec3(uvConc, 1.0), texLod).rgb;
+        vec3 concNrm = textureLod(uNormalArray, vec3(uvConc, 1.0), texLod).xyz * 2.0 - 1.0;
+        vec3 concOrm = textureLod(uOrmArray,    vec3(uvConc, 1.0), texLod).rgb;
+        float mossPatch = smoothstep(0.68, 0.90, midVar) * (1.0 - concOrm.r) * 0.55;
+        vec3 urbanAlb = concTex * mix(vec3(0.80, 0.79, 0.77), vec3(0.96, 0.95, 0.92), macroVar);
+        urbanAlb = mix(urbanAlb, vec3(0.26, 0.34, 0.18), mossPatch);
+        float urbanRough = clamp(concOrm.g * 0.92, 0.62, 0.94);
+
+        urbanConcAO    = concOrm.r;
+        baseAlb       += urbanAlb * wUrban;
+        baseRough     += urbanRough * wUrban;
+        flatDetailSum += concNrm * wUrban;
+    }
+
+    // 3. Coastal Beach Sand & Wave-Washed Wet Shoreline
+    if (wSand > 0.001 && rockWeight < 0.999) {
+        float sandRipple = sin(worldXZ.x * 1.4 + worldXZ.y * 0.8 + midVar * 4.5) * 0.04 * detailFade;
+        float sandGrain = rvtNoise2D(worldXZ * 3.8) * 0.08 * detailFade + midVar * 0.10;
+        vec3 drySandAlb = vec3(0.76, 0.68, 0.52) * (0.90 + sandGrain + sandRipple);
+        vec3 wetSandAlb = vec3(0.28, 0.27, 0.22) * (0.88 + sandGrain);
+        float wetFactor = 1.0 - smoothstep(-0.15, 1.35, height);
+        vec3 sandAlb = mix(drySandAlb, wetSandAlb, wetFactor);
+        float sandRough = mix(0.86, 0.20, wetFactor * smoothstep(-1.4, 0.25, height));
+        vec2 sandBump = evalMicroBump(worldXZ * 1.8, 0.12, 0.09 * detailFade);
+        vec3 sandNrm = normalize(vec3(sandBump.x, sandBump.y, 1.0));
+
+        baseAlb       += sandAlb * wSand;
+        baseRough     += sandRough * wSand;
+        flatDetailSum += sandNrm * wSand;
+    }
+
+    // 3b. Forest Packed-Earth & Gravel Dirt Trails
+    if (wDirt > 0.001 && rockWeight < 0.999) {
+        float dirtPebble = mix(0.5, rvtNoise2D(worldXZ * 2.8), pebbleBand);
+        float dirtClump  = rvtFbm(worldXZ * 0.22 + vec2(31.4, -19.2));
+        vec3 richEarth   = vec3(0.30, 0.19, 0.11);
+        vec3 dustyTrail  = vec3(0.45, 0.33, 0.20);
+        vec3 pebbleTint  = vec3(0.52, 0.45, 0.36);
+        vec3 dirtAlb = mix(richEarth, dustyTrail, smoothstep(0.22, 0.78, dirtClump));
+        dirtAlb = mix(dirtAlb, pebbleTint, smoothstep(0.74, 0.94, dirtPebble) * 0.28 * pebbleBand);
+        dirtAlb *= mix(0.86, 1.14, fineVar);
+        vec2 dirtBump = evalMicroBump(worldXZ * 2.2, 0.14, 0.20 * pebbleBand)
+                      + evalMicroBump(worldXZ * 0.55, 0.22, 0.12 * detailFade);
+        vec3 dirtNrm = normalize(vec3(dirtBump.x, dirtBump.y, 1.0));
+        float dirtRough = clamp(0.88 + (0.5 - dirtPebble) * 0.12, 0.78, 0.97);
+
+        baseAlb       += dirtAlb * wDirt;
+        baseRough     += dirtRough * wDirt;
+        flatDetailSum += dirtNrm * wDirt;
+    }
+
+    vec3 flatDetailNrm = (dot(flatDetailSum, flatDetailSum) > 1e-6) ? normalize(flatDetailSum) : vec3(0.0, 0.0, 1.0);
+    vec3 T = normalize(vec3(1.0, 0.0, 0.0) - N * N.x);
+    vec3 B = normalize(cross(N, T));
+    vec3 flatWorldN = normalize(N + (T * flatDetailNrm.x + B * flatDetailNrm.y) * (0.44 * detailFade));
+    vec3 finalN = flatWorldN;
+
+    // 4. Steep Slope / Carved Retaining Embankment Triplanar Bedrock (skipped completely on flat ground!)
+    if (rockWeight > 0.001) {
+        vec3 rockAlb, rockWorldBump;
+        float rockRough;
+        sampleTriplanarRockRvt(worldPos, N, macroVar, texLod, rockAlb, rockWorldBump, rockRough);
+        baseAlb   = mix(baseAlb, rockAlb, rockWeight);
+        baseRough = mix(baseRough, rockRough, rockWeight);
+        vec3 rockWorldN = normalize(N + rockWorldBump * (0.60 * detailFade));
+        finalN = normalize(mix(flatWorldN, rockWorldN, rockWeight));
+    }
+
+    float urbanAO = mix(1.0, urbanConcAO, wUrban * (1.0 - rockWeight));
     float ao = clamp((0.86 + 0.14 * N.y - 0.14 * rockWeight * (1.0 - midVar)) * urbanAO, 0.42, 1.0);
     float grassMask = ((wGrass + wDirt * 0.7) > 0.5 && rockWeight < 0.5) ? 1.0 : 0.0;
 

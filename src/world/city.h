@@ -158,6 +158,7 @@ struct DestructibleProp {
     uint32_t staticInstanceIdx = 0;
     int32_t  secondaryInstanceIdx = -1; // e.g., TreeCanopy / PalmFronds paired with trunk
     int32_t  trafficSignalIdx = -1;     // base index into m_trafficSignals (2 consecutive mounts per gantry)
+    int32_t  colliderIdx = -1;          // solid collider disabled when tree/crate is destroyed!
     Vec3     worldPos{};
     Mat4     baseModel;
     Mat4     secondaryBaseModel;
@@ -259,7 +260,21 @@ public:
 
     // GPU heightmap RGBA16F data: R=height, G=normal.x, B=normal.z, A=biomeMask (0=seabed, 0.33=sand, 0.66=urban, 1.0=grass)
     const std::vector<uint16_t>& terrainHeightmapRgba16f() const { return m_heightmapGpuRgba16f; }
+    void releaseGpuHeightmapCpuCopy();
     uint32_t carvedPadCount() const { return static_cast<uint32_t>(m_carvedPads.size()); }
+
+    // Fast spatial queries (zero full-city brute-force scans!)
+    void queryDestructibleProps(float x, float z, float radius, std::vector<uint32_t>& outIndices) const;
+    void queryStaticDecals(float x, float z, float radius, std::vector<uint32_t>& outIndices) const;
+    void queryStreetLamps(float x, float z, float radius, std::vector<uint32_t>& outIndices) const;
+    void queryTrafficSignals(float x, float z, float radius, std::vector<uint32_t>& outIndices) const;
+    const std::vector<AABB>& pierBoxes() const { return m_pierBoxes; }
+    bool isUnderRoofOrBridge(float x, float y, float z) const;
+
+    // Static instance dirty tracking for persistent DEVICE_LOCAL GPU SSBO patching
+    void markStaticInstanceDirty(uint32_t idx);
+    bool consumeDirtyStaticInstances(std::vector<uint32_t>& outIndices) const;
+    uint64_t staticInstancesGeneration() const { return m_staticGeneration; }
 
     // Collision & Raycasting
     bool resolveCircleCollision(Vec2& posXZ, float radius, float entityY, float entityHeight, Vec2* outNormal = nullptr) const;
@@ -346,11 +361,23 @@ private:
     };
     std::vector<BridgeSpec> m_bridges;
 
-    // Spatial hash grid for fast collision/raycast
+    // Spatial hash grids for fast collision, raycast & static entity culling
     static constexpr int GRID_DIM = 64;
     static constexpr float GRID_MIN = -1000.0f;
     static constexpr float GRID_CELL = 2000.0f / GRID_DIM;
     std::vector<std::vector<uint32_t>> m_spatialGrid;
+    std::vector<std::vector<uint32_t>> m_propGrid;      // 64x64 grid over m_destructibleProps
+
+    static constexpr int COARSE_GRID_DIM = 16;
+    static constexpr float COARSE_GRID_CELL = 2000.0f / COARSE_GRID_DIM;
+    std::vector<std::vector<uint32_t>> m_decalGrid;     // 16x16 grid over m_staticDecals
+    std::vector<std::vector<uint32_t>> m_lampGrid;      // 16x16 grid over m_streetLamps
+    std::vector<std::vector<uint32_t>> m_signalGrid;    // 16x16 grid over m_trafficSignals
+    std::vector<AABB> m_pierBoxes;                      // Dedicated small list of pier AABBs
+
+    mutable std::vector<uint32_t> m_dirtyStaticInstances;
+    mutable std::vector<uint8_t>  m_dirtyStaticFlags;
+    uint64_t m_staticGeneration = 1;
 
     // Heightmap terrain + carved building footprints + roadbed lock + 8-level Error/Footprint Quadtree
     struct QuadtreeNodeInfo {

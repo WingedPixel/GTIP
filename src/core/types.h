@@ -157,8 +157,9 @@ struct RenderInstance {
     Mat4 model;
     Mat4 prevModel;
     Vec4 albedoTint{1.0f, 1.0f, 1.0f, 1.0f}; // rgb tint, a = roughness override (<0 uses texture)
-    Vec4 pbrParams{0.5f, 0.0f, 0.0f, 0.0f};  // x=roughness, y=metallic, z=emissive, w=materialType
-    Vec4 animParams{0.0f, 0.0f, 0.0f, 0.0f}; // x=walkPhase, y=strideAmp, z=aimPitch/seed, w=skinFlag(>0.5 skinned)
+    Vec4 pbrParams{0.5f, 0.0f, 0.0f, 0.0f};       // x=roughness, y=metallic, z=emissive, w=materialType
+    Vec4 animParams{0.0f, 0.0f, 0.0f, 0.0f};      // x=walkPhase, y=strideAmp, z=aimPitch/seed, w=skinFlag(>0.5 skinned)
+    Vec4 prevAnimParams{0.0f, 0.0f, 0.0f, 0.0f};  // Previous-frame animParams for exact TAA motion vectors
     MeshID mesh = MeshID::GroundQuad;
     bool castShadow = true;
 };

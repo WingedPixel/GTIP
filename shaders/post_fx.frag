@@ -21,22 +21,73 @@ layout(set = 1, binding = 10) uniform sampler2D uTaaHistoryTex;
 layout(set = 1, binding = 11) uniform sampler2D uBloomTex;
 layout(set = 1, binding = 12) uniform samplerCube uEnvProbeCube;
 
-// Fitted ACES Filmic Tone Mapping (Stephen Hill RRT + ODT)
-vec3 acesFilmic(vec3 x) {
-    const mat3 ACESInputMat = mat3(
-        0.59719, 0.07600, 0.02840,
-        0.35458, 0.90834, 0.13383,
-        0.04823, 0.01566, 0.83777
+// AgX Filmic Tone Mapping (Troy Sobotka / Wrensch 6th-order fit with subtle Punchy look — Graphics #23!)
+// Preserves vivid red/blue police sirens, neon chromaticity & smooth bright highlight desaturation!
+vec3 agxDefaultContrastApprox(vec3 x) {
+    vec3 x2 = x * x;
+    vec3 x4 = x2 * x2;
+    return + 15.5     * x4 * x2
+           - 40.14    * x4 * x
+           + 31.96    * x4
+           - 6.868    * x2 * x
+           + 0.4298   * x2
+           + 0.1191   * x
+           - 0.00232;
+}
+
+vec3 agxTonemap(vec3 val) {
+    const mat3 agxMat = mat3(
+        0.842479062253094,  0.0423282422610123, 0.0423756549057051,
+        0.0784335999999992, 0.878468636469772,  0.0784336,
+        0.0792237451477643, 0.0791661274605434, 0.879142973793104
     );
-    const mat3 ACESOutputMat = mat3(
-         1.60475, -0.10208, -0.00327,
-        -0.53108,  1.10813, -0.07276,
-        -0.07367, -0.00605,  1.07602
+    const mat3 agxMatInv = mat3(
+         1.19687900512017,  -0.0528968517574562, -0.0529716355144438,
+        -0.0980208811401368, 1.15190312990417,   -0.0980434501171241,
+        -0.0990297440797205,-0.0989611768448433,  1.15107367264116
     );
-    vec3 v = ACESInputMat * max(x, vec3(0.0));
-    vec3 a = v * (v + 0.0245786) - 0.000090537;
-    vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081;
-    return clamp(ACESOutputMat * (a / b), 0.0, 1.0);
+
+    const float minEv = -12.47393;
+    const float maxEv =   4.026069;
+
+    vec3 v = agxMat * max(val, vec3(1e-6));
+    v = clamp(log2(v), minEv, maxEv);
+    v = (v - minEv) / (maxEv - minEv);
+    v = agxDefaultContrastApprox(v);
+    v = agxMatInv * v;
+    v = clamp(v, 0.0, 1.0);
+
+    // Subtle AgX Punchy look (crisp cinema contrast & vibrant saturated highlights; already display sRGB-encoded!)
+    float luma = dot(v, vec3(0.2126, 0.7152, 0.0722));
+    vec3 punchy = pow(v, vec3(1.24));
+    punchy = mix(vec3(luma), punchy, 1.22);
+    return clamp(punchy, 0.0, 1.0);
+}
+
+// AMD FidelityFX RCAS (Robust Contrast Adaptive Sharpening, strength = 0.22, Graphics #10)
+vec3 applyFfxRCAS(vec3 e, vec2 uv, vec2 invRes, float sharpness) {
+    vec3 b = max(textureLod(uTaaHistoryTex, clamp(uv + vec2( 0.0, -invRes.y), vec2(0.001), vec2(0.999)), 0.0).rgb, vec3(0.0));
+    vec3 d = max(textureLod(uTaaHistoryTex, clamp(uv + vec2(-invRes.x,  0.0), vec2(0.001), vec2(0.999)), 0.0).rgb, vec3(0.0));
+    vec3 f = max(textureLod(uTaaHistoryTex, clamp(uv + vec2( invRes.x,  0.0), vec2(0.001), vec2(0.999)), 0.0).rgb, vec3(0.0));
+    vec3 h = max(textureLod(uTaaHistoryTex, clamp(uv + vec2( 0.0,  invRes.y), vec2(0.001), vec2(0.999)), 0.0).rgb, vec3(0.0));
+
+    float bL = dot(b, vec3(0.2126, 0.7152, 0.0722)); bL = bL / (1.0 + bL);
+    float dL = dot(d, vec3(0.2126, 0.7152, 0.0722)); dL = dL / (1.0 + dL);
+    float eL = dot(e, vec3(0.2126, 0.7152, 0.0722)); eL = eL / (1.0 + eL);
+    float fL = dot(f, vec3(0.2126, 0.7152, 0.0722)); fL = fL / (1.0 + fL);
+    float hL = dot(h, vec3(0.2126, 0.7152, 0.0722)); hL = hL / (1.0 + hL);
+
+    float mn4L = min(min(bL, dL), min(fL, hL));
+    float mx4L = max(max(bL, dL), max(fL, hL));
+    float hitMinL = mn4L / max(4.0 * mx4L, 1e-4);
+    float hitMaxL = (1.0 - mx4L) / max(4.0 * mn4L - 4.0, -1e-4);
+    float lobeL = max(-hitMinL, hitMaxL);
+    float lobe = clamp(lobeL, -0.1875, 0.0) * sharpness;
+
+    vec3 sharp = (e + lobe * (b + d + f + h)) / max(1.0 + 4.0 * lobe, 1e-4);
+    vec3 minNb = min(e, min(min(b, d), min(f, h)));
+    vec3 maxNb = max(e, max(max(b, d), max(f, h)));
+    return clamp(sharp, minNb * 0.85, maxNb * 1.15);
 }
 
 // Accurate IEC 61966-2-1 linear -> sRGB transfer
@@ -46,24 +97,19 @@ vec3 linearToSRGB(vec3 c) {
     return mix(lo, hi, step(vec3(0.0031308), c));
 }
 
-// Smooth, Subtle Continuous Anamorphic Horizontal Glare (strictly high-energy sources, ZERO ghosted copies!)
+// Fast 9-Tap Pre-Weighted Continuous Anamorphic Horizontal Glare (ZERO per-tap exp()! GPU #M4)
 vec3 evalAnamorphicGlare(vec2 uv) {
-    vec3 streak = vec3(0.0);
-    float weightSum = 0.0;
-    const int TAPS = 8;
-    // Tightly spaced continuous Gaussian kernel (total half-width 0.036 UV = smooth continuous streak)
-    for (int i = -TAPS; i <= TAPS; ++i) {
-        float fi = float(i) / float(TAPS);
-        vec2 sUV = clamp(uv + vec2(fi * 0.036, 0.0), vec2(0.001), vec2(0.999));
-        vec3 b = texture(uBloomTex, sUV).rgb;
-        // High threshold (2.2 HDR) so ONLY genuine ultra-bright sources (sun, headlights, sirens, muzzle flash) streak
-        vec3 bright = max(b - vec3(2.2), vec3(0.0));
-        float w = exp(-fi * fi * 4.5);
-        streak += bright * w;
-        weightSum += w;
+    const float W[5] = float[5](1.0000, 0.7548, 0.3247, 0.0796, 0.0111); // exp(-(i/4)^2 * 4.5)
+    const float INV_WSUM = 1.0 / (1.0000 + 2.0 * (0.7548 + 0.3247 + 0.0796 + 0.0111));
+
+    vec3 streak = max(textureLod(uBloomTex, uv, 0.0).rgb - vec3(2.2), vec3(0.0)) * W[0];
+    for (int i = 1; i <= 4; ++i) {
+        float off = float(i) * (0.036 * 0.25);
+        vec3 bR = max(textureLod(uBloomTex, clamp(uv + vec2( off, 0.0), vec2(0.001), vec2(0.999)), 0.0).rgb - vec3(2.2), vec3(0.0));
+        vec3 bL = max(textureLod(uBloomTex, clamp(uv + vec2(-off, 0.0), vec2(0.001), vec2(0.999)), 0.0).rgb - vec3(2.2), vec3(0.0));
+        streak += (bR + bL) * W[i];
     }
-    streak /= max(weightSum, 1e-4);
-    // Delicate cinema anamorphic lens coating tint
+    streak *= INV_WSUM;
     return streak * vec3(0.70, 0.88, 1.18) * 0.045;
 }
 
@@ -85,22 +131,8 @@ vec3 evalPhysicalLensFlare(vec2 uv, float aspect) {
             vec2 sunUV = sunNDC * 0.5 + 0.5;
 
             if (all(greaterThan(sunUV, vec2(-0.20))) && all(lessThan(sunUV, vec2(1.20)))) {
-                float vis = 0.0;
-                const vec2 occOff[5] = vec2[](
-                    vec2( 0.0,    0.0),
-                    vec2( 0.007,  0.0),
-                    vec2(-0.007,  0.0),
-                    vec2( 0.0,    0.007),
-                    vec2( 0.0,   -0.007)
-                );
-                for (int k = 0; k < 5; ++k) {
-                    vec2 testUV = sunUV + occOff[k];
-                    if (all(greaterThanEqual(testUV, vec2(0.0))) && all(lessThanEqual(testUV, vec2(1.0)))) {
-                        float d = texture(uDepthTex, testUV).r;
-                        vis += step(0.9992, d);
-                    }
-                }
-                vis *= 0.2;
+                // Read once-per-frame sun occlusion computed by auto_exposure.comp (saves 5 depth fetches/px! GPU #M4)
+                float vis = clamp(exposureData.sunVisibility, 0.0, 1.0);
 
                 float screenFade = 1.0 - smoothstep(0.55, 1.05, length(sunUV - 0.5) * 1.45);
                 float weatherOcc = 1.0 - clamp(scene.weatherParams.x * 0.90 + scene.weatherParams.z * 0.85, 0.0, 0.95);
@@ -149,9 +181,9 @@ vec3 evalPhysicalLensFlare(vec2 uv, float aspect) {
                     float hDist = length((uv - haloCenter) * vec2(aspect, 1.0));
                     float haloR = 0.24;
                     vec3 haloRing = vec3(
-                        exp(-pow((hDist - (haloR + 0.006)) * 34.0, 2.0)),
-                        exp(-pow((hDist -  haloR         ) * 34.0, 2.0)),
-                        exp(-pow((hDist - (haloR - 0.006)) * 34.0, 2.0))
+                        exp(-pow2((hDist - (haloR + 0.006)) * 34.0)),
+                        exp(-pow2((hDist -  haloR         ) * 34.0)),
+                        exp(-pow2((hDist - (haloR - 0.006)) * 34.0))
                     );
                     flare += haloRing * sunCol * (0.045 * sunEnergy);
                 }
@@ -304,7 +336,8 @@ vec4 evalSparseLensDropLayer(vec2 uvA, float time, vec2 gridScale, float baseRad
 
 vec4 evalScreenRaindrops(vec2 uv, float aspect) {
     float rain = clamp(scene.weatherParams.x, 0.0, 1.0);
-    if (rain < 0.04) return vec4(0.0);
+    // Attenuate camera lens raindrops when sheltered inside enterable halls or under bridge spans (Graphics #8)
+    if (rain < 0.04 || isInsideRoofOrBridge(scene.cameraPosTime.xyz)) return vec4(0.0);
 
     float time = scene.cameraPosTime.w;
     vec2 uvA = vec2(uv.x * aspect, uv.y);
@@ -330,10 +363,14 @@ vec3 computeFinalSrgb(vec2 uv, float aspect, out vec3 outBloom, out vec3 outGlar
     vec2 caOffset = centered * (r2 * 0.0028) + lensDrop.xy * 0.0022;
 
     vec3 hdr;
-    hdr.r = texture(uTaaHistoryTex, clamp(sampleUV + caOffset, vec2(0.001), vec2(0.999))).r;
-    hdr.g = texture(uTaaHistoryTex, sampleUV).g;
-    hdr.b = texture(uTaaHistoryTex, clamp(sampleUV - caOffset, vec2(0.001), vec2(0.999))).b;
+    hdr.r = textureLod(uTaaHistoryTex, clamp(sampleUV + caOffset, vec2(0.001), vec2(0.999)), 0.0).r;
+    hdr.g = textureLod(uTaaHistoryTex, sampleUV, 0.0).g;
+    hdr.b = textureLod(uTaaHistoryTex, clamp(sampleUV - caOffset, vec2(0.001), vec2(0.999)), 0.0).b;
     hdr = max(hdr, vec3(0.0));
+
+    // Subtle AMD FidelityFX RCAS contrast-adaptive sharpening (0.22) before tonemapping (Graphics #10)
+    vec2 invRes = 1.0 / max(scene.jitterResolution.zw, vec2(1.0));
+    hdr = applyFfxRCAS(hdr, sampleUV, invRes, 0.22);
 
     // Crisp optical meniscus rim shading & subtle Fresnel catchlight on refractive drops (zero muddy blur!)
     if (lensDrop.z > 0.002 || lensDrop.w > 0.002) {
@@ -342,7 +379,7 @@ vec3 computeFinalSrgb(vec2 uv, float aspect, out vec3 outBloom, out vec3 outGlar
         hdr += dropHighlight;
     }
 
-    outBloom = max(texture(uBloomTex, sampleUV).rgb, vec3(0.0));
+    outBloom = max(textureLod(uBloomTex, sampleUV, 0.0).rgb, vec3(0.0));
     vec3 anamorphic = (scene.featureFlags2.x > 0.5) ? evalAnamorphicGlare(sampleUV) : vec3(0.0);
     vec3 lensFlare  = (scene.featureFlags2.x > 0.5) ? evalPhysicalLensFlare(sampleUV, aspect) : vec3(0.0);
     outGlareFlare = anamorphic + lensFlare;
@@ -360,10 +397,14 @@ vec3 computeFinalSrgb(vec2 uv, float aspect, out vec3 outBloom, out vec3 outGlar
     vig = vig * vig;
     exposed *= mix(1.0, vig, 0.45);
 
-    vec3 mapped = acesFilmic(exposed);
+    // AgX Filmic Tonemapping (outputs display sRGB directly!) -> Film Grain + 1-LSB Triangular Blue-Noise Dithering (Graphics #23)
+    vec3 srgb = agxTonemap(exposed);
+
     float grain = (filmGrainHash(gl_FragCoord.xy + vec2(float(scene.frameIndex % 128u) * 19.3, float(scene.frameIndex % 64u) * 7.1)) - 0.5) * 0.010;
-    mapped = clamp(mapped + vec3(grain), 0.0, 1.0);
-    return linearToSRGB(mapped);
+    vec2 bnUV = (gl_FragCoord.xy + vec2(float(scene.frameIndex % 64u) * 17.0, float(scene.frameIndex % 64u) * 29.0)) / vec2(textureSize(uBlueNoise, 0));
+    vec2 bn = texture(uBlueNoise, bnUV).rg;
+    float triDither = (bn.r + bn.g - 1.0) * (1.0 / 255.0);
+    return clamp(srgb + vec3(grain + triDither), 0.0, 1.0);
 }
 
 // Evaluate any of the 15 Offscreen & Post-Processing Debug Views at UV
@@ -388,7 +429,7 @@ vec3 evalDebugView(uint mode, vec2 uv, float aspect) {
         // G-Buffer Emissive & Building Interiors Radiance
         vec3 alb = texture(uGBufAlbedo, uv).rgb;
         float em = texture(uGBufMaterial, uv).g * 12.0;
-        return linearToSRGB(acesFilmic(alb * em));
+        return linearToSRGB(agxTonemap(alb * em));
     } else if (mode == 5u) {
         // G-Buffer Motion Vectors (TAA Velocity)
         vec2 vel = texture(uGBufVelocity, uv).rg;
@@ -418,7 +459,7 @@ vec3 evalDebugView(uint mode, vec2 uv, float aspect) {
     } else if (mode == 9u) {
         // Screen-Space Reflections (SSR RGB)
         vec4 ssr = texture(uSsrTex, uv);
-        return linearToSRGB(acesFilmic(ssr.rgb * ssr.a));
+        return linearToSRGB(agxTonemap(ssr.rgb * ssr.a));
     } else if (mode == 10u) {
         // SSR Confidence Mask (Alpha)
         return vec3(texture(uSsrTex, uv).a);
@@ -428,19 +469,19 @@ vec3 evalDebugView(uint mode, vec2 uv, float aspect) {
         if (d >= 0.9999) {
             vec3 farW = reconstructWorldPos(uv, 0.9999);
             vec3 dir = normalize(farW - scene.cameraPosTime.xyz);
-            return linearToSRGB(acesFilmic(textureLod(uEnvProbeCube, dir, 0.0).rgb));
+            return linearToSRGB(agxTonemap(textureLod(uEnvProbeCube, dir, 0.0).rgb));
         }
         vec3 wp = reconstructWorldPos(uv, d);
         vec3 wn = normalize(texture(uGBufNormal, uv).xyz);
-        return linearToSRGB(acesFilmic(sampleDynamicGI(wp, wn) * 1.6));
+        return linearToSRGB(agxTonemap(sampleDynamicGI(wp, wn) * 1.6));
     } else if (mode == 12u) {
         // HDR Bloom Buffer
         vec3 b = max(texture(uBloomTex, uv).rgb, vec3(0.0));
-        return linearToSRGB(acesFilmic(b * 1.5));
+        return linearToSRGB(agxTonemap(b * 1.5));
     } else if (mode == 13u) {
         // Glare & Physical Lens Flare Isolation
         vec3 g = evalAnamorphicGlare(uv) + evalPhysicalLensFlare(uv, aspect);
-        return linearToSRGB(acesFilmic(g * 4.0));
+        return linearToSRGB(agxTonemap(g * 4.0));
     } else if (mode == 14u) {
         // 4-Cascade Shadow Map (2x2 CSM Atlas)
         vec2 qUV = fract(uv * 2.0);
@@ -457,16 +498,16 @@ vec3 evalDebugView(uint mode, vec2 uv, float aspect) {
         if (uv.x >= 0.5 && uv.y < 0.5) return vec3(texture(uSsaoTex, qUV).r);
         if (uv.x < 0.5 && uv.y >= 0.5) {
             vec4 ssr = texture(uSsrTex, qUV);
-            return linearToSRGB(acesFilmic(ssr.rgb * ssr.a));
+            return linearToSRGB(agxTonemap(ssr.rgb * ssr.a));
         }
         vec3 b = max(texture(uBloomTex, qUV).rgb, vec3(0.0));
         vec3 g = evalAnamorphicGlare(qUV) + evalPhysicalLensFlare(qUV, aspect);
-        return linearToSRGB(acesFilmic(b * 0.6 + g * 3.0));
+        return linearToSRGB(agxTonemap(b * 0.6 + g * 3.0));
     } else if (mode == 16u) {
         // Mode 16: Half-Res SIGGRAPH Temporal Volumetric Cloud Buffer (RGB=Radiance, Checker=Transmittance)
         vec4 cl = texture(uCloudTex, uv);
         vec3 skyBg = vec3(0.06, 0.10, 0.18);
-        return linearToSRGB(acesFilmic(skyBg * cl.a + cl.rgb));
+        return linearToSRGB(agxTonemap(skyBg * cl.a + cl.rgb));
     } else if (mode == 17u) {
         // Mode 17: World-Space Wetness & Puddle Map (R=PuddleBasin, G=Porosity, B=Active Puddle Mask)
         float d = texture(uDepthTex, uv).r;

@@ -95,8 +95,29 @@ void main() {
     float finalRough = clamp(rvtNrmRough.b, 0.14, 0.98);
     float finalCoat = 0.0;
 
+    // Dynamic coastal wet-sand wave-swash sheen near shoreline y in [0.0, 1.4] (Graphics #21)
+    if (vWorldPos.y >= -0.25 && vWorldPos.y <= 1.45 && finalN.y > 0.72) {
+        float time = scene.cameraPosTime.w;
+        float swashWave = 0.5 + 0.5 * sin(time * 0.85 + vWorldPos.x * 0.045 + vWorldPos.z * 0.035);
+        float swashReach = mix(0.45, 1.28, swashWave);
+        float swashMask = (1.0 - smoothstep(swashReach - 0.35, swashReach + 0.18, vWorldPos.y))
+                        * smoothstep(-0.25, 0.04, vWorldPos.y)
+                        * smoothstep(0.72, 0.92, finalN.y);
+        if (swashMask > 0.005) {
+            finalAlb *= mix(1.0, 0.72, swashMask * 0.65);
+            finalRough = mix(finalRough, mix(0.055, 0.15, 1.0 - swashWave), swashMask * 0.88);
+            finalCoat = max(finalCoat, swashMask * 0.82);
+        }
+    }
+
     // Apply World-Space Rain Wetness Map, standing puddles & animated raindrop ripples on CDLOD RVT terrain!
     applyRainWetnessPBR(vWorldPos, finalN, finalAlb, finalRough, finalCoat, 0.0, int(matTypeCode + 0.5));
+
+    // Geometric Specular AA on hillside normals
+    vec3 dNdx = dFdx(finalN);
+    vec3 dNdy = dFdy(finalN);
+    float specAaVar = min((dot(dNdx, dNdx) + dot(dNdy, dNdy)) * 0.20, 0.14);
+    finalRough = sqrt(clamp(finalRough * finalRough + specAaVar, 0.0009, 0.9604));
 
     outAlbedo      = vec4(clamp(finalAlb, 0.0, 1.0), rvtAlbAO.a);
     outNormalRough = vec4(finalN, clamp(finalRough, 0.025, 0.98));

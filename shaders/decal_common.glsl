@@ -121,8 +121,8 @@ bool evaluateDeferredDecal(uint decalIdx, out DecalSurface s) {
         float endMask = smoothstep(0.05, 0.11, uv.y) * (1.0 - smoothstep(0.89, 0.95, uv.y));
         float edgeTrim = smoothstep(0.02, 0.05, uv.x) * (1.0 - smoothstep(0.95, 0.98, uv.x));
         float wear = decFbm(uv * vec2(18.0, 7.0) + seed);
-        float tireTrack = 1.0 - 0.35 * exp(-pow((uv.x - 0.25) / 0.09, 2.0))
-                              - 0.35 * exp(-pow((uv.x - 0.75) / 0.09, 2.0));
+        float tireTrack = 1.0 - 0.35 * exp(-pow2((uv.x - 0.25) / 0.09))
+                              - 0.35 * exp(-pow2((uv.x - 0.75) / 0.09));
         float chip = smoothstep(0.24, 0.55, wear * tireTrack);
         float alpha = barMask * endMask * edgeTrim * chip * baseFade;
         s.albedo = dec.colorAlpha.rgb * (0.86 + 0.14 * wear);
@@ -154,8 +154,8 @@ bool evaluateDeferredDecal(uint decalIdx, out DecalSurface s) {
         // 2: Cast-Iron Utility Manhole Cover (circular embossed tread + metallic rim + recessed AO!)
         float r = length(p);
         float outerMask = 1.0 - smoothstep(0.90, 0.98, r);
-        float rimGroove = exp(-pow((r - 0.84) / 0.05, 2.0));
-        float innerRing = exp(-pow((r - 0.56) / 0.035, 2.0));
+        float rimGroove = exp(-pow2((r - 0.84) / 0.05));
+        float innerRing = exp(-pow2((r - 0.56) / 0.035));
         // Waffle diamond grip tread
         vec2 grid = abs(fract((p * 6.5) + 0.5) - 0.5);
         float tread = smoothstep(0.16, 0.28, min(grid.x, grid.y)) * (1.0 - smoothstep(0.78, 0.84, r));
@@ -294,7 +294,7 @@ bool evaluateDeferredDecal(uint decalIdx, out DecalSurface s) {
         float rj = r + jag;
         float holeCore = 1.0 - smoothstep(0.18, 0.34, rj);
         float spallRing = smoothstep(0.22, 0.36, rj) * (1.0 - smoothstep(0.56, 0.86, rj));
-        float rays = pow(abs(sin(ang * 5.0 + seed * 3.1)), 10.0) * (1.0 - smoothstep(0.30, 0.94, r));
+        float rays = pow2(pow5(abs(sin(ang * 5.0 + seed * 3.1)))) * (1.0 - smoothstep(0.30, 0.94, r));
         float alpha = clamp(max(holeCore, max(spallRing * 0.85, rays * 0.65)), 0.0, 1.0) * baseFade;
 
         vec3 coreCol  = vec3(0.025, 0.025, 0.03);

@@ -18,6 +18,7 @@ layout(set = 1, binding = 0, rgba16f) readonly  uniform image2D uRipplePrev;
 layout(set = 1, binding = 1, rgba16f) writeonly uniform image2D uRippleCurr;
 
 const int DIM = 256;
+shared vec4 sTile[10][10]; // 8x8 workgroup + 1px halo for zero-redundant-load 5-tap stencil!
 
 vec4 samplePrevSafe(ivec2 c) {
     if (c.x < 0 || c.x >= DIM || c.y < 0 || c.y >= DIM) {
@@ -28,17 +29,28 @@ vec4 samplePrevSafe(ivec2 c) {
 
 void main() {
     ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
-    if (gid.x >= DIM || gid.y >= DIM) return;
+    ivec2 lid = ivec2(gl_LocalInvocationID.xy);
 
     // Texel-snapped scrolling shift when camera moves across the 1600m world
     ivec2 shift = ivec2(int(round(pc.param0)), int(round(pc.param1)));
-    ivec2 src = gid + shift;
+    ivec2 tileOrigin = ivec2(gl_WorkGroupID.xy) * 8 + shift - ivec2(1, 1);
 
-    vec4 cC = samplePrevSafe(src);
-    vec4 cL = samplePrevSafe(src + ivec2(-1,  0));
-    vec4 cR = samplePrevSafe(src + ivec2( 1,  0));
-    vec4 cD = samplePrevSafe(src + ivec2( 0, -1));
-    vec4 cU = samplePrevSafe(src + ivec2( 0,  1));
+    // Cooperatively load 10x10 tile (100 texels across 64 threads) into shared memory
+    uint flatId = uint(lid.y * 8 + lid.x);
+    for (uint idx = flatId; idx < 100u; idx += 64u) {
+        int ty = int(idx / 10u);
+        int tx = int(idx % 10u);
+        sTile[ty][tx] = samplePrevSafe(tileOrigin + ivec2(tx, ty));
+    }
+    barrier();
+
+    if (gid.x >= DIM || gid.y >= DIM) return;
+
+    vec4 cC = sTile[lid.y + 1][lid.x + 1];
+    vec4 cL = sTile[lid.y + 1][lid.x    ];
+    vec4 cR = sTile[lid.y + 1][lid.x + 2];
+    vec4 cD = sTile[lid.y    ][lid.x + 1];
+    vec4 cU = sTile[lid.y + 2][lid.x + 1];
 
     // Courant-stable 2D wave equation (c^2 = 0.18 < 0.25 => smooth, realistic Kelvin wakes with crisp decay!)
     float lap = (cL.r + cR.r + cD.r + cU.r) - 4.0 * cC.r;
@@ -90,7 +102,7 @@ void main() {
         } else {
             // Bobbing stationary boat, floating ragdoll, bullet splash, or explosion impulse!
             float g = exp(-dSq / (rad * rad * 0.45));
-            float ring = exp(-pow((dist - rad * 1.05) / max(rad * 0.40, 0.32), 2.0));
+            float ring = exp(-pow2((dist - rad * 1.05) / max(rad * 0.40, 0.32)));
             if (str < 0.0) {
                 // Explosion / vehicle plunge splash crater + raised rim
                 float s = min(-str, 1.5);

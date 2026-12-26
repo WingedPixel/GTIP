@@ -10,6 +10,10 @@ class AudioEngine {
 public:
     AudioEngine();
     ~AudioEngine();
+    AudioEngine(const AudioEngine&) = delete;
+    AudioEngine& operator=(const AudioEngine&) = delete;
+    AudioEngine(AudioEngine&&) = delete;
+    AudioEngine& operator=(AudioEngine&&) = delete;
 
     bool init();
     void shutdown();

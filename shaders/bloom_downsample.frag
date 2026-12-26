@@ -17,9 +17,10 @@ float karisWeight(vec3 c) {
     return 1.0 / (1.0 + luma(c));
 }
 
-vec3 applySoftThreshold(vec3 c) {
-    const float threshold = 1.15;
-    const float knee = 0.65;
+vec3 applySoftThreshold(vec3 c, float invExposure) {
+    // Exposure-normalized bloom threshold: night neon/headlights bloom richly, noon concrete stays crisp (Graphics #16)
+    float threshold = 1.15 * invExposure;
+    float knee = 0.65 * invExposure;
     float br = max(max(c.r, c.g), c.b);
     float rq = clamp(br - threshold + knee, 0.0, 2.0 * knee);
     rq = (rq * rq) / max(4.0 * knee, 1e-4);
@@ -54,12 +55,19 @@ void main() {
 
     vec3 result;
     if (pc.cascadeIndex == 0u) {
-        // First downsample mip: apply Karis average to suppress sub-pixel specular fireflies + soft bright knee
-        vec3 g0 = applySoftThreshold(0.25 * (D + E + I + J));
-        vec3 g1 = applySoftThreshold(0.25 * (A + B + F + G));
-        vec3 g2 = applySoftThreshold(0.25 * (B + C + G + H));
-        vec3 g3 = applySoftThreshold(0.25 * (F + G + K + L));
-        vec3 g4 = applySoftThreshold(0.25 * (G + H + L + M));
+        float adaptedExp = (scene.featureFlags2.y > 0.5) ? exposureData.adaptedExposure : 1.0;
+        if (!(adaptedExp > 0.02 && adaptedExp < 50.0) || isnan(adaptedExp)) {
+            adaptedExp = 1.0;
+        }
+        float totalExposure = max(adaptedExp * exp2(scene.featureFlags2.w), 0.08);
+        float invExposure = 1.0 / totalExposure;
+
+        // First downsample mip: apply Karis average to suppress sub-pixel specular fireflies + exposure-normalized knee
+        vec3 g0 = applySoftThreshold(0.25 * (D + E + I + J), invExposure);
+        vec3 g1 = applySoftThreshold(0.25 * (A + B + F + G), invExposure);
+        vec3 g2 = applySoftThreshold(0.25 * (B + C + G + H), invExposure);
+        vec3 g3 = applySoftThreshold(0.25 * (F + G + K + L), invExposure);
+        vec3 g4 = applySoftThreshold(0.25 * (G + H + L + M), invExposure);
 
         float w0 = karisWeight(g0) * 0.5;
         float w1 = karisWeight(g1) * 0.125;

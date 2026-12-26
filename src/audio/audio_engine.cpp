@@ -70,7 +70,9 @@ inline float clampfAudio(float v, float lo, float hi) {
 }
 
 inline float softClip(float x) {
-    return std::tanh(x);
+    const float cx = clampfAudio(x, -3.0f, 3.0f);
+    const float x2 = cx * cx;
+    return cx * (27.0f + x2) / (27.0f + 9.0f * x2);
 }
 
 inline float nextWhiteNoise(uint32_t& rng) {
@@ -139,6 +141,8 @@ struct AudioEngine::Impl {
     // Engine oscillators & filters
     double engPhase = 0.0;
     double engSubPhase = 0.0;
+    double rotorPhase = 0.0;
+    double turbinePhase = 0.0;
     float engNoiseLp = 0.0f;
     float engSprayLp = 0.0f;
     float engWindLp = 0.0f;
@@ -147,18 +151,24 @@ struct AudioEngine::Impl {
     double sirenPhase = 0.0;
     double sirenLfoTime = 0.0;
 
-    // Ocean pink-noise state (L/R slightly decorrelated)
+    // Ocean pink-noise state (L/R slightly decorrelated) & control-rate LFO cache
     float pinkL0 = 0.0f, pinkL1 = 0.0f, pinkL2 = 0.0f;
     float pinkR0 = 0.0f, pinkR1 = 0.0f, pinkR2 = 0.0f;
     float oceanLpL = 0.0f, oceanLpR = 0.0f;
     float rainLpL = 0.0f, rainLpR = 0.0f;
     float rainHpL = 0.0f, rainHpR = 0.0f;
     double oceanTime = 0.0;
+    float oceanSwellL = 0.5f;
+    float oceanSwellR = 0.5f;
+    float oceanCutL = 0.055f;
+    float oceanCutR = 0.055f;
 
-    // Tire screech dual-resonant state-variable filter
+    // Tire screech dual-resonant state-variable filter & control-rate coefficients
     float screechLow1 = 0.0f, screechBand1 = 0.0f;
     float screechLow2 = 0.0f, screechBand2 = 0.0f;
     double screechFmPhase = 0.0;
+    float screechF1 = 0.1295f;
+    float screechF2 = 0.2076f;
 
     void pushEvent(SoundKind kind, float intensity) {
         const uint32_t w = eventWrite.load(std::memory_order_relaxed);
@@ -443,7 +453,7 @@ struct AudioEngine::Impl {
         const float targetRain  = clampfAudio(rainIntensity.load(std::memory_order_relaxed), 0.0f, 1.0f);
         const float targetBee   = clampfAudio(beeBuzzIntensity.load(std::memory_order_relaxed), 0.0f, 1.0f);
 
-        const uint32_t stamp = screechTriggerStamp.load(std::memory_order_relaxed);
+        const uint32_t stamp = screechTriggerStamp.load(std::memory_order_acquire);
         if (stamp != lastScreechStamp) {
             lastScreechStamp = stamp;
             screechHoldTimer = 0.14f;
@@ -477,72 +487,90 @@ struct AudioEngine::Impl {
 
             const float wNoise = nextWhiteNoise(rng);
 
-            // 1. Continuous Vehicle / Boat Engine Synthesizer
+            // 1. Continuous Vehicle / Boat / Tank / Jet / Helicopter Engine Synthesizer
             if (smEngineAmp > 0.001f) {
-                const float carFreq = 36.0f + smEngineRpm * 158.0f;
-                const float boatFreq = 26.0f + smEngineRpm * 92.0f;
-                const float baseFreq = carFreq * (1.0f - smBoatMix) + boatFreq * smBoatMix;
-
-                engPhase += static_cast<double>(baseFreq) * static_cast<double>(kInvSampleRate);
-                if (engPhase >= 1.0) engPhase -= 1.0;
-                engSubPhase += static_cast<double>(baseFreq * 0.5f) * static_cast<double>(kInvSampleRate);
-                if (engSubPhase >= 1.0) engSubPhase -= 1.0;
-
-                const float p = static_cast<float>(engPhase) * kTwoPi;
-                const float ps = static_cast<float>(engSubPhase) * kTwoPi;
-
-                // Car V8 harmonic stack + exhaust grit
-                const float carSub = std::sin(ps) * 0.36f;
-                const float carH1 = std::sin(p) * 0.42f;
-                const float carH2 = std::sin(p * 2.0f + 0.3f) * (0.24f + 0.16f * smEngineRpm);
-                const float carH3 = std::sin(p * 3.0f) * (0.12f + 0.18f * smEngineRpm);
-                const float carH4 = std::sin(p * 4.0f) * (0.04f + 0.14f * smEngineRpm * smEngineRpm);
                 engNoiseLp += 0.08f * (wNoise - engNoiseLp);
-                const float carExhaust = softClip((carSub + carH1 + carH2 + carH3 + carH4) * (1.25f + smEngineRpm * 0.7f) + engNoiseLp * 0.25f);
-
-                // Tire/wind rush at speed
-                engWindLp += 0.05f * (wNoise - engWindLp);
-                const float carWind = engWindLp * smEngineSpeed * 0.16f;
-                const float carSig = carExhaust * 0.24f + carWind;
-
-                // Boat outboard/marine burble + hull water spray
-                const float boatSub = std::sin(ps) * 0.52f;
-                const float boatH1 = std::sin(p) * 0.35f;
-                const float boatH2 = std::sin(p * 2.0f) * 0.18f;
-                const float burbleMod = 0.72f + 0.28f * std::sin(ps * 0.5f + engNoiseLp * 3.0f);
-                const float boatMotor = softClip((boatSub + boatH1 + boatH2) * burbleMod * 1.55f) * 0.25f;
-
-                engSprayLp += (0.04f + 0.12f * smEngineSpeed) * (wNoise - engSprayLp);
-                const float boatSpray = engSprayLp * (0.06f + 0.28f * smEngineSpeed);
-                const float boatSig = boatMotor + boatSpray;
 
                 float engTotal = 0.0f;
                 if (curEngMode == 4) {
-                    // Attack Helicopter 4-blade rhythmic main rotor chop-chop + turboshaft turbine hum!
+                    // Attack Helicopter 4-blade rhythmic main rotor chop-chop + turboshaft turbine hum
                     const float bladeFreq = 11.5f + smEngineRpm * 6.5f;
-                    engSubPhase += static_cast<double>(bladeFreq) * static_cast<double>(kInvSampleRate);
-                    if (engSubPhase >= 1.0) engSubPhase -= 1.0;
-                    const float bladePulse = std::pow(0.5f + 0.5f * std::sin(static_cast<float>(engSubPhase) * kTwoPi), 3.0f);
+                    rotorPhase += static_cast<double>(bladeFreq) * static_cast<double>(kInvSampleRate);
+                    if (rotorPhase >= 1.0) rotorPhase -= 1.0;
+                    const float rp = static_cast<float>(rotorPhase) * kTwoPi;
+                    const float halfSin = 0.5f + 0.5f * std::sin(rp);
+                    const float bladePulse = halfSin * halfSin * halfSin;
+
+                    const float shaftFreq = 140.0f + smEngineRpm * 420.0f;
+                    turbinePhase += static_cast<double>(shaftFreq) * static_cast<double>(kInvSampleRate);
+                    if (turbinePhase >= 1.0) turbinePhase -= 1.0;
+
                     engWindLp += (0.045f + 0.085f * bladePulse) * (wNoise - engWindLp);
                     const float chop = engWindLp * (0.65f + 2.35f * bladePulse);
-                    const float subThump = std::sin(static_cast<float>(engSubPhase) * kTwoPi * 2.0f) * 0.22f * bladePulse;
-                    const float turb = std::sin(p * 3.8f) * 0.06f;
+                    const float subThump = std::sin(rp * 2.0f) * 0.22f * bladePulse;
+                    const float turb = std::sin(static_cast<float>(turbinePhase) * kTwoPi) * 0.06f;
                     engTotal = softClip((chop + subThump + turb) * 1.35f) * 0.34f * smEngineAmp;
                 } else if (curEngMode == 3) {
-                    // Supersonic Fighter Jet turbine whine + roaring afterburner jetwash!
+                    // Supersonic Fighter Jet turbine whine + roaring afterburner jetwash
                     const float turbFreq = 420.0f + smEngineRpm * 980.0f;
-                    engPhase += static_cast<double>(turbFreq) * static_cast<double>(kInvSampleRate);
-                    if (engPhase >= 1.0) engPhase -= 1.0;
-                    const float whine = std::sin(static_cast<float>(engPhase) * kTwoPi) * (0.08f + 0.10f * smEngineRpm);
+                    turbinePhase += static_cast<double>(turbFreq) * static_cast<double>(kInvSampleRate);
+                    if (turbinePhase >= 1.0) turbinePhase -= 1.0;
+                    const float whine = std::sin(static_cast<float>(turbinePhase) * kTwoPi) * (0.08f + 0.10f * smEngineRpm);
                     engWindLp += (0.07f + 0.18f * smEngineRpm) * (wNoise - engWindLp);
                     const float jetRoar = softClip(engWindLp * (1.8f + smEngineRpm * 2.4f) + wNoise * 0.18f * smEngineRpm) * 0.34f;
                     engTotal = (whine + jetRoar) * smEngineAmp;
                 } else if (curEngMode == 2) {
-                    // Heavy Main Battle Tank turbine-diesel rumble + armored track clatter!
+                    // Heavy Main Battle Tank turbine-diesel rumble + armored track clatter
+                    const float tankFreq = 36.0f + smEngineRpm * 158.0f;
+                    engPhase += static_cast<double>(tankFreq) * static_cast<double>(kInvSampleRate);
+                    if (engPhase >= 1.0) engPhase -= 1.0;
+                    engSubPhase += static_cast<double>(tankFreq * 0.5f) * static_cast<double>(kInvSampleRate);
+                    if (engSubPhase >= 1.0) engSubPhase -= 1.0;
+                    const float p = static_cast<float>(engPhase) * kTwoPi;
+                    const float ps = static_cast<float>(engSubPhase) * kTwoPi;
                     const float tankBase = std::sin(ps * 0.65f) * 0.58f + std::sin(p * 0.72f) * 0.36f;
                     const float trackClack = (std::sin(p * 3.5f) > 0.75f ? 0.14f : 0.0f) * clampfAudio(smEngineSpeed * 2.0f, 0.0f, 1.0f);
                     engTotal = (softClip((tankBase + engNoiseLp * 0.42f) * 1.55f) * 0.28f + trackClack) * smEngineAmp;
                 } else {
+                    const float carFreq = 36.0f + smEngineRpm * 158.0f;
+                    const float boatFreq = 26.0f + smEngineRpm * 92.0f;
+                    const float baseFreq = carFreq * (1.0f - smBoatMix) + boatFreq * smBoatMix;
+
+                    engPhase += static_cast<double>(baseFreq) * static_cast<double>(kInvSampleRate);
+                    if (engPhase >= 1.0) engPhase -= 1.0;
+                    engSubPhase += static_cast<double>(baseFreq * 0.5f) * static_cast<double>(kInvSampleRate);
+                    if (engSubPhase >= 1.0) engSubPhase -= 1.0;
+
+                    const float p = static_cast<float>(engPhase) * kTwoPi;
+                    const float ps = static_cast<float>(engSubPhase) * kTwoPi;
+
+                    float carSig = 0.0f;
+                    if (smBoatMix < 0.999f) {
+                        // Car V8 harmonic stack + exhaust grit + tire/wind rush
+                        const float carSub = std::sin(ps) * 0.36f;
+                        const float carH1 = std::sin(p) * 0.42f;
+                        const float carH2 = std::sin(p * 2.0f + 0.3f) * (0.24f + 0.16f * smEngineRpm);
+                        const float carH3 = std::sin(p * 3.0f) * (0.12f + 0.18f * smEngineRpm);
+                        const float carH4 = std::sin(p * 4.0f) * (0.04f + 0.14f * smEngineRpm * smEngineRpm);
+                        const float carExhaust = softClip((carSub + carH1 + carH2 + carH3 + carH4) * (1.25f + smEngineRpm * 0.7f) + engNoiseLp * 0.25f);
+                        engWindLp += 0.05f * (wNoise - engWindLp);
+                        const float carWind = engWindLp * smEngineSpeed * 0.16f;
+                        carSig = carExhaust * 0.24f + carWind;
+                    }
+
+                    float boatSig = 0.0f;
+                    if (smBoatMix > 0.001f) {
+                        // Boat outboard/marine burble + hull water spray
+                        const float boatSub = std::sin(ps) * 0.52f;
+                        const float boatH1 = std::sin(p) * 0.35f;
+                        const float boatH2 = std::sin(p * 2.0f) * 0.18f;
+                        const float burbleMod = 0.72f + 0.28f * std::sin(ps * 0.5f + engNoiseLp * 3.0f);
+                        const float boatMotor = softClip((boatSub + boatH1 + boatH2) * burbleMod * 1.55f) * 0.25f;
+                        engSprayLp += (0.04f + 0.12f * smEngineSpeed) * (wNoise - engSprayLp);
+                        const float boatSpray = engSprayLp * (0.06f + 0.28f * smEngineSpeed);
+                        boatSig = boatMotor + boatSpray;
+                    }
+
                     engTotal = (carSig * (1.0f - smBoatMix) + boatSig * smBoatMix) * smEngineAmp;
                 }
                 // Subtle stereo width
@@ -575,7 +603,7 @@ struct AudioEngine::Impl {
                 outR += horn * sirenGain * (1.0f + panMod);
             }
 
-            // 3. Continuous Ocean Waves Ambient (filtered pink noise + wave swell LFOs)
+            // 3. Continuous Ocean Waves Ambient (filtered pink noise + control-rate wave swell LFOs)
             if (smOceanAmp > 0.001f) {
                 oceanTime += static_cast<double>(kInvSampleRate);
                 const float nL = nextWhiteNoise(rng);
@@ -592,18 +620,21 @@ struct AudioEngine::Impl {
                 pinkR2 = 0.57000f * pinkR2 + nR * 1.0526913f;
                 const float pinkR = (pinkR0 + pinkR1 + pinkR2 + nR * 0.1848f) * 0.14f;
 
-                const float swellL = 0.5f + 0.5f * std::sin(static_cast<float>(oceanTime) * 0.85f);
-                const float swellR = 0.5f + 0.5f * std::sin(static_cast<float>(oceanTime) * 0.85f + 1.1f);
-                const float surf = 0.5f + 0.5f * std::sin(static_cast<float>(oceanTime) * 0.42f + 0.4f);
+                if ((i & 31u) == 0u) {
+                    const float ot = static_cast<float>(oceanTime);
+                    oceanSwellL = 0.5f + 0.5f * std::sin(ot * 0.85f);
+                    oceanSwellR = 0.5f + 0.5f * std::sin(ot * 0.85f + 1.1f);
+                    const float surf = 0.5f + 0.5f * std::sin(ot * 0.42f + 0.4f);
+                    oceanCutL = 0.028f + 0.11f * oceanSwellL * surf;
+                    oceanCutR = 0.028f + 0.11f * oceanSwellR * surf;
+                }
 
-                const float cutL = 0.028f + 0.11f * swellL * surf;
-                const float cutR = 0.028f + 0.11f * swellR * surf;
-                oceanLpL += cutL * (pinkL - oceanLpL);
-                oceanLpR += cutR * (pinkR - oceanLpR);
+                oceanLpL += oceanCutL * (pinkL - oceanLpL);
+                oceanLpR += oceanCutR * (pinkR - oceanLpR);
 
                 const float oceanGain = smOceanAmp * 0.30f;
-                outL += oceanLpL * oceanGain * (0.65f + 0.55f * swellL);
-                outR += oceanLpR * oceanGain * (0.65f + 0.55f * swellR);
+                outL += oceanLpL * oceanGain * (0.65f + 0.55f * oceanSwellL);
+                outR += oceanLpR * oceanGain * (0.65f + 0.55f * oceanSwellR);
             }
 
             // 3b. Continuous Stereo Rain Ambience (band-passed patter + crisp droplet hiss)
@@ -621,23 +652,25 @@ struct AudioEngine::Impl {
                 outR += (patR * 0.85f + rR * 0.08f) * rainGain;
             }
 
-            // 4. Tire Screech (dual high-Q resonant bandpass noise)
+            // 4. Tire Screech (dual high-Q resonant bandpass noise, control-rate SVF coefficients)
             if (smScreechAmp > 0.002f) {
                 screechFmPhase += 19.0 * static_cast<double>(kInvSampleRate);
                 if (screechFmPhase >= 1.0) screechFmPhase -= 1.0;
-                const float wob = std::sin(static_cast<float>(screechFmPhase) * kTwoPi);
 
-                const float f1 = 2.0f * std::sin(3.14159265f * (910.0f + wob * 45.0f) * kInvSampleRate);
-                const float f2 = 2.0f * std::sin(3.14159265f * (1460.0f - wob * 60.0f) * kInvSampleRate);
+                if ((i & 31u) == 0u) {
+                    const float wob = std::sin(static_cast<float>(screechFmPhase) * kTwoPi);
+                    screechF1 = 2.0f * std::sin(3.14159265f * (910.0f + wob * 45.0f) * kInvSampleRate);
+                    screechF2 = 2.0f * std::sin(3.14159265f * (1460.0f - wob * 60.0f) * kInvSampleRate);
+                }
                 const float q = 0.095f;
 
-                screechLow1 += f1 * screechBand1;
+                screechLow1 += screechF1 * screechBand1;
                 const float h1 = wNoise - screechLow1 - q * screechBand1;
-                screechBand1 += f1 * h1;
+                screechBand1 += screechF1 * h1;
 
-                screechLow2 += f2 * screechBand2;
+                screechLow2 += screechF2 * screechBand2;
                 const float h2 = wNoise - screechLow2 - q * screechBand2;
-                screechBand2 += f2 * h2;
+                screechBand2 += screechF2 * h2;
 
                 const float squeal = softClip((screechBand1 * 0.7f + screechBand2 * 0.55f) * 0.85f) * smScreechAmp * 0.24f;
                 outL += squeal * 0.95f;
@@ -869,7 +902,7 @@ void AudioEngine::playBuildingCollapse() {
 void AudioEngine::playTireScreech(float intensity) {
     if (!m_impl || !m_impl->deviceOpen) return;
     m_impl->screechIntensity.store(clampfAudio(intensity, 0.0f, 1.0f), std::memory_order_relaxed);
-    m_impl->screechTriggerStamp.fetch_add(1, std::memory_order_relaxed);
+    m_impl->screechTriggerStamp.fetch_add(1, std::memory_order_release);
 }
 
 void AudioEngine::playThunder(float intensity) {

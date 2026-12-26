@@ -24,10 +24,9 @@ void main() {
     float camDist = length(basePos - scene.cameraPosTime.xyz);
 
     vec3 disp;
-    vec3 waveN;
     float crestFoam;
     float dynFoam;
-    evalOceanFftAndDynamicDisplacement(basePos.xz, camDist, disp, waveN, crestFoam, dynFoam);
+    evalOceanVertexDispOnly(basePos.xz, camDist, disp, crestFoam, dynFoam);
 
     vec3 worldPos = basePos + disp;
     vCamDist = length(worldPos - scene.cameraPosTime.xyz);

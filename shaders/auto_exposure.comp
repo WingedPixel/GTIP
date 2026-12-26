@@ -4,30 +4,35 @@
 #extension GL_GOOGLE_include_directive : require
 #include "common.glsl"
 
+// ============================================================================
+// Percentile-Trimmed 64-Bin Log-Luminance Histogram Auto-Exposure +
+// Once-Per-Frame 5-Tap Sun Occlusion Visibility (Graphics #16, GPU #M4)
+// ============================================================================
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 
+layout(set = 1, binding = 4) uniform sampler2D uDepthTex;
 layout(set = 1, binding = 8) uniform sampler2D uHdrSceneTex;
 
-shared float sLogLum[256];
-shared float sWeight[256];
+shared uint sHist[64];
+
+const float MIN_LOG_LUM = -7.0;
+const float MAX_LOG_LUM =  6.0;
+const float LOG_RANGE   = MAX_LOG_LUM - MIN_LOG_LUM;
 
 void main() {
     uint localIdx = gl_LocalInvocationIndex;
     uvec2 lid = gl_LocalInvocationID.xy;
 
-    // 16x16 workgroup, each thread takes a 2x2 stratified sub-grid -> 1024 samples across screen
-    float threadLogLum = 0.0;
-    float threadWeight = 0.0;
+    if (localIdx < 64u) {
+        sHist[localIdx] = 0u;
+    }
+    barrier();
 
-    const float MIN_LOG_LUM = -7.0;
-    const float MAX_LOG_LUM =  6.0;
-
+    // 16x16 workgroup, each thread takes a 2x2 stratified sub-grid -> 1024 weighted histogram samples
     for (int sy = 0; sy < 2; ++sy) {
         for (int sx = 0; sx < 2; ++sx) {
             vec2 uv = (vec2(lid * 2u + uvec2(sx, sy)) + 0.5) / 32.0;
-            vec3 hdr = texture(uHdrSceneTex, uv).rgb;
-            // Guard against NaN/Inf from rogue pixels
-            hdr = max(hdr, vec3(0.0));
+            vec3 hdr = max(textureLod(uHdrSceneTex, uv, 0.0).rgb, vec3(0.0));
             float lum = dot(hdr, vec3(0.2126, 0.7152, 0.0722));
             if (isnan(lum) || isinf(lum)) {
                 lum = 0.18;
@@ -37,28 +42,50 @@ void main() {
             vec2 centered = (uv - 0.5) * 2.0;
             float centerBias = exp(-dot(centered, centered) * 1.15);
             float w = 0.35 + 0.65 * centerBias;
+            uint iw = max(uint(round(w * 16.0)), 1u);
 
             float logLum = clamp(log2(max(lum, 1e-4)), MIN_LOG_LUM, MAX_LOG_LUM);
-            threadLogLum += logLum * w;
-            threadWeight += w;
+            float normBin = clamp((logLum - MIN_LOG_LUM) / LOG_RANGE, 0.0, 0.9999);
+            uint bin = min(uint(normBin * 64.0), 63u);
+            atomicAdd(sHist[bin], iw);
         }
     }
-
-    sLogLum[localIdx] = threadLogLum;
-    sWeight[localIdx] = threadWeight;
     barrier();
 
-    // Parallel shared-memory reduction (256 -> 1)
-    for (uint stride = 128u; stride > 0u; stride >>= 1u) {
-        if (localIdx < stride) {
-            sLogLum[localIdx] += sLogLum[localIdx + stride];
-            sWeight[localIdx] += sWeight[localIdx + stride];
-        }
-        barrier();
+    // Write live 64-bin histogram to ExposureSSBO
+    if (localIdx < 64u) {
+        exposureData.histogram[localIdx] = sHist[localIdx];
     }
 
     if (localIdx == 0u) {
-        float meanLogLum = sLogLum[0] / max(sWeight[0], 1e-4);
+        // Total weighted sample count across all 64 bins
+        float totalW = 0.0;
+        for (int i = 0; i < 64; ++i) {
+            totalW += float(sHist[i]);
+        }
+
+        // Percentile-trimmed mean: discard bottom 10% dark shadows & top 5% bright specular/sun outliers (Graphics #16)
+        float lowCut  = totalW * 0.10;
+        float highCut = totalW * 0.95;
+        float cumW    = 0.0;
+        float trimSum = 0.0;
+        float trimW   = 0.0;
+
+        for (int i = 0; i < 64; ++i) {
+            float bw = float(sHist[i]);
+            float nextCum = cumW + bw;
+            float lo = max(cumW, lowCut);
+            float hi = min(nextCum, highCut);
+            if (hi > lo) {
+                float kept = hi - lo;
+                float binLogLum = MIN_LOG_LUM + ((float(i) + 0.5) / 64.0) * LOG_RANGE;
+                trimSum += binLogLum * kept;
+                trimW   += kept;
+            }
+            cumW = nextCum;
+        }
+
+        float meanLogLum = (trimW > 1e-4) ? (trimSum / trimW) : -1.5;
         float avgLum = exp2(meanLogLum);
 
         // Key value adapts gently between bright daylight and dark city nights
@@ -71,7 +98,6 @@ void main() {
         }
 
         float dt = clamp(pc.param0, 0.001, 0.25);
-        // Faster adaptation when stepping into bright light, slower dark adaptation
         float adaptSpeed = (targetExposure < prevExposure) ? 3.2 : 1.45;
         float alpha = 1.0 - exp(-dt * adaptSpeed);
 
@@ -81,5 +107,34 @@ void main() {
 
         exposureData.avgLuminance = avgLum;
         exposureData.adaptedExposure = clamp(newExposure, 0.12, 6.0);
+
+        // Once-per-frame 5-tap sun depth occlusion visibility for post_fx.frag lens flare (GPU #M4)
+        float sunVis = 0.0;
+        vec3 sunDir = normalize(scene.sunDirIntensity.xyz);
+        if (sunDir.y > -0.04) {
+            vec3 sunWorld = scene.cameraPosTime.xyz + sunDir * 1000.0;
+            vec4 sunClip = scene.viewProjUnjittered * vec4(sunWorld, 1.0);
+            if (sunClip.w > 0.0) {
+                vec2 sunUV = (sunClip.xy / sunClip.w) * 0.5 + 0.5;
+                if (all(greaterThan(sunUV, vec2(-0.20))) && all(lessThan(sunUV, vec2(1.20)))) {
+                    const vec2 occOff[5] = vec2[](
+                        vec2( 0.0,    0.0),
+                        vec2( 0.007,  0.0),
+                        vec2(-0.007,  0.0),
+                        vec2( 0.0,    0.007),
+                        vec2( 0.0,   -0.007)
+                    );
+                    for (int k = 0; k < 5; ++k) {
+                        vec2 testUV = sunUV + occOff[k];
+                        if (all(greaterThanEqual(testUV, vec2(0.0))) && all(lessThanEqual(testUV, vec2(1.0)))) {
+                            float d = textureLod(uDepthTex, testUV, 0.0).r;
+                            sunVis += step(0.9992, d);
+                        }
+                    }
+                    sunVis *= 0.2;
+                }
+            }
+        }
+        exposureData.sunVisibility = sunVis;
     }
 }

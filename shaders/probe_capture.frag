@@ -5,7 +5,7 @@
 #include "common.glsl"
 
 // Fast forward HDR shading for live 512x512 3D city reflection probe capture!
-// Evaluates mipmapped PBR textures, sun + Dynamic GI lighting, emissive windows/neon, and aerial fog.
+// Evaluates guarded PBR textures, sun + Dynamic GI + nearest dynamic lights, emissive windows/neon, and aerial fog.
 layout(location = 0) in vec3 vWorldPos;
 layout(location = 1) in vec3 vWorldNormal;
 layout(location = 2) in vec2 vUV;
@@ -36,17 +36,17 @@ float getMaterialLayer(int matType) {
 
 void main() {
     int matType = int(vPbrParams.w + 0.5);
-    float layer = getMaterialLayer(matType);
 
-    vec3 texAlb = texture(uAlbedoArray, vec3(vUV, layer)).rgb;
-    vec4 texOrm = texture(uOrmArray,    vec3(vUV, layer));
-
-    vec3 albedo = texAlb * vVertColor.rgb * vAlbedoTint.rgb;
+    // Guard uAlbedoArray / uOrmArray fetches by matType (skip for glTF assets, cars, chrome, neon & characters! GPU #M5)
+    vec3 albedo = vVertColor.rgb * vAlbedoTint.rgb;
+    vec4 texOrm = vec4(1.0, vPbrParams.x, vPbrParams.y, 0.0);
     if (matType >= 16) {
         vec3 assetTex = pow(max(texture(uAssetAlbedoArray, vec3(vUV, float(matType - 16))).rgb, vec3(0.0)), vec3(2.2));
-        albedo = assetTex * vVertColor.rgb * vAlbedoTint.rgb;
-    } else if (matType == 7 || matType == 8 || matType == 10) {
-        albedo = vVertColor.rgb * vAlbedoTint.rgb;
+        albedo *= assetTex;
+    } else if (matType != 7 && matType != 8 && matType != 9 && matType != 10) {
+        float layer = getMaterialLayer(matType);
+        albedo *= texture(uAlbedoArray, vec3(vUV, layer)).rgb;
+        texOrm  = texture(uOrmArray,    vec3(vUV, layer));
     }
 
     vec3 N = normalize(vWorldNormal);
@@ -64,9 +64,35 @@ void main() {
     vec3 gi = sampleDynamicGI(vWorldPos, N);
     vec3 lit = albedo * ((sunRad * NdotL / PI) + gi * clamp(texOrm.r * vVertColor.a, 0.2, 1.0));
 
+    // Subtle nearest dynamic light contribution so night reflections show streetlamps, sirens & headlights (Graphics #12)
+    uint lCount = min(scene.lightCount, uint(MAX_DYNAMIC_LIGHTS));
+    vec3 dynIrrad = vec3(0.0);
+    for (uint i = 0u; i < lCount; ++i) {
+        GpuDynamicLight L = lights[i];
+        vec3 toL = L.posRadius.xyz - vWorldPos;
+        float dSq = dot(toL, toL);
+        float rad = max(L.posRadius.w, 1.0);
+        float radSq = rad * rad;
+        if (dSq >= radSq) continue;
+        float dist = sqrt(max(dSq, 1e-4));
+        vec3 lDir = toL / dist;
+        float nL = max(dot(N, lDir), 0.0);
+        if (nL <= 1e-4) continue;
+
+        float ratio = dSq / radSq;
+        float win = clamp(1.0 - ratio * ratio, 0.0, 1.0);
+        float att = (win * win) / (dSq + 1.0);
+        if (L.dirCone.w > -0.9) {
+            float theta = dot(-lDir, normalize(L.dirCone.xyz));
+            att *= smoothstep(L.dirCone.w, mix(L.dirCone.w, 1.0, 0.35), theta);
+        }
+        dynIrrad += L.colorIntensity.rgb * (L.colorIntensity.w * att * nL);
+    }
+    lit += (albedo / PI) * dynIrrad * 0.65;
+
     // Architectural windows: subtle sky reflection + realistic interior room glow in probe reflections!
     if ((matType == 2 || matType == 3 || matType == 4) && texOrm.a > 0.45 && abs(N.y) < 0.62) {
-        vec2 grid = (matType == 2) ? vec2(4.0) : ((matType == 3) ? vec2(2.0) : vec2(1.0));
+        vec2 grid = (matType == 2 || matType == 3) ? vec2(4.0, 4.0) : vec2(2.0, 1.0);
         vec2 cell = floor(vUV * grid);
         vec2 bSeed = floor(vModelOrigin.xz * 0.1 + 0.5);
         float rLit = hash21(cell * 2.41 - bSeed * 13.71 + vec2(23.7, 17.1));
@@ -79,10 +105,9 @@ void main() {
         vec3 V = normalize(scene.probePosRadius.xyz - vWorldPos);
         vec3 Rsky = reflect(-V, N);
         vec3 skyRef = evalAtmosphericSky(Rsky, sunDir, scene.sunColorTimeOfDay.rgb * 0.35, scene.skyZenithColor.rgb, scene.skyHorizonColor.rgb);
-        float fres = 0.06 + 0.94 * pow(1.0 - max(dot(N, V), 0.0), 5.0);
+        float fres = 0.06 + 0.94 * pow5(1.0 - max(dot(N, V), 0.0));
         lit = mix(warm * b + vec3(0.03, 0.05, 0.08), skyRef, fres * 0.75);
     } else if (matType == 10) {
-        // Emissive neon signs, traffic lights, headlights & police lightbars
         lit += albedo * max(vPbrParams.z, 4.0);
     } else if (vPbrParams.z > 0.01 && matType != 2 && matType != 3 && matType != 4) {
         lit += albedo * vPbrParams.z;

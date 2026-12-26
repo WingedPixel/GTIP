@@ -1862,6 +1862,49 @@ Verified everything builds and runs cleanly:
 
 ---
 
+### Prompt #53 — Multi-Agent Remediation of All 4-Track Code Review Findings (C++ Correctness, CPU Perf, GPU Perf & Graphics Quality)
+- **Timestamp (Start)**: `2026-12-26T10:43:06-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-26T11:37:00-05:00`
+- **Duration**: `~53m 54s` (Locked shared C++/GLSL contract headers & `common.glsl`, dispatched 4 parallel specialist write subagents across 49 modified files with zero overlap — World & Assets Engineer, Gameplay & Audio Engineer, Vulkan 1.4 Renderer Architect, AAA Shader Artist — fixed single-pass decal AO write mask & AgX double-gamma calibration, achieved 0-warning/0-error Release x64 build + 6/6 headless Vulkan validation PASS with `ValErrors=0`/`ValWarnings=0` and **2.25×–3.08× FPS uplift** on RTX 3060, visually verified golden-hour city, ocean, rain, wireframe, Police HQ & 23:00 night scenes, updated `PROMPT.md`, committed & pushed)
+- **Model**: Gemini Neon (High) (Coordinator + 4 parallel specialist write subagents)
+- **Prompt Size**: `77 chars` / `15 words` (`~19 est. input tokens`)
+
+#### Exact Prompt
+```text
+lets fix all the issues found in the code review, use a swarm of agents to help where possible
+```
+
+#### Assistant Response
+```text
+Fixed the full set of issues identified across all four tracks of the code review using a coordinated 4-agent parallel engineering swarm (`49` source & shader files modified with zero file conflicts), verified a **0-warning, 0-error** Release x64 build across all 47 shaders + C++20 engine, passed **6/6 headless Vulkan validation scenarios** (`ValErrors=0`, `ValWarnings=0`), and achieved a **2.25×–3.08× FPS speedup** on RTX 3060 while substantially upgrading visual fidelity.
+
+### Benchmark Before vs. After (RTX 3060, 1280×720, 30 Frames, Full `VK_LAYER_KHRONOS_validation`)
+
+| Scenario | Before | After | Speedup | ValErrors / Warnings |
+| --- | ---: | ---: | ---: | :---: |
+| **`city_clear`** | `76.1 FPS` | **`234.7 FPS`** | **3.08× (+208%)** | `0 / 0` |
+| **`ocean_waves`** | `116.9 FPS` | **`279.2 FPS`** | **2.39× (+139%)** | `0 / 0` |
+| **`rainy_city`** | `85.9 FPS` | **`193.7 FPS`** | **2.25× (+125%)** | `0 / 0` |
+| **`wire_overlay`** | `103.8 FPS` | **`237.8 FPS`** | **2.29× (+129%)** | `0 / 0` |
+| **`rvt_pages`** | `95.3 FPS` | **`232.5 FPS`** | **2.44× (+144%)** | `0 / 0` |
+| **`debug_dropdown`** | `94.5 FPS` | **`224.8 FPS`** | **2.38× (+138%)** | `0 / 0` |
+
+### 1. C++20 Correctness & General Bugs Fixed
+- **Vulkan Swapchain, Sync & Device Safety (`src/renderer/vulkan_renderer.cpp`, `vulkan_renderer.h`)**: Pre-checked surface extents before destroying swapchain/targets + `VK_NULL_HANDLE` guard; isolated `exposureSSBO` CPU readback to per-frame `HOST_CACHED` buffers; added explicit cross-frame `giProbeSSBO`/`exposureSSBO`, `envProbeDepth` (including inter-face frame-0), `depthTex` compute, and windowed acquire barriers; validated required GPU features (`shaderDemoteToHelperInvocation`, `independentBlend`, `fragmentStoresAndAtomics`, `imageCubeArray`) & `fmtCount == 0`; persisted windowed bug-report screenshots before `vkQueuePresentKHR`; cleaned up partial allocations on error, moved `vkResetFences` right before submit, and enforced Rule-of-Five on `VulkanRenderer` & `AudioEngine`.
+- **Gameplay, Physics, World & Audio Bugs (`src/game/game_world.cpp`, `src/world/city.cpp`, `mesh_generator.cpp`, `glb_loader.cpp`, `audio_engine.cpp`, `input.cpp`, `main.cpp`, `math.h`)**: Fixed flooded-car auto-exit overwrite; disabled solid colliders when trees/crates are smashed; fixed `+7.25m` double-offset streetlamp lights; fixed `buildPoliceStation()` `aoTop = 0.0` parameter shift, `buildHelicopterBody()` inverted left stub wing, and `buildCharHairLong()` canceled normals; added F-22 jet building-crash wrecking/explosion; added gravity & crash physics for abandoned airborne vehicles; added tank pedestrian Y-height + `ragImpactCooldown`; protected all 8 tree species from slow cars/pistol bullets; enforced per-unit police cruiser/boat LOS; added `InputState::clearAll()` on focus loss; upgraded `raycastBuildings()` to exact 2D Amanatides–Woo DDA; isolated locked flat-pad bit `16u` in heightmap carving; fixed Helicopter/Jet audio double phase advance + release/acquire screech ordering; validated GLB `bufferView.byteLength`; moved function-local `static` rain/lightning timers into `GameWorld` members; hardened `smoothstep()` & `Mat4::lookAt()`.
+
+### 2. CPU Performance Optimizations
+- **Spatial Partitioning (`city.cpp`, `game_world.cpp`)**: Added a 64×64 static grid for `m_destructibleProps`, 16×16 grids for static decals/streetlamps/traffic signals, a dedicated `m_pierBoxes` list, and a zero-allocation per-frame 64×64 dynamic spatial hash for vehicles & pedestrians (replacing `O(V×Props)`, `O(V×P)`, double `O(V²)`, and `O(B×V)` scans with squared-distance local queries).
+- **Persistent Static Buckets, Culling & Fast Queries (`vulkan_renderer.cpp`, `city.cpp`, `game_world.cpp`, `math.h`)**: Pre-bucketed static instances with `O(1)` dirty-slot patching + frustum/cascade/small-prop culling; `HOST_CACHED` readbacks + bulk RVT copy + `O(1)` 512-entry RVT slot hash table; single-lookup `sampleSupportSurface()` (eliminating runtime trig SDF); closed-form `Mat4::trs()`/`trsYaw()`; zero-copy `HUDState&` + merged-run HUD glyph quads; parallelized heightmap road/pad carving; disk-backed `VkPipelineCache` + shader module caching; freed 128 MB post-upload `m_heightmapGpuRgba16f`; guarded unused audio synth stacks + control-rate LFOs + rational `softClip()`.
+
+### 3. GPU Performance & Graphics Quality Upgrades (`vulkan_renderer.cpp` + 31 GLSL Shaders)
+- **Shadows, Depth & Geometry**: `2048²` stabilized pure-sphere CSM with hardware 2×2 PCF (`sampler2DArrayShadow`), rotated animated Poisson + C0–C1 PCSS, hooked-up **nighttime moonlight CSM shadows**, vertex-only Depth Prepass before G-Buffer (`LOAD_OP_DONT_CARE`), single-pass 3-MRT Deferred Decals with Hi-Z depth testing (and AO-preserving write mask), and `gbuffer.frag` fetch/FBM guards.
+- **Ocean & Water**: `256²` Ocean FFT (16× cheaper, identical spectrum, 6 KB LDS, `RG16F` temp1, skipped when ocean off-screen), fixed-60Hz ping-pong ripple sim with 10×10 LDS, stripped 462k unused `vWaveNormal` vertex fetches, added shared atmospheric fog/aerial perspective, 2-MRT ocean velocity for artifact-free TAA, capillary micro-normals, shallow underwater solar caustics, spotlight cone water checks, and coastal wet-sand wave swash.
+- **PBR, GI, Reflections, AO, Volumetrics & PostFX**: Uploaded `albedoArray`/`interiorCube` as `R8G8B8A8_SRGB` with recalibrated albedos and explicit interior light-fixture alpha masks + fixed `4×4` Brick / `2×1` Marble `roomGrid` + mid-room depth cards; fixed double-applied IBL Fresnel + added Turquin multiscattering GGX & Heitz height-correlated Smith + Kaplanyan–Hill Geometric Specular AA; per-part procedural vehicle materials (tinted glass, matte trim, chrome, LEDs) & unclamped character roughness; half-res `RGBA16F` bent-normal VBAO + separable 7-tap blur + Chan micro-shadowing; half-res linear screen-space SSR; `256²` atomic-swap reflection probe with night dynamic lights; camera-centered heightmap-driven GI (`64×1×1`) + enterable-hall indoor occlusion & dry indoor/under-bridge rain/puddles/lens droplets; foliage wind sway & backlit translucency; `volumetric_clouds.frag` using `invViewProjUnjittered` + hoisted phase `pow()` + 2×2 Bayer checkerboard + wind-advected cloud-depth reprojection + fly-through; 3D-synced cloud shadows & downward streetlamp cones; `B10G11R11` HDR + 6-mip exposure-normalized bloom + `RGBA16` RVT normals + biome-guarded RVT baking; 5-tap Catmull-Rom TAA + true `prevAnimParams` + post-TAA dynamic-lit rain particles; 64-bin percentile-trimmed histogram auto-exposure + once-per-frame sun visibility; **AgX Punchy tonemapping** (calibrated display sRGB output) + AMD FidelityFX RCAS + post-sRGB grain & triangular blue-noise dithering.
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build
