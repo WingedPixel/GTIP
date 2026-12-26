@@ -140,6 +140,13 @@ const VehicleProfile& getVehicleProfile(MeshID mesh) {
         {{ 0.90f, 0.35f,  1.38f}, {-0.90f, 0.35f,  1.38f},
          { 0.90f, 0.35f, -1.38f}, {-0.90f, 0.35f, -1.38f}, {}, {}}
     };
+    static const VehicleProfile kAmbulance = {
+        "EMS Ambulance", 35.0f, 12.5f, 17.5f, 32.0f, 9.2f, 2.95f, 2.35f, 2.55f, 2.65f, 220.0f,
+        0.44f, 1.00f, 2.75f, 0.92f, 0.80f, -2.80f, 1.05f, -2.82f, 1.85f, 1.38f, 2.85f, 2.38f, 8.2f,
+        MeshID::TruckWheel, 4,
+        {{ 1.05f, 0.44f,  1.75f}, {-1.05f, 0.44f,  1.75f},
+         { 1.05f, 0.44f, -1.75f}, {-1.05f, 0.44f, -1.75f}, {}, {}}
+    };
     static const VehicleProfile kTank = {
         "M1A2 Battle Tank", 21.5f, 9.5f, 13.5f, 26.0f, 14.0f, 1.65f, 22.0f, 3.25f, 2.75f, 1200.0f,
         0.42f, 1.00f, 3.55f, 1.44f, 1.32f, -3.45f, 1.10f, -3.45f, 0.0f, 1.65f, 3.65f, 3.15f, 11.4f,
@@ -166,6 +173,7 @@ const VehicleProfile& getVehicleProfile(MeshID mesh) {
         case MeshID::PickupTruckBody:  return kPickup;
         case MeshID::SemiBoxTruckBody: return kBoxTruck;
         case MeshID::PoliceCarBody:    return kPolice;
+        case MeshID::AmbulanceBody:    return kAmbulance;
         case MeshID::TankHull:         return kTank;
         case MeshID::FighterJet:       return kJet;
         case MeshID::HelicopterBody:   return kHeli;
@@ -193,6 +201,8 @@ struct WorldAuxState {
     bool prevMouse0 = false;
     float boatSprayAccum = 0.0f;
     float tireSmokeAccum = 0.0f;
+    float cachedRainIntensity = 0.0f;
+    WeatherType cachedWeather = WeatherType::PartlyCloudy;
     std::string storeInteractPrompt;
     std::vector<ExplosionLight> explosionLights;
 
@@ -209,6 +219,8 @@ struct WorldAuxState {
         prevMouse0 = false;
         boatSprayAccum = 0.0f;
         tireSmokeAccum = 0.0f;
+        cachedRainIntensity = 0.0f;
+        cachedWeather = WeatherType::PartlyCloudy;
         storeInteractPrompt.clear();
         explosionLights.clear();
     }
@@ -438,6 +450,33 @@ const std::array<Vec3, 6> kCapPalette = {{
     {0.44f, 0.45f, 0.48f}  // Charcoal cap
 }};
 
+// Realistic rain umbrella colors for outdoor pedestrians
+const std::array<Vec3, 9> kUmbrellaPalette = {{
+    {0.10f, 0.16f, 0.34f}, // Deep navy
+    {0.48f, 0.10f, 0.16f}, // Burgundy
+    {0.16f, 0.17f, 0.19f}, // Charcoal
+    {0.82f, 0.64f, 0.14f}, // Mustard yellow
+    {0.12f, 0.34f, 0.18f}, // Forest green
+    {0.12f, 0.32f, 0.72f}, // Cobalt
+    {0.40f, 0.16f, 0.38f}, // Plum
+    {0.72f, 0.12f, 0.14f}, // Crimson
+    {0.10f, 0.44f, 0.48f}  // Teal
+}};
+
+// Bright summer swimwear / tropical beachwear colors
+const std::array<Vec3, 10> kBeachPalette = {{
+    {0.95f, 0.32f, 0.30f}, // Coral red
+    {0.10f, 0.76f, 0.80f}, // Turquoise
+    {0.98f, 0.80f, 0.14f}, // Sunny yellow
+    {0.94f, 0.28f, 0.62f}, // Hibiscus pink
+    {0.18f, 0.82f, 0.44f}, // Tropical lime
+    {0.98f, 0.52f, 0.14f}, // Sunset orange
+    {0.22f, 0.56f, 0.96f}, // Ocean blue
+    {0.96f, 0.96f, 0.98f}, // Crisp linen white
+    {0.68f, 0.38f, 0.92f}, // Coastal lilac
+    {0.14f, 0.66f, 0.52f}  // Seafoam teal
+}};
+
 MeshID pickCivilianVehicleMesh() {
     float r = rand01();
     if (r < 0.26f) return MeshID::SedanBody;
@@ -464,6 +503,8 @@ Vec3 pickVehicleColor(MeshID mesh) {
             return kBoxTruckColors[static_cast<size_t>(randInt(0, static_cast<int>(kBoxTruckColors.size()) - 1))];
         case MeshID::PoliceCarBody:
             return {0.92f, 0.94f, 0.98f};
+        case MeshID::AmbulanceBody:
+            return {0.98f, 0.99f, 1.00f};
         default:
             return kSedanColors[0];
     }
@@ -472,6 +513,9 @@ Vec3 pickVehicleColor(MeshID mesh) {
 void configurePedAppearance(Pedestrian& p, bool isCop) {
     p.isCop = isCop;
     p.skinColor = kSkinPalette[static_cast<size_t>(randInt(0, static_cast<int>(kSkinPalette.size()) - 1))];
+    p.umbrellaColor = kUmbrellaPalette[static_cast<size_t>(randInt(0, static_cast<int>(kUmbrellaPalette.size()) - 1))];
+    p.hasUmbrella = true;
+    p.umbrellaOpen = 0.0f;
     if (isCop) {
         p.shirtColor = {0.09f, 0.15f, 0.34f}; // Navy police uniform jacket
         p.pantsColor = {0.08f, 0.10f, 0.16f}; // Dark tactical pants
@@ -600,17 +644,17 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
     m_dynamicLights.clear();
     m_particleVertices.clear();
 
-    m_vehicles.reserve(140);
-    m_peds.reserve(860);
-    m_animals.reserve(160);
+    m_vehicles.reserve(160);
+    m_peds.reserve(1050);
+    m_animals.reserve(240);
     m_birds.reserve(200);
     m_projectiles.reserve(160);
     m_particles.reserve(kMaxParticles);
-    m_dynamicInstances.reserve(6400);
+    m_dynamicInstances.reserve(7600);
     m_dynamicLights.reserve(MAX_DYNAMIC_LIGHTS);
     m_particleVertices.reserve(kMaxParticles);
-    m_vehGrid.next.reserve(160);
-    m_pedGrid.next.reserve(960);
+    m_vehGrid.next.reserve(180);
+    m_pedGrid.next.reserve(1150);
     m_lightCandidates.reserve(256);
     m_scratchPropIndices.reserve(64);
     m_scratchSignalIndices.reserve(128);
@@ -1182,6 +1226,7 @@ void GameWorld::spawnInitialWorldEntities() {
                 configurePedAppearance(guard, true);
                 guard.isCop = false; // Interior tactical guard (separate from street patrol cops)
                 guard.isGuard = true;
+                guard.hasUmbrella = false;
                 guard.guardBuildingId = static_cast<int>(eb.id);
                 guard.guardHomePos = eb.center;
                 guard.shirtColor = {0.14f, 0.16f, 0.20f}; // Tactical dark charcoal-black armor vest
@@ -1195,8 +1240,22 @@ void GameWorld::spawnInitialWorldEntities() {
         }
     }
 
-    // 8. Spawn All Live Animated Zoo & Whispering Pines Forest Animals!
+    // 8. Spawn All Live Animated Zoo, Forest Wildlife & House Pet Dogs/Cats!
     if (m_city) {
+        static constexpr std::array<Vec3, 4> kDogTints = {{
+            {0.96f, 0.78f, 0.48f}, // Golden Retriever
+            {0.84f, 0.87f, 0.92f}, // Husky gray-white
+            {0.48f, 0.30f, 0.20f}, // Chocolate Lab
+            {0.76f, 0.56f, 0.34f}  // German Shepherd tan/black
+        }};
+        static constexpr std::array<Vec3, 4> kCatTints = {{
+            {0.96f, 0.62f, 0.28f}, // Orange Tabby
+            {0.26f, 0.27f, 0.30f}, // Tuxedo black/white
+            {0.92f, 0.86f, 0.74f}, // Siamese cream
+            {0.88f, 0.72f, 0.52f}  // Calico
+        }};
+        size_t dogIdx = 0;
+        size_t catIdx = 0;
         for (const auto& sp : m_city->animalSpawns()) {
             Animal a{};
             a.id = g_aux.nextEntityId++;
@@ -1211,8 +1270,21 @@ void GameWorld::spawnInitialWorldEntities() {
             a.walkPhase = randRange(0.0f, TWO_PI);
             a.prevWalkPhase = a.walkPhase;
             a.stateTimer = randRange(1.5f, 6.0f);
+            if (sp.species == AnimalSpecies::Dog) {
+                a.isPet = true;
+                a.inZoo = false;
+                a.tint = kDogTints[dogIdx++ % kDogTints.size()];
+            } else if (sp.species == AnimalSpecies::Cat) {
+                a.isPet = true;
+                a.inZoo = false;
+                a.tint = kCatTints[catIdx++ % kCatTints.size()];
+            } else {
+                a.isPet = false;
+                a.inZoo = (sp.species != AnimalSpecies::Deer);
+                a.tint = {1.0f, 1.0f, 1.0f};
+            }
             float ang = randRange(0.0f, TWO_PI);
-            float r = randRange(2.0f, std::max(2.5f, sp.roamRadius * 0.75f));
+            float r = randRange(1.2f, std::max(1.8f, sp.roamRadius * 0.75f));
             a.targetXZ = {sp.homePos.x + std::cos(ang) * r, sp.homePos.z + std::sin(ang) * r};
             m_animals.push_back(a);
         }
@@ -1472,6 +1544,366 @@ void GameWorld::spawnInitialWorldEntities() {
             m_beeHives.push_back(bh);
         }
     }
+
+    // ---- 10. EMS Ambulances (2 Parked at Hospital ER + 1 Patrolling Downtown) ----
+    if (m_city) {
+        const auto& hosp = m_city->hospital();
+        const VehicleProfile& ambProf = getVehicleProfile(MeshID::AmbulanceBody);
+        const Vec3 bayFallback = hosp.valid ? hosp.ambulanceBayPos : Vec3{36.0f, CityWorld::GROUND_LEVEL, -158.0f};
+        const float bayYaw = hosp.valid ? hosp.facingYaw : 0.0f;
+
+        // 2 Parked stand-by Ambulances neatly outside the Hospital ER bay
+        for (int aIdx = 0; aIdx < 2; ++aIdx) {
+            Vec3 sp{};
+            if (hosp.valid && static_cast<size_t>(aIdx) < hosp.ambulanceSpawns.size()) {
+                sp = hosp.ambulanceSpawns[static_cast<size_t>(aIdx)];
+            } else {
+                Vec3 rightB = rightFromYaw(bayYaw);
+                sp = bayFallback + rightB * ((aIdx == 0) ? -4.2f : 4.2f);
+            }
+            sp.y = std::max(0.15f, m_city->getGroundHeight(sp.x, sp.z));
+            Vehicle amb{};
+            amb.id = g_aux.nextEntityId++;
+            amb.pos = sp;
+            amb.prevPos = sp;
+            amb.yaw = bayYaw;
+            amb.prevYaw = amb.yaw;
+            amb.bodyMesh = MeshID::AmbulanceBody;
+            amb.bodyColor = {0.98f, 0.99f, 1.00f};
+            amb.health = ambProf.maxHealth;
+            amb.isAmbulance = true;
+            amb.occupiedByAI = false; // Stand-by parked neatly outside ER bay until dispatched!
+            amb.sirenOn = false;
+            amb.emsState = 0;
+            amb.emsTargetPedIdx = -1;
+            amb.emsTimer = 0.0f;
+            amb.emsHomePos = sp;
+            amb.emsHomeYaw = amb.yaw;
+            amb.currentNode = -1;
+            amb.targetNode = -1;
+            m_vehicles.push_back(amb);
+        }
+
+        // 1 Patrolling Downtown Ambulance on active road network
+        {
+            Vehicle patAmb{};
+            patAmb.id = g_aux.nextEntityId++;
+            patAmb.bodyMesh = MeshID::AmbulanceBody;
+            patAmb.bodyColor = {0.98f, 0.99f, 1.00f};
+            patAmb.health = ambProf.maxHealth;
+            patAmb.isAmbulance = true;
+            patAmb.occupiedByAI = true;
+            patAmb.sirenOn = false;
+            patAmb.emsState = 0;
+            patAmb.emsTargetPedIdx = -1;
+            patAmb.emsTimer = 0.0f;
+            patAmb.emsHomePos = bayFallback;
+            patAmb.emsHomeYaw = bayYaw;
+            patAmb.aiDesiredSpeed = 16.5f;
+
+            bool placedOnRoad = false;
+            for (int ni = 0; ni < static_cast<int>(nodes.size()) && !placedOnRoad; ++ni) {
+                const auto& rn = nodes[static_cast<size_t>(ni)];
+                if (!rn.isGridNode) continue;
+                if (std::abs(rn.pos.x) > 160.0f || std::abs(rn.pos.y) > 160.0f) continue;
+                for (int d = 0; d < 4; ++d) {
+                    int nb = rn.neighbors[d];
+                    if (nb < 0 || nb >= static_cast<int>(nodes.size())) continue;
+                    Vec2 delta = nodes[static_cast<size_t>(nb)].pos - rn.pos;
+                    float len = delta.length();
+                    if (len < 16.0f) continue;
+                    Vec2 dir = delta / len;
+                    Vec2 rLane{-dir.y, dir.x};
+                    Vec2 pxz = rn.pos + delta * 0.45f + rLane * 3.6f;
+                    if (m_city->isWater(pxz.x, pxz.y)) continue;
+                    if (!isSpotClear(pxz.x, pxz.y, 12.0f)) continue;
+                    float gy = std::max(0.15f, m_city->getGroundHeight(pxz.x, pxz.y));
+                    patAmb.pos = {pxz.x, gy, pxz.y};
+                    patAmb.prevPos = patAmb.pos;
+                    patAmb.yaw = yawFromDirXZ(dir.x, dir.y);
+                    patAmb.prevYaw = patAmb.yaw;
+                    patAmb.currentNode = ni;
+                    patAmb.targetNode = nb;
+                    patAmb.speed = 9.0f;
+                    patAmb.vel = forwardFromYaw(patAmb.yaw) * patAmb.speed;
+                    placedOnRoad = true;
+                    break;
+                }
+            }
+            if (!placedOnRoad) {
+                Vec3 fb = bayFallback + Vec3{10.0f, 0.0f, 10.0f};
+                fb.y = std::max(0.15f, m_city->getGroundHeight(fb.x, fb.z));
+                patAmb.pos = fb;
+                patAmb.prevPos = fb;
+                patAmb.yaw = 0.0f;
+                patAmb.prevYaw = 0.0f;
+                patAmb.currentNode = 0;
+                patAmb.targetNode = -1;
+            }
+            m_vehicles.push_back(patAmb);
+        }
+    }
+
+    // ---- 11. Hospital Doctors & Nurses (6 Staff - NO Weapons / NO Guards!) ----
+    if (m_city && m_city->hospital().valid) {
+        const auto& hosp = m_city->hospital();
+        const Vec3 hFwd = forwardFromYaw(hosp.facingYaw);
+        const Vec3 hRight = rightFromYaw(hosp.facingYaw);
+        for (int m = 0; m < 6; ++m) {
+            const bool insideER = (m < 3);
+            const float spreadX = (static_cast<float>(m % 3) - 1.0f) * 3.2f;
+            Vec3 mPos = insideER
+                ? (hosp.center + hRight * spreadX + hFwd * randRange(-2.5f, 2.5f))
+                : (hosp.doorPos + hRight * (spreadX * 1.15f) + hFwd * randRange(1.2f, 3.8f));
+            mPos.y = insideER ? hosp.padY : std::max(0.15f, m_city->getGroundHeight(mPos.x, mPos.z));
+
+            Pedestrian med{};
+            med.id = g_aux.nextEntityId++;
+            med.pos = mPos;
+            med.prevPos = mPos;
+            med.yaw = wrapAngle(hosp.facingYaw + randRange(-0.8f, 0.8f));
+            med.prevYaw = med.yaw;
+            med.walkPhase = randRange(0.0f, TWO_PI);
+            med.prevWalkPhase = med.walkPhase;
+            med.alive = true;
+            configurePedAppearance(med, false);
+            med.isMedic = true;
+            med.isCop = false;
+            med.isGuard = false;
+            med.guardHomePos = insideER ? hosp.center : hosp.doorPos;
+            const bool isDoctor = (m % 2 == 0);
+            if (isDoctor) {
+                med.shirtColor = {0.94f, 0.96f, 0.98f}; // Crisp white doctor lab coat
+                med.pantsColor = {0.16f, 0.22f, 0.32f};
+                med.torsoStyle = 1;
+            } else {
+                med.shirtColor = {0.18f, 0.68f, 0.72f}; // Medical teal scrubs
+                med.pantsColor = {0.14f, 0.56f, 0.60f};
+                med.torsoStyle = 0;
+            }
+            if (med.hairStyle == 2) {
+                med.hairStyle = 0;
+                med.hairColor = kHairPalette[static_cast<size_t>(randInt(0, static_cast<int>(kHairPalette.size()) - 1))];
+            }
+            med.health = 85.0f;
+            med.stateTimer = randRange(2.0f, 5.5f);
+            med.patrolTarget = {mPos.x, mPos.z};
+            m_peds.push_back(med);
+        }
+    }
+
+    // ---- 12. Graveyard Solemn Visitors (10 Visitors along Memorial Paths) ----
+    if (m_city && m_city->graveyard().valid) {
+        const auto& gy = m_city->graveyard();
+        static constexpr std::array<Vec3, 4> kSolemnCoats = {{
+            {0.14f, 0.15f, 0.17f}, // Charcoal coat
+            {0.10f, 0.14f, 0.24f}, // Deep solemn navy
+            {0.20f, 0.20f, 0.23f}, // Dark slate
+            {0.18f, 0.14f, 0.12f}  // Dark espresso wool
+        }};
+        for (int vIdx = 0; vIdx < 10; ++vIdx) {
+            Vec3 vPos{};
+            if (!gy.visitorSpawns.empty()) {
+                vPos = gy.visitorSpawns[static_cast<size_t>(vIdx) % gy.visitorSpawns.size()];
+                if (static_cast<size_t>(vIdx) >= gy.visitorSpawns.size()) {
+                    vPos.x += randRange(-3.5f, 3.5f);
+                    vPos.z += randRange(-3.5f, 3.5f);
+                }
+            } else {
+                vPos = {
+                    gy.center.x + randRange(-gy.halfW * 0.65f, gy.halfW * 0.65f),
+                    gy.padY,
+                    gy.center.z + randRange(-gy.halfD * 0.65f, gy.halfD * 0.65f)
+                };
+            }
+            Vec2 vxz{vPos.x, vPos.z};
+            m_city->resolveCircleCollision(vxz, 0.55f, gy.padY, 1.8f);
+            vPos = {vxz.x, std::max(0.15f, m_city->getGroundHeight(vxz.x, vxz.y)), vxz.y};
+
+            Pedestrian vis{};
+            vis.id = g_aux.nextEntityId++;
+            vis.pos = vPos;
+            vis.prevPos = vPos;
+            vis.yaw = randRange(-PI, PI);
+            vis.prevYaw = vis.yaw;
+            vis.walkPhase = randRange(0.0f, TWO_PI);
+            vis.prevWalkPhase = vis.walkPhase;
+            vis.alive = true;
+            configurePedAppearance(vis, false);
+            vis.isCemeteryVisitor = true;
+            vis.isCop = false;
+            vis.isGuard = false;
+            vis.guardHomePos = gy.center;
+            vis.shirtColor = kSolemnCoats[static_cast<size_t>(vIdx) % kSolemnCoats.size()];
+            vis.pantsColor = {0.11f, 0.11f, 0.13f};
+            vis.torsoStyle = 1;
+            vis.umbrellaColor = (vIdx % 2 == 0) ? Vec3{0.12f, 0.13f, 0.15f} : Vec3{0.10f, 0.14f, 0.26f};
+            vis.stateTimer = randRange(3.0f, 7.5f);
+            vis.patrolTarget = {vPos.x, vPos.z};
+            m_peds.push_back(vis);
+        }
+    }
+
+    // ---- 13. Sunset Tiki Beach Bar Staff (1 Bartender + 9 Patrons) ----
+    if (m_city && m_city->beachBar().valid) {
+        const auto& bb = m_city->beachBar();
+        const Vec3 bFwd = forwardFromYaw(bb.facingYaw);
+        const Vec3 bRight = rightFromYaw(bb.facingYaw);
+
+        // 1 Bartender right behind the counter
+        {
+            Vec3 btPos = bb.barCounterPos - bFwd * 1.15f;
+            btPos.y = bb.padY;
+            Pedestrian bt{};
+            bt.id = g_aux.nextEntityId++;
+            bt.pos = btPos;
+            bt.prevPos = btPos;
+            bt.yaw = bb.facingYaw;
+            bt.prevYaw = bt.yaw;
+            bt.alive = true;
+            configurePedAppearance(bt, false);
+            bt.isBarPatron = true;
+            bt.isCop = false;
+            bt.isGuard = false;
+            bt.guardHomePos = bb.barCounterPos;
+            bt.shirtColor = {0.96f, 0.94f, 0.88f}; // Crisp resort bartender shirt
+            bt.pantsColor = {0.14f, 0.16f, 0.22f};
+            bt.torsoStyle = 0;
+            bt.stateTimer = randRange(2.0f, 5.0f);
+            bt.patrolTarget = {btPos.x, btPos.z};
+            m_peds.push_back(bt);
+        }
+
+        // 9 Tropical Beach Bar Patrons inside & around the tiki deck
+        for (int bp = 0; bp < 9; ++bp) {
+            const float ang = (TWO_PI * static_cast<float>(bp)) / 9.0f + randRange(-0.25f, 0.25f);
+            const float rad = (bp < 4) ? randRange(2.2f, 4.8f) : randRange(5.2f, 9.5f);
+            Vec2 pxz{
+                bb.center.x + std::cos(ang) * rad + bFwd.x * 1.8f + bRight.x * randRange(-1.0f, 1.0f),
+                bb.center.z + std::sin(ang) * rad + bFwd.z * 1.8f + bRight.z * randRange(-1.0f, 1.0f)
+            };
+            m_city->resolveCircleCollision(pxz, 0.55f, bb.padY, 1.8f);
+            if (m_city->isWater(pxz.x, pxz.y)) {
+                pxz = {bb.doorPos.x + randRange(-3.0f, 3.0f), bb.doorPos.z + randRange(-2.0f, 2.0f)};
+            }
+            float gy = std::max(0.15f, m_city->getGroundHeight(pxz.x, pxz.y));
+            Pedestrian pat{};
+            pat.id = g_aux.nextEntityId++;
+            pat.pos = {pxz.x, gy, pxz.y};
+            pat.prevPos = pat.pos;
+            pat.yaw = yawFromDirXZ(bb.barCounterPos.x - pxz.x, bb.barCounterPos.z - pxz.y);
+            pat.prevYaw = pat.yaw;
+            pat.walkPhase = randRange(0.0f, TWO_PI);
+            pat.prevWalkPhase = pat.walkPhase;
+            pat.alive = true;
+            configurePedAppearance(pat, false);
+            pat.isBarPatron = true;
+            pat.isCop = false;
+            pat.isGuard = false;
+            pat.guardHomePos = bb.center;
+            pat.shirtColor = kBeachPalette[static_cast<size_t>(bp) % kBeachPalette.size()];
+            pat.pantsColor = (bp % 2 == 0) ? Vec3{0.76f, 0.68f, 0.54f} : Vec3{0.18f, 0.34f, 0.54f};
+            pat.torsoStyle = 0;
+            pat.stateTimer = randRange(2.5f, 6.5f);
+            pat.patrolTarget = {pxz.x, pxz.y};
+            m_peds.push_back(pat);
+        }
+    }
+
+    // ---- 14. Walk-In House Residents (Up to 40 Houses, 1-2 Everyday Civilians each - NEVER Guards!) ----
+    if (m_city && !m_city->houses().empty()) {
+        const auto& houses = m_city->houses();
+        const size_t maxHouses = std::min<size_t>(houses.size(), 40);
+        const float stride = (maxHouses > 0) ? (static_cast<float>(houses.size()) / static_cast<float>(maxHouses)) : 1.0f;
+        for (size_t hi = 0; hi < maxHouses; ++hi) {
+            const size_t houseIdx = std::min(houses.size() - 1, static_cast<size_t>(static_cast<float>(hi) * stride));
+            const HouseInfo& h = houses[houseIdx];
+            const Vec3 hFwd = forwardFromYaw(h.yaw);
+            const Vec3 hRight = rightFromYaw(h.yaw);
+            const int resCount = ((hi % 2 == 0) ? 2 : 1); // ~60 residents distributed across up to 40 houses
+
+            for (int r = 0; r < resCount; ++r) {
+                Vec3 rPos{};
+                if (r == 0) {
+                    // Inside walk-in living room
+                    float lx = randRange(-h.halfW * 0.38f, h.halfW * 0.38f);
+                    float lz = randRange(-h.halfD * 0.38f, h.halfD * 0.38f);
+                    rPos = h.center + hRight * lx + hFwd * lz;
+                    rPos.y = h.floorY;
+                } else {
+                    // Front yard outside front doorway
+                    rPos = h.doorPos + hFwd * randRange(1.4f, 3.6f) + hRight * randRange(-2.4f, 2.4f);
+                    rPos.y = std::max(0.15f, m_city->getGroundHeight(rPos.x, rPos.z));
+                }
+                Vec2 rxz{rPos.x, rPos.z};
+                m_city->resolveCircleCollision(rxz, 0.50f, rPos.y, 1.8f);
+                if (m_city->isWater(rxz.x, rxz.y)) continue;
+                rPos.x = rxz.x;
+                rPos.z = rxz.y;
+                if (r == 1) rPos.y = std::max(0.15f, m_city->getGroundHeight(rPos.x, rPos.z));
+
+                Pedestrian res{};
+                res.id = g_aux.nextEntityId++;
+                res.pos = rPos;
+                res.prevPos = rPos;
+                res.yaw = wrapAngle(h.yaw + randRange(-PI, PI));
+                res.prevYaw = res.yaw;
+                res.walkPhase = randRange(0.0f, TWO_PI);
+                res.prevWalkPhase = res.walkPhase;
+                res.alive = true;
+                configurePedAppearance(res, false);
+                res.isHouseResident = true;
+                res.isCop = false;
+                res.isGuard = false;
+                res.guardHomePos = h.center;
+                res.stateTimer = randRange(2.5f, 6.5f);
+                res.patrolTarget = {rPos.x, rPos.z};
+                m_peds.push_back(res);
+            }
+        }
+    }
+
+    // ---- 15. Coastal Beachgoers (28 Total: 14 Ocean Swimmers + 14 Sunbathers/Strollers) ----
+    if (m_city && !m_city->beachSpots().empty()) {
+        const auto& spots = m_city->beachSpots();
+        for (int bIdx = 0; bIdx < 28; ++bIdx) {
+            const BeachSpot& spot = spots[static_cast<size_t>(bIdx) % spots.size()];
+            const bool swimmer = (bIdx % 2 == 0);
+            Vec3 startPos = swimmer ? spot.swimPos : spot.umbrellaPos;
+            startPos.x += randRange(-2.4f, 2.4f);
+            startPos.z += randRange(-2.4f, 2.4f);
+            if (swimmer) {
+                float gh = m_city->getGroundHeight(startPos.x, startPos.z);
+                float wh = sampleOceanWaveHeight(startPos.x, startPos.z, m_simTime);
+                startPos.y = (gh < wh - 0.15f) ? std::max(gh, wh - 1.15f) : std::max(0.05f, gh);
+            } else {
+                startPos.y = std::max(0.10f, m_city->getGroundHeight(startPos.x, startPos.z));
+            }
+
+            Pedestrian bg{};
+            bg.id = g_aux.nextEntityId++;
+            bg.pos = startPos;
+            bg.prevPos = startPos;
+            bg.yaw = randRange(-PI, PI);
+            bg.prevYaw = bg.yaw;
+            bg.walkPhase = randRange(0.0f, TWO_PI);
+            bg.prevWalkPhase = bg.walkPhase;
+            bg.alive = true;
+            configurePedAppearance(bg, false);
+            bg.isBeachgoer = true;
+            bg.isSwimmer = swimmer;
+            bg.isCop = false;
+            bg.isGuard = false;
+            bg.beachSwimSpot = spot.swimPos;
+            bg.beachLoungeSpot = spot.umbrellaPos;
+            bg.shirtColor = kBeachPalette[static_cast<size_t>(bIdx) % kBeachPalette.size()];
+            bg.pantsColor = kBeachPalette[static_cast<size_t>(bIdx + 3) % kBeachPalette.size()];
+            bg.torsoStyle = 0;
+            bg.stateTimer = randRange(2.0f, 6.0f);
+            bg.patrolTarget = {startPos.x, startPos.z};
+            m_peds.push_back(bg);
+        }
+    }
 }
 
 // ============================================================================
@@ -1485,7 +1917,7 @@ void GameWorld::rebuildDynamicSpatialGrids() {
     m_pedGrid.clear(m_peds.size());
     for (size_t i = 0; i < m_peds.size(); ++i) {
         const auto& p = m_peds[i];
-        if (p.alive || p.ragdolled) {
+        if (!p.inAmbulance && (p.alive || p.ragdolled)) {
             m_pedGrid.insert(static_cast<int32_t>(i), p.pos.x, p.pos.z);
         }
     }
@@ -1632,6 +2064,10 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
         } else {
             gfx.wetness = std::max(tgtWet, gfx.wetness - wetRate * dt);
         }
+
+        // Cache live weather & rain intensity for living-city beach & umbrella AI
+        g_aux.cachedRainIntensity = gfx.rainIntensity;
+        g_aux.cachedWeather = gfx.weather;
 
         // Periodic Storm Lightning + Distant Rolling Thunder during Rainy weather!
         if (gfx.rainIntensity > 0.65f) {
@@ -1895,10 +2331,11 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
         updatePlayerOnFoot(dt, input);
     }
 
-    // ---- Store Heists & Robberies, Destructibles, City AI, Pedestrians, Animals, Police Chase, Gunplay & Particles ----
+    // ---- Store Heists & Robberies, Destructibles, City AI, EMS Ambulances, Pedestrians, Animals, Police Chase, Gunplay & Particles ----
     updateStoreRobberies(dt, input);
     updateDestructibles(dt);
     updateTrafficAI(dt);
+    updateAmbulanceSystem(dt);
     updatePedestrians(dt);
     updateAnimals(dt);
     updateBirds(dt);
@@ -1981,10 +2418,10 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
             m_audio->setEngineState(false, 0.0f, false, 0.0f, 0);
         }
 
-        // Nearest active police siren or blaring store heist alarm
+        // Nearest active police/EMS siren or blaring store heist alarm
         float bestSirenProx = 0.0f;
         for (const auto& v : m_vehicles) {
-            if (v.isPolice && v.sirenOn && !v.wrecked) {
+            if ((v.isPolice || v.isAmbulance) && v.sirenOn && !v.wrecked) {
                 float d = distance(v.pos, m_playerPos);
                 float prox = clampf(1.0f - d / 150.0f, 0.0f, 1.0f);
                 if (prox > bestSirenProx) bestSirenProx = prox;
@@ -2138,10 +2575,13 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
         pushInteractor(m_playerPos, 0.95f, m_playerVel, (spd > 0.45f) ? 0.38f : 0.18f);
     }
 
-    // 4. Floating / Splashing Ragdolled Pedestrians & Cops in Harbor Water
+    // 4. Floating / Splashing Ragdolled Pedestrians, Cops & Playing Beach Swimmers in Ocean Water!
     for (const auto& ped : m_peds) {
+        if (ped.inAmbulance) continue;
         if (ped.ragdolled && m_city && m_city->isWater(ped.pos.x, ped.pos.z) && ped.pos.y < 1.2f) {
             pushInteractor(ped.pos, 0.85f, ped.vel, 0.16f);
+        } else if (ped.alive && !ped.ragdolled && ped.isSwimmer && m_city && m_city->isWater(ped.pos.x, ped.pos.z)) {
+            pushInteractor(ped.pos, 0.80f, ped.vel, 0.22f);
         }
     }
 
@@ -2860,7 +3300,8 @@ void GameWorld::updateVehiclePhysics(Vehicle& v, float dt, float throttle, float
         m_pedGrid.query(v.pos.x - pedPad, v.pos.z - pedPad, v.pos.x + pedPad, v.pos.z + pedPad, [&](int32_t pedIdx) {
             if (pedIdx < 0 || static_cast<size_t>(pedIdx) >= m_peds.size()) return;
             Pedestrian& ped = m_peds[static_cast<size_t>(pedIdx)];
-            if (ped.ragImpactCooldown > 0.0f) return;
+            if (ped.inAmbulance || ped.ragImpactCooldown > 0.0f) return;
+            if (v.isAmbulance && v.emsState != 0 && pedIdx == v.emsTargetPedIdx) return;
             if (!ped.alive && !ped.ragdolled) return;
             if (distanceSqXZ(ped.pos, v.pos) < hitRSq && std::abs(ped.pos.y - v.pos.y) < 2.2f) {
                 Vec3 pushDir = ped.pos - v.pos;
@@ -2917,8 +3358,8 @@ void GameWorld::updateVehiclePhysics(Vehicle& v, float dt, float throttle, float
     }
 
     // Smash roadside props (traffic lights, fire hydrants, mailboxes, benches, lamps, trash bins) when rammed!
-    // Skip for calm civilian AI traffic cruising smoothly on roads.
-    const bool calmAiTraffic = (!v.playerControlled && !v.isPolice && v.occupiedByAI && g_aux.threatTimer <= 0.0f);
+    // Skip for calm civilian AI traffic & idle patrolling ambulances cruising smoothly on roads.
+    const bool calmAiTraffic = (!v.playerControlled && !v.isPolice && (!v.isAmbulance || v.emsState == 0) && v.occupiedByAI && g_aux.threatTimer <= 0.0f);
     if (!calmAiTraffic && std::abs(v.speed) > 4.5f) {
         smashPropsAlongMotion(v.pos, v.vel, prof.collisionRadius + 0.45f, v.isTruck, v.playerControlled);
     }
@@ -3096,7 +3537,7 @@ void GameWorld::updateTankPhysics(Vehicle& t, float dt, float throttle, float st
         m_pedGrid.query(t.pos.x - pedPad, t.pos.z - pedPad, t.pos.x + pedPad, t.pos.z + pedPad, [&](int32_t pedIdx) {
             if (pedIdx < 0 || static_cast<size_t>(pedIdx) >= m_peds.size()) return;
             Pedestrian& ped = m_peds[static_cast<size_t>(pedIdx)];
-            if (ped.ragImpactCooldown > 0.0f) return;
+            if (ped.inAmbulance || ped.ragImpactCooldown > 0.0f) return;
             if (!ped.alive && !ped.ragdolled) return;
             if (std::abs(ped.pos.y - t.pos.y) > 2.6f) return;
             if (distanceSqXZ(ped.pos, t.pos) < hitRSq) {
@@ -3507,7 +3948,7 @@ void GameWorld::updateHeliPhysics(Vehicle& h, float dt, const InputState& input)
 }
 
 // ============================================================================
-// GameWorld::updateAnimals (Live Animated Zoo & Forest Wildlife Simulation!)
+// GameWorld::updateAnimals (Live Animated Zoo, Forest & House Pet Dogs/Cats!)
 // ============================================================================
 void GameWorld::updateAnimals(float dt) {
     for (auto& a : m_animals) {
@@ -3520,6 +3961,8 @@ void GameWorld::updateAnimals(float dt) {
             case AnimalSpecies::Zebra:    baseSpeed = 3.10f; break;
             case AnimalSpecies::Penguin:  baseSpeed = 1.35f; break;
             case AnimalSpecies::Deer:     baseSpeed = 3.40f; break;
+            case AnimalSpecies::Dog:      baseSpeed = 2.65f; break;
+            case AnimalSpecies::Cat:      baseSpeed = 2.05f; break;
         }
 
         // Animals get spooked by nearby explosions/gunfire!
@@ -3537,7 +3980,7 @@ void GameWorld::updateAnimals(float dt) {
             float al = away.length();
             Vec2 dir = (al > 1e-3f) ? (away / al) : Vec2{std::sin(a.yaw), std::cos(a.yaw)};
             Vec2 cand{a.pos.x + dir.x * 12.0f, a.pos.z + dir.y * 12.0f};
-            // Keep zoo animals inside their enclosure radius
+            // Keep zoo animals & house pets inside their roam radius
             Vec2 fromHome{cand.x - a.homePos.x, cand.y - a.homePos.z};
             float fhLen = fromHome.length();
             if (fhLen > a.roamRadius) {
@@ -3551,51 +3994,63 @@ void GameWorld::updateAnimals(float dt) {
             }
             toTarget = {a.targetXZ.x - a.pos.x, a.targetXZ.y - a.pos.z};
             distTgt = toTarget.length();
-        } else if (distTgt < 1.8f || a.stateTimer <= 0.0f) {
-            if (rand01() < 0.30f) {
-                // Brief natural grazing / resting pause
+        } else if (distTgt < (a.isPet ? 0.9f : 1.8f) || a.stateTimer <= 0.0f) {
+            const float pauseChance = a.isPet ? 0.44f : 0.30f;
+            if (rand01() < pauseChance) {
+                // Brief natural grazing / pet sit-or-nap pause
                 a.targetXZ = {a.pos.x, a.pos.z};
-                a.stateTimer = randRange(2.0f, 5.0f);
+                a.stateTimer = a.isPet ? randRange(2.5f, 6.5f) : randRange(2.0f, 5.0f);
             } else {
                 float ang = randRange(0.0f, TWO_PI);
-                float r = randRange(1.5f, std::max(2.0f, a.roamRadius * 0.85f));
+                float minR = a.isPet ? 0.8f : 1.5f;
+                float r = randRange(minR, std::max(minR + 0.5f, a.roamRadius * 0.85f));
                 a.targetXZ = {a.homePos.x + std::cos(ang) * r, a.homePos.z + std::sin(ang) * r};
-                a.stateTimer = randRange(4.0f, 9.5f);
+                a.stateTimer = a.isPet ? randRange(3.0f, 7.5f) : randRange(4.0f, 9.5f);
             }
             toTarget = {a.targetXZ.x - a.pos.x, a.targetXZ.y - a.pos.z};
             distTgt = toTarget.length();
         }
 
         float spd = 0.0f;
-        if (distTgt > 0.65f) {
+        if (distTgt > (a.isPet ? 0.45f : 0.65f)) {
             Vec2 dir = toTarget / distTgt;
             spd = a.panicked ? (baseSpeed * 2.15f) : baseSpeed;
-            a.yaw = approachAngle(a.yaw, yawFromDirXZ(dir.x, dir.y), (a.panicked ? 6.5f : 3.2f) * dt);
+            a.yaw = approachAngle(a.yaw, yawFromDirXZ(dir.x, dir.y), (a.panicked ? 6.5f : (a.isPet ? 5.2f : 3.2f)) * dt);
             Vec2 nextXZ{a.pos.x + std::sin(a.yaw) * spd * dt, a.pos.z + std::cos(a.yaw) * spd * dt};
-            // Stay gently inside home roam bounds & on dry land
+            // Stay gently inside home roam bounds & on dry land (avoiding walls for yard pets)
             Vec2 off{nextXZ.x - a.homePos.x, nextXZ.y - a.homePos.z};
             float offLen = off.length();
             if (offLen > a.roamRadius) {
                 nextXZ = {a.homePos.x + (off.x / offLen) * a.roamRadius,
                           a.homePos.z + (off.y / offLen) * a.roamRadius};
             }
-            if (!m_city || !m_city->isWater(nextXZ.x, nextXZ.y)) {
+            if (m_city && a.isPet) {
+                m_city->resolveCircleCollision(nextXZ, 0.35f, a.pos.y, 0.75f);
+            }
+            if (!m_city || (!m_city->isWater(nextXZ.x, nextXZ.y) && (!a.isPet || !m_city->isOnRoad(nextXZ.x, nextXZ.y)))) {
                 a.pos.x = nextXZ.x;
                 a.pos.z = nextXZ.y;
                 if (m_city) {
                     a.pos.y = std::max(0.10f, m_city->getGroundHeight(a.pos.x, a.pos.z));
                 }
             }
-            a.walkPhase += spd * dt * (a.species == AnimalSpecies::Penguin ? 5.8f : 3.0f);
+            float phaseRate = (a.species == AnimalSpecies::Penguin) ? 5.8f
+                            : (a.isPet ? 5.2f : 3.0f);
+            a.walkPhase += spd * dt * phaseRate;
+            if (a.walkPhase > TWO_PI * 100.0f) a.walkPhase -= TWO_PI * 100.0f;
+        } else if (a.species == AnimalSpecies::Dog && !a.panicked) {
+            // Subtle happy tail-wag rhythm while sitting/resting!
+            a.walkPhase += dt * 4.5f;
             if (a.walkPhase > TWO_PI * 100.0f) a.walkPhase -= TWO_PI * 100.0f;
         }
         a.speed = spd;
         const float targetStride = clampf(spd / std::max(0.8f, baseSpeed), 0.0f, 1.35f);
         a.strideAmp = lerpf(a.strideAmp, targetStride, clampf(dt * 6.5f, 0.0f, 1.0f));
-        // Grazing head-dip when calmly paused (especially Elephants, Giraffes, Zebras, Deer, Bears!)
+        // Grazing / sniffing head-dip when calmly paused
         const bool isGrazing = (spd < 0.15f && !a.panicked && a.species != AnimalSpecies::Penguin);
-        const float targetGraze = isGrazing ? (0.34f + 0.14f * std::sin(m_simTime * 1.4f + static_cast<float>(a.id))) : 0.0f;
-        a.grazePitch = lerpf(a.grazePitch, targetGraze, clampf(dt * 2.4f, 0.0f, 1.0f));
+        const float grazeAmp = a.isPet ? 0.18f : 0.34f;
+        const float targetGraze = isGrazing ? (grazeAmp + 0.10f * std::sin(m_simTime * 1.6f + static_cast<float>(a.id))) : 0.0f;
+        a.grazePitch = lerpf(a.grazePitch, targetGraze, clampf(dt * 2.6f, 0.0f, 1.0f));
     }
 }
 
@@ -4081,7 +4536,7 @@ void GameWorld::triggerPoliceStationSwarm(const char* reason) {
     // Immediate first wave of 14 armed officers bursting straight out of the Precinct entrance!
     const auto& ps = m_city->policeStation();
     int firstWave = std::min(14, m_policeSwarmRemaining);
-    for (int i = 0; i < firstWave && m_peds.size() < 900; ++i) {
+    for (int i = 0; i < firstWave && m_peds.size() < 1050; ++i) {
         float spreadX = (float(i % 7) - 3.0f) * 2.4f + randRange(-0.8f, 0.8f);
         float spreadZ = float(i / 7) * 2.8f + randRange(0.5f, 2.5f);
         Vec2 sxz{ps.doorPos.x + spreadX, ps.doorPos.z + spreadZ};
@@ -4547,7 +5002,10 @@ void GameWorld::updateDestructibles(float dt) {
                         m_city->markStaticInstanceDirty(db.staticInstanceIdx);
                     }
                     if (db.colliderIdx >= 0) {
-                        m_city->lowerColliderToRubble(db.colliderIdx, db.center.y + 1.5f);
+                        const int32_t colCnt = std::max<int32_t>(1, db.colliderCount);
+                        for (int32_t c = 0; c < colCnt; ++c) {
+                            m_city->lowerColliderToRubble(db.colliderIdx + c, db.center.y + 1.5f);
+                        }
                     }
                     // Spawn permanent smoking concrete rubble mound + scorch crater decal!
                     spawnBuildingRubble(db.center, db.scale, 14, true);
@@ -4958,6 +5416,10 @@ void GameWorld::updateTrafficAI(float dt) {
             continue;
         }
 
+        if (v.isAmbulance && v.emsState != 0) {
+            continue;
+        }
+
         // AI Cruising Boats
         if (v.isBoat) {
             Vec3 fwd = forwardFromYaw(v.yaw);
@@ -5141,6 +5603,331 @@ void GameWorld::updateTrafficAI(float dt) {
 }
 
 // ============================================================================
+// GameWorld::updateAmbulanceSystem (Live EMS Dispatch, Rescue & Hospital ER!)
+// ============================================================================
+void GameWorld::updateAmbulanceSystem(float dt) {
+    const bool hasHosp = (m_city && m_city->hospital().valid);
+    const Vec3 erBayPos = hasHosp ? m_city->hospital().ambulanceBayPos : Vec3{36.0f, CityWorld::GROUND_LEVEL, -158.0f};
+    const Vec3 erDoorPos = hasHosp ? m_city->hospital().doorPos : Vec3{36.0f, CityWorld::GROUND_LEVEL, -162.0f};
+
+    auto releasePatient = [&](Vehicle& amb) {
+        if (amb.emsTargetPedIdx >= 0 && static_cast<size_t>(amb.emsTargetPedIdx) < m_peds.size()) {
+            Pedestrian& pat = m_peds[static_cast<size_t>(amb.emsTargetPedIdx)];
+            pat.emsClaimed = false;
+            if (pat.inAmbulance) {
+                pat.inAmbulance = false;
+                Vec3 drop = amb.pos + rightFromYaw(amb.yaw) * 2.8f;
+                if (m_city) drop.y = std::max(0.10f, m_city->getGroundHeight(drop.x, drop.z));
+                pat.pos = drop;
+                pat.prevPos = drop;
+            }
+        }
+        amb.emsTargetPedIdx = -1;
+        amb.emsState = 0;
+        amb.emsTimer = 0.0f;
+        amb.sirenOn = false;
+    };
+
+    auto driveTowardGoal = [&](Vehicle& amb, const Vec3& goalPos, float stopDist) {
+        Vec3 toGoal = goalPos - amb.pos;
+        float distXZ = std::hypot(toGoal.x, toGoal.z);
+        float desiredYaw = yawFromDirXZ(toGoal.x, toGoal.z);
+        float yawErr = wrapAngle(desiredYaw - amb.yaw);
+        float steer = clampf(-yawErr * 2.15f, -1.0f, 1.0f);
+
+        Vec3 fwd = forwardFromYaw(amb.yaw);
+        Vec3 right = rightFromYaw(amb.yaw);
+        bool blockedAhead = false;
+
+        if (m_city) {
+            // Road-aware gentle guidance when far from destination
+            if (distXZ > 36.0f && !m_city->roadNodes().empty()) {
+                const auto& rNodes = m_city->roadNodes();
+                Vec2 goalDir = (distXZ > 1e-3f) ? Vec2{toGoal.x / distXZ, toGoal.z / distXZ} : Vec2{fwd.x, fwd.z};
+                float bestScore = -1e9f;
+                Vec2 bestWp{};
+                bool foundWp = false;
+                for (const auto& rn : rNodes) {
+                    Vec2 dA = rn.pos - Vec2{amb.pos.x, amb.pos.z};
+                    float dSq = dA.lengthSq();
+                    if (dSq < 18.0f * 18.0f || dSq > 92.0f * 92.0f) continue;
+                    float d = std::sqrt(dSq);
+                    float align = dot(dA / d, goalDir);
+                    if (align > 0.62f) {
+                        float score = align * 40.0f - std::abs(d - 42.0f) * 0.35f;
+                        if (score > bestScore) {
+                            bestScore = score;
+                            bestWp = rn.pos;
+                            foundWp = true;
+                        }
+                    }
+                }
+                if (foundWp) {
+                    Vec2 toWp = bestWp - Vec2{amb.pos.x, amb.pos.z};
+                    float wpYaw = yawFromDirXZ(toWp.x, toWp.y);
+                    float wpErr = wrapAngle(wpYaw - amb.yaw);
+                    steer = lerpf(steer, clampf(-wpErr * 1.95f, -1.0f, 1.0f), 0.45f);
+                }
+            }
+
+            // Building & water avoidance raycasts
+            float hitC = 0.0f, hitL = 0.0f, hitR = 0.0f;
+            Vec3 n{};
+            Vec3 rayOrig = amb.pos + Vec3{0.0f, 1.15f, 0.0f};
+            bool bC = m_city->raycastBuildings(rayOrig, fwd, 18.0f, hitC, n);
+            Vec3 dirL = normalize(fwd - right * 0.55f);
+            Vec3 dirR = normalize(fwd + right * 0.55f);
+            bool bL = m_city->raycastBuildings(rayOrig, dirL, 16.0f, hitL, n);
+            bool bR = m_city->raycastBuildings(rayOrig, dirR, 16.0f, hitR, n);
+
+            Vec3 waterProbe = amb.pos + fwd * 14.0f;
+            float probeSurfY = 0.0f;
+            bool probeHasRoad = m_city->sampleSupportSurface(waterProbe.x, waterProbe.z, amb.pos.y + 1.2f, probeSurfY);
+            bool waterAhead = !probeHasRoad && m_city->isWater(waterProbe.x, waterProbe.z) && m_city->getWaterDepth(waterProbe.x, waterProbe.z) > 0.8f;
+
+            if (bC || waterAhead) {
+                blockedAhead = true;
+                if (!bL && bR) steer = -1.0f;
+                else if (bL && !bR) steer = 1.0f;
+                else steer = (hitL > hitR) ? -1.0f : 1.0f;
+            } else if (bL && !bR) {
+                steer = std::max(steer, 0.65f);
+            } else if (bR && !bL) {
+                steer = std::min(steer, -0.65f);
+            }
+        }
+
+        if (amb.aiWaitTimer > 0.0f) {
+            amb.aiWaitTimer -= dt;
+            updateVehiclePhysics(amb, dt, -0.82f, -steer, false, false);
+        } else {
+            if (blockedAhead && std::abs(amb.speed) < 1.4f && distXZ > stopDist + 2.0f) {
+                amb.aiWaitTimer = 0.85f;
+            }
+            float throttle = 0.96f;
+            if (distXZ < stopDist + 10.0f) {
+                throttle = clampf((distXZ - stopDist) / 10.0f, 0.18f, 0.72f);
+            }
+            if (std::abs(yawErr) > 1.15f && amb.speed > 13.0f) {
+                throttle = 0.12f;
+            }
+            const bool urgentBoost = (distXZ > 36.0f && std::abs(yawErr) < 0.35f && !blockedAhead);
+            updateVehiclePhysics(amb, dt, throttle, steer, false, urgentBoost);
+        }
+    };
+
+    for (auto& amb : m_vehicles) {
+        if (!amb.isAmbulance) continue;
+
+        if (amb.wrecked || amb.playerControlled) {
+            if (amb.emsState != 0 || amb.emsTargetPedIdx >= 0) {
+                releasePatient(amb);
+            }
+            if (amb.playerControlled && amb.sirenOn && !amb.wrecked) {
+                amb.sirenPhase += dt * 11.0f;
+            }
+            continue;
+        }
+
+        // ---- State 0: Idle / Patrol -> Scan & Dispatch to Closest Injured Civilian ----
+        if (amb.emsState == 0) {
+            int32_t bestPedIdx = -1;
+            float bestDistSq = 480.0f * 480.0f;
+            for (size_t pi = 0; pi < m_peds.size(); ++pi) {
+                const Pedestrian& p = m_peds[pi];
+                if (p.isCop || p.isGuard || p.inAmbulance || p.emsClaimed) continue;
+                if (!p.ragdolled && p.alive && p.health >= 55.0f) continue;
+                if (m_city && m_city->getGroundHeight(p.pos.x, p.pos.z) <= -0.4f) continue;
+                float dSq = distanceSqXZ(amb.pos, p.pos);
+                if (dSq < bestDistSq) {
+                    bestDistSq = dSq;
+                    bestPedIdx = static_cast<int32_t>(pi);
+                }
+            }
+            if (bestPedIdx >= 0) {
+                m_peds[static_cast<size_t>(bestPedIdx)].emsClaimed = true;
+                amb.emsState = 1;
+                amb.emsTargetPedIdx = bestPedIdx;
+                amb.emsTimer = 0.0f;
+                amb.occupiedByAI = true;
+                amb.sirenOn = true;
+                amb.aiWaitTimer = 0.0f;
+            }
+            continue;
+        }
+
+        // Validate patient reference across active EMS states 1..4
+        if (amb.emsTargetPedIdx < 0 || static_cast<size_t>(amb.emsTargetPedIdx) >= m_peds.size()) {
+            releasePatient(amb);
+            continue;
+        }
+        Pedestrian& patient = m_peds[static_cast<size_t>(amb.emsTargetPedIdx)];
+        amb.sirenOn = true;
+        amb.sirenPhase += dt * 11.0f;
+
+        // ---- State 1: En Route to Patient ----
+        if (amb.emsState == 1) {
+            const bool patientStillNeedsHelp =
+                !patient.inAmbulance &&
+                (patient.ragdolled || !patient.alive || patient.health < 75.0f) &&
+                (!m_city || m_city->getGroundHeight(patient.pos.x, patient.pos.z) > -0.4f);
+
+            if (!patientStillNeedsHelp) {
+                releasePatient(amb);
+                if (amb.currentNode < 0) amb.occupiedByAI = false;
+                continue;
+            }
+
+            // Track stuck timer: recover cleanly if stuck > 14s
+            if (std::abs(amb.speed) < 2.4f) {
+                amb.emsTimer += dt;
+            } else {
+                amb.emsTimer = std::max(0.0f, amb.emsTimer - dt * 0.45f);
+            }
+            if (amb.emsTimer > 14.0f) {
+                releasePatient(amb);
+                if (amb.currentNode < 0) {
+                    amb.occupiedByAI = false;
+                } else {
+                    amb.targetNode = -1;
+                }
+                continue;
+            }
+
+            const float distToPatient = distanceXZ(amb.pos, patient.pos);
+            if (distToPatient <= 10.5f) {
+                updateVehiclePhysics(amb, dt, (amb.speed > 0.5f) ? -1.0f : 0.0f, 0.0f, true, false);
+                amb.emsState = 2;
+                amb.emsTimer = 2.4f;
+            } else {
+                driveTowardGoal(amb, patient.pos, 10.5f);
+            }
+            continue;
+        }
+
+        // ---- State 2: Loading Patient (2.4s stationary w/ healing cyan/white sparks) ----
+        if (amb.emsState == 2) {
+            updateVehiclePhysics(amb, dt, 0.0f, 0.0f, true, false);
+            if (rand01() < dt * 16.0f && distanceSqXZ(patient.pos, m_camera.position) < 160.0f * 160.0f) {
+                spawnParticle(
+                    patient.pos + Vec3{randRange(-0.55f, 0.55f), randRange(0.25f, 1.35f), randRange(-0.55f, 0.55f)},
+                    {randRange(-0.45f, 0.45f), randRange(0.95f, 2.25f), randRange(-0.45f, 0.45f)},
+                    (rand01() < 0.55f) ? Vec4{1.6f, 7.2f, 8.8f, 0.95f} : Vec4{8.8f, 9.4f, 10.0f, 0.95f},
+                    randRange(0.12f, 0.24f),
+                    randRange(0.35f, 0.65f),
+                    1.0f
+                );
+            }
+
+            amb.emsTimer -= dt;
+            if (amb.emsTimer <= 0.0f) {
+                patient.inAmbulance = true;
+                patient.ragdolled = false;
+                patient.alive = true;
+                patient.health = 65.0f;
+                patient.vel = {0.0f, 0.0f, 0.0f};
+                patient.pos = amb.pos;
+                patient.prevPos = amb.pos;
+
+                if (distanceXZ(amb.pos, m_playerPos) < 95.0f) {
+                    showNotificationBanner("AMBULANCE PICKED UP INJURED CITIZEN - HEADING TO HOSPITAL", 3.6f);
+                }
+                amb.emsState = 3;
+                amb.emsTimer = 0.0f;
+            }
+            continue;
+        }
+
+        // ---- State 3: Transporting Patient to Hospital ER Bay ----
+        if (amb.emsState == 3) {
+            patient.pos = amb.pos;
+            patient.prevPos = amb.prevPos;
+            amb.emsTimer += dt;
+
+            const float distBay = distanceXZ(amb.pos, erBayPos);
+            if (distBay <= 13.5f || amb.emsTimer > 42.0f) {
+                updateVehiclePhysics(amb, dt, (amb.speed > 0.5f) ? -1.0f : 0.0f, 0.0f, true, false);
+                amb.emsState = 4;
+                amb.emsTimer = 1.8f;
+            } else {
+                driveTowardGoal(amb, erBayPos, 13.5f);
+            }
+            continue;
+        }
+
+        // ---- State 4: Hospital Drop-Off & Full Recovery ----
+        if (amb.emsState == 4) {
+            updateVehiclePhysics(amb, dt, 0.0f, 0.0f, true, false);
+            patient.pos = amb.pos;
+            patient.prevPos = amb.prevPos;
+
+            amb.emsTimer -= dt;
+            if (amb.emsTimer <= 0.0f) {
+                Vec3 dropPos = erDoorPos + Vec3{randRange(-1.8f, 1.8f), 0.0f, randRange(0.4f, 2.2f)};
+                if (m_city) {
+                    Vec2 dxz{dropPos.x, dropPos.z};
+                    m_city->resolveCircleCollision(dxz, 0.55f, erDoorPos.y, 1.8f);
+                    dropPos.x = dxz.x;
+                    dropPos.z = dxz.y;
+                    dropPos.y = std::max(0.10f, m_city->getGroundHeight(dropPos.x, dropPos.z));
+                }
+                patient.pos = dropPos;
+                patient.prevPos = dropPos;
+                patient.vel = {0.0f, 0.0f, 0.0f};
+                patient.inAmbulance = false;
+                patient.emsClaimed = false;
+                patient.alive = true;
+                patient.ragdolled = false;
+                patient.panicked = false;
+                patient.health = 100.0f;
+                patient.ragBlend = 0.0f;
+                patient.prevRagBlend = 0.0f;
+                patient.ragPitch = 0.0f;
+                patient.prevRagPitch = 0.0f;
+                patient.ragRoll = 0.0f;
+                patient.prevRagRoll = 0.0f;
+                patient.ragVelYaw = 0.0f;
+                patient.ragVelPitch = 0.0f;
+                patient.ragVelRoll = 0.0f;
+                patient.stateTimer = 2.0f;
+                patient.patrolTarget = {dropPos.x + randRange(-8.0f, 8.0f), dropPos.z + randRange(4.0f, 14.0f)};
+
+                // Subtle recovery sparkles as citizen walks out healed!
+                for (int s = 0; s < 10; ++s) {
+                    spawnParticle(
+                        dropPos + Vec3{randRange(-0.5f, 0.5f), randRange(0.5f, 1.6f), randRange(-0.5f, 0.5f)},
+                        {randRange(-1.2f, 1.2f), randRange(1.2f, 2.8f), randRange(-1.2f, 1.2f)},
+                        {1.8f, 8.2f, 7.2f, 0.95f},
+                        randRange(0.12f, 0.24f),
+                        0.55f,
+                        1.0f
+                    );
+                }
+
+                if (distanceXZ(amb.pos, m_playerPos) < 95.0f) {
+                    showNotificationBanner("PATIENT DELIVERED TO HOSPITAL ER", 3.4f);
+                }
+
+                amb.sirenOn = false;
+                amb.emsTargetPedIdx = -1;
+                amb.emsState = 0;
+                amb.emsTimer = 0.0f;
+                if (amb.currentNode < 0) {
+                    // Stand-by Hospital ER ambulance parks cleanly ready for next dispatch
+                    amb.occupiedByAI = false;
+                    amb.vel = {0.0f, 0.0f, 0.0f};
+                    amb.speed = 0.0f;
+                } else {
+                    // Patrolling ambulance resumes Downtown road patrol
+                    amb.occupiedByAI = true;
+                    amb.targetNode = -1;
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
 // GameWorld::triggerPedRagdoll (3D Rigid-Body + 10-Bone Articulated Ragdoll!)
 // ============================================================================
 void GameWorld::triggerPedRagdoll(Pedestrian& ped, const Vec3& impulseVel, float spinScale, bool killIfDead) {
@@ -5180,14 +5967,39 @@ void GameWorld::triggerPedRagdoll(Pedestrian& ped, const Vec3& impulseVel, float
 // ============================================================================
 void GameWorld::updatePedestrians(float dt) {
     const float playerSpdSq = m_playerVel.lengthSq();
+    const bool isSunnyBeachWeather =
+        (g_aux.cachedWeather == WeatherType::Clear || g_aux.cachedWeather == WeatherType::PartlyCloudy) &&
+        (g_aux.cachedRainIntensity < 0.08f);
+
+    auto updatePedUmbrella = [&](Pedestrian& p, float stepDt) {
+        const bool inDeepSwim = p.isSwimmer && m_city && m_city->isWater(p.pos.x, p.pos.z) && (m_city->getGroundHeight(p.pos.x, p.pos.z) < -0.25f);
+        const bool wantUmbrella =
+            (g_aux.cachedRainIntensity > 0.12f) &&
+            p.hasUmbrella &&
+            p.alive &&
+            !p.ragdolled &&
+            !p.panicked &&
+            !p.inAmbulance &&
+            !p.isGuard &&
+            !(p.isSwimmer && (static_cast<uint32_t>(g_aux.cachedWeather) <= 1u)) &&
+            !inDeepSwim &&
+            (!p.isCop || m_wantedLevel == 0) &&
+            (!m_city || !m_city->isUnderRoofOrBridge(p.pos.x, p.pos.y + 1.0f, p.pos.z));
+        p.umbrellaOpen = clampf(p.umbrellaOpen + (wantUmbrella ? stepDt * 3.5f : -stepDt * 4.5f), 0.0f, 1.0f);
+    };
 
     for (auto& p : m_peds) {
+        if (p.inAmbulance) {
+            p.umbrellaOpen = 0.0f;
+            continue;
+        }
         if (p.ragImpactCooldown > 0.0f) {
             p.ragImpactCooldown = std::max(0.0f, p.ragImpactCooldown - dt);
         }
 
         // ---- Active or Settled 3D Ragdoll Physics (both killed bodies & knocked-down survivors!) ----
         if (p.ragdolled) {
+            if (p.umbrellaOpen > 0.0f) p.umbrellaOpen = std::max(0.0f, p.umbrellaOpen - dt * 5.0f);
             p.prevRagPitch = p.ragPitch;
             p.prevRagRoll  = p.ragRoll;
             p.ragTimer += dt;
@@ -5337,6 +6149,7 @@ void GameWorld::updatePedestrians(float dt) {
         if (!p.alive) continue;
 
         if (p.isCop && m_wantedLevel > 0) {
+            if (p.umbrellaOpen > 0.0f) p.umbrellaOpen = std::max(0.0f, p.umbrellaOpen - dt * 5.0f);
             continue;
         }
 
@@ -5419,6 +6232,9 @@ void GameWorld::updatePedestrians(float dt) {
         }
         const float pedDt = distantPed ? (dt * 4.0f) : dt;
 
+        // Smooth rain umbrella open/close for all outdoor pedestrians
+        updatePedUmbrella(p, pedDt);
+
         bool threatNear = false;
         Vec3 threatPos = g_aux.lastThreatPos;
         if (g_aux.threatTimer > 0.0f && distanceSqXZ(p.pos, g_aux.lastThreatPos) < 44.0f * 44.0f) {
@@ -5431,6 +6247,203 @@ void GameWorld::updatePedestrians(float dt) {
         if (threatNear && !p.isCop) {
             p.panicked = true;
             p.stateTimer = 5.5f;
+        }
+
+        // ---- Weather-Dependent Beachgoers & Ocean Swimmers! ----
+        if (p.isBeachgoer && !p.panicked) {
+            p.stateTimer -= pedDt;
+            if (isSunnyBeachWeather && p.isSwimmer) {
+                // Playful swimming & wading in shallow turquoise ocean around beachSwimSpot!
+                const float orbitAng = m_simTime * (0.48f + 0.14f * static_cast<float>(p.id % 4)) + static_cast<float>(p.id) * 1.37f;
+                const float orbitR = 2.6f + static_cast<float>(p.id % 5) * 0.65f;
+                Vec2 goalXZ{
+                    p.beachSwimSpot.x + std::cos(orbitAng) * orbitR,
+                    p.beachSwimSpot.z + std::sin(orbitAng) * orbitR
+                };
+                Vec2 toGoal{goalXZ.x - p.pos.x, goalXZ.y - p.pos.z};
+                float gLen = toGoal.length();
+                Vec2 dir = (gLen > 0.25f) ? (toGoal / gLen) : Vec2{std::sin(p.yaw), std::cos(p.yaw)};
+                float swimSpd = (gLen > 6.0f) ? 2.45f : 1.55f;
+                p.vel.x = lerpf(p.vel.x, dir.x * swimSpd, clampf(pedDt * 5.0f, 0.0f, 1.0f));
+                p.vel.z = lerpf(p.vel.z, dir.y * swimSpd, clampf(pedDt * 5.0f, 0.0f, 1.0f));
+                p.pos.x = clampf(p.pos.x + p.vel.x * pedDt, -CityWorld::CITY_HALF_EXTENT, CityWorld::CITY_HALF_EXTENT);
+                p.pos.z = clampf(p.pos.z + p.vel.z * pedDt, -CityWorld::CITY_HALF_EXTENT, CityWorld::CITY_HALF_EXTENT);
+
+                const float waveH = sampleOceanWaveHeight(p.pos.x, p.pos.z, m_simTime);
+                const float groundH = m_city ? m_city->getGroundHeight(p.pos.x, p.pos.z) : -1.0f;
+                const bool inWaterNow = (groundH < waveH - 0.15f);
+                const float targetY = inWaterNow ? std::max(groundH, waveH - 1.15f) : std::max(0.05f, groundH);
+                p.pos.y = lerpf(p.pos.y, targetY, clampf(pedDt * 8.0f, 0.0f, 1.0f));
+
+                float spd = std::hypot(p.vel.x, p.vel.z);
+                if (spd > 0.15f) {
+                    p.yaw = approachAngle(p.yaw, yawFromDirXZ(p.vel.x, p.vel.z), 5.5f * pedDt);
+                }
+                p.strideAmp = lerpf(p.strideAmp, inWaterNow ? 0.90f : clampf(spd / 2.2f, 0.0f, 1.1f), clampf(pedDt * 7.0f, 0.0f, 1.0f));
+                p.walkPhase += pedDt * (inWaterNow ? 4.4f : (spd * 2.5f));
+                if (p.walkPhase > TWO_PI * 100.0f) p.walkPhase -= TWO_PI * 100.0f;
+
+                // Occasional bright white water-splash particles around playing swimmers!
+                if (inWaterNow && distanceSqXZ(p.pos, m_camera.position) < 115.0f * 115.0f && rand01() < pedDt * 3.8f) {
+                    spawnParticle(
+                        {p.pos.x + randRange(-0.45f, 0.45f), waveH + 0.08f, p.pos.z + randRange(-0.45f, 0.45f)},
+                        {randRange(-1.1f, 1.1f), randRange(0.75f, 1.95f), randRange(-1.1f, 1.1f)},
+                        {0.92f, 0.97f, 1.00f, 0.72f},
+                        randRange(0.18f, 0.42f),
+                        randRange(0.35f, 0.65f),
+                        0.0f
+                    );
+                }
+                continue;
+            } else {
+                // Sunny sunbathers lounge near beachLoungeSpot; in bad weather ALL beachgoers & swimmers move inland +10m!
+                Vec2 anchorXZ{p.beachLoungeSpot.x, p.beachLoungeSpot.z};
+                if (!isSunnyBeachWeather) {
+                    Vec2 inland{p.beachLoungeSpot.x - p.beachSwimSpot.x, p.beachLoungeSpot.z - p.beachSwimSpot.z};
+                    float iLen = inland.length();
+                    Vec2 inlandDir = (iLen > 0.25f) ? (inland / iLen) : Vec2{0.0f, -1.0f};
+                    anchorXZ = anchorXZ + inlandDir * 10.0f;
+                }
+                Vec2 toTgt{p.patrolTarget.x - p.pos.x, p.patrolTarget.y - p.pos.z};
+                const bool farFromAnchor = (Vec2{p.pos.x - anchorXZ.x, p.pos.z - anchorXZ.y}.lengthSq() > 64.0f);
+                if (farFromAnchor) {
+                    p.patrolTarget = {anchorXZ.x + randRange(-3.5f, 3.5f), anchorXZ.y + randRange(-3.5f, 3.5f)};
+                    p.stateTimer = randRange(3.0f, 6.5f);
+                    toTgt = {p.patrolTarget.x - p.pos.x, p.patrolTarget.y - p.pos.z};
+                } else if (toTgt.lengthSq() < 1.6f || p.stateTimer <= 0.0f) {
+                    if (rand01() < 0.45f) {
+                        p.patrolTarget = {p.pos.x, p.pos.z};
+                        p.stateTimer = randRange(2.8f, 6.5f);
+                    } else {
+                        float a = randRange(0.0f, TWO_PI);
+                        float r = randRange(1.2f, 5.2f);
+                        p.patrolTarget = {anchorXZ.x + std::cos(a) * r, anchorXZ.y + std::sin(a) * r};
+                        p.stateTimer = randRange(3.5f, 7.5f);
+                    }
+                    toTgt = {p.patrolTarget.x - p.pos.x, p.patrolTarget.y - p.pos.z};
+                }
+                float tLen = toTgt.length();
+                Vec2 dir = (tLen > 0.35f) ? (toTgt / tLen) : Vec2{0.0f, 0.0f};
+                const bool wadingOut = (!isSunnyBeachWeather && m_city && m_city->isWater(p.pos.x, p.pos.z));
+                float spdGoal = wadingOut ? 2.65f : (farFromAnchor ? 2.35f : 1.35f);
+                p.vel.x = lerpf(p.vel.x, dir.x * spdGoal, clampf(pedDt * 7.0f, 0.0f, 1.0f));
+                p.vel.z = lerpf(p.vel.z, dir.y * spdGoal, clampf(pedDt * 7.0f, 0.0f, 1.0f));
+                Vec2 nextXZ{p.pos.x + p.vel.x * pedDt, p.pos.z + p.vel.z * pedDt};
+                if (m_city) {
+                    m_city->resolveCircleCollision(nextXZ, 0.45f, p.pos.y, 1.8f);
+                    float gh = m_city->getGroundHeight(nextXZ.x, nextXZ.y);
+                    float wh = sampleOceanWaveHeight(nextXZ.x, nextXZ.y, m_simTime);
+                    if (!wadingOut && m_city->isWater(nextXZ.x, nextXZ.y) && gh < wh - 0.10f) {
+                        nextXZ = {p.pos.x, p.pos.z};
+                        p.stateTimer = 0.0f;
+                    }
+                    float finalG = m_city->getGroundHeight(nextXZ.x, nextXZ.y);
+                    p.pos.y = (finalG < wh - 0.15f) ? std::max(finalG, wh - 1.15f) : std::max(0.05f, finalG);
+                }
+                p.pos.x = clampf(nextXZ.x, -CityWorld::CITY_HALF_EXTENT, CityWorld::CITY_HALF_EXTENT);
+                p.pos.z = clampf(nextXZ.y, -CityWorld::CITY_HALF_EXTENT, CityWorld::CITY_HALF_EXTENT);
+                float spd = std::hypot(p.vel.x, p.vel.z);
+                p.strideAmp = lerpf(p.strideAmp, clampf(spd / 2.2f, 0.0f, 1.25f), clampf(pedDt * 9.0f, 0.0f, 1.0f));
+                if (spd > 0.18f) {
+                    p.yaw = approachAngle(p.yaw, yawFromDirXZ(p.vel.x, p.vel.z), 7.5f * pedDt);
+                    p.walkPhase += spd * pedDt * 2.55f;
+                    if (p.walkPhase > TWO_PI * 100.0f) p.walkPhase -= TWO_PI * 100.0f;
+                }
+                continue;
+            }
+        }
+
+        // ---- Local Living-City Roles: Hospital Staff, Graveyard Visitors, Beach Bar Crowds & House Residents ----
+        if (!p.panicked && (p.isMedic || p.isCemeteryVisitor || p.isBarPatron || p.isHouseResident)) {
+            p.stateTimer -= pedDt;
+
+            // Special handling for the Beach Bar Bartender tending the counter
+            if (p.isBarPatron && m_city && m_city->beachBar().valid &&
+                distanceSqXZ(p.guardHomePos, m_city->beachBar().barCounterPos) < 0.25f) {
+                const auto& bb = m_city->beachBar();
+                const Vec3 bFwd = forwardFromYaw(bb.facingYaw);
+                const Vec3 bRight = rightFromYaw(bb.facingYaw);
+                const float sway = std::sin(m_simTime * 0.55f + static_cast<float>(p.id)) * 1.15f;
+                Vec3 tgt = bb.barCounterPos - bFwd * 1.15f + bRight * sway;
+                p.pos.x = lerpf(p.pos.x, tgt.x, clampf(pedDt * 2.5f, 0.0f, 1.0f));
+                p.pos.z = lerpf(p.pos.z, tgt.z, clampf(pedDt * 2.5f, 0.0f, 1.0f));
+                p.pos.y = bb.padY;
+                p.yaw = approachAngle(p.yaw, bb.facingYaw, 5.0f * pedDt);
+                float shiftSpd = std::abs(std::cos(m_simTime * 0.55f + static_cast<float>(p.id))) * 0.55f;
+                p.strideAmp = lerpf(p.strideAmp, clampf(shiftSpd, 0.0f, 0.45f), clampf(pedDt * 6.0f, 0.0f, 1.0f));
+                p.walkPhase += shiftSpd * pedDt * 2.2f;
+                if (p.walkPhase > TWO_PI * 100.0f) p.walkPhase -= TWO_PI * 100.0f;
+                continue;
+            }
+
+            float roamR = 8.0f;
+            float baseSpd = 1.35f;
+            float pauseProb = 0.45f;
+            if (p.isMedic) {
+                roamR = 10.5f;
+                baseSpd = 1.65f;
+                pauseProb = 0.35f;
+            } else if (p.isCemeteryVisitor) {
+                roamR = (m_city && m_city->graveyard().valid) ? std::min(m_city->graveyard().halfW, m_city->graveyard().halfD) * 0.80f : 26.0f;
+                baseSpd = 1.08f; // Respectful slow memorial pace
+                pauseProb = 0.52f;
+            } else if (p.isBarPatron) {
+                roamR = 10.5f;
+                baseSpd = 1.30f;
+                pauseProb = 0.55f;
+            } else if (p.isHouseResident) {
+                roamR = 8.2f;
+                baseSpd = 1.35f;
+                pauseProb = 0.48f;
+            }
+
+            Vec2 toTgt{p.patrolTarget.x - p.pos.x, p.patrolTarget.y - p.pos.z};
+            if (toTgt.lengthSq() < 1.5f || p.stateTimer <= 0.0f) {
+                if (rand01() < pauseProb) {
+                    p.patrolTarget = {p.pos.x, p.pos.z};
+                    p.stateTimer = randRange(2.5f, 6.8f);
+                } else {
+                    float a = randRange(0.0f, TWO_PI);
+                    float r = randRange(1.2f, roamR);
+                    p.patrolTarget = {p.guardHomePos.x + std::cos(a) * r, p.guardHomePos.z + std::sin(a) * r};
+                    p.stateTimer = randRange(4.0f, 9.5f);
+                }
+                toTgt = {p.patrolTarget.x - p.pos.x, p.patrolTarget.y - p.pos.z};
+            }
+            float tLen = toTgt.length();
+            Vec2 dir = (tLen > 0.35f) ? (toTgt / tLen) : Vec2{0.0f, 0.0f};
+            p.vel.x = lerpf(p.vel.x, dir.x * baseSpd, clampf(pedDt * 7.5f, 0.0f, 1.0f));
+            p.vel.z = lerpf(p.vel.z, dir.y * baseSpd, clampf(pedDt * 7.5f, 0.0f, 1.0f));
+
+            Vec2 nextXZ{p.pos.x + p.vel.x * pedDt, p.pos.z + p.vel.z * pedDt};
+            if (m_city) {
+                if (m_city->isOnRoad(nextXZ.x, nextXZ.y)) {
+                    nextXZ = {p.pos.x, p.pos.z};
+                    p.stateTimer = 0.0f;
+                }
+                float pedSurfY = CityWorld::GROUND_LEVEL;
+                if (!m_city->sampleSupportSurface(nextXZ.x, nextXZ.y, p.pos.y, pedSurfY)) {
+                    nextXZ = {p.pos.x, p.pos.z};
+                    p.stateTimer = 0.0f;
+                    m_city->sampleSupportSurface(nextXZ.x, nextXZ.y, p.pos.y, pedSurfY);
+                }
+                Vec2 colN{0.0f, 0.0f};
+                if (m_city->resolveCircleCollision(nextXZ, 0.45f, p.pos.y, 1.8f, &colN)) {
+                    p.patrolTarget = {nextXZ.x + colN.x * 4.0f, nextXZ.y + colN.y * 4.0f};
+                    m_city->sampleSupportSurface(nextXZ.x, nextXZ.y, p.pos.y, pedSurfY);
+                }
+                p.pos.y = std::max(0.05f, pedSurfY);
+            }
+            p.pos.x = clampf(nextXZ.x, -CityWorld::CITY_HALF_EXTENT, CityWorld::CITY_HALF_EXTENT);
+            p.pos.z = clampf(nextXZ.y, -CityWorld::CITY_HALF_EXTENT, CityWorld::CITY_HALF_EXTENT);
+            float spd = std::hypot(p.vel.x, p.vel.z);
+            p.strideAmp = lerpf(p.strideAmp, clampf(spd / 2.2f, 0.0f, 1.25f), clampf(pedDt * 9.0f, 0.0f, 1.0f));
+            if (spd > 0.18f) {
+                p.yaw = approachAngle(p.yaw, yawFromDirXZ(p.vel.x, p.vel.z), 7.5f * pedDt);
+                p.walkPhase += spd * pedDt * 2.55f;
+                if (p.walkPhase > TWO_PI * 100.0f) p.walkPhase -= TWO_PI * 100.0f;
+            }
+            continue;
         }
 
         p.stateTimer -= pedDt;
@@ -5612,7 +6625,7 @@ void GameWorld::updatePoliceSystem(float dt) {
         }
         if (ph.wrecked && (m_wantedLevel >= 3 || m_policeStationAlerted)) {
             m_policeHeliRespawnTimer += dt;
-            if (m_policeHeliRespawnTimer >= 24.0f && m_vehicles.size() < 126) {
+            if (m_policeHeliRespawnTimer >= 24.0f && m_vehicles.size() < 144) {
                 m_policeHeliRespawnTimer = 0.0f;
                 Vehicle newH{};
                 newH.id = g_aux.nextEntityId++;
@@ -5641,7 +6654,7 @@ void GameWorld::updatePoliceSystem(float dt) {
             m_policeSwarmWaveTimer = 0.48f;
             const auto& ps = m_city->policeStation();
             int batch = std::min(4, m_policeSwarmRemaining);
-            for (int i = 0; i < batch && m_peds.size() < 900; ++i) {
+            for (int i = 0; i < batch && m_peds.size() < 1050; ++i) {
                 bool fromSide = (i == 3);
                 Vec2 sxz = fromSide
                     ? Vec2{ps.center.x + ((m_policeSwarmRemaining & 1) ? ps.halfW + 2.5f : -(ps.halfW + 2.5f)),
@@ -5954,7 +6967,7 @@ void GameWorld::updatePoliceSystem(float dt) {
             }
         }
 
-        if (activeFootCops < desiredFootCops && m_city && !playerOnWater && m_peds.size() < 840) {
+        if (activeFootCops < desiredFootCops && m_city && !playerOnWater && m_peds.size() < 1020) {
             for (int tries = 0; tries < 20; ++tries) {
                 float ang = randRange(0.0f, TWO_PI);
                 float dist = randRange(42.0f, 82.0f);
@@ -5977,7 +6990,7 @@ void GameWorld::updatePoliceSystem(float dt) {
             }
         }
 
-        if (playerOnWater && activePatrolBoats < desiredPatrolBoats && m_city && m_vehicles.size() < 122) {
+        if (playerOnWater && activePatrolBoats < desiredPatrolBoats && m_city && m_vehicles.size() < 140) {
             for (int tries = 0; tries < 24; ++tries) {
                 float ang = randRange(0.0f, TWO_PI);
                 float dist = randRange(85.0f, 155.0f);
@@ -6110,7 +7123,7 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
                 }
             }
             for (const auto& p : m_peds) {
-                if (!p.alive) continue;
+                if (!p.alive || p.inAmbulance) continue;
                 float t = 0.0f;
                 if (rayCylinderHit(aimOrigin, m_camera.forward, p.pos, 0.52f, 1.82f * p.heightScale, aimDist, t)) {
                     aimDist = t;
@@ -6569,6 +7582,12 @@ void GameWorld::tryEnterOrExitVehicle() {
     if (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) {
         Vehicle& v = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
         v.playerControlled = false;
+        if (v.isAmbulance) {
+            v.sirenOn = false;
+            v.emsState = 0;
+            v.emsTargetPedIdx = -1;
+            v.emsTimer = 0.0f;
+        }
         m_activeVehicleIdx = -1;
 
         if (v.isBoat) {
@@ -6648,6 +7667,25 @@ void GameWorld::tryEnterOrExitVehicle() {
         m_activeVehicleIdx = bestIdx;
         g_aux.playerSwimming = false;
         m_reloadTimer = 0.0f;
+
+        if (v.isAmbulance) {
+            // Pause EMS rescue AI cleanly and release any claimed/loaded patient
+            if (v.emsTargetPedIdx >= 0 && static_cast<size_t>(v.emsTargetPedIdx) < m_peds.size()) {
+                Pedestrian& pat = m_peds[static_cast<size_t>(v.emsTargetPedIdx)];
+                pat.emsClaimed = false;
+                if (pat.inAmbulance) {
+                    pat.inAmbulance = false;
+                    Vec3 drop = v.pos + rightFromYaw(v.yaw) * 2.8f;
+                    if (m_city) drop.y = std::max(0.10f, m_city->getGroundHeight(drop.x, drop.z));
+                    pat.pos = drop;
+                    pat.prevPos = drop;
+                }
+            }
+            v.emsState = 0;
+            v.emsTargetPedIdx = -1;
+            v.emsTimer = 0.0f;
+            v.sirenOn = true;
+        }
 
         if (v.isPolice) {
             v.sirenOn = true;
@@ -6866,7 +7904,7 @@ void GameWorld::spawnExplosion(const Vec3& pos, float scale, bool fromPlayer) {
 
     const float kBlastRadius = 11.5f * scale;
     for (auto& ped : m_peds) {
-        if (!ped.alive && !ped.ragdolled) continue;
+        if (ped.inAmbulance || (!ped.alive && !ped.ragdolled)) continue;
         float d = distance(ped.pos, pos);
         if (d < kBlastRadius) {
             float falloff = clampf(1.0f - d / kBlastRadius, 0.15f, 1.0f);
@@ -7354,6 +8392,37 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         if (m_city->amusementPark().valid) {
             m_hud.blips.push_back({m_city->amusementPark().center.x, m_city->amusementPark().center.z, 15u});
         }
+        if (m_city->hospital().valid) {
+            m_hud.blips.push_back({m_city->hospital().center.x, m_city->hospital().center.z, 17u});
+        }
+        if (m_city->graveyard().valid) {
+            m_hud.blips.push_back({m_city->graveyard().center.x, m_city->graveyard().center.z, 18u});
+        }
+        if (m_city->beachBar().valid) {
+            m_hud.blips.push_back({m_city->beachBar().center.x, m_city->beachBar().center.z, 19u});
+        }
+
+        // Weather-Dependent Beach Umbrellas (all 24 colorful umbrellas visible ONLY in sunny weather; stowed in Rain/Fog!)
+        const bool sunnyBeach =
+            (gfx.weather == WeatherType::Clear || gfx.weather == WeatherType::PartlyCloudy) &&
+            (gfx.rainIntensity < 0.08f);
+        if (sunnyBeach) {
+            for (const auto& spot : m_city->beachSpots()) {
+                if (!spot.hasUmbrella) continue;
+                const float distSq = distanceSqXZ(spot.umbrellaPos, m_camera.position);
+                if (distSq > 280.0f * 280.0f) continue;
+                RenderInstance umb{};
+                umb.mesh = MeshID::BeachUmbrella;
+                umb.model = Mat4::trsYaw(spot.umbrellaPos, spot.yaw, {1.0f, 1.0f, 1.0f});
+                umb.prevModel = umb.model;
+                umb.albedoTint = {spot.color.x, spot.color.y, spot.color.z, -1.0f};
+                umb.pbrParams = {0.62f, 0.02f, 0.0f, static_cast<float>(MaterialType::FabricSkin)};
+                umb.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
+                umb.prevAnimParams = umb.animParams;
+                umb.castShadow = (distSq < 180.0f * 180.0f);
+                m_dynamicInstances.push_back(umb);
+            }
+        }
     }
 
     // ---- 3. Vehicles (Bodies + 4 or 6 Spinning Wheels each) & Boats ----
@@ -7394,8 +8463,8 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                 const bool matteFinish = (v.bodyMesh == MeshID::SemiBoxTruckBody || v.isTank || v.isJet || v.isHeli);
                 body.albedoTint = {v.bodyColor.x, v.bodyColor.y, v.bodyColor.z, -1.0f};
                 body.pbrParams = {
-                    (v.isTank || v.isHeli) ? 0.50f : (v.isJet ? 0.30f : (v.isBoat ? 0.22f : (matteFinish ? 0.34f : 0.16f))),
-                    (v.isTank || v.isHeli) ? 0.54f : (v.isJet ? 0.62f : (v.isBoat ? 0.25f : (matteFinish ? 0.35f : 0.72f))),
+                    (v.isTank || v.isHeli) ? 0.50f : (v.isJet ? 0.30f : (v.isAmbulance ? 0.20f : (v.isBoat ? 0.22f : (matteFinish ? 0.34f : 0.16f)))),
+                    (v.isTank || v.isHeli) ? 0.54f : (v.isJet ? 0.62f : (v.isAmbulance ? 0.18f : (v.isBoat ? 0.25f : (matteFinish ? 0.35f : 0.72f)))),
                     (v.playerControlled && g_aux.playerBraking) ? 0.35f : 0.0f,
                     (v.isTank || v.isJet || v.isHeli) ? static_cast<float>(MaterialType::WoodMetal) : static_cast<float>(MaterialType::CarPaint)
                 };
@@ -7498,13 +8567,30 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                 pv.type = 2.0f;
                 m_particleVertices.push_back(pv);
             }
+
+            // EMS Ambulance flashing red & white roofbar strobe glow particles
+            if (v.isAmbulance && v.sirenOn && !v.wrecked && distToCam < 280.0f) {
+                const bool redPhase = (std::sin(v.sirenPhase) >= 0.0f);
+                Vec3 fwd = forwardFromYaw(v.yaw);
+                Vec3 right = rightFromYaw(v.yaw);
+                for (float side : {-0.55f, 0.55f}) {
+                    const bool isRed = (side > 0.0f) ? redPhase : !redPhase;
+                    ParticleVertex pv{};
+                    pv.pos = v.pos + fwd * 1.15f + Vec3{0.0f, 2.72f, 0.0f} + right * side;
+                    pv.size = 0.85f;
+                    pv.color = isRed ? Vec4{10.5f, 0.25f, 0.18f, 1.0f} : Vec4{9.5f, 9.8f, 10.5f, 1.0f};
+                    pv.type = 2.0f;
+                    m_particleVertices.push_back(pv);
+                }
+            }
         }
 
         if (!v.wrecked && !v.playerControlled) {
-            float maxBlipD = (v.isTank || v.isJet || v.isHeli) ? 760.0f : 260.0f;
+            float maxBlipD = (v.isTank || v.isJet || v.isHeli || v.isAmbulance) ? 1400.0f : 260.0f;
             if (distanceXZ(v.pos, m_playerPos) < maxBlipD) {
                 uint32_t kind = 0;
-                if (v.isHeli)      kind = v.isPolice ? 16u : 10u;
+                if (v.isAmbulance) kind = 20u;
+                else if (v.isHeli) kind = v.isPolice ? 16u : 10u;
                 else if (v.isJet)  kind = 9u;
                 else if (v.isTank) kind = 8u;
                 else if (v.isBoat) kind = v.isPolice ? 3u : 2u;
@@ -7560,7 +8646,8 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
     int activePeds = 0;
     int civBlipsAdded = 0;
     for (const auto& p : m_peds) {
-        // Render BOTH living characters AND fallen/ragdolled bodies persistently!
+        // Skip patients riding inside an ambulance; render BOTH living characters AND fallen/ragdolled bodies!
+        if (p.inAmbulance) continue;
         if (!p.alive && !p.ragdolled) continue;
         if (p.alive) {
             if (p.isCop) ++activePolice;
@@ -7582,6 +8669,30 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                 p.ragFlailPhase, p.prevRagFlailPhase,
                 p.ragFlailAmp, p.prevRagFlailAmp, p.ragPoseSeed
             );
+
+            // Live Rain Umbrella held cleanly above outdoor pedestrian's right hand/head!
+            if (p.umbrellaOpen > 0.05f && distToCamSq < 135.0f * 135.0f) {
+                const Vec3 fwd = forwardFromYaw(p.yaw);
+                const Vec3 right = rightFromYaw(p.yaw);
+                const Vec3 prevFwd = forwardFromYaw(p.prevYaw);
+                const Vec3 prevRight = rightFromYaw(p.prevYaw);
+                const float bobY = std::abs(std::sin(p.walkPhase)) * 0.03f * clampf(p.strideAmp, 0.0f, 1.2f);
+                const float prevBobY = std::abs(std::sin(p.prevWalkPhase)) * 0.03f * clampf(p.prevStrideAmp, 0.0f, 1.2f);
+                const Vec3 uPos = p.pos + right * (0.24f * p.heightScale) + fwd * (0.14f * p.heightScale) + Vec3{0.0f, (1.28f + bobY) * p.heightScale, 0.0f};
+                const Vec3 uPrevPos = p.prevPos + prevRight * (0.24f * p.heightScale) + prevFwd * (0.14f * p.heightScale) + Vec3{0.0f, (1.28f + prevBobY) * p.heightScale, 0.0f};
+                const float uScale = p.umbrellaOpen * p.heightScale;
+
+                RenderInstance umb{};
+                umb.mesh = MeshID::RainUmbrella;
+                umb.model = Mat4::trs(uPos, p.yaw, 0.14f, -0.08f, {uScale, uScale, uScale});
+                umb.prevModel = Mat4::trs(uPrevPos, p.prevYaw, 0.14f, -0.08f, {uScale, uScale, uScale});
+                umb.albedoTint = {p.umbrellaColor.x, p.umbrellaColor.y, p.umbrellaColor.z, -1.0f};
+                umb.pbrParams = {0.42f, 0.02f, 0.0f, static_cast<float>(MaterialType::FabricSkin)};
+                umb.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
+                umb.prevAnimParams = umb.animParams;
+                umb.castShadow = true;
+                m_dynamicInstances.push_back(umb);
+            }
         }
 
         if (p.alive) {
@@ -7595,13 +8706,14 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         }
     }
 
-    // ---- 4b. Live GPU-Articulated Zoo & Forest Wildlife Animals (114+ across 7 species!) ----
+    // ---- 4b. Live GPU-Articulated Zoo, Forest Wildlife & House Pet Dogs/Cats! ----
     for (const auto& a : m_animals) {
         const float distToCamSq = distanceSqXZ(a.pos, m_camera.position);
-        if (distToCamSq > 270.0f * 270.0f) continue;
+        const float maxD = a.isPet ? 185.0f : 270.0f;
+        if (distToCamSq > maxD * maxD) continue;
 
         MeshID mesh = MeshID::AnimalElephant;
-        Vec3 tint{1.0f, 1.0f, 1.0f};
+        Vec3 tint = a.tint;
         Vec3 sc{a.scale, a.scale, a.scale};
         switch (a.species) {
             case AnimalSpecies::Elephant: mesh = MeshID::AnimalElephant; break;
@@ -7611,9 +8723,11 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
             case AnimalSpecies::Zebra:    mesh = MeshID::AnimalZebra;    break;
             case AnimalSpecies::Penguin:  mesh = MeshID::AnimalPenguin;  break;
             case AnimalSpecies::Deer:     mesh = MeshID::AnimalDeer;     break;
+            case AnimalSpecies::Dog:      mesh = MeshID::AnimalDog;      break;
+            case AnimalSpecies::Cat:      mesh = MeshID::AnimalCat;      break;
         }
-        const float bobScale = (a.species == AnimalSpecies::Penguin) ? 0.045f : 0.055f;
-        const float waddleScale = (a.species == AnimalSpecies::Penguin) ? 0.14f : 0.032f;
+        const float bobScale = (a.species == AnimalSpecies::Penguin) ? 0.045f : (a.isPet ? 0.035f : 0.055f);
+        const float waddleScale = (a.species == AnimalSpecies::Penguin) ? 0.14f : (a.species == AnimalSpecies::Dog ? 0.045f : 0.032f);
         float bob = std::abs(std::sin(a.walkPhase)) * a.strideAmp * bobScale;
         float waddle = std::sin(a.walkPhase) * a.strideAmp * waddleScale;
         float prevBob = std::abs(std::sin(a.prevWalkPhase)) * a.prevStrideAmp * bobScale;
@@ -7923,6 +9037,42 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         pushLight({{ap.carouselCenter.x, ap.padY + 4.2f, ap.carouselCenter.z, 34.0f}, {1.0f, 0.84f, 0.45f, 24.0f}, {0,0,0,-2.0f}});
         pushLight({{ap.ferrisCenter.x, ap.ferrisAxleY, ap.ferrisCenter.z, 48.0f}, {0.96f, 0.42f, 0.86f, 22.0f}, {0,0,0,-2.0f}});
     }
+    if (m_city && m_city->hospital().valid && distanceXZ(m_city->hospital().ambulanceBayPos, m_camera.position) < 165.0f) {
+        const auto& hosp = m_city->hospital();
+        const float erBoost = 0.78f + 0.65f * nightFactor;
+        pushLight({
+            {hosp.ambulanceBayPos.x, hosp.padY + 5.2f, hosp.ambulanceBayPos.z, 36.0f},
+            {1.00f, 0.94f, 0.86f, 20.0f * erBoost},
+            {0.0f, 0.0f, 0.0f, -2.0f}
+        });
+        pushLight({
+            {hosp.center.x, hosp.padY + 5.6f, hosp.center.z, 30.0f},
+            {0.92f, 0.97f, 1.00f, 16.0f * erBoost},
+            {0.0f, 0.0f, 0.0f, -2.0f}
+        });
+    }
+    if (m_city && m_city->beachBar().valid && nightFactor > 0.05f && distanceXZ(m_city->beachBar().center, m_camera.position) < 185.0f) {
+        const auto& bb = m_city->beachBar();
+        const float flicker = 0.92f + 0.08f * std::sin(m_simTime * 7.2f);
+        pushLight({
+            {bb.barCounterPos.x, bb.padY + 3.6f, bb.barCounterPos.z, 34.0f},
+            {1.00f, 0.68f, 0.28f, 26.0f * nightFactor * flicker},
+            {0.0f, 0.0f, 0.0f, -2.0f}
+        });
+        pushLight({
+            {bb.doorPos.x, bb.padY + 3.2f, bb.doorPos.z, 26.0f},
+            {1.00f, 0.52f, 0.22f, 18.0f * nightFactor * flicker},
+            {0.0f, 0.0f, 0.0f, -2.0f}
+        });
+    }
+    if (m_city && m_city->graveyard().valid && nightFactor > 0.15f && distanceXZ(m_city->graveyard().gatePos, m_camera.position) < 175.0f) {
+        const auto& gy = m_city->graveyard();
+        pushLight({
+            {gy.gatePos.x, gy.padY + 4.4f, gy.gatePos.z, 32.0f},
+            {1.00f, 0.78f, 0.44f, 19.0f * nightFactor},
+            {0.0f, 0.0f, 0.0f, -2.0f}
+        });
+    }
     if (m_city) {
         for (const auto& eb : m_city->enterableBuildings()) {
             if (distanceXZ(eb.center, m_camera.position) < 95.0f) {
@@ -7935,11 +9085,11 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         }
     }
 
-    // Priority 4: Flashing Police Sirens (nearest first, zero-alloc member scratch vector)
+    // Priority 4: Flashing Police & EMS Ambulance Sirens (nearest first, zero-alloc member scratch vector)
     m_lightCandidates.clear();
     for (size_t i = 0; i < m_vehicles.size(); ++i) {
         const auto& v = m_vehicles[i];
-        if (v.isPolice && v.sirenOn && !v.wrecked) {
+        if ((v.isPolice || v.isAmbulance) && v.sirenOn && !v.wrecked) {
             float dSq = (v.pos - m_camera.position).lengthSq();
             if (dSq < 220.0f * 220.0f) {
                 m_lightCandidates.push_back({dSq, i});
@@ -7951,12 +9101,18 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         const Vehicle& v = m_vehicles[m_lightCandidates[k].idx];
         const bool redPhase = (std::sin(v.sirenPhase) >= 0.0f);
         const Vec3 fwd = forwardFromYaw(v.yaw);
-        const float barH = v.isBoat ? 2.75f : 1.95f;
-        const float barZ = v.isBoat ? 1.02f : 0.0f;
+        const float barH = v.isAmbulance ? 2.85f : (v.isBoat ? 2.75f : 1.95f);
+        const float barZ = v.isAmbulance ? 1.10f : (v.isBoat ? 1.02f : 0.0f);
         const Vec3 lp = v.pos + fwd * barZ + Vec3{0.0f, barH, 0.0f};
+        Vec4 lightCol{};
+        if (v.isAmbulance) {
+            lightCol = redPhase ? Vec4{1.0f, 0.08f, 0.06f, 18.0f} : Vec4{0.96f, 0.98f, 1.0f, 18.0f};
+        } else {
+            lightCol = redPhase ? Vec4{1.0f, 0.08f, 0.06f, 15.0f} : Vec4{0.10f, 0.38f, 1.0f, 16.0f};
+        }
         pushLight({
-            {lp.x, lp.y, lp.z, 26.0f},
-            redPhase ? Vec4{1.0f, 0.08f, 0.06f, 15.0f} : Vec4{0.10f, 0.38f, 1.0f, 16.0f},
+            {lp.x, lp.y, lp.z, 28.0f},
+            lightCol,
             {0.0f, 0.0f, 0.0f, -2.0f}
         });
     }

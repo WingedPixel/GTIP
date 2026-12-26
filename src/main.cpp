@@ -526,6 +526,16 @@ const char* meshIdToString(gtip::MeshID id) {
         case MeshID::AnimalDeer:           return "AnimalDeer";
         case MeshID::BirdPigeon:           return "BirdPigeon";
         case MeshID::BirdGull:             return "BirdGull";
+        case MeshID::Hospital:             return "Hospital";
+        case MeshID::AmbulanceBody:        return "AmbulanceBody";
+        case MeshID::Tombstone:            return "Tombstone";
+        case MeshID::GraveMausoleum:       return "GraveMausoleum";
+        case MeshID::CemeteryGate:         return "CemeteryGate";
+        case MeshID::BeachBar:             return "BeachBar";
+        case MeshID::BeachUmbrella:        return "BeachUmbrella";
+        case MeshID::RainUmbrella:         return "RainUmbrella";
+        case MeshID::AnimalDog:            return "AnimalDog";
+        case MeshID::AnimalCat:            return "AnimalCat";
         case MeshID::WaterGrid:            return "WaterGrid";
         case MeshID::TerrainPatch:      return "TerrainPatch";
         case MeshID::DecalCube:         return "DecalCube";
@@ -583,6 +593,9 @@ bool isBuildingMesh(gtip::MeshID id) {
         case MeshID::CornerStore:
         case MeshID::PoliceStation:
         case MeshID::EnterableHall:
+        case MeshID::Hospital:
+        case MeshID::BeachBar:
+        case MeshID::GraveMausoleum:
             return true;
         default:
             return false;

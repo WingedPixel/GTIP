@@ -1905,6 +1905,49 @@ Fixed the full set of issues identified across all four tracks of the code revie
 
 ---
 
+### Prompt #54 — Hospital & Live Ambulance EMS Rescue, Memorial Graveyard, All Buildings Walk-In Enterable (House Residents & Pets), Sunny Beach Umbrellas/Swimmers & Tiki Beach Bar, and Pedestrian Rain Umbrellas
+- **Timestamp (Start)**: `2026-12-26T11:54:06-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-26T15:18:00-05:00`
+- **Duration**: `~3h 24m` (Includes server-restart gap; locked shared contracts & indoor-dryness shader tagging, dispatched 4 parallel specialist swarm agents across 9 modified files — Procedural Mesh Sculptor, City World Architect, Gameplay & Simulation Engineer, UI & Host Integrator — built 10 new procedural PBR meshes + upgraded all 9 existing building meshes with open walk-in ground-floor interiors & OBB 5-wall colliders, relocated Beach Bar to natural shoreline after visual inspection, verified 0-warning/0-error Release x64 build + 6/6 headless Vulkan validation PASS at `184.9–279.4 FPS` with `ValErrors=0`/`ValWarnings=0`, visually verified Hospital/Ambulances, Graveyard, Shoreline Tiki Beach Bar/Umbrellas/Swimmers & Rain Umbrellas, updated `PROMPT.md`, committed & pushed)
+- **Model**: Gemini Neon (High) (Coordinator + 4 parallel specialist write subagents)
+- **Prompt Size**: `267 chars` / `48 words` (`~67 est. input tokens`)
+
+#### Exact Prompt
+```text
+add a hospital, injured people get picked up by an ambulance and taken to hostiptals. add a graveyard. all buildings should be enterable. houses don't have guards, just people and pets.  the beach should have people with beach umbrellas and play in the water, weather depending. add a beach bar.  when raining people should pull out umbrellas.
+```
+
+#### Assistant Response
+```text
+Implemented every requested living-city landmark and simulation feature using a **4-agent parallel swarm** (`9` files updated, zero warnings/errors, **6/6 headless Vulkan validation PASS** at `184.9–279.4 FPS` on RTX 3060 with `ValErrors=0` / `ValWarnings=0`):
+
+### 1. Grand Theft City General Hospital & Live Ambulance EMS Rescue (`city.cpp`, `mesh_generator.cpp`, `game_world.cpp`, `vulkan_renderer.cpp`)
+- **Hospital Landmark** (Downtown North Ave `bx = 0, bz = -3`, bright white/red **`+`** minimap icon): White-limestone & teal-glass civic hospital (`MeshID::Hospital`) with glowing red `+` facade cross, cantilevered ER ambulance drive-up bay, rooftop red/white helipad ring, walk-in furnished ER lobby (nurse triage desk, hospital beds, vitals monitors), and **6 white-coat/teal-scrub doctors & nurses** (no weapons/guards).
+- **Live EMS Ambulance Dispatch (`MeshID::AmbulanceBody`, flashing red/white minimap diamond)**: Spawned **3 drivable EMS Ambulances** (`2` on stand-by at the Hospital ER bay + `1` patrolling Downtown). Whenever a civilian is injured, ragdolled, or downed, the nearest free Ambulance dispatches with flashing red/white strobes & siren, drives to the injured citizen, pauses `2.4s` to treat & load them (with healing spark particles & status banner), transports them back to the Hospital ER bay, and unloads them fully healed (`100 HP`, standing & walking out recovered).
+
+### 2. Whispering Willows Memorial Graveyard (`city.cpp`, `mesh_generator.cpp`, `game_world.cpp`)
+- Built a serene hillside **Memorial Cemetery** (`(-318, -280)`, silver/lavender **`†`** minimap icon) featuring an ornate wrought-iron **`CemeteryGate`** entrance archway, charcoal iron perimeter fencing, stone cross-paths, **40 varied mossy granite `Tombstone`s** (destructible), **2 walk-in Gothic `GraveMausoleum`s** with interior marble crypts, weeping willows & dark Mediterranean cypresses, warm amber pathway lanterns, and **10 solemn cemetery visitors**.
+
+### 3. ALL Buildings Walk-In Enterable + Houses with Residents & Pet Dogs/Cats (`mesh_generator.cpp`, `city.cpp`, `game_world.cpp`, `shaders/gbuffer.frag`)
+- **Universal Walk-In Interiors**: Upgraded all 9 existing building meshes (`VillaBuilding`, `MidriseBuilding`, `SkyscraperTower`, `SkyscraperGlass`, `WarehouseBuilding`, `BankBuilding`, `JewelryStore`, `CornerStore`, `PoliceStation`) plus the new `Hospital`, `BeachBar`, and `GraveMausoleum` with open `+Z` front doorways and 6 contextual furnished interior themes (cozy living rooms/kitchens in houses, marble office/tower lobbies, store showrooms/vaults, drive-in warehouse racks, Police booking lobby, Hospital ER).
+- **OBB 5-Wall Colliders & Dry Interiors**: Upgraded `BuildingCollider` with oriented-box support (`addWalkInBuildingColliders`) splitting every building (including rotated winding-road houses & warehouses) into 5 walkable perimeter walls and multi-collider collapse support (`colliderCount = 5`). Tagged all interior surfaces with `indoorBone()` (`vAnimParams.y > 0.5` in `gbuffer.frag`) + `m_allBuildingInteriors` shelter checks so **all 250+ building interiors stay 100% dry during rainstorms**.
+- **Houses Have People & Pets (ZERO Guards)**: Populated houses across the city with everyday **House Residents** (explicitly `isGuard = false, isCop = false` — guards remain strictly in Vault Halls / Police HQ) plus **70 sculpted GPU-skinned Pet Dogs (`MeshID::AnimalDog`) and Pet Cats (`MeshID::AnimalCat`)** roaming, wagging, and napping inside houses and front yards.
+
+### 4. Sunset Tiki Beach Bar & Weather-Dependent Beach Umbrellas / Swimmers (`city.cpp`, `mesh_generator.cpp`, `game_world.cpp`)
+- **Sunset Tiki Beach Bar** (tropical turquoise **`B`** minimap icon, naturally placed right on the low golden South Beach shoreline at `x = 380`): Open-air walk-in thatched-roof tiki pavilion (`MeshID::BeachBar`) with timber deck, bamboo bar counter, barstools, surfboard sign, glowing amber/cyan/coral string lights, framing palms, a bartender, and 9 beach bar patrons.
+- **Weather-Dependent Beach Life**: Across **24 colorful `BeachUmbrella` spots** along South Beach and Sunset Pier Beach, **28 Beachgoers & Swimmers** lounge under striped umbrellas and **wade/swim/splash in the shallow turquoise surf** (with water splash particles & live ocean ripple interactors) during **Clear / Partly Cloudy** weather, and pack up umbrellas / head ashore when **Rainy / Foggy** weather rolls in.
+
+### 5. Pedestrian Rain Umbrellas (`MeshID::RainUmbrella`)
+- During rainy weather (`rainIntensity > 0.12`), outdoor pedestrians automatically pull out colorful held **Rain Umbrellas** tilted gently into the wind, smoothly stowing them when stepping indoors under any building roof/bridge, when panicked/ragdolled, or when the rain clears.
+
+### 6. Build, Validation & Visual Verification
+- Compiled all 47 GLSL shaders + Release x64 `GTIP.exe` via `build.ps1 -Config Release` (`0` warnings, `0` errors).
+- Visually verified headless captures of **Grand Theft City General Hospital & Ambulances** (`v6_hospital.png`, `190.4 FPS`), **Pedestrians with Rain Umbrellas** (`v6_rain_umbrellas.png`, `176.9 FPS`), **Shoreline Tiki Beach Bar, Umbrellas & Swimmers** (`v7_beach_bar.png`, `188.1 FPS`), and **Memorial Graveyard** (`v7_graveyard.png`).
+- Passed all 6 scenarios in `validate_headless.ps1` (`city_clear` `218.0 FPS`, `ocean_waves` `279.4 FPS`, `rainy_city` `184.9 FPS`, `wire_overlay` `239.7 FPS`, `rvt_pages` `226.6 FPS`, `debug_dropdown` `221.5 FPS`; `Peds=909`, `StaticInst=12060`, `ValErrors=0`, `ValWarnings=0`).
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

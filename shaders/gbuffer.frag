@@ -659,7 +659,11 @@ void main() {
     int gbufMatType = (matType >= 16) ? 8 : matType;
 
     // Apply World-Space Rain Wetness Map, porosity darkening, standing puddles & animated raindrop ripples!
-    applyRainWetnessPBR(vWorldPos, N, albedo, roughness, coat, metallic, gbufMatType);
+    // Skip indoor floors/walls/furniture tagged with vAnimParams.y > 0.5 so ALL 250+ enterable buildings stay dry!
+    bool isIndoorSurface = (matType >= 1 && matType <= 5) && (vAnimParams.y > 0.5);
+    if (!isIndoorSurface) {
+        applyRainWetnessPBR(vWorldPos, N, albedo, roughness, coat, metallic, gbufMatType);
+    }
 
     // Kaplanyan-Hill Geometric Specular Anti-Aliasing (prevents grazing specular fireflies on thin edges! Graphics #5)
     vec3 dNdx = dFdx(N);

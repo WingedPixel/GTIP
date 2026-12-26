@@ -598,6 +598,8 @@ float CityWorld::getWaterDepth(float x, float z) const {
 DistrictType CityWorld::getDistrict(float x, float z) const {
     if (isWater(x, z)) return DistrictType::Ocean;
     if (x >= -364.0f && x <= -150.0f && z >= 462.0f && z <= 622.0f) return DistrictType::AmusementPark;
+    if (x >= 0.0f && x <= 72.0f && z >= -216.0f && z <= -144.0f) return DistrictType::Hospital;
+    if (x >= -368.0f && x <= -268.0f && z >= -322.0f && z <= -238.0f) return DistrictType::Graveyard;
     if (x >= -216.0f && x <= -72.0f && z >= -144.0f && z <= 0.0f) return DistrictType::CentralPark;
     if (x >= 144.0f && x <= 360.0f && z >= -288.0f && z <= -72.0f) return DistrictType::Zoo;
     if (x > 175.0f && z > 335.0f) return DistrictType::BeachCoast;
@@ -1479,6 +1481,16 @@ bool CityWorld::isUnderRoofOrBridge(float x, float y, float z) const {
             return true;
         }
     }
+    for (const auto& ib : m_allBuildingInteriors) {
+        if (y < ib.floorY - 0.5f || y >= ib.roofY + 0.5f) continue;
+        float dx = x - ib.center.x;
+        float dz = z - ib.center.z;
+        float lx =  ib.cosYaw * dx - ib.sinYaw * dz;
+        float lz =  ib.sinYaw * dx + ib.cosYaw * dz;
+        if (std::abs(lx) <= ib.halfW && std::abs(lz) <= ib.halfD) {
+            return true;
+        }
+    }
     for (const auto& br : m_bridges) {
         if (std::abs(x - br.centerX) <= br.halfWidth + 1.0f &&
             z >= br.spanMinZ && z <= br.spanMaxZ &&
@@ -1723,9 +1735,15 @@ void CityWorld::disableTrafficSignal(int32_t baseSignalIdx) {
     }
 }
 
-void CityWorld::addCollider(const AABB& box, DistrictType dist, bool isPier) {
+int32_t CityWorld::addCollider(const AABB& box, DistrictType dist, bool isPier) {
     uint32_t id = static_cast<uint32_t>(m_colliders.size());
-    m_colliders.push_back(BuildingCollider{box, dist, isPier, false});
+    BuildingCollider col{};
+    col.box = box;
+    col.district = dist;
+    col.isPier = isPier;
+    col.disabled = false;
+    col.isOriented = false;
+    m_colliders.push_back(col);
     if (isPier) {
         m_pierBoxes.push_back(box);
     }
@@ -1740,6 +1758,96 @@ void CityWorld::addCollider(const AABB& box, DistrictType dist, bool isPier) {
             m_spatialGrid[static_cast<size_t>(gridIndex(gx, gz))].push_back(id);
         }
     }
+    return static_cast<int32_t>(id);
+}
+
+int32_t CityWorld::addOrientedCollider(const Vec2& centerXZ, const Vec2& halfXZ, float minY, float maxY, float yaw, DistrictType dist) {
+    const float c = std::cos(yaw);
+    const float s = std::sin(yaw);
+    const float extX = std::abs(c) * halfXZ.x + std::abs(s) * halfXZ.y;
+    const float extZ = std::abs(s) * halfXZ.x + std::abs(c) * halfXZ.y;
+
+    AABB tightBox;
+    tightBox.min = {centerXZ.x - extX, minY, centerXZ.y - extZ};
+    tightBox.max = {centerXZ.x + extX, maxY, centerXZ.y + extZ};
+
+    uint32_t id = static_cast<uint32_t>(m_colliders.size());
+    BuildingCollider col{};
+    col.box        = tightBox;
+    col.district   = dist;
+    col.isPier     = false;
+    col.disabled   = false;
+    col.isOriented = true;
+    col.centerXZ   = centerXZ;
+    col.halfXZ     = halfXZ;
+    col.cosYaw     = c;
+    col.sinYaw     = s;
+    m_colliders.push_back(col);
+
+    int x0 = std::clamp(int(std::floor((tightBox.min.x - GRID_MIN) / GRID_CELL)), 0, GRID_DIM - 1);
+    int x1 = std::clamp(int(std::floor((tightBox.max.x - GRID_MIN) / GRID_CELL)), 0, GRID_DIM - 1);
+    int z0 = std::clamp(int(std::floor((tightBox.min.z - GRID_MIN) / GRID_CELL)), 0, GRID_DIM - 1);
+    int z1 = std::clamp(int(std::floor((tightBox.max.z - GRID_MIN) / GRID_CELL)), 0, GRID_DIM - 1);
+
+    for (int gz = z0; gz <= z1; ++gz) {
+        for (int gx = x0; gx <= x1; ++gx) {
+            m_spatialGrid[static_cast<size_t>(gridIndex(gx, gz))].push_back(id);
+        }
+    }
+    return static_cast<int32_t>(id);
+}
+
+void CityWorld::addWalkInBuildingColliders(
+    float cx, float cz, float padY, float w, float h, float d, float yaw,
+    DistrictType dist, float doorHalfWidthFrac, int32_t& outFirstIdx, int32_t& outCount)
+{
+    const float halfW = w * 0.5f;
+    const float halfD = d * 0.5f;
+    const float t = clampf(std::min(w, d) * 0.055f, 0.55f, 1.35f);
+    const float maxDoorHW = std::max(0.6f, halfW - t - 0.5f);
+    const float doorHW = clampf(w * doorHalfWidthFrac, 0.6f, maxDoorHW);
+    const float minY = padY - 8.0f;
+    const float maxY = padY + h;
+    const float c = std::cos(yaw);
+    const float s = std::sin(yaw);
+    const bool axisAligned = (std::abs(yaw) < 1e-4f);
+
+    auto emitWall = [&](float localCx, float localCz, float wallW, float wallD) -> int32_t {
+        // Forward local->world rotation matching Mat4::trsYaw: wx = c*lx + s*lz, wz = -s*lx + c*lz
+        float wx = cx + c * localCx + s * localCz;
+        float wz = cz - s * localCx + c * localCz;
+        if (axisAligned) {
+            return addCollider(AABB{{wx - wallW * 0.5f, minY, wz - wallD * 0.5f},
+                                    {wx + wallW * 0.5f, maxY, wz + wallD * 0.5f}}, dist, false);
+        }
+        return addOrientedCollider({wx, wz}, {wallW * 0.5f, wallD * 0.5f}, minY, maxY, yaw, dist);
+    };
+
+    // 1. Back Wall (lz = -halfD + t*0.5, width w, depth t)
+    int32_t firstIdx = emitWall(0.0f, -halfD + t * 0.5f, w, t);
+    // 2. Left Wall (lx = -halfW + t*0.5, width t, depth d)
+    emitWall(-halfW + t * 0.5f, 0.0f, t, d);
+    // 3. Right Wall (lx = +halfW - t*0.5, width t, depth d)
+    emitWall( halfW - t * 0.5f, 0.0f, t, d);
+    // 4. Front-Left Wall (lx in [-halfW, -doorHW], lz = +halfD - t*0.5, depth t)
+    const float frontSegW  = std::max(0.4f, halfW - doorHW);
+    const float frontSegCx = 0.5f * (halfW + doorHW);
+    emitWall(-frontSegCx, halfD - t * 0.5f, frontSegW, t);
+    // 5. Front-Right Wall (lx in [+doorHW, +halfW], lz = +halfD - t*0.5, depth t)
+    emitWall( frontSegCx, halfD - t * 0.5f, frontSegW, t);
+
+    outFirstIdx = firstIdx;
+    outCount    = 5;
+
+    BuildingInteriorBox ibox;
+    ibox.center = {cx, padY, cz};
+    ibox.floorY = padY;
+    ibox.roofY  = padY + h;
+    ibox.halfW  = w * 0.48f;
+    ibox.halfD  = d * 0.48f;
+    ibox.cosYaw = c;
+    ibox.sinYaw = s;
+    m_allBuildingInteriors.push_back(ibox);
 }
 
 bool CityWorld::resolveCircleCollision(Vec2& posXZ, float radius, float entityY, float entityHeight, Vec2* outNormal) const {
@@ -1758,6 +1866,49 @@ bool CityWorld::resolveCircleCollision(Vec2& posXZ, float radius, float entityY,
         if (col.disabled) return;
         if (col.isPier && entityY >= col.box.max.y - 0.55f) return;
         if (entityY + entityHeight <= col.box.min.y || entityY >= col.box.max.y) return;
+
+        if (col.isOriented) {
+            const float c = col.cosYaw;
+            const float s = col.sinYaw;
+            const float relX = posXZ.x - col.centerXZ.x;
+            const float relZ = posXZ.y - col.centerXZ.y;
+            // Inverse of Mat4::rotateY(yaw): lx = c*dx - s*dz, lz = s*dx + c*dz
+            const float lx =  c * relX - s * relZ;
+            const float lz =  s * relX + c * relZ;
+
+            const float clx = clampf(lx, -col.halfXZ.x, col.halfXZ.x);
+            const float clz = clampf(lz, -col.halfXZ.y, col.halfXZ.y);
+            const float dlx = lx - clx;
+            const float dlz = lz - clz;
+            const float distSq = dlx * dlx + dlz * dlz;
+
+            if (distSq < radius * radius) {
+                hitAny = true;
+                Vec2 localN{0.0f, 0.0f};
+                float push = 0.0f;
+                if (distSq > 1e-8f) {
+                    float dist = std::sqrt(distSq);
+                    push = radius - dist;
+                    localN = {dlx / dist, dlz / dist};
+                } else {
+                    float dL = std::abs(lx + col.halfXZ.x);
+                    float dR = std::abs(col.halfXZ.x - lx);
+                    float dB = std::abs(lz + col.halfXZ.y);
+                    float dT = std::abs(col.halfXZ.y - lz);
+                    float m = std::min(std::min(dL, dR), std::min(dB, dT));
+                    if (m == dL)      { push = dL + radius; localN = {-1.0f,  0.0f}; }
+                    else if (m == dR) { push = dR + radius; localN = { 1.0f,  0.0f}; }
+                    else if (m == dB) { push = dB + radius; localN = { 0.0f, -1.0f}; }
+                    else              { push = dT + radius; localN = { 0.0f,  1.0f}; }
+                }
+                // Rotate pushout normal back to world space: wx = c*nlx + s*nlz, wz = -s*nlx + c*nlz
+                Vec2 worldN{c * localN.x + s * localN.y, -s * localN.x + c * localN.y};
+                posXZ.x += worldN.x * push;
+                posXZ.y += worldN.y * push;
+                accumNormal += worldN;
+            }
+            return;
+        }
 
         float cx = clampf(posXZ.x, col.box.min.x, col.box.max.x);
         float cz = clampf(posXZ.y, col.box.min.z, col.box.max.z);
@@ -1797,7 +1948,7 @@ bool CityWorld::resolveCircleCollision(Vec2& posXZ, float radius, float entityY,
             resolveOne(id);
         }
     } else {
-        std::array<uint32_t, 64> visited;
+        std::array<uint32_t, 128> visited;
         uint32_t visitedCount = 0;
 
         for (int gz = z0; gz <= z1; ++gz) {
@@ -1861,21 +2012,81 @@ bool CityWorld::raycastBuildings(const Vec3& origin, const Vec3& dir, float maxD
     Vec3 bestNormal{0.0f, 1.0f, 0.0f};
     bool hit = false;
 
-    auto testBox = [&](const AABB& b) {
-        float tx1 = (b.min.x - origin.x) * invD.x;
-        float tx2 = (b.max.x - origin.x) * invD.x;
-        float tminX = std::min(tx1, tx2);
-        float tmaxX = std::max(tx1, tx2);
+    auto testCollider = [&](const BuildingCollider& col) {
+        if (!col.isOriented) {
+            const AABB& b = col.box;
+            float tx1 = (b.min.x - origin.x) * invD.x;
+            float tx2 = (b.max.x - origin.x) * invD.x;
+            float tminX = std::min(tx1, tx2);
+            float tmaxX = std::max(tx1, tx2);
 
-        float ty1 = (b.min.y - origin.y) * invD.y;
-        float ty2 = (b.max.y - origin.y) * invD.y;
-        float tminY = std::min(ty1, ty2);
-        float tmaxY = std::max(ty1, ty2);
+            float ty1 = (b.min.y - origin.y) * invD.y;
+            float ty2 = (b.max.y - origin.y) * invD.y;
+            float tminY = std::min(ty1, ty2);
+            float tmaxY = std::max(ty1, ty2);
 
-        float tz1 = (b.min.z - origin.z) * invD.z;
-        float tz2 = (b.max.z - origin.z) * invD.z;
-        float tminZ = std::min(tz1, tz2);
-        float tmaxZ = std::max(tz1, tz2);
+            float tz1 = (b.min.z - origin.z) * invD.z;
+            float tz2 = (b.max.z - origin.z) * invD.z;
+            float tminZ = std::min(tz1, tz2);
+            float tmaxZ = std::max(tz1, tz2);
+
+            float tEnter = std::max(std::max(tminX, tminY), tminZ);
+            float tExit  = std::min(std::min(tmaxX, tmaxY), tmaxZ);
+
+            if (tExit >= std::max(tEnter, 0.001f) && tEnter < bestT) {
+                float tHit = (tEnter >= 0.001f) ? tEnter : tExit;
+                if (tHit < bestT) {
+                    bestT = tHit;
+                    hit = true;
+                    if (tEnter == tminX)      bestNormal = Vec3(d.x > 0.0f ? -1.0f : 1.0f, 0.0f, 0.0f);
+                    else if (tEnter == tminY) bestNormal = Vec3(0.0f, d.y > 0.0f ? -1.0f : 1.0f, 0.0f);
+                    else                      bestNormal = Vec3(0.0f, 0.0f, d.z > 0.0f ? -1.0f : 1.0f);
+                }
+            }
+            return;
+        }
+
+        // Transform ray origin & direction into OBB local frame (inverse Mat4::rotateY(yaw))
+        const float c = col.cosYaw;
+        const float s = col.sinYaw;
+        const float relX = origin.x - col.centerXZ.x;
+        const float relZ = origin.z - col.centerXZ.y;
+        const float loX =  c * relX - s * relZ;
+        const float loZ =  s * relX + c * relZ;
+        const float ldX =  c * d.x  - s * d.z;
+        const float ldZ =  s * d.x  + c * d.z;
+
+        float tminX = -1e30f, tmaxX = 1e30f;
+        if (std::abs(ldX) > 1e-7f) {
+            float invLx = 1.0f / ldX;
+            float tx1 = (-col.halfXZ.x - loX) * invLx;
+            float tx2 = ( col.halfXZ.x - loX) * invLx;
+            tminX = std::min(tx1, tx2);
+            tmaxX = std::max(tx1, tx2);
+        } else if (loX < -col.halfXZ.x || loX > col.halfXZ.x) {
+            return;
+        }
+
+        float tminY = -1e30f, tmaxY = 1e30f;
+        if (std::abs(d.y) > 1e-7f) {
+            float ty1 = (col.box.min.y - origin.y) * invD.y;
+            float ty2 = (col.box.max.y - origin.y) * invD.y;
+            tminY = std::min(ty1, ty2);
+            tmaxY = std::max(ty1, ty2);
+        } else if (origin.y < col.box.min.y || origin.y > col.box.max.y) {
+            return;
+        }
+
+        float tminZ = -1e30f, tmaxZ = 1e30f;
+        if (std::abs(ldZ) > 1e-7f) {
+            float invLz = 1.0f / ldZ;
+            float tz1 = (-col.halfXZ.y - loZ) * invLz;
+            float tz2 = ( col.halfXZ.y - loZ) * invLz;
+            tminZ = std::min(tz1, tz2);
+            tmaxZ = std::max(tz1, tz2);
+        } else if (loZ < -col.halfXZ.y || loZ > col.halfXZ.y) {
+            return;
+        }
 
         float tEnter = std::max(std::max(tminX, tminY), tminZ);
         float tExit  = std::min(std::min(tmaxX, tmaxY), tmaxZ);
@@ -1885,9 +2096,16 @@ bool CityWorld::raycastBuildings(const Vec3& origin, const Vec3& dir, float maxD
             if (tHit < bestT) {
                 bestT = tHit;
                 hit = true;
-                if (tEnter == tminX)      bestNormal = Vec3(d.x > 0.0f ? -1.0f : 1.0f, 0.0f, 0.0f);
-                else if (tEnter == tminY) bestNormal = Vec3(0.0f, d.y > 0.0f ? -1.0f : 1.0f, 0.0f);
-                else                      bestNormal = Vec3(0.0f, 0.0f, d.z > 0.0f ? -1.0f : 1.0f);
+                Vec3 localN{0.0f, 0.0f, 0.0f};
+                if (tEnter == tminX)      localN = Vec3(ldX > 0.0f ? -1.0f : 1.0f, 0.0f, 0.0f);
+                else if (tEnter == tminY) localN = Vec3(0.0f, d.y > 0.0f ? -1.0f : 1.0f, 0.0f);
+                else                      localN = Vec3(0.0f, 0.0f, ldZ > 0.0f ? -1.0f : 1.0f);
+                // Rotate hit normal back to world space: wx = c*nx + s*nz, wz = -s*nx + c*nz
+                bestNormal = Vec3{
+                    c * localN.x + s * localN.z,
+                    localN.y,
+                    -s * localN.x + c * localN.z
+                };
             }
         }
     };
@@ -1917,7 +2135,7 @@ bool CityWorld::raycastBuildings(const Vec3& origin, const Vec3& dir, float maxD
         tMaxZ = std::max(tStart, (GRID_MIN + float(gz) * GRID_CELL - origin.z) * invD.z);
     }
 
-    std::array<uint32_t, 128> visited;
+    std::array<uint32_t, 256> visited;
     uint32_t visitedCount = 0;
 
     float tCellEnter = tStart;
@@ -1930,7 +2148,7 @@ bool CityWorld::raycastBuildings(const Vec3& origin, const Vec3& dir, float maxD
             }
             if (seen) continue;
             if (visitedCount < visited.size()) visited[visitedCount++] = id;
-            if (!m_colliders[id].disabled) testBox(m_colliders[id].box);
+            if (!m_colliders[id].disabled) testCollider(m_colliders[id]);
         }
 
         if (tMaxX < tMaxZ) {
@@ -1980,6 +2198,12 @@ void CityWorld::generate(uint32_t seed) {
     m_beeHiveSpawns.clear();
     m_policeStation = PoliceStationInfo{};
     m_amusementPark = AmusementParkInfo{};
+    m_hospital = HospitalInfo{};
+    m_graveyard = GraveyardInfo{};
+    m_beachBar = BeachBarInfo{};
+    m_houses.clear();
+    m_beachSpots.clear();
+    m_allBuildingInteriors.clear();
     m_pierBoxes.clear();
     m_spatialGrid.assign(size_t(GRID_DIM) * GRID_DIM, {});
     m_propGrid.assign(size_t(GRID_DIM) * GRID_DIM, {});
@@ -1989,8 +2213,8 @@ void CityWorld::generate(uint32_t seed) {
     m_dirtyStaticInstances.clear();
     m_dirtyStaticFlags.clear();
 
-    m_staticInstances.reserve(28000);
-    m_colliders.reserve(3200);
+    m_staticInstances.reserve(30000);
+    m_colliders.reserve(6400);
     m_pedSpawnPoints.reserve(1400);
     m_trafficSignals.reserve(320);
     m_carvedPads.reserve(1100);
@@ -2263,10 +2487,10 @@ void CityWorld::generate(uint32_t seed) {
         {-512.0f, -488.0f}, {-392.0f, -582.0f}, {-218.0f, -618.0f}, { -28.0f, -606.0f},
         { 158.0f, -622.0f}, { 334.0f, -586.0f}, { 476.0f, -504.0f}
     }, 3.2f);
-    // Trail 2: Emerald Central Park -> Whispering Pines Forest Hiking Trail
+    // Trail 2: Emerald Central Park -> Whispering Pines Forest Hiking Trail (skirts cleanly around Graveyard!)
     addDirtTrail({
-        {-144.0f, -152.0f}, {-186.0f, -224.0f}, {-258.0f, -288.0f}, {-338.0f, -354.0f},
-        {-394.0f, -424.0f}, {-352.0f, -522.0f}, {-392.0f, -582.0f}
+        {-144.0f, -152.0f}, {-186.0f, -224.0f}, {-246.0f, -276.0f}, {-262.0f, -342.0f},
+        {-344.0f, -366.0f}, {-394.0f, -424.0f}, {-352.0f, -522.0f}, {-392.0f, -582.0f}
     }, 3.0f);
     // Trail 3: Zoo North Wilderness Loop (starts behind Zoo north border -> eastern pines)
     addDirtTrail({
@@ -2612,6 +2836,58 @@ void CityWorld::generate(uint32_t seed) {
             }
 
             // =================================================================
+            // GRAND THEFT CITY GENERAL HOSPITAL (Downtown North Ave: bx=0, bz=-3!)
+            //   Modern marble & glass emergency medical center, glowing red '+'
+            //   neon facade cross, twin ER entrance beacons & ambulance bay!
+            // =================================================================
+            if (bx == 0 && bz == -3) {
+                float hW = 36.0f, hH = 22.0f, hD = 26.0f;
+                float hCx = cx, hCz = cz - 2.5f; // (36.0, -182.5)
+                float hS = sampleHeightGridBilinear(m_heightmap, cx, cz + 28.0f);
+                float hN = sampleHeightGridBilinear(m_heightmap, cx, cz - 28.0f);
+                float hW_road = sampleHeightGridBilinear(m_heightmap, cx - 28.0f, cz);
+                float hE_road = sampleHeightGridBilinear(m_heightmap, cx + 28.0f, cz);
+                float hPadY = std::max(GROUND_LEVEL + 0.15f, 0.45f * hS + 0.20f * hW_road + 0.20f * hE_road + 0.15f * hN);
+
+                // Flat concrete hospital plaza & ambulance bay flush with surrounding avenues
+                m_carvedPads.push_back(BuildingPad{cx, cz, 23.2f, 23.2f, 0.0f, hPadY, 3.5f, kBiomeUrban});
+
+                PendingBuilding hb;
+                hb.mesh = MeshID::Hospital;
+                hb.cx = hCx; hb.cz = hCz; hb.padY = hPadY;
+                hb.yaw = 0.0f; // Faces South (+Z) onto Downtown North Ave!
+                hb.w = hW; hb.h = hH; hb.d = hD;
+                hb.tint = {0.98f, 0.99f, 1.00f};
+                hb.mat = MaterialType::MarbleStorefront;
+                hb.rough = 0.36f; hb.metal = 0.12f; hb.emissive = 0.45f;
+                hb.dist = DistrictType::Hospital;
+                hb.colliderScale = 0.485f;
+                pendingBuildings.push_back(hb);
+
+                m_hospital.valid = true;
+                m_hospital.center = {hCx, hPadY, hCz};
+                m_hospital.doorPos = {hCx, hPadY, hCz + hD * 0.5f + 2.4f};
+                m_hospital.ambulanceBayPos = {hCx, hPadY, hCz + hD * 0.5f + 8.0f};
+                m_hospital.facingYaw = 0.0f;
+                m_hospital.halfW = hW * 0.5f;
+                m_hospital.halfD = hD * 0.5f;
+                m_hospital.padY = hPadY;
+                m_hospital.ambulanceSpawns = {
+                    {hCx - 10.5f, hPadY, hCz + hD * 0.5f + 7.5f},
+                    {hCx + 10.5f, hPadY, hCz + hD * 0.5f + 7.5f}
+                };
+
+                // Framing cypresses, bushes & plaza benches outside the ambulance bay
+                queueTreeKind(PendingProp::Kind::Cypress, hCx - 20.5f, hCz + 12.0f, 0.95f, 0);
+                queueTreeKind(PendingProp::Kind::Cypress, hCx + 20.5f, hCz + 12.0f, 0.95f, 0);
+                queueBush(hCx - 16.5f, hCz + 14.0f, 0.92f);
+                queueBush(hCx + 16.5f, hCz + 14.0f, 0.92f);
+                queueBench(hCx - 15.0f, hCz + 16.5f, 0.0f);
+                queueBench(hCx + 15.0f, hCz + 16.5f, 0.0f);
+                continue;
+            }
+
+            // =================================================================
             // 4 WALK-IN ENTERABLE GUARDED BUILDINGS (Open Front Door + Interior Vault + Armed Guards!)
             // =================================================================
             const char* enterableName = nullptr;
@@ -2936,6 +3212,99 @@ void CityWorld::generate(uint32_t seed) {
     }
 
     // ------------------------------------------------------------------------
+    // PHASE 3A-LANDMARKS: Reserve Carved Pads for Whispering Willows Memorial
+    //   Graveyard (-318, -280) & Sunset Tiki Beach Bar (380, 578) BEFORE
+    //   outskirt lot placement so zero villas or random trees overlap them!
+    // ------------------------------------------------------------------------
+    {
+        // 1. Whispering Willows Memorial Graveyard (-318, -280)
+        const float gyCx = -318.0f;
+        const float gyCz = -280.0f;
+        const float gPadY = std::max(GROUND_LEVEL + 1.0f, sampleHeightGridBilinear(m_heightmap, gyCx, gyCz));
+        m_carvedPads.push_back(BuildingPad{gyCx, gyCz, 46.0f, 38.0f, 0.0f, gPadY, 12.0f, kBiomeGrass});
+
+        m_graveyard.valid   = true;
+        m_graveyard.center  = {gyCx, gPadY, gyCz};
+        m_graveyard.gatePos = {gyCx, gPadY, -242.0f};
+        m_graveyard.halfW   = 46.0f;
+        m_graveyard.halfD   = 38.0f;
+        m_graveyard.padY    = gPadY;
+
+        // 2 Walk-in Gothic Stone Mausoleums on the North & West terraces (5-wall walk-in colliders!)
+        PendingBuilding northMaus;
+        northMaus.mesh = MeshID::GraveMausoleum;
+        northMaus.cx = gyCx; northMaus.cz = -304.0f; northMaus.padY = gPadY;
+        northMaus.yaw = 0.0f; // Faces South (+Z) down the central gravel avenue
+        northMaus.w = 10.5f; northMaus.h = 7.2f; northMaus.d = 12.5f;
+        northMaus.tint = {0.72f, 0.73f, 0.70f};
+        northMaus.mat = MaterialType::Concrete;
+        northMaus.rough = 0.86f; northMaus.metal = 0.04f; northMaus.emissive = 0.12f;
+        northMaus.dist = DistrictType::Graveyard;
+        northMaus.addPlinth = true;
+        pendingBuildings.push_back(northMaus);
+
+        PendingBuilding westMaus;
+        westMaus.mesh = MeshID::GraveMausoleum;
+        westMaus.cx = -348.0f; westMaus.cz = gyCz; westMaus.padY = gPadY;
+        westMaus.yaw = HALF_PI; // Faces East (+X) toward the central memorial plaza
+        westMaus.w = 10.5f; westMaus.h = 7.2f; westMaus.d = 12.5f;
+        westMaus.tint = {0.70f, 0.72f, 0.69f};
+        westMaus.mat = MaterialType::Concrete;
+        westMaus.rough = 0.86f; westMaus.metal = 0.04f; westMaus.emissive = 0.12f;
+        westMaus.dist = DistrictType::Graveyard;
+        westMaus.addPlinth = true;
+        pendingBuildings.push_back(westMaus);
+
+        // Atmospheric Weeping Willows & dark Mediterranean Cypresses framing the corners & paths
+        queueTreeKind(PendingProp::Kind::Willow, -356.0f, -310.0f, 1.28f, 0);
+        queueTreeKind(PendingProp::Kind::Willow, -280.0f, -310.0f, 1.32f, 0);
+        queueTreeKind(PendingProp::Kind::Willow, -356.0f, -250.0f, 1.22f, 0);
+        queueTreeKind(PendingProp::Kind::Willow, -280.0f, -250.0f, 1.26f, 0);
+        queueTreeKind(PendingProp::Kind::Willow, -280.0f, -280.0f, 1.18f, 0);
+
+        queueTreeKind(PendingProp::Kind::Cypress, -325.5f, -246.5f, 1.12f, 0);
+        queueTreeKind(PendingProp::Kind::Cypress, -310.5f, -246.5f, 1.12f, 0);
+        queueTreeKind(PendingProp::Kind::Cypress, -334.0f, -309.0f, 1.18f, 0);
+        queueTreeKind(PendingProp::Kind::Cypress, -302.0f, -309.0f, 1.18f, 0);
+        queueTreeKind(PendingProp::Kind::Cypress, -355.0f, -295.0f, 1.10f, 0);
+        queueTreeKind(PendingProp::Kind::Cypress, -355.0f, -265.0f, 1.10f, 0);
+        queueTreeKind(PendingProp::Kind::Cypress, -281.0f, -295.0f, 1.10f, 0);
+        queueTreeKind(PendingProp::Kind::Cypress, -281.0f, -265.0f, 1.10f, 0);
+
+        queueBench(gyCx - 4.5f, gyCz - 4.5f,  HALF_PI);
+        queueBench(gyCx + 4.5f, gyCz + 4.5f, -HALF_PI);
+    }
+
+    {
+        // 2. Sunset Tiki Beach Bar placed naturally on the low golden South Beach shoreline (no cliff pit!)
+        const float barCx = 380.0f;
+        float zShore = 632.0f;
+        for (float zTest = 560.0f; zTest <= 660.0f; zTest += 1.0f) {
+            if (sampleHeightGridBilinear(m_heightmap, barCx, zTest) <= 0.15f) {
+                zShore = zTest;
+                break;
+            }
+        }
+        const float barCz   = zShore - 14.5f;
+        const float natH    = sampleHeightGridBilinear(m_heightmap, barCx, barCz);
+        const float barPadY = clampf(natH, 1.85f, 3.60f);
+        m_carvedPads.push_back(BuildingPad{barCx, barCz, 14.5f, 10.5f, 0.0f, barPadY, 14.0f, kBiomeSand});
+
+        m_beachBar.valid         = true;
+        m_beachBar.center        = {barCx, barPadY, barCz};
+        m_beachBar.doorPos       = {barCx, barPadY, barCz + 7.5f};
+        m_beachBar.barCounterPos = {barCx, barPadY, barCz - 1.0f};
+        m_beachBar.facingYaw     = 0.0f;
+        m_beachBar.padY          = barPadY;
+
+        // 4 Framing Coastal Palm Trees around Sunset Tiki Beach Bar
+        queuePalm(barCx - 11.2f, barCz - 6.8f, 1.16f, 0.45f);
+        queuePalm(barCx + 11.2f, barCz - 6.8f, 1.20f, 2.20f);
+        queuePalm(barCx - 11.8f, barCz + 6.8f, 1.10f, 4.10f);
+        queuePalm(barCx + 11.8f, barCz + 6.8f, 1.14f, 5.50f);
+    }
+
+    // ------------------------------------------------------------------------
     // PHASE 3B: Organic Winding-Roadside Outskirts Development (ZERO Grid!)
     //   Places hillside villas, coastal homes, curved-frontage midrises & industrial
     //   warehouses organically along the winding outskirt roads facing each curve!
@@ -3002,7 +3371,9 @@ void CityWorld::generate(uint32_t seed) {
             float setback = edge.halfWidth + rng.range(13.5f, 20.5f);
             Vec2 lotPos = mid + perp * (side * setback) + dir * rng.range(-4.5f, 4.5f);
             DistrictType dist = getDistrict(lotPos.x, lotPos.y);
-            if (dist == DistrictType::Ocean || dist == DistrictType::CentralPark || dist == DistrictType::Zoo || dist == DistrictType::AmusementPark) continue;
+            if (dist == DistrictType::Ocean || dist == DistrictType::CentralPark ||
+                dist == DistrictType::Zoo || dist == DistrictType::AmusementPark ||
+                dist == DistrictType::Graveyard || dist == DistrictType::Hospital) continue;
 
             // Facing inward toward the winding road curve!
             float faceYaw = roadYaw + (side > 0.0f ? -HALF_PI : HALF_PI) + rng.range(-0.10f, 0.10f);
@@ -3263,9 +3634,10 @@ void CityWorld::generate(uint32_t seed) {
         float px = rng.range(-690.0f, 690.0f);
         float pz = rng.range(-710.0f, 610.0f);
         if (evaluateSolidLandSignedDist(px, pz) < 12.0f) continue;
-        // Skip Downtown Grid, Central Park & Zoo (already landscaped above)
+        // Skip Downtown Grid, Central Park, Zoo & Graveyard (already landscaped above)
         if (px > -224.0f && px < 224.0f && pz > -224.0f && pz < 188.0f) continue;
         if (px >  140.0f && px < 364.0f && pz > -292.0f && pz < -68.0f) continue;
+        if (px > -374.0f && px < -262.0f && pz > -328.0f && pz < -232.0f) continue;
         if (!isClearOfRoadsAndTrails(px, pz, 2.6f)) continue;
 
         // Avoid placing trees inside any carved building pad
@@ -3576,7 +3948,8 @@ void CityWorld::generate(uint32_t seed) {
                 Vec2 tp = mid + dir * dOff + (alongX ? Vec2{0.0f, -(ROAD_WIDTH * 0.5f + 1.85f)}
                                                      : Vec2{-(ROAD_WIDTH * 0.5f + 1.85f), 0.0f});
                 if (evaluateSolidLandSignedDist(tp.x, tp.y) > 5.0f && (sampleFeatureMask(tp.x, tp.y) & 2u) == 0u &&
-                    !(tp.x > -128.0f && tp.x < -88.0f && tp.y > 118.0f && tp.y < 146.0f)) {
+                    !(tp.x > -128.0f && tp.x < -88.0f && tp.y > 118.0f && tp.y < 146.0f) &&
+                    !(tp.x >   16.0f && tp.x <  56.0f && tp.y > -168.0f && tp.y < -140.0f)) {
                     float ty = getGroundHeight(tp.x, tp.y) + 0.04f;
                     if (coastalAv || (!alongX && gx == 0)) {
                         Mat4 pm = Mat4::trs({tp.x, ty, tp.y}, rng.range(0.0f, TWO_PI), 0.0f, 0.0f, Vec3(rng.range(0.88f, 1.08f)));
@@ -3910,6 +4283,7 @@ void CityWorld::generate(uint32_t seed) {
         float wx = northWoods ? rng.range(-480.0f, 480.0f) : rng.range(-580.0f, -385.0f);
         float wz = northWoods ? rng.range(-580.0f, -385.0f) : rng.range(-360.0f, 95.0f);
         if (evaluateSolidLandSignedDist(wx, wz) < 28.0f) continue;
+        if (wx > -374.0f && wx < -262.0f && wz > -328.0f && wz < -232.0f) continue; // Keep Graveyard serene!
         AnimalSpecies sp = (w % 4 == 0) ? AnimalSpecies::Bear : AnimalSpecies::Deer;
         float wy = getGroundHeight(wx, wz);
         m_animalSpawns.push_back(AnimalSpawn{
@@ -4007,31 +4381,69 @@ void CityWorld::generate(uint32_t seed) {
             ));
         }
 
-        float ca = std::abs(std::cos(b.yaw));
-        float sa = std::abs(std::sin(b.yaw));
-        float hw = (ca * b.w + sa * b.d) * b.colliderScale;
-        float hd = (sa * b.w + ca * b.d) * b.colliderScale;
-        int32_t colIdx = static_cast<int32_t>(m_colliders.size());
-        addCollider(AABB{{b.cx - hw, b.padY - 8.0f, b.cz - hd},
-                         {b.cx + hw, b.padY + b.h,  b.cz + hd}}, b.dist, false);
+        float doorHalfWidthFrac = 0.15f;
+        switch (b.mesh) {
+            case MeshID::VillaBuilding:
+                doorHalfWidthFrac = 0.17f;
+                break;
+            case MeshID::WarehouseBuilding:
+                doorHalfWidthFrac = 0.24f;
+                break;
+            case MeshID::GraveMausoleum:
+                doorHalfWidthFrac = 0.22f;
+                break;
+            case MeshID::BankBuilding:
+            case MeshID::JewelryStore:
+            case MeshID::CornerStore:
+            case MeshID::Hospital:
+                doorHalfWidthFrac = 0.16f;
+                break;
+            default:
+                doorHalfWidthFrac = 0.15f;
+                break;
+        }
+
+        int32_t firstCol = -1;
+        int32_t colCount = 0;
+        addWalkInBuildingColliders(b.cx, b.cz, b.padY, b.w, b.h, b.d, b.yaw, b.dist, doorHalfWidthFrac, firstCol, colCount);
+
+        if (b.mesh == MeshID::VillaBuilding) {
+            HouseInfo hi;
+            hi.center  = bPos;
+            hi.doorPos = {b.cx + std::sin(b.yaw) * (b.d * 0.5f + 1.5f), b.padY,
+                          b.cz + std::cos(b.yaw) * (b.d * 0.5f + 1.5f)};
+            hi.floorY  = b.padY;
+            hi.halfW   = b.w * 0.45f;
+            hi.halfD   = b.d * 0.45f;
+            hi.yaw     = b.yaw;
+            m_houses.push_back(hi);
+        }
 
         DestructibleBuilding db;
         db.staticInstanceIdx = bInstIdx;
         db.plinthInstanceIdx = plinthIdx;
-        db.colliderIdx       = colIdx;
+        db.colliderIdx       = firstCol;
+        db.colliderCount     = colCount;
         db.center            = bPos;
         db.scale             = {b.w, b.h, b.d};
         db.yaw               = b.yaw;
         db.mesh              = b.mesh;
         db.baseTint          = m_staticInstances[bInstIdx].albedoTint;
         db.material          = b.mat;
-        if (b.mesh == MeshID::PoliceStation) {
+        if (b.mesh == MeshID::Hospital) {
+            db.maxHealth  = 950.0f;
+            db.pointValue = 8000;
+            m_hospital.destructibleIdx = static_cast<int32_t>(m_destructibleBuildings.size());
+        } else if (b.mesh == MeshID::PoliceStation) {
             db.maxHealth  = 900.0f;
             db.pointValue = 8000;
             m_policeStation.destructibleIdx = static_cast<int32_t>(m_destructibleBuildings.size());
         } else if (b.mesh == MeshID::SkyscraperTower || b.mesh == MeshID::SkyscraperGlass) {
             db.maxHealth  = 360.0f;
             db.pointValue = 5000;
+        } else if (b.mesh == MeshID::GraveMausoleum) {
+            db.maxHealth  = 280.0f;
+            db.pointValue = 1500;
         } else if (b.mesh == MeshID::MidriseBuilding || b.mesh == MeshID::WarehouseBuilding) {
             db.maxHealth  = 240.0f;
             db.pointValue = 2000;
@@ -4041,6 +4453,45 @@ void CityWorld::generate(uint32_t seed) {
         }
         db.health = db.maxHealth;
         m_destructibleBuildings.push_back(db);
+
+        if (b.mesh == MeshID::Hospital) {
+            // Bright glowing red neon '+' cross bars on the front Hospital facade
+            const float crossCenterY = b.padY + b.h * 0.74f;
+            const float frontZ = b.cz + b.d * 0.5f + 0.25f;
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::GroundQuad,
+                Mat4::trs({b.cx, crossCenterY + 2.30f, frontZ}, 0.0f, 0.0f, 0.0f, {1.15f, 4.60f, 0.24f}),
+                {1.00f, 0.14f, 0.16f}, MaterialType::EmissiveNeon, 0.15f, 0.0f, 4.6f, false
+            ));
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::GroundQuad,
+                Mat4::trs({b.cx, crossCenterY + 0.575f, frontZ}, 0.0f, 0.0f, 0.0f, {4.60f, 1.15f, 0.24f}),
+                {1.00f, 0.14f, 0.16f}, MaterialType::EmissiveNeon, 0.15f, 0.0f, 4.6f, false
+            ));
+            // Glowing red EMERGENCY / ER header bar above ambulance portico
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::GroundQuad,
+                Mat4::trs({b.cx, b.padY + 5.75f, b.cz + b.d * 0.5f + 0.22f}, 0.0f, 0.0f, 0.0f, {11.0f, 0.62f, 0.22f}),
+                {1.00f, 0.18f, 0.20f}, MaterialType::EmissiveNeon, 0.15f, 0.0f, 4.2f, false
+            ));
+            // Twin glowing red ER entrance beacon lamps flanking the front entrance
+            for (float sx : {-1.0f, 1.0f}) {
+                Vec3 lampPos{b.cx + sx * 6.8f, b.padY + 2.85f, b.cz + b.d * 0.5f + 1.85f};
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::CoasterPillar,
+                    Mat4::trs({lampPos.x, b.padY, lampPos.z}, 0.0f, 0.0f, 0.0f, {0.36f, 2.75f, 0.36f}),
+                    {0.84f, 0.86f, 0.90f}, MaterialType::WoodMetal, 0.36f, 0.68f, 0.0f, true
+                ));
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::TrafficSignalBulb,
+                    Mat4::trs(lampPos, 0.0f, 0.0f, 0.0f, {2.8f, 2.8f, 2.8f}),
+                    {1.00f, 0.20f, 0.22f}, MaterialType::EmissiveNeon, 0.15f, 0.0f, 4.8f, false
+                ));
+            }
+            // Hospital plaza visitor spawns
+            m_pedSpawnPoints.push_back({b.cx - 8.5f, b.padY, b.cz + b.d * 0.5f + 3.2f});
+            m_pedSpawnPoints.push_back({b.cx + 8.5f, b.padY, b.cz + b.d * 0.5f + 3.2f});
+        }
 
         if (b.mesh == MeshID::PoliceStation) {
             // Iconic twin glowing cobalt-blue Police Precinct globe lamps flanking the grand entrance stairs!
@@ -4427,6 +4878,279 @@ void CityWorld::generate(uint32_t seed) {
     }
 
     // ------------------------------------------------------------------------
+    // PHASE 6C: Whispering Willows Memorial Graveyard (-318, -280)
+    //   Stone cross paths, charcoal wrought-iron perimeter fence with 8m South
+    //   entrance gap, CemeteryGate, 40 varied Tombstones, 6 iron lanterns & 12 spawns!
+    // ------------------------------------------------------------------------
+    if (m_graveyard.valid) {
+        const float gyCx  = m_graveyard.center.x;
+        const float gyCz  = m_graveyard.center.z;
+        const float gPadY = m_graveyard.padY;
+
+        // 1. Gravel/stone central cross paths & memorial plaza
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::SidewalkBlock,
+            Mat4::trs({gyCx, gPadY - 0.14f, -270.0f}, 0.0f, 0.0f, 0.0f, {5.2f, 0.22f, 58.0f}),
+            {0.62f, 0.63f, 0.60f}, MaterialType::Concrete, 0.88f, 0.0f, 0.0f, false
+        ));
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::SidewalkBlock,
+            Mat4::trs({-311.0f, gPadY - 0.14f, gyCz}, 0.0f, 0.0f, 0.0f, {64.0f, 0.22f, 4.6f}),
+            {0.62f, 0.63f, 0.60f}, MaterialType::Concrete, 0.88f, 0.0f, 0.0f, false
+        ));
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::SidewalkBlock,
+            Mat4::trs({gyCx, gPadY - 0.11f, gyCz}, 0.0f, 0.0f, 0.0f, {11.0f, 0.22f, 11.0f}),
+            {0.66f, 0.67f, 0.64f}, MaterialType::Concrete, 0.86f, 0.0f, 0.0f, false
+        ));
+
+        // 2. Dark wrought-iron perimeter fence around all 4 sides with an open 8m South entrance gap!
+        const float fHalfW = 45.0f;
+        const float fHalfD = 37.5f;
+        const Vec3 ironTint{0.16f, 0.17f, 0.19f};
+        auto placeIronFence = [&](float fx, float fz, float yaw, float segLen) {
+            float fy = getGroundHeight(fx, fz);
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::ZooFence,
+                Mat4::trs({fx, fy, fz}, yaw, 0.0f, 0.0f, {segLen, 1.0f, 1.0f}),
+                ironTint, MaterialType::WoodMetal, 0.44f, 0.76f, 0.0f, true
+            ));
+        };
+        // North wall (continuous 90m)
+        constexpr int kNorthSegs = 15;
+        const float northStep = (fHalfW * 2.0f) / float(kNorthSegs);
+        for (int s = 0; s < kNorthSegs; ++s) {
+            float fx = (gyCx - fHalfW) + (float(s) + 0.5f) * northStep;
+            placeIronFence(fx, gyCz - fHalfD, 0.0f, northStep);
+        }
+        // South wall (exact 8.0m entrance gap centered at gyCx: [-322..-314])
+        constexpr int kSouthHalfSegs = 7;
+        const float southHalfLen = fHalfW - 4.0f; // 41.0m on each side of the 8m gate
+        const float southStep = southHalfLen / float(kSouthHalfSegs);
+        for (int s = 0; s < kSouthHalfSegs; ++s) {
+            float fxW = (gyCx - fHalfW) + (float(s) + 0.5f) * southStep;
+            float fxE = (gyCx + 4.0f)   + (float(s) + 0.5f) * southStep;
+            placeIronFence(fxW, gyCz + fHalfD, 0.0f, southStep);
+            placeIronFence(fxE, gyCz + fHalfD, 0.0f, southStep);
+        }
+        // West & East walls (continuous 75m)
+        constexpr int kSideSegs = 12;
+        const float sideStep = (fHalfD * 2.0f) / float(kSideSegs);
+        for (int s = 0; s < kSideSegs; ++s) {
+            float fz = (gyCz - fHalfD) + (float(s) + 0.5f) * sideStep;
+            placeIronFence(gyCx - fHalfW, fz, HALF_PI, sideStep);
+            placeIronFence(gyCx + fHalfW, fz, HALF_PI, sideStep);
+        }
+
+        // 3. Ornate CemeteryGate right at the South entrance (-318, gPadY, -242)
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::CemeteryGate,
+            Mat4::trs({gyCx, gPadY, -242.0f}, 0.0f, 0.0f, 0.0f, Vec3(1.0f)),
+            {0.20f, 0.21f, 0.24f}, MaterialType::WoodMetal, 0.42f, 0.74f, 0.0f, true
+        ));
+
+        // 4. 40 Varied Carved Tombstones arranged neatly in 4 atmospheric memorial quadrants
+        const std::array<float, 5> westCols = {-349.0f, -343.5f, -338.0f, -332.5f, -327.0f};
+        const std::array<float, 5> eastCols = {-309.0f, -303.5f, -298.0f, -292.5f, -287.0f};
+        const std::array<float, 2> northRows = {-301.0f, -292.0f};
+        const std::array<float, 2> southRows = {-268.0f, -258.0f};
+        const std::array<Vec3, 5> graniteTints = {{
+            {0.66f, 0.68f, 0.65f}, {0.58f, 0.62f, 0.57f}, {0.73f, 0.72f, 0.68f},
+            {0.60f, 0.61f, 0.63f}, {0.64f, 0.67f, 0.60f}
+        }};
+        auto emitTombstoneQuadrant = [&](const std::array<float, 5>& cols, const std::array<float, 2>& rows) {
+            for (float rz : rows) {
+                for (float cxT : cols) {
+                    float tx = cxT + rng.range(-0.42f, 0.42f);
+                    float tz = rz  + rng.range(-0.42f, 0.42f);
+                    float ty = getGroundHeight(tx, tz);
+                    float yawT   = rng.range(-0.14f, 0.14f);
+                    float pitchT = rng.range(-0.07f, 0.07f);
+                    float rollT  = rng.range(-0.08f, 0.08f);
+                    Vec3 sc{rng.range(0.88f, 1.16f), rng.range(0.86f, 1.24f), rng.range(0.88f, 1.14f)};
+                    Vec3 tint = graniteTints[rng.nextU32() % graniteTints.size()];
+                    m_staticInstances.push_back(makeStaticInst(
+                        MeshID::Tombstone,
+                        Mat4::trs({tx, ty, tz}, yawT, pitchT, rollT, sc),
+                        tint, MaterialType::Concrete, 0.88f, 0.02f, 0.0f, true
+                    ));
+                }
+            }
+        };
+        emitTombstoneQuadrant(westCols, northRows);
+        emitTombstoneQuadrant(eastCols, northRows);
+        emitTombstoneQuadrant(westCols, southRows);
+        emitTombstoneQuadrant(eastCols, southRows);
+
+        // 5. 6 Warm Iron Pathway Lanterns illuminating the gravel walkways
+        struct GraveLantern { float x, z, yaw; };
+        const std::array<GraveLantern, 6> lanterns = {{
+            { -321.2f, -248.0f,  HALF_PI },
+            { -314.8f, -248.0f, -HALF_PI },
+            { -321.2f, -273.5f,  HALF_PI },
+            { -314.8f, -286.5f, -HALF_PI },
+            { -336.0f, -276.8f,  0.0f    },
+            { -296.0f, -283.2f,  PI      }
+        }};
+        for (const auto& gl : lanterns) {
+            float ly = getGroundHeight(gl.x, gl.z);
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::StreetLamp,
+                Mat4::trs({gl.x, ly, gl.z}, gl.yaw, 0.0f, 0.0f, Vec3(0.78f)),
+                {0.18f, 0.19f, 0.21f}, MaterialType::WoodMetal, 0.44f, 0.72f, 0.0f, true
+            ));
+            Vec3 bulbPos{gl.x + std::sin(gl.yaw) * 1.68f, ly + 5.58f, gl.z + std::cos(gl.yaw) * 1.68f};
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::TrafficSignalBulb,
+                Mat4::trs(bulbPos, 0.0f, 0.0f, 0.0f, Vec3(1.65f)),
+                {1.00f, 0.72f, 0.28f}, MaterialType::EmissiveNeon, 0.15f, 0.0f, 3.8f, false
+            ));
+            m_streetLamps.push_back(StreetLampInfo{bulbPos, gl.yaw});
+        }
+
+        // 6. 12 Memorial Visitor Spawns along the gravel paths
+        m_graveyard.visitorSpawns = {
+            { -318.0f, gPadY, -247.0f }, { -316.5f, gPadY, -255.0f },
+            { -319.5f, gPadY, -263.0f }, { -317.5f, gPadY, -272.0f },
+            { -321.0f, gPadY, -279.0f }, { -315.0f, gPadY, -281.0f },
+            { -318.0f, gPadY, -289.0f }, { -319.0f, gPadY, -295.0f },
+            { -328.0f, gPadY, -279.5f }, { -338.0f, gPadY, -280.5f },
+            { -306.0f, gPadY, -279.5f }, { -292.0f, gPadY, -280.5f }
+        };
+    }
+
+    // ------------------------------------------------------------------------
+    // PHASE 6D: Sunset Tiki Beach Bar (380, 578) & 24 Sunny Beach Umbrella / Swimmer Spots
+    // ------------------------------------------------------------------------
+    if (m_beachBar.valid) {
+        const float barCx   = m_beachBar.center.x;
+        const float barCz   = m_beachBar.center.z;
+        const float barPadY = m_beachBar.padY;
+
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::BeachBar,
+            Mat4::trs({barCx, barPadY, barCz}, 0.0f, 0.0f, 0.0f, {16.0f, 6.2f, 11.5f}),
+            {0.98f, 0.94f, 0.86f}, MaterialType::WoodMetal, 0.62f, 0.08f, 0.35f, true
+        ));
+
+        // Open walk-in colliders (rear bar wall + 2 short side stubs so you walk right in from the beach!)
+        addCollider(AABB{{barCx - 8.0f, barPadY - 2.0f, barCz - 5.75f}, {barCx + 8.0f, barPadY + 6.0f, barCz - 4.75f}}, DistrictType::BeachCoast, false);
+        addCollider(AABB{{barCx - 8.0f, barPadY - 2.0f, barCz - 5.75f}, {barCx - 7.1f, barPadY + 6.0f, barCz - 0.60f}}, DistrictType::BeachCoast, false);
+        addCollider(AABB{{barCx + 7.1f, barPadY - 2.0f, barCz - 5.75f}, {barCx + 8.0f, barPadY + 6.0f, barCz - 0.60f}}, DistrictType::BeachCoast, false);
+
+        // Keep patrons dry underneath the thatched Tiki Beach Bar roof during tropical rain!
+        m_allBuildingInteriors.push_back(BuildingInteriorBox{
+            {barCx, barPadY, barCz}, barPadY, barPadY + 6.2f, 7.8f, 5.6f, 1.0f, 0.0f
+        });
+
+        // Warm glowing tropical string-light bulbs draped along the front & side eaves
+        const std::array<Vec3, 3> tikiBulbColors = {{
+            {1.00f, 0.76f, 0.28f}, // Warm amber
+            {0.20f, 0.92f, 0.96f}, // Tropical cyan
+            {1.00f, 0.40f, 0.36f}  // Sunset coral
+        }};
+        for (int b = 0; b < 11; ++b) {
+            float u = float(b) / 10.0f;
+            float bx = lerpf(barCx - 7.5f, barCx + 7.5f, u);
+            float sag = std::sin(u * PI) * 0.38f;
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::TrafficSignalBulb,
+                Mat4::trs({bx, barPadY + 3.95f - sag, barCz + 5.65f}, 0.0f, 0.0f, 0.0f, Vec3(1.45f)),
+                tikiBulbColors[size_t(b % 3)], MaterialType::EmissiveNeon, 0.15f, 0.0f, 4.4f, false
+            ));
+        }
+        for (int s = 0; s < 4; ++s) {
+            float u = float(s + 1) / 5.0f;
+            float bz = lerpf(barCz - 4.8f, barCz + 4.8f, u);
+            float sag = std::sin(u * PI) * 0.25f;
+            for (float side : {-1.0f, 1.0f}) {
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::TrafficSignalBulb,
+                    Mat4::trs({barCx + side * 7.85f, barPadY + 3.85f - sag, bz}, 0.0f, 0.0f, 0.0f, Vec3(1.35f)),
+                    tikiBulbColors[size_t((s + (side > 0.0f ? 1 : 0)) % 3)], MaterialType::EmissiveNeon, 0.15f, 0.0f, 4.2f, false
+                ));
+            }
+        }
+        m_streetLamps.push_back(StreetLampInfo{{barCx - 4.5f, barPadY + 4.4f, barCz + 3.5f}, 0.0f});
+        m_streetLamps.push_back(StreetLampInfo{{barCx + 4.5f, barPadY + 4.4f, barCz + 3.5f}, 0.0f});
+
+        // Beachfront bar patrons
+        for (float pxOff : {-5.5f, -2.0f, 2.0f, 5.5f}) {
+            m_pedSpawnPoints.push_back({barCx + pxOff, barPadY, barCz + 4.2f});
+        }
+        m_pedSpawnPoints.push_back({barCx - 3.5f, barPadY, barCz + 8.0f});
+        m_pedSpawnPoints.push_back({barCx + 3.5f, barPadY, barCz + 8.0f});
+    }
+
+    // Populate 24 Sunny Beach Umbrella & Shallow-Surf Swimmer Spots across BOTH sandy beaches!
+    {
+        const std::array<Vec3, 7> umbrellaPalette = {{
+            {0.96f, 0.28f, 0.24f}, // Coral Red
+            {0.14f, 0.84f, 0.82f}, // Turquoise
+            {0.98f, 0.82f, 0.16f}, // Sunny Yellow
+            {0.18f, 0.46f, 0.96f}, // Cobalt Blue
+            {0.98f, 0.52f, 0.14f}, // Tangerine
+            {0.18f, 0.80f, 0.44f}, // Emerald
+            {0.96f, 0.26f, 0.64f}  // Hot Pink
+        }};
+
+        auto addBeachSpotAtX = [&](float bx, float zStart, float zEnd, size_t colorIdx) {
+            float bestDryZ = -1.0f;
+            float bestDryY = 1.15f;
+            float bestDryErr = 1e9f;
+            for (float z = zStart; z <= zEnd; z += 1.0f) {
+                if ((sampleFeatureMask(bx, z) & (2u | 4u)) != 0u) continue;
+                float h = getGroundHeight(bx, z);
+                if (h >= 0.55f && h <= 1.85f) {
+                    float err = std::abs(h - 1.15f);
+                    if (err < bestDryErr) {
+                        bestDryErr = err;
+                        bestDryZ = z;
+                        bestDryY = h;
+                    }
+                }
+            }
+            if (bestDryZ < 0.0f) return;
+
+            // Find nearby shallow ocean surf spot (~ -0.65m water depth) directly seaward (+Z)
+            float bestSwimZ = bestDryZ + 18.0f;
+            float bestSwimErr = 1e9f;
+            for (float zs = bestDryZ + 2.0f; zs <= bestDryZ + 48.0f; zs += 1.0f) {
+                float hs = getGroundHeight(bx, zs);
+                if (hs <= -0.30f && hs >= -1.45f) {
+                    float err = std::abs(hs - (-0.65f));
+                    if (err < bestSwimErr) {
+                        bestSwimErr = err;
+                        bestSwimZ = zs;
+                    }
+                }
+            }
+
+            BeachSpot spot;
+            spot.umbrellaPos = {bx, bestDryY, bestDryZ};
+            spot.swimPos     = {bx + rng.range(-2.4f, 2.4f), WATER_LEVEL, bestSwimZ};
+            spot.yaw         = rng.range(-0.35f, 0.35f);
+            spot.color       = umbrellaPalette[colorIdx % umbrellaPalette.size()];
+            spot.hasUmbrella = true;
+            m_beachSpots.push_back(spot);
+        };
+
+        size_t colorIdx = 0;
+        // 1. South Beach Oceanfront (15 spots: x from 245 to 497 every 18m)
+        for (int i = 0; i < 15; ++i) {
+            float bx = 245.0f + float(i) * 18.0f;
+            addBeachSpotAtX(bx, 594.0f, 665.0f, colorIdx++);
+        }
+        // 2. Sunset Pier / Amusement Park Beach (9 spots: x from -340 to -170, clear of Sunset Pier!)
+        const std::array<float, 9> pierBeachXs = {
+            -340.0f, -320.0f, -300.0f, -280.0f, -240.0f, -220.0f, -200.0f, -184.0f, -170.0f
+        };
+        for (float bx : pierBeachXs) {
+            addBeachSpotAtX(bx, 592.0f, 665.0f, colorIdx++);
+        }
+    }
+
+    // ------------------------------------------------------------------------
     // PHASE 7: Harbor Marina & Industrial Wooden Piers + 8 Navigable Boat Dock Spawns
     // ------------------------------------------------------------------------
     for (size_t i = 0; i < kPiers.size(); ++i) {
@@ -4760,10 +5484,11 @@ void CityWorld::generate(uint32_t seed) {
         }
     }
 
-    // 4. Subtle Architectural Contact Grime / Dampness Aprons around Downtown & Midtown buildings
+    // 4. Subtle Architectural Contact Grime / Dampness Aprons around Downtown, Midtown & Hospital buildings
     for (size_t i = 0; i < pendingBuildings.size(); i += 2) {
         const auto& b = pendingBuildings[i];
-        if (b.dist == DistrictType::Downtown || b.dist == DistrictType::Midtown || b.storeBp != nullptr) {
+        if (b.dist == DistrictType::Downtown || b.dist == DistrictType::Midtown ||
+            b.dist == DistrictType::Hospital || b.storeBp != nullptr) {
             pushGroundDecal(
                 DecalType::BuildingContactGrime, b.cx, b.cz,
                 b.w + 4.4f, b.d + 4.4f, b.yaw,
@@ -4859,6 +5584,9 @@ void CityWorld::generate(uint32_t seed) {
             case MeshID::ZooFence:
                 dp.radius = 1.60f; dp.height = 1.8f; dp.health = 35.0f; dp.pointValue = 75;
                 break;
+            case MeshID::Tombstone:
+                dp.radius = 0.55f; dp.height = 1.4f; dp.health = 22.0f; dp.pointValue = 50;
+                break;
             default:
                 continue;
         }
@@ -4867,6 +5595,50 @@ void CityWorld::generate(uint32_t seed) {
             dp.colliderIdx = colIt->second;
         }
         m_destructibleProps.push_back(dp);
+    }
+
+    // ------------------------------------------------------------------------
+    // PHASE 10B: Spawn ~70 Friendly House Pets (Dogs & Cats) across m_houses!
+    //   Placed right inside the open house floor or sunny front yard (NO guards in houses!)
+    // ------------------------------------------------------------------------
+    if (!m_houses.empty()) {
+        constexpr int kTargetHousePets = 70;
+        const size_t houseCount = m_houses.size();
+        for (int p = 0; p < kTargetHousePets; ++p) {
+            const size_t hi = (static_cast<size_t>(p) * houseCount) / static_cast<size_t>(kTargetHousePets);
+            const HouseInfo& h = m_houses[hi];
+            const bool isDog = (p % 11) < 6; // ~55% Dogs, ~45% Cats
+            const AnimalSpecies sp = isDog ? AnimalSpecies::Dog : AnimalSpecies::Cat;
+
+            const Vec3 fwd{std::sin(h.yaw), 0.0f, std::cos(h.yaw)};
+            const Vec3 right{std::cos(h.yaw), 0.0f, -std::sin(h.yaw)};
+            // Place cats mostly on the open indoor floor, and dogs either indoors or in the front yard
+            const bool inFrontYard = isDog && ((p & 1) == 0);
+            Vec3 petPos;
+            Vec3 homePos;
+            if (inFrontYard) {
+                petPos = h.doorPos + fwd * rng.range(0.6f, 2.4f) + right * rng.range(-2.2f, 2.2f);
+                petPos.y = getGroundHeight(petPos.x, petPos.z);
+                homePos = h.doorPos;
+            } else {
+                const float maxLat = std::max(0.8f, h.halfW - 2.0f);
+                const float maxFwd = std::max(0.8f, h.halfD - 2.0f);
+                petPos = {h.center.x, h.floorY, h.center.z};
+                petPos += right * rng.range(-maxLat * 0.55f, maxLat * 0.55f);
+                petPos += fwd   * rng.range(-maxFwd * 0.45f, maxFwd * 0.55f);
+                petPos.y = h.floorY;
+                homePos = {h.center.x, h.floorY, h.center.z};
+            }
+
+            m_animalSpawns.push_back(AnimalSpawn{
+                sp,
+                petPos,
+                homePos,
+                7.5f,
+                rng.range(0.90f, 1.15f),
+                rng.range(0.0f, TWO_PI)
+            });
+        }
     }
 
     // ------------------------------------------------------------------------

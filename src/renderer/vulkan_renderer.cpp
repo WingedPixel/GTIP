@@ -4874,17 +4874,18 @@ struct VulkanRenderer::Impl {
                 }
             }
 
-            // Live blips: Pass 2 (Heist Targets: 5=Bank, 6=Jewelry Store, 7=Store)
+            // Live blips: Pass 2 (Heist Targets, Landmarks, Military, Emergency Services)
             const Vec4 colEmerald{0.14f, 0.96f, 0.48f, 0.98f};
             const Vec4 colAmber{0.98f, 0.64f, 0.16f, 0.96f};
+            const bool flashAmbRed = std::fmod(simTime * 6.0f, 1.0f) < 0.5f;
             for (const auto& b : hud.blips) {
                 if (b.kind < 5) continue;
                 Vec2 rp = worldToRadar(b.worldX, b.worldZ);
                 const float dist = rp.length();
                 const float maxR = radarR - 7.0f;
                 if (dist > maxR) {
-                    if (b.kind == 5 || b.kind == 6 || b.kind == 8 || b.kind == 9 || b.kind == 10 || b.kind == 11 || b.kind == 12 || b.kind == 13 || b.kind == 14 || b.kind == 15 || b.kind == 16) {
-                        // Clamp Landmarks, Heavy Military Vehicles, Police HQ, Police Heli & Amusement Park to radar rim!
+                    if (b.kind == 5 || b.kind == 6 || (b.kind >= 8 && b.kind <= 20)) {
+                        // Clamp Landmarks, Heavy Military Vehicles, Police HQ, Police Heli, Amusement Park, Hospital, Graveyard, Beach Bar & Ambulances to radar rim!
                         rp = rp * (maxR / dist);
                     } else {
                         continue;
@@ -4950,10 +4951,37 @@ struct VulkanRenderer::Impl {
                     hb.addText(bx - 2.7f, by - 3.6f, 1.05f, "A", Vec4{1.00f, 0.92f, 0.30f, 1.0f}, false);
                 } else if (b.kind == 16) {
                     // Police Attack Helicopter: flashing red/blue diamond + H glyph
-                    bool flashRed = ((frameCounter / 10u) & 1u) == 0u;
+                    bool heliFlashRed = ((frameCounter / 10u) & 1u) == 0u;
                     hb.addDiamond(bx, by, 8.2f, Vec4{0.04f, 0.04f, 0.08f, 0.95f});
-                    hb.addDiamond(bx, by, 6.6f, flashRed ? Vec4{1.00f, 0.18f, 0.20f, 0.98f} : Vec4{0.18f, 0.54f, 1.00f, 0.98f});
+                    hb.addDiamond(bx, by, 6.6f, heliFlashRed ? Vec4{1.00f, 0.18f, 0.20f, 0.98f} : Vec4{0.18f, 0.54f, 1.00f, 0.98f});
                     hb.addText(bx - 2.7f, by - 3.6f, 1.0f, "H", Vec4{1.0f, 1.0f, 1.0f, 1.0f}, false);
+                } else if (b.kind == 17) {
+                    // Hospital: bright white 11x11 square with bold crimson-red '+' medical cross centered inside
+                    hb.addRect(bx - 6.5f, by - 6.5f, 13.0f, 13.0f, Vec4{0.08f, 0.03f, 0.04f, 0.95f});
+                    hb.addRect(bx - 5.5f, by - 5.5f, 11.0f, 11.0f, Vec4{0.99f, 0.99f, 1.00f, 0.99f});
+                    const Vec4 colMedRed{0.92f, 0.10f, 0.14f, 1.00f};
+                    hb.addRect(bx - 1.3f, by - 3.8f, 2.6f, 7.6f, colMedRed);
+                    hb.addRect(bx - 3.8f, by - 1.3f, 7.6f, 2.6f, colMedRed);
+                } else if (b.kind == 18) {
+                    // Graveyard: soft silver-lavender 10x10 marker with crisp cross emblem
+                    hb.addRect(bx - 6.0f, by - 6.0f, 12.0f, 12.0f, Vec4{0.07f, 0.06f, 0.11f, 0.94f});
+                    hb.addRect(bx - 5.0f, by - 5.0f, 10.0f, 10.0f, Vec4{0.76f, 0.72f, 0.86f, 0.97f});
+                    const Vec4 colCross{0.16f, 0.13f, 0.24f, 1.00f};
+                    hb.addRect(bx - 0.9f, by - 3.7f, 1.8f, 7.4f, colCross);
+                    hb.addRect(bx - 2.7f, by - 2.1f, 5.4f, 1.8f, colCross);
+                } else if (b.kind == 19) {
+                    // Beach Bar: tropical turquoise/gold 10x10 circle with gold 'B' letter inside
+                    hb.addCircle(bx, by, 6.4f, 12, Vec4{0.02f, 0.08f, 0.10f, 0.94f});
+                    hb.addCircle(bx, by, 5.6f, 12, colGold);
+                    hb.addCircle(bx, by, 4.9f, 12, Vec4{0.08f, 0.84f, 0.80f, 0.98f});
+                    hb.addText(bx - 2.4f, by - 3.3f, 0.95f, "B", Vec4{1.00f, 0.88f, 0.24f, 1.00f}, true);
+                } else if (b.kind == 20) {
+                    // Ambulance: flashing red/white 9x9 diamond alternating crimson and pure white at ~6 Hz
+                    const Vec4 colCrimson{0.98f, 0.14f, 0.18f, 0.99f};
+                    const Vec4 colPureWhite{0.99f, 0.99f, 1.00f, 0.99f};
+                    hb.addDiamond(bx, by, 5.7f, Vec4{0.08f, 0.02f, 0.03f, 0.95f});
+                    hb.addDiamond(bx, by, 4.5f, flashAmbRed ? colCrimson : colPureWhite);
+                    hb.addDiamond(bx, by, 1.8f, flashAmbRed ? colPureWhite : colCrimson);
                 }
             }
 
@@ -6069,7 +6097,8 @@ struct VulkanRenderer::Impl {
                 MeshID::SkyscraperTower, MeshID::SkyscraperGlass, MeshID::MidriseBuilding,
                 MeshID::VillaBuilding, MeshID::WarehouseBuilding, MeshID::BankBuilding,
                 MeshID::JewelryStore, MeshID::CornerStore, MeshID::BridgeDeck,
-                MeshID::PierWood, MeshID::EnterableHall, MeshID::PoliceStation
+                MeshID::PierWood, MeshID::EnterableHall, MeshID::PoliceStation,
+                MeshID::Hospital, MeshID::GraveMausoleum, MeshID::BeachBar
             };
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeDepthPrepass);
             for (MeshID mid : kPrepassMeshes) {

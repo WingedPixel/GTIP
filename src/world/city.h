@@ -21,7 +21,9 @@ enum class DistrictType : uint8_t {
     CentralPark,
     Zoo,
     PineForest,
-    AmusementPark
+    AmusementPark,
+    Graveyard,
+    Hospital
 };
 
 enum class AnimalSpecies : uint8_t {
@@ -31,7 +33,9 @@ enum class AnimalSpecies : uint8_t {
     Bear = 3,
     Zebra = 4,
     Penguin = 5,
-    Deer = 6
+    Deer = 6,
+    Dog = 7,
+    Cat = 8
 };
 
 struct AnimalSpawn {
@@ -88,6 +92,65 @@ struct AmusementParkInfo {
     std::vector<Vec3> coasterTrack;
 };
 
+struct HospitalInfo {
+    bool valid = false;
+    Vec3 center{36.0f, 2.4f, -180.0f};
+    Vec3 doorPos{36.0f, 2.4f, -162.0f};
+    Vec3 ambulanceBayPos{36.0f, 2.4f, -158.0f};
+    float facingYaw = 0.0f;
+    float halfW = 19.0f;
+    float halfD = 14.0f;
+    float padY = 2.4f;
+    int32_t destructibleIdx = -1;
+    std::vector<Vec3> ambulanceSpawns;
+};
+
+struct GraveyardInfo {
+    bool valid = false;
+    Vec3 center{-318.0f, 4.0f, -280.0f};
+    Vec3 gatePos{-318.0f, 4.0f, -242.0f};
+    float halfW = 46.0f;
+    float halfD = 38.0f;
+    float padY = 4.0f;
+    std::vector<Vec3> visitorSpawns;
+};
+
+struct BeachBarInfo {
+    bool valid = false;
+    Vec3 center{380.0f, 3.2f, 578.0f};
+    Vec3 doorPos{380.0f, 3.2f, 586.0f};
+    Vec3 barCounterPos{380.0f, 3.2f, 577.0f};
+    float facingYaw = 0.0f;
+    float padY = 3.2f;
+};
+
+struct HouseInfo {
+    Vec3 center;
+    Vec3 doorPos;
+    float floorY = 2.4f;
+    float halfW = 7.0f;
+    float halfD = 7.0f;
+    float yaw = 0.0f;
+};
+
+struct BeachSpot {
+    Vec3 umbrellaPos;
+    Vec3 swimPos;       // Shallow ocean play/swim spot nearby!
+    float yaw = 0.0f;
+    Vec3 color{0.95f, 0.28f, 0.24f};
+    bool hasUmbrella = true;
+};
+
+struct BuildingInteriorBox {
+    Vec3 center;
+    float floorY = 2.4f;
+    float roofY = 12.0f;
+    float halfW = 8.0f;
+    float halfD = 8.0f;
+    float cosYaw = 1.0f;
+    float sinYaw = 0.0f;
+};
+
 struct EnterableBuildingInfo {
     uint32_t id = 0;
     std::string name;
@@ -132,12 +195,19 @@ struct BuildingCollider {
     DistrictType district = DistrictType::Downtown;
     bool isPier = false;
     bool disabled = false;
+    // Optional oriented bounding box (OBB) for crisp rotated walk-in 5-wall building interiors!
+    bool isOriented = false;
+    Vec2 centerXZ{};
+    Vec2 halfXZ{};
+    float cosYaw = 1.0f;
+    float sinYaw = 0.0f;
 };
 
 struct DestructibleBuilding {
     uint32_t staticInstanceIdx = 0;
     int32_t  plinthInstanceIdx = -1;
     int32_t  colliderIdx = -1;
+    int32_t  colliderCount = 1; // 5 for split walk-in perimeter wall colliders!
     Vec3     center{};
     Vec3     scale{20.0f, 30.0f, 20.0f};
     float    yaw = 0.0f;
@@ -316,6 +386,12 @@ public:
     const std::vector<BeeHiveSpawn>& beeHiveSpawns() const { return m_beeHiveSpawns; }
     const PoliceStationInfo& policeStation() const { return m_policeStation; }
     const AmusementParkInfo& amusementPark() const { return m_amusementPark; }
+    const HospitalInfo& hospital() const { return m_hospital; }
+    const GraveyardInfo& graveyard() const { return m_graveyard; }
+    const BeachBarInfo& beachBar() const { return m_beachBar; }
+    const std::vector<HouseInfo>& houses() const { return m_houses; }
+    const std::vector<BeachSpot>& beachSpots() const { return m_beachSpots; }
+    const std::vector<BuildingInteriorBox>& allBuildingInteriors() const { return m_allBuildingInteriors; }
     Vec3 zooCenter() const { return m_zooCenter; }
     Vec3 centralParkCenter() const { return m_centralParkCenter; }
     Vec3 forestCenter() const { return m_forestCenter; }
@@ -339,6 +415,12 @@ private:
     std::vector<BeeHiveSpawn> m_beeHiveSpawns;
     PoliceStationInfo m_policeStation;
     AmusementParkInfo m_amusementPark;
+    HospitalInfo m_hospital;
+    GraveyardInfo m_graveyard;
+    BeachBarInfo m_beachBar;
+    std::vector<HouseInfo> m_houses;
+    std::vector<BeachSpot> m_beachSpots;
+    std::vector<BuildingInteriorBox> m_allBuildingInteriors;
     Vec3 m_zooCenter{252.0f, GROUND_LEVEL, -180.0f};
     Vec3 m_centralParkCenter{-72.0f, GROUND_LEVEL, -72.0f};
     Vec3 m_forestCenter{-460.0f, GROUND_LEVEL, -480.0f};
@@ -403,7 +485,9 @@ private:
     void  applyRoadbedRecessionAndSyncPhysics();
     void  bakeHeightmapGpuAndQuadtree();
 
-    void addCollider(const AABB& box, DistrictType dist, bool isPier = false);
+    int32_t addCollider(const AABB& box, DistrictType dist, bool isPier = false);
+    int32_t addOrientedCollider(const Vec2& centerXZ, const Vec2& halfXZ, float minY, float maxY, float yaw, DistrictType dist);
+    void addWalkInBuildingColliders(float cx, float cz, float padY, float w, float h, float d, float yaw, DistrictType dist, float doorHalfWidthFrac, int32_t& outFirstIdx, int32_t& outCount);
     int gridIndex(int gx, int gz) const { return gz * GRID_DIM + gx; }
 };
 

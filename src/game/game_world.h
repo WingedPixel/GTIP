@@ -29,6 +29,7 @@ struct Vehicle {
     Vec3 bodyColor{0.8f, 0.1f, 0.1f};
     MeshID bodyMesh = MeshID::SedanBody;
     bool isPolice = false;
+    bool isAmbulance = false;
     bool isBoat = false;
     bool isTruck = false;
     bool isTank = false;
@@ -38,6 +39,13 @@ struct Vehicle {
     bool playerControlled = false;
     bool occupiedByAI = true;
     bool wrecked = false;
+
+    // Live EMS Ambulance rescue mission state (0=idle/patrol, 1=dispatched to injured ped, 2=loading patient, 3=transporting to hospital, 4=unloading at ER)
+    uint8_t emsState = 0;
+    int32_t emsTargetPedIdx = -1;
+    float   emsTimer = 0.0f;
+    Vec3    emsHomePos{};
+    float   emsHomeYaw = 0.0f;
 
     // Tank turret, Jet flight & Helicopter rotor/bomb state
     float turretYaw = 0.0f;
@@ -79,8 +87,21 @@ struct Pedestrian {
     uint8_t torsoStyle = 0;  // 0=shirt, 1=jacket
     bool isCop = false;
     bool isGuard = false;
+    bool isMedic = false;
+    bool isHouseResident = false;
+    bool isBeachgoer = false;
+    bool isSwimmer = false;
+    bool isCemeteryVisitor = false;
+    bool isBarPatron = false;
+    bool inAmbulance = false;
+    bool emsClaimed = false;
     int  guardBuildingId = -1;
     Vec3 guardHomePos{};
+    Vec3 beachSwimSpot{};
+    Vec3 beachLoungeSpot{};
+    Vec3 umbrellaColor{0.18f, 0.24f, 0.36f};
+    bool hasUmbrella = true;
+    float umbrellaOpen = 0.0f; // Smooth 0..1 animation when pulling out rain umbrella!
     bool crossingRoad = false;
     Vec2 crossGoalXZ{};
     bool alive = true;
@@ -145,6 +166,7 @@ struct Animal {
     bool wandering = true;
     bool panicked = false;
     bool inZoo = true;
+    bool isPet = false; // Live house/yard pet Dog or Cat!
 };
 
 struct Bird {
@@ -489,6 +511,7 @@ private:
     void updateSquirrels(float dt);
     void updateBeeHives(float dt);
     void updateAmusementPark(float dt);
+    void updateAmbulanceSystem(float dt);
     void triggerPoliceStationSwarm(const char* reason);
     void updatePoliceHeliAI(Vehicle& h, float dt, bool& anyPoliceHasLOS);
     void updateBoatPhysics(Vehicle& b, float dt, float throttle, float steer);

@@ -32,6 +32,13 @@ inline Vec4 solidTrimBone() {
     return Vec4(1.0f, 0.0f, 0.0f, 0.0f);
 }
 
+// Marks solid indoor interior surfaces (floors, interior walls, ceilings, furniture):
+// x = 1.0 (solid trim / no exterior parallax windows),
+// y = 1.0 (indoor surface -> gbuffer.frag automatically skips rain puddles inside buildings!)
+inline Vec4 indoorBone() {
+    return Vec4(1.0f, 1.0f, 0.0f, 0.0f);
+}
+
 // Per-part PBR override encoded into Vertex::boneData for procedural vehicles (matType == 8):
 //   x = roughnessOverride, y = metallicOverride, z = emissiveOverride, w = partTag
 //   (0.0 = painted clearcoat body panel, 1.0 = tinted glass, 2.0 = matte carbon/rubber trim,
@@ -678,8 +685,416 @@ MeshData buildSidewalkBlock() {
 }
 
 // ============================================================================
-// 2. Upgraded Skyscrapers, Midrise, Villa, Warehouse & New Bank/Jewelry/Corner Stores
-//    All unit-normalized X,Z in [-0.5..+0.5], Y in [0..1] with integer window-bay UVs!
+// 2. Walk-In Furnished Ground-Floor Interior Builder + Exterior Open-Doorway Shell
+//    Every building mesh uses indoorBone() inside so gbuffer.frag skips rain puddles
+//    and exterior parallax windows across all 250+ city interiors!
+// ============================================================================
+void addExteriorGroundFloorWalls(MeshBuilder& mb,
+                                 float minX, float maxX, float minZ, float maxZ,
+                                 float inMaxZ, float y0, float y1, float doorHalfW,
+                                 const Vec3& rgb, float uFront, float uSide, float vHeight,
+                                 const Vec4& extBone, const Vec3& frameCol,
+                                 float aoBot = 0.72f, float aoTop = 0.96f) {
+    const Vec4 trim = solidTrimBone();
+    const Vec4 inB = indoorBone();
+    const float spanX = std::max(maxX - minX, 1e-4f);
+    const float fracL = clampf((-doorHalfW - minX) / spanX, 0.0f, 1.0f);
+    const float fracR = clampf((doorHalfW - minX) / spanX, 0.0f, 1.0f);
+    const float h = y1 - y0;
+    const float lintelH = std::min(0.016f, h * 0.12f);
+    const float doorTopY = y1 - lintelH;
+
+    // Exterior -Z back, +X right, -X left faces (exact architectural UV mapping!)
+    mb.addQuad({maxX, y0, minZ}, {minX, y0, minZ}, {minX, y1, minZ}, {maxX, y1, minZ},
+               {0.0f, vHeight}, {uFront, vHeight}, {uFront, 0.0f}, {0.0f, 0.0f},
+               rgb, aoBot, aoBot, aoTop, aoTop, {0, 0, -1}, extBone);
+    mb.addQuad({maxX, y0, maxZ}, {maxX, y0, minZ}, {maxX, y1, minZ}, {maxX, y1, maxZ},
+               {0.0f, vHeight}, {uSide, vHeight}, {uSide, 0.0f}, {0.0f, 0.0f},
+               rgb, aoBot, aoBot, aoTop, aoTop, {1, 0, 0}, extBone);
+    mb.addQuad({minX, y0, minZ}, {minX, y0, maxZ}, {minX, y1, maxZ}, {minX, y1, minZ},
+               {0.0f, vHeight}, {uSide, vHeight}, {uSide, 0.0f}, {0.0f, 0.0f},
+               rgb, aoBot, aoBot, aoTop, aoTop, {-1, 0, 0}, extBone);
+
+    // Exterior +Z front-left & front-right piers leaving x in [-doorHalfW, +doorHalfW] open!
+    mb.addQuad({minX, y0, maxZ}, {-doorHalfW, y0, maxZ}, {-doorHalfW, y1, maxZ}, {minX, y1, maxZ},
+               {0.0f, vHeight}, {uFront * fracL, vHeight}, {uFront * fracL, 0.0f}, {0.0f, 0.0f},
+               rgb, aoBot, aoBot, aoTop, aoTop, {0, 0, 1}, extBone);
+    mb.addQuad({doorHalfW, y0, maxZ}, {maxX, y0, maxZ}, {maxX, y1, maxZ}, {doorHalfW, y1, maxZ},
+               {uFront * fracR, vHeight}, {uFront, vHeight}, {uFront, 0.0f}, {uFront * fracR, 0.0f},
+               rgb, aoBot, aoBot, aoTop, aoTop, {0, 0, 1}, extBone);
+
+    // Exterior lintel strip above doorway + solid doorframe jambs & overhead soffit bridging exterior to interior!
+    mb.addQuad({-doorHalfW, doorTopY, maxZ}, {doorHalfW, doorTopY, maxZ}, {doorHalfW, y1, maxZ}, {-doorHalfW, y1, maxZ},
+               {0.0f, 0.25f}, {1.0f, 0.25f}, {1.0f, 0.0f}, {0.0f, 0.0f},
+               frameCol, aoTop * 0.92f, aoTop * 0.92f, aoTop, aoTop, {0, 0, 1}, trim);
+    // Left jamb (normal +X), right jamb (normal -X), top lintel soffit (normal -Y), and threshold bridge (normal +Y)
+    mb.addQuad({-doorHalfW, y0, inMaxZ}, {-doorHalfW, y0, maxZ}, {-doorHalfW, doorTopY, maxZ}, {-doorHalfW, doorTopY, inMaxZ},
+               {0, 0}, {0.25f, 0}, {0.25f, 1.0f}, {0, 1.0f}, frameCol * 0.92f, 0.78f, 0.84f, 0.92f, 0.88f, {1, 0, 0}, inB);
+    mb.addQuad({doorHalfW, y0, maxZ}, {doorHalfW, y0, inMaxZ}, {doorHalfW, doorTopY, inMaxZ}, {doorHalfW, doorTopY, maxZ},
+               {0, 0}, {0.25f, 0}, {0.25f, 1.0f}, {0, 1.0f}, frameCol * 0.92f, 0.84f, 0.78f, 0.88f, 0.92f, {-1, 0, 0}, inB);
+    mb.addQuad({-doorHalfW, doorTopY, maxZ}, {doorHalfW, doorTopY, maxZ}, {doorHalfW, doorTopY, inMaxZ}, {-doorHalfW, doorTopY, inMaxZ},
+               {0, 0}, {1.0f, 0}, {1.0f, 0.25f}, {0, 0.25f}, frameCol * 0.86f, 0.82f, 0.82f, 0.76f, 0.76f, {0, -1, 0}, inB);
+    mb.addQuad({-doorHalfW, y0 + 0.008f, inMaxZ}, {doorHalfW, y0 + 0.008f, inMaxZ}, {doorHalfW, y0 + 0.008f, maxZ}, {-doorHalfW, y0 + 0.008f, maxZ},
+               {0, 0}, {1.0f, 0}, {1.0f, 0.25f}, {0, 0.25f}, frameCol * 0.82f, 0.82f, 0.82f, 0.86f, 0.86f, {0, 1, 0}, inB);
+
+    // Subtle proud exterior doorway architrave casing framing the entrance (outside [-doorHalfW, +doorHalfW]!)
+    const float casingW = 0.014f;
+    mb.addBox({-doorHalfW - casingW, y0, maxZ - 0.002f}, {-doorHalfW, y1, maxZ + 0.010f}, frameCol, 0.15f, 1.0f, 0.78f, 0.96f, false, trim);
+    mb.addBox({ doorHalfW, y0, maxZ - 0.002f}, { doorHalfW + casingW, y1, maxZ + 0.010f}, frameCol, 0.15f, 1.0f, 0.78f, 0.96f, false, trim);
+    mb.addBox({-doorHalfW - casingW, doorTopY, maxZ - 0.002f}, {doorHalfW + casingW, y1 + 0.004f, maxZ + 0.014f}, frameCol * 1.04f, 1.0f, 0.15f, 0.88f, 1.0f, true, trim);
+}
+
+// Builds a complete, rain-proof (indoorBone), walk-in furnished ground-floor room!
+// theme: 0=House/Villa, 1=Office/Tower Lobby, 2=Store/Bank/Jewelry, 3=Warehouse, 4=Police HQ, 5=Hospital ER
+void addWalkInGroundFloor(MeshBuilder& mb,
+                          float minX, float maxX, float minZ, float maxZ,
+                          float floorY, float ceilY, float doorHalfW,
+                          const Vec3& floorCol, const Vec3& wallCol, const Vec3& ceilCol,
+                          int theme) {
+    const Vec4 inB = indoorBone();
+    const float w = maxX - minX;
+    const float d = maxZ - minZ;
+    const float h = ceilY - floorY;
+    const float t = std::min(0.022f, std::min(w, d) * 0.045f);
+    const float slabT = std::min(0.010f, h * 0.08f);
+    const float dhw = std::min(doorHalfW, std::min(-minX, maxX) - t - 0.005f);
+
+    const float fy = floorY + slabT;
+    const float cy = ceilY - slabT;
+    const float ix0 = minX + t;
+    const float ix1 = maxX - t;
+    const float iz0 = minZ + t;
+    const float iz1 = maxZ - t;
+    const float roomW = ix1 - ix0;
+    const float roomD = iz1 - iz0;
+    const float roomH = cy - fy;
+    const float cx = 0.5f * (ix0 + ix1);
+    const float cz = 0.5f * (iz0 + iz1);
+
+    // 1. Interior floor slab & ceiling slab (all indoorBone -> dry in rain, zero exterior parallax!)
+    mb.addBox({minX, floorY, minZ}, {maxX, fy, maxZ}, floorCol, 4.0f, 4.0f, 0.80f, 0.96f, false, inB);
+    mb.addBox({minX, cy, minZ}, {maxX, ceilY, maxZ}, ceilCol, 3.0f, 3.0f, 0.86f, 0.98f, true, inB);
+
+    // 2. Thin interior perimeter wall boxes (facing INWARD into the room with zero overlap!)
+    mb.addBox({minX, fy, minZ}, {maxX, cy, iz0}, wallCol, 2.5f, 1.2f, 0.74f, 0.96f, false, inB);         // Back (-Z)
+    mb.addBox({minX, fy, iz0}, {ix0, cy, iz1}, wallCol * 0.97f, 2.5f, 1.2f, 0.74f, 0.96f, false, inB);   // Left (-X)
+    mb.addBox({ix1, fy, iz0}, {maxX, cy, iz1}, wallCol * 0.97f, 2.5f, 1.2f, 0.74f, 0.96f, false, inB);   // Right (+X)
+    mb.addBox({minX, fy, iz1}, {-dhw, cy, maxZ}, wallCol * 0.95f, 1.2f, 1.2f, 0.74f, 0.96f, false, inB); // Front-Left (+Z)
+    mb.addBox({ dhw, fy, iz1}, {maxX, cy, maxZ}, wallCol * 0.95f, 1.2f, 1.2f, 0.74f, 0.96f, false, inB); // Front-Right (+Z)
+
+    // Subtle interior baseboard skirting & bright overhead recessed ceiling light panels
+    const Vec3 baseCol = wallCol * 0.78f;
+    const float baseH = roomH * 0.045f;
+    const float baseT = 0.006f;
+    mb.addBox({ix0, fy, iz0}, {ix1, fy + baseH, iz0 + baseT}, baseCol, 2.0f, 0.1f, 0.72f, 0.88f, false, inB);
+    mb.addBox({ix0, fy, iz0 + baseT}, {ix0 + baseT, fy + baseH, iz1}, baseCol, 2.0f, 0.1f, 0.72f, 0.88f, false, inB);
+    mb.addBox({ix1 - baseT, fy, iz0 + baseT}, {ix1, fy + baseH, iz1}, baseCol, 2.0f, 0.1f, 0.72f, 0.88f, false, inB);
+    const Vec3 ceilLight{1.0f, 0.97f, 0.88f};
+    mb.addBox({cx - roomW * 0.18f, cy - roomH * 0.018f, cz - roomD * 0.16f},
+              {cx + roomW * 0.18f, cy, cz + roomD * 0.16f}, ceilLight, 1.0f, 1.0f, 1.0f, 1.0f, true, inB);
+
+    // 3. Contextual Interior Furniture by theme (every single vertex tagged indoorBone()!)
+    if (theme == 0) {
+        // ---- THEME 0: Cozy Furnished House / Villa Living & Kitchen ----
+        const Vec3 rugBorder{0.62f, 0.28f, 0.22f};
+        const Vec3 rugCenter{0.86f, 0.78f, 0.64f};
+        const Vec3 sofaCol{0.34f, 0.44f, 0.52f};
+        const Vec3 pillowCol{0.88f, 0.64f, 0.30f};
+        const Vec3 walnutWood{0.42f, 0.26f, 0.16f};
+        const Vec3 oakWood{0.62f, 0.42f, 0.25f};
+        const Vec3 tvDark{0.10f, 0.12f, 0.15f};
+        const Vec3 cabCream{0.90f, 0.88f, 0.82f};
+        const Vec3 counterStone{0.78f, 0.76f, 0.72f};
+        const Vec3 lampBrass{0.84f, 0.68f, 0.30f};
+        const Vec3 lampShade{0.98f, 0.92f, 0.76f};
+
+        // Woven living-room area rug (left-front lounge zone)
+        mb.addBox({ix0 + roomW * 0.05f, fy, cz - roomD * 0.12f},
+                  {cx - roomW * 0.02f, fy + roomH * 0.008f, iz1 - roomD * 0.14f}, rugBorder, 2.0f, 2.0f, 0.86f, 0.96f, false, inB);
+        mb.addBox({ix0 + roomW * 0.08f, fy + roomH * 0.008f, cz - roomD * 0.08f},
+                  {cx - roomW * 0.05f, fy + roomH * 0.013f, iz1 - roomD * 0.18f}, rugCenter, 2.0f, 2.0f, 0.90f, 0.98f, false, inB);
+
+        // L-shaped plush sofa along left wall & rear lounge edge
+        float sx0 = ix0 + roomW * 0.03f, sx1 = ix0 + roomW * 0.18f;
+        float sz0 = cz - roomD * 0.10f, sz1 = iz1 - roomD * 0.16f;
+        mb.addBox({sx0, fy, sz0}, {sx1, fy + roomH * 0.15f, sz1}, sofaCol, 1.5f, 0.5f, 0.74f, 0.94f, false, inB);
+        mb.addBox({sx0, fy + roomH * 0.15f, sz0}, {sx0 + roomW * 0.05f, fy + roomH * 0.30f, sz1}, sofaCol * 0.94f, 1.5f, 0.5f, 0.80f, 0.96f, false, inB);
+        // L-return chaise wing extending inward along sz0
+        mb.addBox({sx1, fy, sz0}, {ix0 + roomW * 0.34f, fy + roomH * 0.15f, sz0 + roomD * 0.16f}, sofaCol, 1.0f, 0.5f, 0.74f, 0.94f, false, inB);
+        mb.addBox({sx1, fy + roomH * 0.15f, sz0}, {ix0 + roomW * 0.34f, fy + roomH * 0.30f, sz0 + roomD * 0.05f}, sofaCol * 0.94f, 1.0f, 0.5f, 0.80f, 0.96f, false, inB);
+        // Throw pillows
+        mb.addBox({sx0 + roomW * 0.055f, fy + roomH * 0.15f, sz0 + roomD * 0.06f},
+                  {sx0 + roomW * 0.10f, fy + roomH * 0.25f, sz0 + roomD * 0.14f}, pillowCol, 0.4f, 0.4f, 0.86f, 1.0f, false, inB);
+
+        // Wooden coffee table in front of sofa
+        float tx0 = ix0 + roomW * 0.23f, tx1 = ix0 + roomW * 0.36f;
+        float tz0 = cz + roomD * 0.08f, tz1 = cz + roomD * 0.26f;
+        mb.addBox({tx0, fy + roomH * 0.12f, tz0}, {tx1, fy + roomH * 0.15f, tz1}, walnutWood, 1.0f, 0.3f, 0.82f, 0.98f, true, inB);
+        for (float lx : {tx0 + 0.012f, tx1 - 0.012f}) {
+            for (float lz : {tz0 + 0.012f, tz1 - 0.012f}) {
+                mb.addBox({lx - 0.008f, fy, lz - 0.008f}, {lx + 0.008f, fy + roomH * 0.12f, lz + 0.008f}, walnutWood * 0.85f, 0.2f, 0.4f, 0.72f, 0.88f, false, inB);
+            }
+        }
+
+        // TV credenza + flatscreen TV against right-front wall
+        float cx0 = ix1 - roomW * 0.14f, cx1 = ix1 - roomW * 0.02f;
+        float cz0 = cz + roomD * 0.04f, cz1 = iz1 - roomD * 0.16f;
+        mb.addBox({cx0, fy, cz0}, {cx1, fy + roomH * 0.17f, cz1}, walnutWood, 1.0f, 0.5f, 0.74f, 0.94f, false, inB);
+        mb.addBox({cx1 - roomW * 0.055f, fy + roomH * 0.17f, cz0 + roomD * 0.05f},
+                  {cx1 - roomW * 0.030f, fy + roomH * 0.42f, cz1 - roomD * 0.05f}, tvDark, 0.5f, 0.5f, 0.82f, 0.98f, true, inB);
+
+        // Dining table + 2 chairs in right-mid zone
+        float dx0 = cx + roomW * 0.10f, dx1 = ix1 - roomW * 0.08f;
+        float dz0 = iz0 + roomD * 0.24f, dz1 = cz - roomD * 0.02f;
+        mb.addBox({dx0, fy + roomH * 0.23f, dz0}, {dx1, fy + roomH * 0.26f, dz1}, oakWood, 1.0f, 0.3f, 0.82f, 0.98f, true, inB);
+        for (float lx : {dx0 + 0.015f, dx1 - 0.015f}) {
+            for (float lz : {dz0 + 0.015f, dz1 - 0.015f}) {
+                mb.addBox({lx - 0.008f, fy, lz - 0.008f}, {lx + 0.008f, fy + roomH * 0.23f, lz + 0.008f}, oakWood * 0.86f, 0.2f, 0.5f, 0.72f, 0.90f, false, inB);
+            }
+        }
+        // 2 Dining chairs flanking table along Z
+        for (float sgn : {-1.0f, 1.0f}) {
+            float chZ = (sgn < 0.0f) ? (dz0 - roomD * 0.045f) : (dz1 + roomD * 0.045f);
+            float chX = 0.5f * (dx0 + dx1);
+            mb.addBox({chX - roomW * 0.05f, fy + roomH * 0.14f, chZ - roomD * 0.035f},
+                      {chX + roomW * 0.05f, fy + roomH * 0.165f, chZ + roomD * 0.035f}, oakWood * 0.95f, 0.4f, 0.2f, 0.80f, 0.96f, true, inB);
+            mb.addBox({chX - roomW * 0.048f, fy, chZ - roomD * 0.03f},
+                      {chX + roomW * 0.048f, fy + roomH * 0.14f, chZ + roomD * 0.03f}, oakWood * 0.78f, 0.4f, 0.4f, 0.70f, 0.86f, false, inB);
+            float bkZ = chZ + sgn * roomD * 0.028f;
+            mb.addBox({chX - roomW * 0.05f, fy + roomH * 0.165f, bkZ - 0.007f},
+                      {chX + roomW * 0.05f, fy + roomH * 0.31f, bkZ + 0.007f}, oakWood, 0.4f, 0.5f, 0.82f, 0.96f, false, inB);
+        }
+
+        // Warm standing floor lamp in back-left corner
+        Vec3 lampPos{ix0 + roomW * 0.08f, fy, iz0 + roomD * 0.24f};
+        mb.addCylinder(lampPos, lampPos + Vec3{0.0f, roomH * 0.03f, 0.0f}, 0.028f, 0.022f, 10, lampBrass, false, true, 0.80f, 0.96f, 1.0f, inB, inB);
+        mb.addCylinder(lampPos + Vec3{0.0f, roomH * 0.03f, 0.0f}, lampPos + Vec3{0.0f, roomH * 0.48f, 0.0f}, 0.008f, 0.007f, 8, lampBrass, false, false, 0.84f, 0.98f, 1.0f, inB, inB);
+        mb.addCylinder(lampPos + Vec3{0.0f, roomH * 0.45f, 0.0f}, lampPos + Vec3{0.0f, roomH * 0.60f, 0.0f}, 0.045f, 0.030f, 12, lampShade, false, true, 0.96f, 1.0f, 1.0f, inB, inB);
+
+        // Kitchen counter & upper cabinets along back wall (-Z)
+        float kz1 = iz0 + roomD * 0.17f;
+        mb.addBox({ix0 + roomW * 0.04f, fy, iz0 + 0.004f}, {ix1 - roomW * 0.04f, fy + roomH * 0.28f, kz1}, cabCream, 2.5f, 0.8f, 0.74f, 0.94f, false, inB);
+        mb.addBox({ix0 + roomW * 0.03f, fy + roomH * 0.28f, iz0 + 0.004f}, {ix1 - roomW * 0.03f, fy + roomH * 0.31f, kz1 + 0.012f}, counterStone, 2.5f, 0.2f, 0.86f, 0.98f, true, inB);
+        mb.addBox({cx - roomW * 0.10f, fy + roomH * 0.31f, iz0 + roomD * 0.04f}, {cx + roomW * 0.10f, fy + roomH * 0.322f, kz1 - roomD * 0.03f}, {0.62f, 0.65f, 0.68f}, 0.5f, 0.2f, 0.82f, 0.96f, false, inB);
+        mb.addBox({ix0 + roomW * 0.06f, fy + roomH * 0.56f, iz0 + 0.004f}, {ix1 - roomW * 0.06f, fy + roomH * 0.82f, iz0 + roomD * 0.11f}, cabCream * 0.96f, 2.0f, 0.6f, 0.80f, 0.96f, true, inB);
+    } else if (theme == 1) {
+        // ---- THEME 1: Grand Office / Skyscraper Marble Lobby ----
+        const Vec3 deskWood{0.28f, 0.18f, 0.12f};
+        const Vec3 marbleTop{0.92f, 0.91f, 0.88f};
+        const Vec3 bronzeDoor{0.54f, 0.40f, 0.22f};
+        const Vec3 bronzeFrame{0.78f, 0.62f, 0.30f};
+        const Vec3 glowInd{1.0f, 0.88f, 0.55f};
+        const Vec3 leather{0.22f, 0.20f, 0.19f};
+        const Vec3 planterStone{0.74f, 0.73f, 0.70f};
+        const Vec3 plantGreen{0.24f, 0.50f, 0.24f};
+
+        // Curved / 3-segment grand reception desk centered slightly back of mid-lobby
+        float rz = cz - roomD * 0.08f;
+        mb.addBox({cx - roomW * 0.20f, fy, rz - roomD * 0.06f}, {cx + roomW * 0.20f, fy + roomH * 0.28f, rz + roomD * 0.06f}, deskWood, 2.0f, 0.6f, 0.74f, 0.94f, false, inB);
+        mb.addBox({cx - roomW * 0.22f, fy + roomH * 0.28f, rz - roomD * 0.075f}, {cx + roomW * 0.22f, fy + roomH * 0.315f, rz + roomD * 0.075f}, marbleTop, 2.0f, 0.2f, 0.88f, 1.0f, true, inB);
+        for (float sx : {-1.0f, 1.0f}) {
+            mb.addBox({cx + sx * roomW * 0.20f - roomW * 0.05f, fy, rz - roomD * 0.12f},
+                      {cx + sx * roomW * 0.20f + roomW * 0.05f, fy + roomH * 0.28f, rz + roomD * 0.05f}, deskWood * 0.96f, 0.6f, 0.6f, 0.74f, 0.94f, false, inB);
+            mb.addBox({cx + sx * roomW * 0.10f - roomW * 0.04f, fy + roomH * 0.315f, rz - roomD * 0.02f},
+                      {cx + sx * roomW * 0.10f + roomW * 0.04f, fy + roomH * 0.43f, rz + roomD * 0.01f}, {0.14f, 0.16f, 0.20f}, 0.3f, 0.3f, 0.84f, 0.98f, true, inB);
+        }
+
+        // Glowing bronze elevator bank doors (3 bays) along back wall
+        for (int e = -1; e <= 1; ++e) {
+            float ex = cx + float(e) * roomW * 0.24f;
+            float ew = roomW * 0.085f;
+            mb.addBox({ex - ew - 0.012f, fy, iz0 + 0.002f}, {ex + ew + 0.012f, fy + roomH * 0.76f, iz0 + 0.022f}, bronzeFrame, 0.8f, 1.2f, 0.80f, 0.98f, false, inB);
+            mb.addBox({ex - ew, fy, iz0 + 0.018f}, {ex - 0.004f, fy + roomH * 0.72f, iz0 + 0.028f}, bronzeDoor, 0.5f, 1.0f, 0.76f, 0.94f, false, inB);
+            mb.addBox({ex + 0.004f, fy, iz0 + 0.018f}, {ex + ew, fy + roomH * 0.72f, iz0 + 0.028f}, bronzeDoor, 0.5f, 1.0f, 0.76f, 0.94f, false, inB);
+            mb.addBox({ex - ew * 0.45f, fy + roomH * 0.77f, iz0 + 0.014f}, {ex + ew * 0.45f, fy + roomH * 0.83f, iz0 + 0.030f}, glowInd, 0.4f, 0.2f, 1.0f, 1.0f, false, inB);
+        }
+
+        // Waiting lounge benches along left & right walls
+        for (float sx : {-1.0f, 1.0f}) {
+            float bx = (sx < 0.0f) ? (ix0 + roomW * 0.09f) : (ix1 - roomW * 0.09f);
+            mb.addBox({bx - roomW * 0.055f, fy + roomH * 0.13f, cz - roomD * 0.12f},
+                      {bx + roomW * 0.055f, fy + roomH * 0.18f, cz + roomD * 0.20f}, leather, 0.8f, 1.5f, 0.80f, 0.96f, true, inB);
+            mb.addBox({bx - roomW * 0.045f, fy, cz - roomD * 0.09f},
+                      {bx + roomW * 0.045f, fy + roomH * 0.13f, cz + roomD * 0.17f}, {0.36f, 0.38f, 0.42f}, 0.6f, 0.6f, 0.70f, 0.86f, false, inB);
+        }
+
+        // Indoor stone planter boxes with sculpted foliage flanking the entrance
+        for (float sx : {-1.0f, 1.0f}) {
+            float px = sx * (dhw + roomW * 0.12f);
+            px = clampf(px, ix0 + roomW * 0.08f, ix1 - roomW * 0.08f);
+            float pz = iz1 - roomD * 0.11f;
+            mb.addBox({px - roomW * 0.055f, fy, pz - roomD * 0.055f}, {px + roomW * 0.055f, fy + roomH * 0.19f, pz + roomD * 0.055f}, planterStone, 0.6f, 0.6f, 0.76f, 0.94f, false, inB);
+            mb.addEllipsoid({px, fy + roomH * 0.31f, pz}, {roomW * 0.065f, roomH * 0.14f, roomD * 0.065f}, 6, 8, plantGreen, 0.08f, 51u, 0.74f, 0.98f, inB);
+        }
+    } else if (theme == 2) {
+        // ---- THEME 2: Store / Bank / Jewelry Showroom ----
+        const Vec3 counterWood{0.34f, 0.22f, 0.14f};
+        const Vec3 marbleTop{0.94f, 0.92f, 0.88f};
+        const Vec3 goldTrim{0.88f, 0.72f, 0.28f};
+        const Vec3 vaultSteel{0.34f, 0.38f, 0.44f};
+        const Vec3 shelfWood{0.54f, 0.40f, 0.26f};
+        const Vec3 glassCase{0.72f, 0.84f, 0.92f};
+
+        // Main customer service / teller / checkout counter spanning rear-center
+        float czC = cz - roomD * 0.14f;
+        mb.addBox({cx - roomW * 0.30f, fy, czC - roomD * 0.055f}, {cx + roomW * 0.30f, fy + roomH * 0.29f, czC + roomD * 0.055f}, counterWood, 2.5f, 0.6f, 0.74f, 0.94f, false, inB);
+        mb.addBox({cx - roomW * 0.315f, fy + roomH * 0.29f, czC - roomD * 0.07f}, {cx + roomW * 0.315f, fy + roomH * 0.325f, czC + roomD * 0.07f}, marbleTop, 2.5f, 0.2f, 0.88f, 1.0f, true, inB);
+        // Brass/steel checkout terminals on counter
+        for (float tx : {-0.14f, 0.14f}) {
+            mb.addBox({cx + tx * roomW - roomW * 0.038f, fy + roomH * 0.325f, czC - roomD * 0.02f},
+                      {cx + tx * roomW + roomW * 0.038f, fy + roomH * 0.42f, czC + roomD * 0.025f}, {0.18f, 0.20f, 0.24f}, 0.3f, 0.3f, 0.82f, 0.96f, true, inB);
+        }
+
+        // Display cases & product shelving along both left and right walls
+        const Vec3 goodsCols[3] = {{0.82f, 0.24f, 0.20f}, {0.22f, 0.56f, 0.80f}, {0.90f, 0.74f, 0.24f}};
+        for (float sx : {-1.0f, 1.0f}) {
+            float wx0 = (sx < 0.0f) ? (ix0 + 0.004f) : (ix1 - roomW * 0.13f);
+            float wx1 = (sx < 0.0f) ? (ix0 + roomW * 0.13f) : (ix1 - 0.004f);
+            // Lower showcase cabinet + glass vitrine top + stocked shelves
+            mb.addBox({wx0, fy, cz - roomD * 0.02f}, {wx1, fy + roomH * 0.24f, iz1 - roomD * 0.14f}, shelfWood, 1.5f, 0.5f, 0.74f, 0.94f, false, inB);
+            mb.addBox({wx0 + 0.006f, fy + roomH * 0.24f, cz}, {wx1 - 0.006f, fy + roomH * 0.38f, iz1 - roomD * 0.16f}, glassCase, 1.2f, 0.4f, 0.88f, 1.0f, true, inB);
+            // Sparkling jewel/merchandise items inside display case
+            for (int k = 0; k < 3; ++k) {
+                float gz = lerpf(cz + roomD * 0.06f, iz1 - roomD * 0.22f, float(k) / 2.0f);
+                mb.addBox({0.5f * (wx0 + wx1) - roomW * 0.025f, fy + roomH * 0.25f, gz - roomD * 0.03f},
+                          {0.5f * (wx0 + wx1) + roomW * 0.025f, fy + roomH * 0.31f, gz + roomD * 0.03f}, goodsCols[k], 0.3f, 0.3f, 0.90f, 1.0f, false, inB);
+            }
+            // Tall back-side wall shelving rack
+            mb.addBox({wx0, fy, iz0 + roomD * 0.05f}, {wx1, fy + roomH * 0.72f, cz - roomD * 0.08f}, shelfWood * 0.92f, 1.0f, 1.5f, 0.74f, 0.94f, false, inB);
+        }
+
+        // Back-wall circular brushed-steel & gold Bank Vault Door / Showcase Focal Frame
+        mb.addBox({cx - roomW * 0.18f, fy, iz0 + 0.004f}, {cx + roomW * 0.18f, fy + roomH * 0.74f, iz0 + 0.032f}, vaultSteel, 0.8f, 1.0f, 0.76f, 0.96f, false, inB);
+        float vr = std::min(roomW * 0.12f, roomH * 0.28f);
+        mb.addCylinder({cx, fy + roomH * 0.38f, iz0 + 0.032f}, {cx, fy + roomH * 0.38f, iz0 + 0.056f}, vr, vr, 16, goldTrim, false, true, 0.88f, 1.0f, 1.0f, inB, inB);
+    } else if (theme == 3) {
+        // ---- THEME 3: Industrial Warehouse Freight Bay ----
+        const Vec3 rackOrange{0.86f, 0.42f, 0.12f};
+        const Vec3 rackSteel{0.28f, 0.32f, 0.38f};
+        const Vec3 palletWood{0.66f, 0.50f, 0.30f};
+        const Vec3 crateTan{0.76f, 0.62f, 0.42f};
+        const Vec3 crateBlue{0.26f, 0.44f, 0.64f};
+
+        // Tall 3-tier industrial steel storage racking along both left & right walls (wide open center bay!)
+        for (float sx : {-1.0f, 1.0f}) {
+            float rx0 = (sx < 0.0f) ? (ix0 + 0.008f) : (ix1 - roomW * 0.19f);
+            float rx1 = (sx < 0.0f) ? (ix0 + roomW * 0.19f) : (ix1 - 0.008f);
+            // Vertical steel rack uprights
+            for (float fz : {0.10f, 0.42f, 0.74f}) {
+                float pz = iz0 + roomD * fz;
+                mb.addBox({rx0, fy, pz - 0.010f}, {rx0 + 0.018f, fy + roomH * 0.82f, pz + 0.010f}, rackSteel, 0.2f, 1.5f, 0.72f, 0.94f, false, inB);
+                mb.addBox({rx1 - 0.018f, fy, pz - 0.010f}, {rx1, fy + roomH * 0.82f, pz + 0.010f}, rackSteel, 0.2f, 1.5f, 0.72f, 0.94f, false, inB);
+            }
+            // 3 Horizontal safety-orange shelf beams + stacked freight boxes on each tier
+            for (int tier = 0; tier < 3; ++tier) {
+                float sy = fy + roomH * (0.24f + float(tier) * 0.26f);
+                mb.addBox({rx0, sy, iz0 + roomD * 0.08f}, {rx1, sy + roomH * 0.032f, iz0 + roomD * 0.76f}, rackOrange, 1.5f, 0.2f, 0.82f, 0.98f, true, inB);
+                for (int b = 0; b < 2; ++b) {
+                    float bz0 = iz0 + roomD * (0.14f + float(b) * 0.32f);
+                    float bz1 = bz0 + roomD * 0.24f;
+                    Vec3 boxC = ((tier + b) & 1) ? crateTan : crateBlue;
+                    mb.addBox({rx0 + 0.014f, sy + roomH * 0.032f, bz0}, {rx1 - 0.014f, sy + roomH * 0.21f, bz1}, boxC, 0.8f, 0.6f, 0.78f, 0.96f, false, inB);
+                }
+            }
+        }
+
+        // Stacked wooden freight pallets & crates along the back wall
+        for (int p = -1; p <= 1; ++p) {
+            float px = cx + float(p) * roomW * 0.22f;
+            float pz0 = iz0 + roomD * 0.04f, pz1 = iz0 + roomD * 0.22f;
+            mb.addBox({px - roomW * 0.085f, fy, pz0}, {px + roomW * 0.085f, fy + roomH * 0.045f, pz1}, palletWood, 1.0f, 0.2f, 0.70f, 0.90f, false, inB);
+            mb.addBox({px - roomW * 0.075f, fy + roomH * 0.045f, pz0 + 0.010f}, {px + roomW * 0.075f, fy + roomH * 0.28f, pz1 - 0.010f},
+                      (p == 0) ? crateBlue : crateTan, 1.0f, 0.8f, 0.76f, 0.96f, false, inB);
+            if (p != 0) {
+                mb.addBox({px - roomW * 0.060f, fy + roomH * 0.28f, pz0 + 0.020f}, {px + roomW * 0.060f, fy + roomH * 0.48f, pz1 - 0.020f},
+                          crateTan * 0.92f, 0.8f, 0.6f, 0.80f, 0.98f, false, inB);
+            }
+        }
+    } else if (theme == 4) {
+        // ---- THEME 4: Police HQ Precinct Lobby ----
+        const Vec3 policeNavy{0.10f, 0.20f, 0.40f};
+        const Vec3 oakDesk{0.48f, 0.34f, 0.20f};
+        const Vec3 goldCrest{0.95f, 0.78f, 0.22f};
+        const Vec3 steelDark{0.22f, 0.25f, 0.30f};
+
+        // Front booking / dispatch desk facing the entrance
+        float dz = cz - roomD * 0.10f;
+        mb.addBox({cx - roomW * 0.28f, fy, dz - roomD * 0.06f}, {cx + roomW * 0.28f, fy + roomH * 0.30f, dz + roomD * 0.06f}, policeNavy, 2.0f, 0.6f, 0.74f, 0.94f, false, inB);
+        mb.addBox({cx - roomW * 0.295f, fy + roomH * 0.30f, dz - roomD * 0.075f}, {cx + roomW * 0.295f, fy + roomH * 0.335f, dz + roomD * 0.075f}, oakDesk, 2.0f, 0.2f, 0.86f, 0.98f, true, inB);
+        // Dispatch computer screens on desk
+        for (float mx : {-0.13f, 0.13f}) {
+            mb.addBox({cx + mx * roomW - roomW * 0.042f, fy + roomH * 0.335f, dz - roomD * 0.02f},
+                      {cx + mx * roomW + roomW * 0.042f, fy + roomH * 0.46f, dz + roomD * 0.015f}, steelDark, 0.3f, 0.3f, 0.82f, 0.96f, true, inB);
+        }
+
+        // Waiting / holding benches along left & right side walls
+        for (float sx : {-1.0f, 1.0f}) {
+            float bx = (sx < 0.0f) ? (ix0 + roomW * 0.09f) : (ix1 - roomW * 0.09f);
+            mb.addBox({bx - roomW * 0.055f, fy + roomH * 0.14f, cz - roomD * 0.08f},
+                      {bx + roomW * 0.055f, fy + roomH * 0.175f, cz + roomD * 0.22f}, oakDesk, 0.8f, 1.5f, 0.82f, 0.98f, true, inB);
+            mb.addBox({bx - roomW * 0.045f, fy, cz - roomD * 0.04f},
+                      {bx + roomW * 0.045f, fy + roomH * 0.14f, cz + roomD * 0.18f}, steelDark, 0.5f, 0.5f, 0.70f, 0.88f, false, inB);
+        }
+
+        // Precinct Emblem Honor Panel on back wall + flanking filing cabinets
+        mb.addBox({cx - roomW * 0.22f, fy + roomH * 0.28f, iz0 + 0.004f}, {cx + roomW * 0.22f, fy + roomH * 0.78f, iz0 + 0.026f}, policeNavy, 1.0f, 1.0f, 0.82f, 0.98f, false, inB);
+        mb.addBox({cx - roomW * 0.075f, fy + roomH * 0.42f, iz0 + 0.024f}, {cx + roomW * 0.075f, fy + roomH * 0.64f, iz0 + 0.040f}, goldCrest, 0.5f, 0.5f, 0.92f, 1.0f, false, inB);
+        for (float sx : {-1.0f, 1.0f}) {
+            float fx = cx + sx * roomW * 0.34f;
+            mb.addBox({fx - roomW * 0.065f, fy, iz0 + 0.008f}, {fx + roomW * 0.065f, fy + roomH * 0.52f, iz0 + roomD * 0.14f}, steelDark * 1.4f, 0.5f, 1.0f, 0.74f, 0.94f, false, inB);
+        }
+    } else if (theme == 5) {
+        // ---- THEME 5: Hospital ER Clinical Lobby & Triage ----
+        const Vec3 clinicalWhite{0.96f, 0.98f, 0.99f};
+        const Vec3 medTeal{0.16f, 0.58f, 0.64f};
+        const Vec3 medRed{0.88f, 0.14f, 0.16f};
+        const Vec3 sheetBlue{0.76f, 0.88f, 0.92f};
+        const Vec3 curtainCol{0.84f, 0.92f, 0.92f};
+        const Vec3 monitorGlow{0.18f, 0.88f, 0.82f};
+        const Vec3 chromeSteel{0.76f, 0.80f, 0.84f};
+
+        // Teal hygienic dado stripe around interior walls
+        mb.addBox({ix0, fy + roomH * 0.32f, iz0}, {ix1, fy + roomH * 0.38f, iz0 + 0.008f}, medTeal, 3.0f, 0.15f, 0.86f, 0.98f, false, inB);
+        mb.addBox({ix0, fy + roomH * 0.32f, iz0 + 0.008f}, {ix0 + 0.008f, fy + roomH * 0.38f, iz1}, medTeal, 3.0f, 0.15f, 0.86f, 0.98f, false, inB);
+        mb.addBox({ix1 - 0.008f, fy + roomH * 0.32f, iz0 + 0.008f}, {ix1, fy + roomH * 0.38f, iz1}, medTeal, 3.0f, 0.15f, 0.86f, 0.98f, false, inB);
+
+        // Curved / angled nurse triage reception desk near back-center
+        float nz = iz0 + roomD * 0.24f;
+        mb.addBox({cx - roomW * 0.22f, fy, nz - roomD * 0.055f}, {cx + roomW * 0.22f, fy + roomH * 0.28f, nz + roomD * 0.055f}, clinicalWhite, 2.0f, 0.6f, 0.80f, 0.96f, false, inB);
+        mb.addBox({cx - roomW * 0.225f, fy + roomH * 0.14f, nz + roomD * 0.052f}, {cx + roomW * 0.225f, fy + roomH * 0.22f, nz + roomD * 0.064f}, medTeal, 2.0f, 0.2f, 0.88f, 1.0f, false, inB);
+        mb.addBox({cx - roomW * 0.24f, fy + roomH * 0.28f, nz - roomD * 0.07f}, {cx + roomW * 0.24f, fy + roomH * 0.315f, nz + roomD * 0.07f}, clinicalWhite * 0.96f, 2.0f, 0.2f, 0.88f, 1.0f, true, inB);
+        // Back wall red medical cross emblem behind nurse triage station
+        mb.addBox({cx - roomW * 0.022f, fy + roomH * 0.44f, iz0 + 0.006f}, {cx + roomW * 0.022f, fy + roomH * 0.72f, iz0 + 0.020f}, medRed, 0.2f, 0.6f, 0.92f, 1.0f, false, inB);
+        mb.addBox({cx - roomW * 0.068f, fy + roomH * 0.54f, iz0 + 0.006f}, {cx + roomW * 0.068f, fy + roomH * 0.62f, iz0 + 0.020f}, medRed, 0.6f, 0.2f, 0.92f, 1.0f, false, inB);
+
+        // 2 Hospital gurney beds with privacy dividers & medical monitor consoles on left & right bays!
+        for (float sx : {-1.0f, 1.0f}) {
+            float bx = (sx < 0.0f) ? (ix0 + roomW * 0.14f) : (ix1 - roomW * 0.14f);
+            float bz0 = cz - roomD * 0.06f, bz1 = cz + roomD * 0.24f;
+            // Steel gurney frame & legs
+            mb.addBox({bx - roomW * 0.08f, fy + roomH * 0.16f, bz0}, {bx + roomW * 0.08f, fy + roomH * 0.20f, bz1}, chromeSteel, 0.8f, 0.8f, 0.78f, 0.96f, true, inB);
+            mb.addBox({bx - roomW * 0.07f, fy, bz0 + 0.015f}, {bx + roomW * 0.07f, fy + roomH * 0.16f, bz0 + 0.035f}, chromeSteel * 0.86f, 0.4f, 0.4f, 0.70f, 0.88f, false, inB);
+            mb.addBox({bx - roomW * 0.07f, fy, bz1 - 0.035f}, {bx + roomW * 0.07f, fy + roomH * 0.16f, bz1 - 0.015f}, chromeSteel * 0.86f, 0.4f, 0.4f, 0.70f, 0.88f, false, inB);
+            // White mattress, pillow & teal patient blanket
+            mb.addBox({bx - roomW * 0.082f, fy + roomH * 0.20f, bz0}, {bx + roomW * 0.082f, fy + roomH * 0.26f, bz1}, clinicalWhite, 1.0f, 1.0f, 0.86f, 1.0f, false, inB);
+            mb.addBox({bx - roomW * 0.062f, fy + roomH * 0.26f, bz0 + 0.012f}, {bx + roomW * 0.062f, fy + roomH * 0.305f, bz0 + roomD * 0.075f}, clinicalWhite, 0.5f, 0.3f, 0.90f, 1.0f, false, inB);
+            mb.addBox({bx - roomW * 0.084f, fy + roomH * 0.255f, bz0 + roomD * 0.10f}, {bx + roomW * 0.084f, fy + roomH * 0.285f, bz1 - 0.008f}, sheetBlue, 0.8f, 0.8f, 0.86f, 0.98f, false, inB);
+            // Standing privacy curtain divider screen beside gurney
+            float divX = (sx < 0.0f) ? (bx + roomW * 0.11f) : (bx - roomW * 0.11f);
+            mb.addBox({divX - 0.008f, fy + roomH * 0.06f, bz0 - 0.02f}, {divX + 0.008f, fy + roomH * 0.62f, bz1 + 0.02f}, curtainCol, 0.4f, 1.5f, 0.82f, 0.98f, true, inB);
+            // Medical vitals monitor console stand next to headboard
+            float mx = (sx < 0.0f) ? (ix0 + roomW * 0.055f) : (ix1 - roomW * 0.055f);
+            float mz = bz0 - roomD * 0.06f;
+            mb.addBox({mx - 0.026f, fy, mz - 0.026f}, {mx + 0.026f, fy + roomH * 0.32f, mz + 0.026f}, chromeSteel, 0.3f, 0.6f, 0.76f, 0.94f, false, inB);
+            mb.addBox({mx - 0.036f, fy + roomH * 0.32f, mz - 0.022f}, {mx + 0.036f, fy + roomH * 0.45f, mz + 0.022f}, {0.16f, 0.20f, 0.24f}, 0.3f, 0.3f, 0.84f, 0.98f, true, inB);
+            mb.addBox({mx - 0.028f, fy + roomH * 0.34f, mz + 0.018f}, {mx + 0.028f, fy + roomH * 0.43f, mz + 0.028f}, monitorGlow, 0.2f, 0.2f, 1.0f, 1.0f, false, inB);
+        }
+    }
+}
+
+// ============================================================================
+// 2b. Upgraded Skyscrapers, Midrise, Villa, Warehouse & Bank/Jewelry/Corner Stores
+//     All unit-normalized X,Z in [-0.5..+0.5], Y in [0..1] with walk-in ground floors!
 // ============================================================================
 MeshData buildSkyscraperTower() {
     MeshBuilder mb;
@@ -688,19 +1103,22 @@ MeshData buildSkyscraperTower() {
     const Vec3 darkMetal{0.26f, 0.30f, 0.36f};
     const Vec4 trim = solidTrimBone();
 
-    // Grand glass-curtain lobby podium (3x1 window bays -> parallax interiors!) + overhanging stone cornice ledge
-    mb.addArchitecturalBox({-0.50f, 0.00f, -0.50f}, {0.50f, 0.078f, 0.50f}, facadeMain, 3.0f, 3.0f, 1.0f, 0.72f, 0.94f, false);
-    mb.addBox({-0.525f, 0.080f, -0.525f}, {0.525f, 0.100f, 0.525f}, stoneTrim * 0.96f, 2.0f, 0.2f, 0.86f, 1.0f, true, trim);
+    // Walk-in grand marble tower lobby (y in [0, 0.085], doorHalfW = 0.15, theme = 1!)
+    addExteriorGroundFloorWalls(mb, -0.50f, 0.50f, -0.50f, 0.50f, 0.478f, 0.00f, 0.085f, 0.15f,
+                                facadeMain, 3.0f, 3.0f, 1.0f, rigidBone(), stoneTrim * 0.92f, 0.72f, 0.94f);
+    addWalkInGroundFloor(mb, -0.478f, 0.478f, -0.478f, 0.478f, 0.00f, 0.085f, 0.15f,
+                         {0.82f, 0.80f, 0.76f}, {0.90f, 0.88f, 0.84f}, {0.95f, 0.94f, 0.92f}, 1);
+    mb.addBox({-0.525f, 0.085f, -0.525f}, {0.525f, 0.102f, 0.525f}, stoneTrim * 0.96f, 2.0f, 0.2f, 0.86f, 1.0f, true, trim);
 
     // Lower tower shaft with crisp integer 3x5 window-bay UVs
-    mb.addArchitecturalBox({-0.45f, 0.102f, -0.45f}, {0.45f, 0.438f, 0.45f}, facadeMain, 3.0f, 3.0f, 5.0f, 0.78f, 0.96f);
+    mb.addArchitecturalBox({-0.45f, 0.104f, -0.45f}, {0.45f, 0.438f, 0.45f}, facadeMain, 3.0f, 3.0f, 5.0f, 0.78f, 0.96f);
 
     // Sculpted solid stone vertical corner pilasters (solidTrimBone -> NEVER projects glowing interiors!)
     for (int sx : {-1, 1}) {
         for (int sz : {-1, 1}) {
             float px = float(sx) * 0.456f;
             float pz = float(sz) * 0.456f;
-            mb.addBox({px - 0.032f, 0.102f, pz - 0.032f}, {px + 0.032f, 0.438f, pz + 0.032f},
+            mb.addBox({px - 0.032f, 0.104f, pz - 0.032f}, {px + 0.032f, 0.438f, pz + 0.032f},
                       stoneTrim, 0.4f, 3.0f, 0.76f, 0.96f, true, trim);
             float mx = float(sx) * 0.436f;
             float mz = float(sz) * 0.436f;
@@ -734,9 +1152,50 @@ MeshData buildSkyscraperGlass() {
     const Vec3 glassTint{1.0f, 1.0f, 1.0f};
     const Vec3 trimSteel{0.52f, 0.58f, 0.66f};
     const Vec4 trim = solidTrimBone();
+    const Vec4 inB = indoorBone();
 
-    // Grand glass-curtain lobby podium (2x1 window bays -> parallax interiors!; roof cap stays solid trim)
-    mb.addOctagonShaft(0.0f, 0.0f, 0.0f, 0.088f, 0.50f, 0.50f, 0.48f, 0.48f, 0.22f, glassTint, 2.0f, 1.0f, 0.74f, 0.94f, true, false);
+    // Open-front octagonal glass lobby podium (y in [0, 0.088], open doorway x in [-0.15, +0.15] on +Z!)
+    {
+        const float y0 = 0.0f, y1 = 0.088f, c = 0.22f;
+        auto makeRing = [&](float y, float r) {
+            float ir = r * (1.0f - c);
+            return std::array<Vec3, 8>{{
+                {-ir, y,  r}, { ir, y,  r}, { r, y,  ir}, { r, y, -ir},
+                { ir, y, -r}, {-ir, y, -r}, {-r, y, -ir}, {-r, y,  ir}
+            }};
+        };
+        auto bot = makeRing(y0, 0.50f);
+        auto top = makeRing(y1, 0.48f);
+        // 7 non-front faces intact
+        for (int i = 1; i < 8; ++i) {
+            int j = (i + 1) & 7;
+            float segU = ((i & 1) == 0) ? 2.0f : 1.0f;
+            Vec3 midB = (bot[i] + bot[j]) * 0.5f;
+            Vec3 outDir = normalize(Vec3(midB.x, 0.0f, midB.z));
+            mb.addQuad(bot[i], bot[j], top[j], top[i], {0.0f, 1.0f}, {segU, 1.0f}, {segU, 0.0f}, {0.0f, 0.0f},
+                       glassTint, 0.74f, 0.74f, 0.94f, 0.94f, outDir);
+        }
+        // Front face (i==0: bot[0]..bot[1]) split cleanly around open walk-in entrance [-0.15, +0.15]!
+        const float dhw = 0.15f;
+        mb.addQuad(bot[0], {-dhw, y0, 0.50f}, {-dhw, y1, 0.48f}, top[0],
+                   {0.0f, 1.0f}, {0.6f, 1.0f}, {0.6f, 0.0f}, {0.0f, 0.0f}, glassTint, 0.74f, 0.74f, 0.94f, 0.94f, {0, 0, 1});
+        mb.addQuad({dhw, y0, 0.50f}, bot[1], top[1], {dhw, y1, 0.48f},
+                   {1.4f, 1.0f}, {2.0f, 1.0f}, {2.0f, 0.0f}, {1.4f, 0.0f}, glassTint, 0.74f, 0.74f, 0.94f, 0.94f, {0, 0, 1});
+        // Sleek brushed-steel portal canopy & vestibule jambs bridging z=0.455 to z=0.50
+        mb.addBox({-dhw - 0.016f, y0, 0.455f}, {-dhw, y1, 0.506f}, trimSteel, 0.2f, 0.8f, 0.76f, 0.96f, false, inB);
+        mb.addBox({ dhw, y0, 0.455f}, { dhw + 0.016f, y1, 0.506f}, trimSteel, 0.2f, 0.8f, 0.76f, 0.96f, false, inB);
+        mb.addBox({-dhw - 0.022f, 0.076f, 0.455f}, {dhw + 0.022f, y1 + 0.002f, 0.515f}, trimSteel * 1.08f, 1.0f, 0.2f, 0.86f, 1.0f, true, trim);
+        // Podium top cap
+        Vec3 center{0.0f, y1, 0.0f};
+        for (int i = 0; i < 8; ++i) {
+            int j = (i + 1) & 7;
+            mb.addTri(center, top[i], top[j], {0.5f, 0.5f}, {0, 0}, {1, 0}, glassTint * 0.88f, 0.94f, 0.94f, 0.94f, {0, 1, 0}, trim);
+        }
+    }
+    // Furnished walk-in glass tower marble lobby inside the octagonal podium!
+    addWalkInGroundFloor(mb, -0.365f, 0.365f, -0.44f, 0.455f, 0.00f, 0.085f, 0.15f,
+                         {0.80f, 0.83f, 0.86f}, {0.90f, 0.92f, 0.94f}, {0.96f, 0.97f, 0.98f}, 1);
+
     mb.addOctagonShaft(0.0f, 0.0f, 0.090f, 0.498f, 0.465f, 0.465f, 0.44f, 0.44f, 0.25f, glassTint, 2.0f, 5.0f, 0.80f, 0.96f, true, false);
     mb.addOctagonShaft(0.0f, 0.0f, 0.500f, 0.533f, 0.415f, 0.415f, 0.415f, 0.415f, 0.25f, trimSteel * 0.70f, 2.0f, 0.5f, 0.72f, 0.86f, false, false, trim);
     // Upper cantilevered glass tier overhangs recessed mechanical band -> capBottom=true for solid underside!
@@ -752,15 +1211,12 @@ MeshData buildSkyscraperGlass() {
         Vec3 front0{dirX * (r0 + thick), y0, dirZ * (r0 + thick)};
         Vec3 front1{dirX * (r1 + thick), y1, dirZ * (r1 + thick)};
         Vec3 fN{dirX, 0.0f, dirZ};
-        // Outer face
         mb.addQuad(front0 - perp, front0 + perp, front1 + perp, front1 - perp,
                    {0, 0}, {0.2f, 0}, {0.2f, 4.0f}, {0, 4.0f}, trimSteel, 0.78f, 0.78f, 1.0f, 1.0f, fN, trim);
-        // Side faces anchored into shaft
         mb.addQuad(in0 + perp, front0 + perp, front1 + perp, in1 + perp,
                    {0, 0}, {0.1f, 0}, {0.1f, 4.0f}, {0, 4.0f}, trimSteel * 0.88f, 0.76f, 0.76f, 0.96f, 0.96f, normalize(perp), trim);
         mb.addQuad(front0 - perp, in0 - perp, in1 - perp, front1 - perp,
                    {0, 0}, {0.1f, 0}, {0.1f, 4.0f}, {0, 4.0f}, trimSteel * 0.88f, 0.76f, 0.76f, 0.96f, 0.96f, -normalize(perp), trim);
-        // Solid underside & top caps
         mb.addQuad(in0 - perp, in0 + perp, front0 + perp, front0 - perp,
                    {0, 0}, {0.1f, 0}, {0.1f, 0.1f}, {0, 0.1f}, trimSteel * 0.76f, 0.74f, 0.74f, 0.78f, 0.78f, {0, -1, 0}, trim);
         mb.addQuad(in1 - perp, front1 - perp, front1 + perp, in1 + perp,
@@ -786,8 +1242,11 @@ MeshData buildMidriseBuilding() {
     const Vec3 darkRoof{0.34f, 0.36f, 0.40f};
     const Vec4 trim = solidTrimBone();
 
-    // Street-level glass storefront/lobby base (2x1 window bays -> parallax interiors!) + stone cornice belt
-    mb.addArchitecturalBox({-0.49f, 0.00f, -0.49f}, {0.49f, 0.158f, 0.49f}, bodyCol, 2.0f, 2.0f, 1.0f, 0.70f, 0.92f, false);
+    // Walk-in street-level apartment/office lobby (y in [0, 0.16], doorHalfW = 0.15, theme = 1!)
+    addExteriorGroundFloorWalls(mb, -0.49f, 0.49f, -0.49f, 0.49f, 0.468f, 0.00f, 0.160f, 0.15f,
+                                bodyCol, 2.0f, 2.0f, 1.0f, rigidBone(), trimCol, 0.70f, 0.92f);
+    addWalkInGroundFloor(mb, -0.468f, 0.468f, -0.468f, 0.468f, 0.00f, 0.160f, 0.15f,
+                         {0.78f, 0.75f, 0.70f}, {0.92f, 0.90f, 0.86f}, {0.96f, 0.95f, 0.93f}, 1);
     mb.addBox({-0.52f, 0.160f, -0.52f}, {0.52f, 0.190f, 0.52f}, trimCol, 2.0f, 0.2f, 0.82f, 0.96f, true, trim);
 
     // Main multi-story masonry/glass shaft (2x3 integer window bays, cleanly separated from cornices)
@@ -815,15 +1274,32 @@ MeshData buildVillaBuilding() {
     const Vec3 stuccoCol{1.0f, 0.98f, 0.94f};
     const Vec3 roofTile{0.76f, 0.34f, 0.22f};
     const Vec3 trimCol{0.92f, 0.90f, 0.86f};
+    const Vec3 oakFloor{0.62f, 0.42f, 0.26f};
+    const Vec3 creamWall{0.96f, 0.93f, 0.86f};
     const Vec4 trim = solidTrimBone();
 
-    mb.addBox({-0.48f, 0.00f, -0.48f}, {0.48f, 0.098f, 0.48f}, stoneBase, 2.0f, 0.5f, 0.62f, 0.88f, false, trim);
-    mb.addArchitecturalBox({-0.44f, 0.100f, -0.44f}, {0.44f, 0.648f, 0.30f}, stuccoCol, 1.0f, 1.0f, 1.0f, 0.78f, 0.98f);
+    // Flush walk-on front stone porch patio (low 0.014 slab so player walks straight in smoothly!)
+    mb.addBox({-0.46f, 0.00f, 0.29f}, {0.46f, 0.014f, 0.48f}, stoneBase, 2.0f, 0.5f, 0.74f, 0.94f, false, trim);
+    // Exterior decorative stone wainscot trim skirt around left/right/back & flanking porch piers
+    mb.addBox({-0.462f, 0.00f, -0.462f}, {-0.438f, 0.095f, 0.312f}, stoneBase, 1.5f, 0.4f, 0.66f, 0.88f, false, trim);
+    mb.addBox({ 0.438f, 0.00f, -0.462f}, { 0.462f, 0.095f, 0.312f}, stoneBase, 1.5f, 0.4f, 0.66f, 0.88f, false, trim);
+    mb.addBox({-0.440f, 0.00f, -0.462f}, { 0.440f, 0.095f, -0.438f}, stoneBase, 1.5f, 0.4f, 0.66f, 0.88f, false, trim);
+    mb.addBox({-0.440f, 0.00f,  0.298f}, {-0.184f, 0.095f, 0.320f}, stoneBase, 0.8f, 0.4f, 0.66f, 0.88f, false, trim);
+    mb.addBox({ 0.184f, 0.00f,  0.298f}, { 0.440f, 0.095f, 0.320f}, stoneBase, 0.8f, 0.4f, 0.66f, 0.88f, false, trim);
 
-    // Front porch overhang & turned columns (solid trim)
+    // Walk-in cozy furnished house living room & kitchen (y in [0, 0.38], doorHalfW = 0.17, theme = 0!)
+    addExteriorGroundFloorWalls(mb, -0.44f, 0.44f, -0.44f, 0.30f, 0.280f, 0.00f, 0.380f, 0.17f,
+                                stuccoCol, 1.0f, 1.0f, 0.5f, rigidBone(), trimCol, 0.76f, 0.96f);
+    addWalkInGroundFloor(mb, -0.420f, 0.420f, -0.420f, 0.280f, 0.00f, 0.380f, 0.17f,
+                         oakFloor, creamWall, {0.98f, 0.97f, 0.94f}, 0);
+
+    // Upper story stucco volume with exterior windows (y in [0.382, 0.648])
+    mb.addArchitecturalBox({-0.44f, 0.382f, -0.44f}, {0.44f, 0.648f, 0.30f}, stuccoCol, 1.0f, 1.0f, 0.5f, 0.80f, 0.98f);
+
+    // Front porch overhang & turned columns grounded cleanly on the porch patio (solid trim)
     mb.addBox({-0.42f, 0.42f, 0.28f}, {0.42f, 0.47f, 0.49f}, roofTile * 0.92f, 1.5f, 0.3f, 0.80f, 0.96f, true, trim);
-    mb.addCylinder({-0.35f, 0.10f, 0.45f}, {-0.35f, 0.42f, 0.45f}, 0.032f, 0.028f, 10, trimCol, false, false, 0.78f, 0.96f, 1.0f, trim, trim);
-    mb.addCylinder({ 0.35f, 0.10f, 0.45f}, { 0.35f, 0.42f, 0.45f}, 0.032f, 0.028f, 10, trimCol, false, false, 0.78f, 0.96f, 1.0f, trim, trim);
+    mb.addCylinder({-0.35f, 0.014f, 0.45f}, {-0.35f, 0.42f, 0.45f}, 0.032f, 0.028f, 10, trimCol, false, false, 0.78f, 0.96f, 1.0f, trim, trim);
+    mb.addCylinder({ 0.35f, 0.014f, 0.45f}, { 0.35f, 0.42f, 0.45f}, 0.032f, 0.028f, 10, trimCol, false, false, 0.78f, 0.96f, 1.0f, trim, trim);
 
     // Pitched terracotta hip roof + chimney (solid trim)
     mb.addFrustum(0.0f, -0.07f, 0.650f, 1.00f, 0.51f, 0.46f, 0.16f, 0.04f, roofTile, 2.0f, 1.5f, 0.84f, 1.0f, true, true, trim);
@@ -844,54 +1320,67 @@ MeshData buildWarehouseBuilding() {
     const Vec3 clerestoryGlass{0.22f, 0.32f, 0.40f};
     const Vec3 roofMetal{0.52f, 0.56f, 0.60f};
     const Vec3 hvacGrey{0.66f, 0.68f, 0.70f};
+    const Vec4 trim = solidTrimBone();
 
-    // Heavy poured-concrete foundation slab + raised front & rear truck loading dock platforms
-    mb.addBox({-0.50f, 0.00f, -0.50f}, {0.50f, 0.11f, 0.50f}, concBase, 3.0f, 0.4f, 0.64f, 0.90f, false);
-    mb.addBox({-0.46f, 0.00f,  0.46f}, {0.46f, 0.12f, 0.55f}, concDock, 3.0f, 0.3f, 0.68f, 0.92f, false); // Front loading dock
-    mb.addBox({-0.46f, 0.00f, -0.55f}, {0.46f, 0.12f, -0.46f}, concDock, 3.0f, 0.3f, 0.68f, 0.92f, false); // Rear loading dock
+    // Flush drive-in front apron + split flanking raised loading docks + rear loading dock + exterior kick-wall
+    mb.addBox({-0.255f, 0.00f,  0.46f}, { 0.255f, 0.015f, 0.55f}, concDock * 0.95f, 1.5f, 0.3f, 0.74f, 0.94f, false, trim);
+    mb.addBox({-0.48f,  0.00f,  0.46f}, {-0.255f, 0.12f,  0.55f}, concDock, 1.0f, 0.3f, 0.68f, 0.92f, false, trim);
+    mb.addBox({ 0.255f, 0.00f,  0.46f}, { 0.48f,  0.12f,  0.55f}, concDock, 1.0f, 0.3f, 0.68f, 0.92f, false, trim);
+    mb.addBox({-0.46f,  0.00f, -0.55f}, { 0.46f,  0.12f, -0.46f}, concDock, 3.0f, 0.3f, 0.68f, 0.92f, false, trim);
+    mb.addBox({-0.492f, 0.00f, -0.468f}, {-0.476f, 0.11f, 0.468f}, concBase, 2.0f, 0.4f, 0.66f, 0.88f, false, trim);
+    mb.addBox({ 0.476f, 0.00f, -0.468f}, { 0.492f, 0.11f, 0.468f}, concBase, 2.0f, 0.4f, 0.66f, 0.88f, false, trim);
 
-    // Yellow safety dock lip stripe + concrete side access stairs
-    mb.addBox({-0.46f, 0.10f,  0.542f}, {0.46f, 0.125f,  0.556f}, safetyYellow, 4.0f, 0.1f, 0.85f, 0.96f, false);
-    mb.addBox({-0.46f, 0.10f, -0.556f}, {0.46f, 0.125f, -0.542f}, safetyYellow, 4.0f, 0.1f, 0.85f, 0.96f, false);
-    mb.addBox({ 0.46f, 0.00f,  0.47f}, {0.52f, 0.06f,  0.54f}, concDock * 0.92f, 0.5f, 0.2f, 0.72f, 0.90f, false);
-    mb.addBox({-0.52f, 0.00f,  0.47f}, {-0.46f, 0.06f, 0.54f}, concDock * 0.92f, 0.5f, 0.2f, 0.72f, 0.90f, false);
+    // Yellow safety dock lip stripes + concrete side access stairs
+    mb.addBox({-0.48f,  0.10f,  0.542f}, {-0.255f, 0.125f,  0.556f}, safetyYellow, 1.5f, 0.1f, 0.85f, 0.96f, false, trim);
+    mb.addBox({ 0.255f, 0.10f,  0.542f}, { 0.48f,  0.125f,  0.556f}, safetyYellow, 1.5f, 0.1f, 0.85f, 0.96f, false, trim);
+    mb.addBox({-0.46f,  0.10f, -0.556f}, { 0.46f,  0.125f, -0.542f}, safetyYellow, 4.0f, 0.1f, 0.85f, 0.96f, false, trim);
+    mb.addBox({ 0.46f,  0.00f,  0.47f},  { 0.52f,  0.06f,   0.54f},  concDock * 0.92f, 0.5f, 0.2f, 0.72f, 0.90f, false, trim);
+    mb.addBox({-0.52f,  0.00f,  0.47f},  {-0.46f,  0.06f,   0.54f},  concDock * 0.92f, 0.5f, 0.2f, 0.72f, 0.90f, false, trim);
 
-    // Main corrugated steel warehouse hall + lower concrete kick-wall & industrial blue-steel accent band
-    mb.addBox({-0.485f, 0.11f, -0.46f}, {0.485f, 0.22f, 0.46f}, concBase * 1.04f, 4.0f, 0.5f, 0.72f, 0.94f, false);
-    mb.addBox({-0.48f,  0.22f, -0.46f}, {0.48f,  0.74f, 0.46f}, wallCol, 5.0f, 2.0f, 0.76f, 0.97f, false);
-    mb.addBox({-0.488f, 0.60f, -0.468f}, {0.488f, 0.66f, 0.468f}, wallBand, 5.0f, 0.3f, 0.78f, 0.96f, false);
+    // Walk-in wide-open drive-through warehouse freight bay (y in [0, 0.42], doorHalfW = 0.24, theme = 3!)
+    addExteriorGroundFloorWalls(mb, -0.48f, 0.48f, -0.46f, 0.46f, 0.440f, 0.00f, 0.420f, 0.24f,
+                                wallCol, 4.0f, 4.0f, 1.2f, trim, safetyYellow * 0.92f, 0.74f, 0.95f);
+    addWalkInGroundFloor(mb, -0.460f, 0.460f, -0.440f, 0.440f, 0.00f, 0.420f, 0.24f,
+                         {0.56f, 0.58f, 0.60f}, {0.78f, 0.80f, 0.82f}, {0.48f, 0.50f, 0.54f}, 3);
+
+    // Upper corrugated steel warehouse hall (y in [0.422, 0.74]) + industrial blue-steel accent band
+    mb.addBox({-0.48f,  0.422f, -0.46f}, {0.48f,  0.74f, 0.46f}, wallCol, 5.0f, 1.2f, 0.78f, 0.97f, false, trim);
+    mb.addBox({-0.488f, 0.60f, -0.468f}, {0.488f, 0.66f, 0.468f}, wallBand, 5.0f, 0.3f, 0.78f, 0.96f, false, trim);
 
     // Upper clerestory industrial strip windows along side walls
-    mb.addBox({-0.490f, 0.67f, -0.38f}, {-0.478f, 0.73f, 0.38f}, clerestoryGlass, 4.0f, 0.3f, 0.82f, 0.98f, false);
-    mb.addBox({ 0.478f, 0.67f, -0.38f}, { 0.490f, 0.73f, 0.38f}, clerestoryGlass, 4.0f, 0.3f, 0.82f, 0.98f, false);
+    mb.addBox({-0.490f, 0.67f, -0.38f}, {-0.478f, 0.73f, 0.38f}, clerestoryGlass, 4.0f, 0.3f, 0.82f, 0.98f, false, trim);
+    mb.addBox({ 0.478f, 0.67f, -0.38f}, { 0.490f, 0.73f, 0.38f}, clerestoryGlass, 4.0f, 0.3f, 0.82f, 0.98f, false, trim);
 
-    // Heavy external structural steel I-beam pilasters along all 4 sides
+    // Heavy external structural steel I-beam pilasters along sides & rear + flanking front drive-in bay
     for (float z : {-0.44f, -0.22f, 0.0f, 0.22f, 0.44f}) {
-        mb.addBox({-0.502f, 0.11f, z - 0.018f}, {-0.476f, 0.75f, z + 0.018f}, steelRib, 0.2f, 2.0f, 0.70f, 0.96f, false);
-        mb.addBox({ 0.476f, 0.11f, z - 0.018f}, { 0.502f, 0.75f, z + 0.018f}, steelRib, 0.2f, 2.0f, 0.70f, 0.96f, false);
+        mb.addBox({-0.502f, 0.00f, z - 0.018f}, {-0.476f, 0.75f, z + 0.018f}, steelRib, 0.2f, 2.0f, 0.70f, 0.96f, false, trim);
+        mb.addBox({ 0.476f, 0.00f, z - 0.018f}, { 0.502f, 0.75f, z + 0.018f}, steelRib, 0.2f, 2.0f, 0.70f, 0.96f, false, trim);
+    }
+    for (float x : {-0.46f, -0.255f, 0.255f, 0.46f}) {
+        mb.addBox({x - 0.016f, 0.00f,  0.455f}, {x + 0.016f, 0.75f,  0.480f}, steelRib, 0.2f, 2.0f, 0.70f, 0.96f, false, trim);
     }
     for (float x : {-0.46f, -0.23f, 0.0f, 0.23f, 0.46f}) {
-        mb.addBox({x - 0.016f, 0.11f,  0.455f}, {x + 0.016f, 0.75f,  0.480f}, steelRib, 0.2f, 2.0f, 0.70f, 0.96f, false);
-        mb.addBox({x - 0.016f, 0.11f, -0.480f}, {x + 0.016f, 0.75f, -0.455f}, steelRib, 0.2f, 2.0f, 0.70f, 0.96f, false);
+        mb.addBox({x - 0.016f, 0.11f, -0.480f}, {x + 0.016f, 0.75f, -0.455f}, steelRib, 0.2f, 2.0f, 0.70f, 0.96f, false, trim);
     }
 
-    // 4 Wide Recessed Ribbed Steel Roll-Up Loading Bay Doors (Front + Rear) + Rubber Dock Bumpers!
+    // Rolled-up steel shutter header box above the wide open +Z drive-in bay + outer side bay doors + rear bay doors!
+    mb.addBox({-0.25f, 0.42f, 0.456f}, {0.25f, 0.49f, 0.490f}, bayDoor * 1.15f, 2.0f, 0.3f, 0.74f, 0.92f, true, trim);
+    for (float bx : {-0.365f, 0.365f}) {
+        mb.addBox({bx - 0.075f, 0.12f, 0.452f}, {bx + 0.075f, 0.45f, 0.474f}, bayDoor, 1.0f, 1.6f, 0.58f, 0.84f, false, trim);
+        mb.addBox({bx - 0.082f, 0.45f, 0.455f}, {bx + 0.082f, 0.475f, 0.484f}, safetyYellow * 0.92f, 0.8f, 0.1f, 0.80f, 0.95f, false, trim);
+        mb.addBox({bx - 0.070f, 0.04f, 0.545f}, {bx - 0.046f, 0.115f, 0.564f}, bumperCol, 0.2f, 0.2f, 0.65f, 0.88f, false, trim);
+        mb.addBox({bx + 0.046f, 0.04f, 0.545f}, {bx + 0.070f, 0.115f, 0.564f}, bumperCol, 0.2f, 0.2f, 0.65f, 0.88f, false, trim);
+    }
     for (float bx : {-0.345f, -0.115f, 0.115f, 0.345f}) {
-        // Front bay door + horizontal rib trim + rubber truck bumpers
-        mb.addBox({bx - 0.088f, 0.12f,  0.452f}, {bx + 0.088f, 0.47f,  0.474f}, bayDoor, 1.0f, 1.8f, 0.58f, 0.84f, false);
-        mb.addBox({bx - 0.095f, 0.47f,  0.455f}, {bx + 0.095f, 0.495f, 0.484f}, safetyYellow * 0.92f, 0.8f, 0.1f, 0.80f, 0.95f, false);
-        mb.addBox({bx - 0.082f, 0.04f,  0.545f}, {bx - 0.056f, 0.115f, 0.564f}, bumperCol, 0.2f, 0.2f, 0.65f, 0.88f, false);
-        mb.addBox({bx + 0.056f, 0.04f,  0.545f}, {bx + 0.082f, 0.115f, 0.564f}, bumperCol, 0.2f, 0.2f, 0.65f, 0.88f, false);
-        // Rear bay door + rubber bumpers
-        mb.addBox({bx - 0.088f, 0.12f, -0.474f}, {bx + 0.088f, 0.47f, -0.452f}, bayDoor, 1.0f, 1.8f, 0.58f, 0.84f, false);
-        mb.addBox({bx - 0.095f, 0.47f, -0.484f}, {bx + 0.095f, 0.495f, -0.455f}, safetyYellow * 0.92f, 0.8f, 0.1f, 0.80f, 0.95f, false);
-        mb.addBox({bx - 0.082f, 0.04f, -0.564f}, {bx - 0.056f, 0.115f, -0.545f}, bumperCol, 0.2f, 0.2f, 0.65f, 0.88f, false);
-        mb.addBox({bx + 0.056f, 0.04f, -0.564f}, {bx + 0.082f, 0.115f, -0.545f}, bumperCol, 0.2f, 0.2f, 0.65f, 0.88f, false);
+        mb.addBox({bx - 0.088f, 0.12f, -0.474f}, {bx + 0.088f, 0.47f, -0.452f}, bayDoor, 1.0f, 1.8f, 0.58f, 0.84f, false, trim);
+        mb.addBox({bx - 0.095f, 0.47f, -0.484f}, {bx + 0.095f, 0.495f, -0.455f}, safetyYellow * 0.92f, 0.8f, 0.1f, 0.80f, 0.95f, false, trim);
+        mb.addBox({bx - 0.082f, 0.04f, -0.564f}, {bx - 0.056f, 0.115f, -0.545f}, bumperCol, 0.2f, 0.2f, 0.65f, 0.88f, false, trim);
+        mb.addBox({bx + 0.056f, 0.04f, -0.564f}, {bx + 0.082f, 0.115f, -0.545f}, bumperCol, 0.2f, 0.2f, 0.65f, 0.88f, false, trim);
     }
 
-    // Cantilevered corrugated steel rain canopies over front & rear loading docks + diagonal steel tie-rods
-    mb.addBox({-0.46f, 0.50f,  0.46f}, {0.46f, 0.54f,  0.565f}, steelRib, 3.0f, 0.3f, 0.76f, 0.96f, true);
-    mb.addBox({-0.46f, 0.50f, -0.565f}, {0.46f, 0.54f, -0.46f}, steelRib, 3.0f, 0.3f, 0.76f, 0.96f, true);
+    // Cantilevered corrugated steel rain canopies over front & rear loading docks
+    mb.addBox({-0.46f, 0.50f,  0.46f}, {0.46f, 0.54f,  0.565f}, steelRib, 3.0f, 0.3f, 0.76f, 0.96f, true, trim);
+    mb.addBox({-0.46f, 0.50f, -0.565f}, {0.46f, 0.54f, -0.46f}, steelRib, 3.0f, 0.3f, 0.76f, 0.96f, true, trim);
 
     // 3-Bay Sawtooth Industrial Skylight Roof
     for (int i = 0; i < 3; ++i) {
@@ -901,67 +1390,74 @@ MeshData buildWarehouseBuilding() {
         float yBase = 0.74f, yPeak = 0.98f;
         float x0 = -0.49f, x1 = 0.49f;
         mb.addQuad({x0, yBase, z0}, {x1, yBase, z0}, {x1, yPeak, zPeak}, {x0, yPeak, zPeak},
-                   {0,0}, {3,0}, {3,0.5f}, {0,0.5f}, {0.36f, 0.48f, 0.58f}, 0.86f, 0.86f, 1.0f, 1.0f);
+                   {0,0}, {3,0}, {3,0.5f}, {0,0.5f}, {0.36f, 0.48f, 0.58f}, 0.86f, 0.86f, 1.0f, 1.0f, Vec3(0.0f), trim);
         mb.addQuad({x0, yPeak, zPeak}, {x1, yPeak, zPeak}, {x1, yBase, z1}, {x0, yBase, z1},
-                   {0,0}, {3,0}, {3,1.0f}, {0,1.0f}, roofMetal, 1.0f, 1.0f, 0.86f, 0.86f);
-        mb.addTri({x0, yBase, z0}, {x0, yPeak, zPeak}, {x0, yBase, z1}, {0,0}, {0.2f,1}, {1,0}, wallCol * 0.9f, 0.84f, 0.98f, 0.84f, {-1,0,0});
-        mb.addTri({x1, yBase, z0}, {x1, yBase, z1}, {x1, yPeak, zPeak}, {0,0}, {1,0}, {0.2f,1}, wallCol * 0.9f, 0.84f, 0.84f, 0.98f, {1,0,0});
+                   {0,0}, {3,0}, {3,1.0f}, {0,1.0f}, roofMetal, 1.0f, 1.0f, 0.86f, 0.86f, Vec3(0.0f), trim);
+        mb.addTri({x0, yBase, z0}, {x0, yPeak, zPeak}, {x0, yBase, z1}, {0,0}, {0.2f,1}, {1,0}, wallCol * 0.9f, 0.84f, 0.98f, 0.84f, {-1,0,0}, trim);
+        mb.addTri({x1, yBase, z0}, {x1, yBase, z1}, {x1, yPeak, zPeak}, {0,0}, {1,0}, {0.2f,1}, wallCol * 0.9f, 0.84f, 0.84f, 0.98f, {1,0,0}, trim);
     }
 
     // Rooftop Industrial HVAC Chiller Units & Cylindrical Turbine Exhaust Vents
-    mb.addBox({-0.32f, 0.84f, -0.06f}, {-0.18f, 0.97f, 0.08f}, hvacGrey, 1.0f, 0.6f, 0.80f, 0.96f, false);
-    mb.addBox({ 0.18f, 0.84f,  0.22f}, { 0.32f, 0.97f, 0.36f}, hvacGrey, 1.0f, 0.6f, 0.80f, 0.96f, false);
+    mb.addBox({-0.32f, 0.84f, -0.06f}, {-0.18f, 0.97f, 0.08f}, hvacGrey, 1.0f, 0.6f, 0.80f, 0.96f, false, trim);
+    mb.addBox({ 0.18f, 0.84f,  0.22f}, { 0.32f, 0.97f, 0.36f}, hvacGrey, 1.0f, 0.6f, 0.80f, 0.96f, false, trim);
     for (float vx : {-0.26f, 0.0f, 0.26f}) {
-        mb.addCylinder({vx, 0.86f, -0.28f}, {vx, 1.00f, -0.28f}, 0.028f, 0.036f, 10, hvacGrey * 0.92f, true, true, 0.82f, 0.98f);
+        mb.addCylinder({vx, 0.86f, -0.28f}, {vx, 1.00f, -0.28f}, 0.028f, 0.036f, 10, hvacGrey * 0.92f, true, true, 0.82f, 0.98f, 1.0f, trim, trim);
     }
     return std::move(mb.data);
 }
 
 // ============================================================================
-// 2b. BankBuilding: Grand Neoclassical Financial Bank (+Z Portico, Fluted Columns, Pediment!)
+// 2c. BankBuilding: Grand Neoclassical Financial Bank (+Z Portico, Walk-In Vault Hall!)
 // ============================================================================
 MeshData buildBankBuilding() {
     MeshBuilder mb;
     const Vec3 marbleMain{1.0f, 0.98f, 0.95f};
     const Vec3 marbleStone{0.88f, 0.86f, 0.82f};
     const Vec3 brassGold{0.86f, 0.70f, 0.34f};
-    const Vec3 darkPortal{0.18f, 0.20f, 0.24f};
     const Vec4 trim = solidTrimBone();
 
-    // Grand 3-stepped granite entry plinth (solid trim, clean non-coplanar steps!)
-    mb.addBox({-0.50f, 0.000f, -0.46f}, {0.50f, 0.034f, 0.50f}, marbleStone * 0.88f, 2.0f, 0.2f, 0.65f, 0.88f, false, trim);
-    mb.addBox({-0.49f, 0.035f, -0.46f}, {0.49f, 0.069f, 0.46f}, marbleStone * 0.92f, 2.0f, 0.2f, 0.72f, 0.92f, false, trim);
-    mb.addBox({-0.48f, 0.070f, -0.46f}, {0.48f, 0.104f, 0.42f}, marbleStone * 0.96f, 2.0f, 0.2f, 0.80f, 0.96f, false, trim);
+    // Flush grand granite portico terrace floor (y = 0..0.015 so player walks straight through columns & doors!)
+    mb.addBox({-0.50f, 0.000f, 0.25f}, {0.50f, 0.016f, 0.50f}, marbleStone * 0.94f, 2.0f, 0.5f, 0.76f, 0.96f, false, trim);
+    // Flanking stepped plinth wings on outer left & right sides (outside doorway corridor!)
+    for (float sx : {-1.0f, 1.0f}) {
+        float x0 = (sx < 0.0f) ? -0.495f : 0.195f;
+        float x1 = (sx < 0.0f) ? -0.195f : 0.495f;
+        mb.addBox({x0, 0.016f, 0.26f}, {x1, 0.068f, 0.44f}, marbleStone * 0.96f, 1.0f, 0.2f, 0.76f, 0.94f, false, trim);
+    }
 
-    // Main bank hall body with crisp 2x1 MarbleStorefront showcase windows (cubemap interior mapped!)
-    mb.addArchitecturalBox({-0.46f, 0.106f, -0.45f}, {0.46f, 0.758f, 0.26f}, marbleMain, 2.0f, 2.0f, 1.0f, 0.78f, 0.98f);
+    // Walk-in Grand Marble Bank Hall & Vault Interior (y in [0, 0.34], doorHalfW = 0.16, theme = 2!)
+    addExteriorGroundFloorWalls(mb, -0.46f, 0.46f, -0.45f, 0.26f, 0.240f, 0.00f, 0.340f, 0.16f,
+                                marbleMain, 2.0f, 2.0f, 0.5f, rigidBone(), brassGold, 0.76f, 0.96f);
+    addWalkInGroundFloor(mb, -0.440f, 0.440f, -0.430f, 0.240f, 0.00f, 0.340f, 0.16f,
+                         {0.84f, 0.82f, 0.78f}, {0.94f, 0.92f, 0.88f}, {0.98f, 0.97f, 0.95f}, 2);
+
+    // Upper bank hall body with crisp MarbleStorefront showcase windows (y in [0.342, 0.758])
+    mb.addArchitecturalBox({-0.46f, 0.342f, -0.45f}, {0.46f, 0.758f, 0.26f}, marbleMain, 2.0f, 2.0f, 0.5f, 0.80f, 0.98f);
 
     // Side pilasters anchored into bank wall (solid trim -> NEVER triggers windows!)
     for (float sz : {-0.43f, -0.14f, 0.14f, 0.24f}) {
-        mb.addBox({-0.488f, 0.106f, sz - 0.025f}, {-0.440f, 0.758f, sz + 0.025f}, marbleStone, 0.2f, 1.5f, 0.76f, 0.98f, false, trim);
-        mb.addBox({ 0.440f, 0.106f, sz - 0.025f}, { 0.488f, 0.758f, sz + 0.025f}, marbleStone, 0.2f, 1.5f, 0.76f, 0.98f, false, trim);
+        mb.addBox({-0.488f, 0.00f, sz - 0.025f}, {-0.440f, 0.758f, sz + 0.025f}, marbleStone, 0.2f, 1.5f, 0.76f, 0.98f, false, trim);
+        mb.addBox({ 0.440f, 0.00f, sz - 0.025f}, { 0.488f, 0.758f, sz + 0.025f}, marbleStone, 0.2f, 1.5f, 0.76f, 0.98f, false, trim);
     }
 
-    // Grand entry doorway anchored cleanly into +Z facade (solid trim, zero gap!)
-    mb.addBox({-0.14f, 0.107f, 0.245f}, {0.14f, 0.454f, 0.295f}, darkPortal, 0.5f, 0.8f, 0.60f, 0.85f, false, trim);
-    mb.addBox({-0.155f, 0.456f, 0.245f}, {0.155f, 0.495f, 0.315f}, brassGold, 0.6f, 0.2f, 0.88f, 1.0f, true, trim);
-    mb.addBox({-0.012f, 0.107f, 0.295f}, {0.012f, 0.454f, 0.312f}, brassGold, 0.1f, 0.6f, 0.82f, 0.98f, false, trim);
+    // Ornate brass entrance header architrave above open doorway
+    mb.addBox({-0.185f, 0.340f, 0.245f}, {0.185f, 0.382f, 0.310f}, brassGold, 0.8f, 0.2f, 0.88f, 1.0f, true, trim);
 
-    // 6 Monumental Fluted Classical Stone Columns along the +Z Portico (solid trim)
-    const float colXs[6] = {-0.40f, -0.24f, -0.095f, 0.095f, 0.24f, 0.40f};
+    // 6 Monumental Fluted Classical Stone Columns along the +Z Portico (spaced cleanly outside +/-0.16 entrance!)
+    const float colXs[6] = {-0.42f, -0.31f, -0.205f, 0.205f, 0.31f, 0.42f};
     for (float cx : colXs) {
         std::vector<MeshBuilder::LathePt> colProf = {
-            {0.106f, 0.044f, marbleStone * 0.92f, 0.70f},
-            {0.135f, 0.042f, marbleStone * 0.96f, 0.78f},
-            {0.155f, 0.034f, marbleMain,          0.84f},
-            {0.440f, 0.032f, marbleMain,          0.92f},
-            {0.690f, 0.028f, marbleMain,          0.96f},
-            {0.720f, 0.038f, marbleStone,         0.98f},
-            {0.755f, 0.046f, marbleStone,         1.00f}
+            {0.068f, 0.042f, marbleStone * 0.92f, 0.70f},
+            {0.105f, 0.040f, marbleStone * 0.96f, 0.78f},
+            {0.130f, 0.032f, marbleMain,          0.84f},
+            {0.440f, 0.030f, marbleMain,          0.92f},
+            {0.690f, 0.026f, marbleMain,          0.96f},
+            {0.720f, 0.036f, marbleStone,         0.98f},
+            {0.755f, 0.044f, marbleStone,         1.00f}
         };
         mb.addLathe(colProf, 14, false, {cx, 0.0f, 0.37f}, true, trim);
-        mb.addBox({cx - 0.048f, 0.106f, 0.322f}, {cx + 0.048f, 0.135f, 0.418f}, marbleStone, 0.2f, 0.2f, 0.70f, 0.90f, false, trim);
-        mb.addBox({cx - 0.050f, 0.735f, 0.320f}, {cx + 0.050f, 0.758f, 0.420f}, marbleStone, 0.2f, 0.2f, 0.90f, 1.0f, true, trim);
+        mb.addBox({cx - 0.044f, 0.068f, 0.326f}, {cx + 0.044f, 0.105f, 0.414f}, marbleStone, 0.2f, 0.2f, 0.70f, 0.90f, false, trim);
+        mb.addBox({cx - 0.046f, 0.735f, 0.324f}, {cx + 0.046f, 0.758f, 0.416f}, marbleStone, 0.2f, 0.2f, 0.90f, 1.0f, true, trim);
     }
 
     // Monumental Entablature & Carved Cornice (solid trim, clean non-coplanar Y!)
@@ -987,7 +1483,7 @@ MeshData buildBankBuilding() {
 }
 
 // ============================================================================
-// 2c. JewelryStore: Upscale Luxury Boutique with Showcase Windows & Designer Canopy (+Z)
+// 2d. JewelryStore: Upscale Luxury Boutique with Walk-In Showroom & Designer Canopy (+Z)
 // ============================================================================
 MeshData buildJewelryStore() {
     MeshBuilder mb;
@@ -997,23 +1493,27 @@ MeshData buildJewelryStore() {
     const Vec3 canopyVelvet{0.14f, 0.18f, 0.28f};
     const Vec4 trim = solidTrimBone();
 
-    // Polished dark onyx granite base plinth (solid trim)
-    mb.addBox({-0.50f, 0.00f, -0.48f}, {0.50f, 0.108f, 0.46f}, onyxTrim, 2.0f, 0.3f, 0.62f, 0.88f, false, trim);
+    // Walk-in Luxury Jewelry Boutique Showroom (y in [0, 0.34], doorHalfW = 0.16, theme = 2!)
+    addExteriorGroundFloorWalls(mb, -0.48f, 0.48f, -0.46f, 0.42f, 0.400f, 0.00f, 0.340f, 0.16f,
+                                marbleBody, 2.0f, 2.0f, 0.5f, rigidBone(), goldTrim, 0.76f, 0.96f);
+    addWalkInGroundFloor(mb, -0.460f, 0.460f, -0.440f, 0.400f, 0.00f, 0.340f, 0.16f,
+                         {0.24f, 0.25f, 0.28f}, {0.96f, 0.94f, 0.90f}, {0.98f, 0.97f, 0.96f}, 2);
 
-    // Main luxury boutique structure (clean MarbleStorefront showcase windows!)
-    mb.addArchitecturalBox({-0.48f, 0.110f, -0.46f}, {0.48f, 0.898f, 0.42f}, marbleBody, 2.0f, 2.0f, 1.0f, 0.78f, 0.98f);
+    // Upper luxury boutique facade (y in [0.342, 0.898], clean MarbleStorefront windows!)
+    mb.addArchitecturalBox({-0.48f, 0.342f, -0.46f}, {0.48f, 0.898f, 0.42f}, marbleBody, 2.0f, 2.0f, 0.5f, 0.80f, 0.98f);
 
-    // Twin protruding showcase bay windows anchored deeply into wall (z=0.400..0.482 -> clean 1.1m projection, zero Z-fighting!)
-    for (float sx : {-0.285f, 0.285f}) {
-        mb.addArchitecturalBox({sx - 0.142f, 0.132f, 0.400f}, {sx + 0.142f, 0.542f, 0.482f}, marbleBody, 1.0f, 0.5f, 0.5f, 0.82f, 0.98f);
-        mb.addBox({sx - 0.152f, 0.111f, 0.400f}, {sx + 0.152f, 0.131f, 0.494f}, goldTrim, 0.5f, 0.1f, 0.86f, 1.0f, true, trim);
-        mb.addBox({sx - 0.152f, 0.543f, 0.400f}, {sx + 0.152f, 0.574f, 0.494f}, goldTrim, 0.5f, 0.1f, 0.90f, 1.0f, true, trim);
+    // Twin protruding showcase bay windows flanking the open entrance (cleanly outside +/-0.16 doorway!)
+    for (float sx : {-0.325f, 0.325f}) {
+        mb.addBox({sx - 0.130f, 0.00f, 0.405f}, {sx + 0.130f, 0.110f, 0.492f}, onyxTrim, 0.5f, 0.2f, 0.66f, 0.88f, false, trim);
+        mb.addArchitecturalBox({sx - 0.120f, 0.132f, 0.405f}, {sx + 0.120f, 0.542f, 0.482f}, marbleBody, 1.0f, 0.5f, 0.5f, 0.82f, 0.98f);
+        mb.addBox({sx - 0.130f, 0.111f, 0.405f}, {sx + 0.130f, 0.131f, 0.494f}, goldTrim, 0.5f, 0.1f, 0.86f, 1.0f, true, trim);
+        mb.addBox({sx - 0.130f, 0.543f, 0.405f}, {sx + 0.130f, 0.574f, 0.494f}, goldTrim, 0.5f, 0.1f, 0.90f, 1.0f, true, trim);
     }
 
-    // Polished marble corner & vestibule pilasters (solid trim, anchored into wall!)
-    for (float px : {-0.474f, -0.102f, 0.102f, 0.474f}) {
-        mb.addBox({px - 0.026f, 0.111f, 0.400f}, {px + 0.026f, 0.600f, 0.498f}, onyxTrim * 1.3f, 0.2f, 1.0f, 0.76f, 0.96f, false, trim);
-        mb.addBox({px - 0.032f, 0.601f, 0.400f}, {px + 0.032f, 0.635f, 0.506f}, goldTrim, 0.2f, 0.1f, 0.90f, 1.0f, true, trim);
+    // Polished onyx/marble corner & vestibule pilasters framing entrance (cleanly outside +/-0.16!)
+    for (float px : {-0.474f, -0.184f, 0.184f, 0.474f}) {
+        mb.addBox({px - 0.024f, 0.00f, 0.405f}, {px + 0.024f, 0.600f, 0.498f}, onyxTrim * 1.3f, 0.2f, 1.0f, 0.76f, 0.96f, false, trim);
+        mb.addBox({px - 0.030f, 0.601f, 0.405f}, {px + 0.030f, 0.635f, 0.506f}, goldTrim, 0.2f, 0.1f, 0.90f, 1.0f, true, trim);
     }
 
     // Sculpted curved designer awning canopy over the +Z entrance (solid trim)
@@ -1041,7 +1541,7 @@ MeshData buildJewelryStore() {
 }
 
 // ============================================================================
-// 2d. CornerStore: Neighborhood Bodega / Cafe with Striped Awning & AC Unit (+Z)
+// 2e. CornerStore: Neighborhood Bodega / Cafe with Walk-In Shop & Striped Awning (+Z)
 // ============================================================================
 MeshData buildCornerStore() {
     MeshBuilder mb;
@@ -1050,14 +1550,16 @@ MeshData buildCornerStore() {
     const Vec3 awningA{0.82f, 0.18f, 0.16f};
     const Vec3 awningB{0.96f, 0.95f, 0.92f};
     const Vec3 signBg{0.14f, 0.24f, 0.38f};
-    const Vec3 doorDark{0.18f, 0.22f, 0.26f};
     const Vec4 trim = solidTrimBone();
 
-    mb.addBox({-0.49f, 0.00f, -0.48f}, {0.49f, 0.118f, 0.46f}, {0.52f, 0.50f, 0.48f}, 2.0f, 0.3f, 0.62f, 0.86f, false, trim);
-    mb.addArchitecturalBox({-0.48f, 0.120f, -0.46f}, {0.48f, 0.838f, 0.44f}, wallCol, 2.0f, 2.0f, 1.0f, 0.76f, 0.96f);
+    // Walk-in Neighborhood Corner Store Shop Floor (y in [0, 0.34], doorHalfW = 0.16, theme = 2!)
+    addExteriorGroundFloorWalls(mb, -0.48f, 0.48f, -0.46f, 0.44f, 0.420f, 0.00f, 0.340f, 0.16f,
+                                wallCol, 2.0f, 2.0f, 0.5f, rigidBone(), signBg * 1.4f, 0.74f, 0.95f);
+    addWalkInGroundFloor(mb, -0.460f, 0.460f, -0.440f, 0.420f, 0.00f, 0.340f, 0.16f,
+                         {0.82f, 0.78f, 0.72f}, {0.96f, 0.94f, 0.88f}, {0.98f, 0.97f, 0.95f}, 2);
 
-    // Entry door anchored into +Z wall (solid trim)
-    mb.addBox({0.06f, 0.122f, 0.425f}, {0.28f, 0.558f, 0.472f}, doorDark, 0.4f, 0.8f, 0.65f, 0.88f, false, trim);
+    // Upper storefront facade (y in [0.342, 0.838])
+    mb.addArchitecturalBox({-0.48f, 0.342f, -0.46f}, {0.48f, 0.838f, 0.44f}, wallCol, 2.0f, 2.0f, 0.5f, 0.78f, 0.96f);
 
     // Striped slanted neighborhood storefront awning (solid trim)
     for (int s = 0; s < 8; ++s) {
@@ -4289,9 +4791,17 @@ MeshData buildPoliceStation() {
     const Vec3 padWhite{0.94f, 0.95f, 0.97f};
     const Vec4 trim = solidTrimBone();
 
-    // 1. Granite civic plinth base + recessed main 3-story precinct block (with window material on upper walls!)
-    mb.addBox({-0.50f, 0.00f, -0.50f}, {0.50f, 0.12f, 0.50f}, stoneBase, 3.0f, 0.6f, 0.68f, 0.92f, false, trim);
-    mb.addArchitecturalBox({-0.48f, 0.12f, -0.46f}, {0.48f, 0.84f, 0.42f}, stoneLight, 3.0f, 3.0f, 2.0f, 0.76f, 0.98f, false);
+    // 1. Walk-in Furnished Police HQ Precinct Lobby (y in [0, 0.30], doorHalfW = 0.15, theme = 4!)
+    addExteriorGroundFloorWalls(mb, -0.48f, 0.48f, -0.46f, 0.42f, 0.400f, 0.00f, 0.300f, 0.15f,
+                                stoneLight, 3.0f, 3.0f, 0.7f, rigidBone(), policeNavy, 0.74f, 0.96f);
+    addWalkInGroundFloor(mb, -0.460f, 0.460f, -0.440f, 0.400f, 0.00f, 0.300f, 0.15f,
+                         {0.46f, 0.49f, 0.54f}, {0.90f, 0.91f, 0.93f}, {0.96f, 0.97f, 0.98f}, 4);
+    // Exterior granite plinth skirt wrapping sides/back & front flanks (cleanly outside +/-0.15 doorway!)
+    mb.addBox({-0.50f, 0.00f, -0.50f}, {-0.478f, 0.11f, 0.46f}, stoneBase, 2.0f, 0.5f, 0.68f, 0.92f, false, trim);
+    mb.addBox({ 0.478f, 0.00f, -0.50f}, { 0.50f,  0.11f, 0.46f}, stoneBase, 2.0f, 0.5f, 0.68f, 0.92f, false, trim);
+    mb.addBox({-0.48f, 0.00f, -0.50f}, { 0.48f,  0.11f, -0.458f}, stoneBase, 2.0f, 0.5f, 0.68f, 0.92f, false, trim);
+    // Upper 2-story precinct block (y in [0.302, 0.84], exterior windows intact!)
+    mb.addArchitecturalBox({-0.48f, 0.302f, -0.46f}, {0.48f, 0.84f, 0.42f}, stoneLight, 3.0f, 3.0f, 1.5f, 0.78f, 0.98f, false);
 
     // 2. Iconic dark-navy Police Precinct frieze band & overhanging civic cornice around entire roofline
     mb.addBox({-0.50f, 0.83f, -0.49f}, {0.50f, 0.93f, 0.45f}, policeNavy, 4.0f, 0.5f, 0.80f, 0.98f, true, trim);
@@ -4299,20 +4809,14 @@ MeshData buildPoliceStation() {
     // Crisp bright cobalt-blue police stripe running along the upper fascia
     mb.addBox({-0.505f, 0.865f, -0.495f}, {0.505f, 0.895f, 0.455f}, policeBlue, 4.0f, 0.2f, 0.92f, 1.00f, true, trim);
 
-    // 3. Grand Front Portico (+Z face): wide concrete steps, 4 fluted civic columns, portico canopy & golden star shield crest!
-    mb.addBox({-0.28f, 0.00f, 0.42f}, {0.28f, 0.04f, 0.54f}, stoneBase * 1.12f, 2.0f, 0.3f, 0.74f, 0.96f, false, trim);
-    mb.addBox({-0.25f, 0.04f, 0.42f}, {0.25f, 0.08f, 0.51f}, stoneBase * 1.18f, 2.0f, 0.3f, 0.78f, 0.98f, false, trim);
-    mb.addBox({-0.22f, 0.08f, 0.42f}, {0.22f, 0.12f, 0.48f}, stoneLight * 0.96f, 2.0f, 0.3f, 0.82f, 1.00f, false, trim);
-    // Double glass precinct entry doors & frame
-    mb.addBox({-0.14f, 0.12f, 0.415f}, {0.14f, 0.44f, 0.445f}, darkSteel, 1.0f, 1.0f, 0.70f, 0.92f, false, trim);
-    mb.addBox({-0.11f, 0.14f, 0.440f}, {-0.01f, 0.41f, 0.452f}, {0.14f, 0.24f, 0.36f}, 0.5f, 1.0f, 0.80f, 0.96f, false, trim);
-    mb.addBox({ 0.01f, 0.14f, 0.440f}, { 0.11f, 0.41f, 0.452f}, {0.14f, 0.24f, 0.36f}, 0.5f, 1.0f, 0.80f, 0.96f, false, trim);
-    // 4 Civic Portico Columns + Blue-trimmed Portico Roof + Gold Shield Crest
-    for (float cx : {-0.23f, -0.13f, 0.13f, 0.23f}) {
-        mb.addCylinder({cx, 0.12f, 0.475f}, {cx, 0.52f, 0.475f}, 0.022f, 0.019f, 10, stoneLight, false, false, 0.80f, 0.98f, 1.0f, trim, trim);
+    // 3. Grand Front Portico (+Z face): flush walk-in stone terrace, 4 fluted civic columns, portico canopy & golden star shield crest!
+    mb.addBox({-0.29f, 0.00f, 0.42f}, {0.29f, 0.014f, 0.54f}, stoneBase * 1.15f, 2.0f, 0.3f, 0.76f, 0.96f, false, trim);
+    // 4 Civic Portico Columns (spaced cleanly outside +/-0.15 walk-in doorway!) + Blue-trimmed Portico Roof + Gold Shield Crest
+    for (float cx : {-0.26f, -0.175f, 0.175f, 0.26f}) {
+        mb.addCylinder({cx, 0.014f, 0.475f}, {cx, 0.52f, 0.475f}, 0.022f, 0.019f, 10, stoneLight, false, false, 0.80f, 0.98f, 1.0f, trim, trim);
     }
-    mb.addBox({-0.27f, 0.51f, 0.41f}, {0.27f, 0.60f, 0.52f}, policeNavy, 2.0f, 0.4f, 0.84f, 1.00f, true, trim);
-    mb.addBox({-0.28f, 0.59f, 0.405f}, {0.28f, 0.625f, 0.53f}, stoneLight, 2.0f, 0.2f, 0.88f, 1.00f, true, trim);
+    mb.addBox({-0.29f, 0.51f, 0.41f}, {0.29f, 0.60f, 0.52f}, policeNavy, 2.0f, 0.4f, 0.84f, 1.00f, true, trim);
+    mb.addBox({-0.30f, 0.59f, 0.405f}, {0.30f, 0.625f, 0.53f}, stoneLight, 2.0f, 0.2f, 0.88f, 1.00f, true, trim);
     // Golden 5-point Police Shield Emblem centered on portico fascia
     mb.addBox({-0.048f, 0.525f, 0.515f}, {0.048f, 0.585f, 0.536f}, goldBadge, 0.4f, 0.4f, 0.94f, 1.00f, true, trim);
 
@@ -4661,6 +5165,715 @@ MeshData buildBeeHive() {
 }
 
 // ============================================================================
+// 11f. Civic Hospital, EMS Ambulance, Cemetery Landmarks, Tiki Beach Bar,
+//      Beach/Rain Umbrellas & Street/Park Companion Animals (Dog & Cat)
+// ============================================================================
+
+// 1. Hospital (Unit-normalized [-0.5..+0.5] XZ, [0..1] Y):
+//    White-limestone & teal-glass hospital with walk-in furnished ER lobby,
+//    cantilevered ER ambulance canopy, bold red '+' medical crosses, and rooftop helipad!
+MeshData buildHospital() {
+    MeshBuilder mb;
+    const Vec3 stoneWhite{0.94f, 0.96f, 0.97f};
+    const Vec3 stoneTrim{0.84f, 0.88f, 0.90f};
+    const Vec3 medTeal{0.16f, 0.56f, 0.64f};
+    const Vec3 medRed{0.90f, 0.12f, 0.14f};
+    const Vec3 padGrey{0.28f, 0.31f, 0.35f};
+    const Vec3 pureWhite{0.98f, 0.99f, 1.00f};
+    const Vec4 trim = solidTrimBone();
+
+    // Walk-in Furnished ER Clinical Lobby (y in [0, 0.30], doorHalfW = 0.16, theme = 5!)
+    addExteriorGroundFloorWalls(mb, -0.48f, 0.48f, -0.46f, 0.36f, 0.340f, 0.00f, 0.300f, 0.16f,
+                                stoneWhite, 3.0f, 3.0f, 0.7f, rigidBone(), medTeal, 0.76f, 0.96f);
+    addWalkInGroundFloor(mb, -0.460f, 0.460f, -0.440f, 0.340f, 0.00f, 0.300f, 0.16f,
+                         {0.88f, 0.93f, 0.94f}, {0.95f, 0.97f, 0.98f}, {0.98f, 0.99f, 1.00f}, 5);
+
+    // Flush ambulance drive-up apron slab + cantilevered ER Canopy on +Z front (y = 0.275..0.338, z = 0.35..0.54)
+    mb.addBox({-0.38f, 0.00f, 0.36f}, {0.38f, 0.012f, 0.54f}, stoneTrim, 2.0f, 0.5f, 0.78f, 0.96f, false, trim);
+    mb.addBox({-0.35f, 0.278f, 0.35f}, {0.35f, 0.335f, 0.54f}, stoneWhite, 2.5f, 0.4f, 0.84f, 1.0f, true, trim);
+    mb.addBox({-0.355f, 0.295f, 0.532f}, {0.355f, 0.322f, 0.548f}, medRed, 2.0f, 0.15f, 0.92f, 1.0f, true, trim);
+    mb.addBox({-0.355f, 0.276f, 0.35f}, {0.355f, 0.292f, 0.545f}, medTeal, 2.0f, 0.15f, 0.86f, 0.98f, true, trim);
+    // Twin slender white/steel canopy support columns placed wide at +/-0.315 for clear ambulance/walkway access
+    for (float cx : {-0.315f, 0.315f}) {
+        mb.addCylinder({cx, 0.012f, 0.505f}, {cx, 0.278f, 0.505f}, 0.022f, 0.020f, 10, stoneWhite, false, false, 0.80f, 0.98f, 1.0f, trim, trim);
+    }
+
+    // Upper multi-story hospital ward block (y in [0.302, 0.86], crisp exterior ward windows!)
+    mb.addArchitecturalBox({-0.48f, 0.302f, -0.46f}, {0.48f, 0.860f, 0.36f}, stoneWhite, 3.0f, 3.0f, 2.0f, 0.80f, 0.98f, false);
+
+    // Horizontal teal architectural spandrel bands & vertical white limestone corner pilasters
+    mb.addBox({-0.495f, 0.300f, -0.475f}, {0.495f, 0.332f, 0.375f}, medTeal, 3.0f, 0.2f, 0.84f, 0.98f, true, trim);
+    mb.addBox({-0.495f, 0.575f, -0.475f}, {0.495f, 0.602f, 0.375f}, medTeal, 3.0f, 0.2f, 0.86f, 0.98f, true, trim);
+    for (float sx : {-0.475f, 0.475f}) {
+        for (float sz : {-0.455f, 0.355f}) {
+            mb.addBox({sx - 0.024f, 0.00f, sz - 0.024f}, {sx + 0.024f, 0.92f, sz + 0.024f}, stoneTrim, 0.3f, 2.5f, 0.78f, 0.98f, false, trim);
+        }
+    }
+
+    // Crown parapet fascia with teal band + bold raised RED MEDICAL CROSS ('+') on front & sides!
+    mb.addBox({-0.505f, 0.860f, -0.485f}, {0.505f, 0.925f, 0.385f}, stoneWhite, 3.0f, 0.3f, 0.88f, 1.0f, true, trim);
+    mb.addBox({-0.510f, 0.882f, -0.490f}, {0.510f, 0.906f, 0.390f}, medTeal, 3.0f, 0.15f, 0.92f, 1.0f, true, trim);
+    // Front raised white signboard & bold red medical cross '+'
+    mb.addBox({-0.125f, 0.840f, 0.375f}, {0.125f, 0.985f, 0.405f}, pureWhite, 0.8f, 0.6f, 0.92f, 1.0f, true, trim);
+    mb.addBox({-0.024f, 0.858f, 0.402f}, {0.024f, 0.968f, 0.422f}, medRed, 0.2f, 0.6f, 0.96f, 1.0f, true, trim);
+    mb.addBox({-0.068f, 0.896f, 0.402f}, {0.068f, 0.930f, 0.422f}, medRed, 0.6f, 0.2f, 0.96f, 1.0f, true, trim);
+    // Side parapet red medical crosses (+X and -X)
+    for (float sx : {-1.0f, 1.0f}) {
+        float x0 = (sx < 0.0f) ? -0.522f : 0.502f;
+        float x1 = (sx < 0.0f) ? -0.502f : 0.522f;
+        mb.addBox({x0, 0.862f, -0.070f}, {x1, 0.946f, -0.030f}, medRed, 0.2f, 0.5f, 0.95f, 1.0f, true, trim);
+        mb.addBox({x0, 0.890f, -0.105f}, {x1, 0.918f,  0.005f}, medRed, 0.5f, 0.2f, 0.95f, 1.0f, true, trim);
+    }
+
+    // Rooftop Medical Helipad Deck (red ring + crisp white 'H') + Rear Mechanical Penthouse
+    mb.addBox({-0.46f, 0.922f, -0.44f}, {0.46f, 0.936f, 0.34f}, padGrey, 3.0f, 3.0f, 0.88f, 1.0f, false, trim);
+    constexpr int kPadSegs = 20;
+    const float rIn = 0.215f, rOut = 0.255f, py = 0.940f, pcz = 0.04f;
+    for (int i = 0; i < kPadSegs; ++i) {
+        float a0 = (TWO_PI * float(i)) / float(kPadSegs);
+        float a1 = (TWO_PI * float(i + 1)) / float(kPadSegs);
+        Vec3 p0{std::cos(a0) * rIn,  py, pcz + std::sin(a0) * rIn};
+        Vec3 p1{std::cos(a0) * rOut, py, pcz + std::sin(a0) * rOut};
+        Vec3 p2{std::cos(a1) * rOut, py, pcz + std::sin(a1) * rOut};
+        Vec3 p3{std::cos(a1) * rIn,  py, pcz + std::sin(a1) * rIn};
+        mb.addQuad(p0, p1, p2, p3, {0,0}, {1,0}, {1,1}, {0,1}, medRed, 0.96f, 0.96f, 0.96f, 0.96f, {0,1,0}, trim);
+    }
+    mb.addBox({-0.095f, 0.936f, pcz - 0.120f}, {-0.056f, 0.942f, pcz + 0.120f}, pureWhite, 0.3f, 1.0f, 0.96f, 1.0f, false, trim);
+    mb.addBox({ 0.056f, 0.936f, pcz - 0.120f}, { 0.095f, 0.942f, pcz + 0.120f}, pureWhite, 0.3f, 1.0f, 0.96f, 1.0f, false, trim);
+    mb.addBox({-0.060f, 0.936f, pcz - 0.022f}, { 0.060f, 0.942f, pcz + 0.022f}, pureWhite, 0.8f, 0.2f, 0.96f, 1.0f, false, trim);
+    // Mechanical penthouse & HVAC units along rear roof edge
+    mb.addBox({-0.40f, 0.936f, -0.42f}, {0.06f, 1.00f, -0.24f}, stoneTrim, 1.5f, 0.5f, 0.86f, 1.0f, false, trim);
+    mb.addBox({ 0.16f, 0.936f, -0.41f}, {0.38f, 0.985f, -0.26f}, padGrey * 1.35f, 1.0f, 0.4f, 0.84f, 0.98f, false, trim);
+    return std::move(mb.data);
+}
+
+// 2. AmbulanceBody (~2.35m wide, 2.65m tall, 5.8m long, facing +Z):
+//    Crisp white cab & tall EMS patient module, crimson rescue stripes & '+' crosses,
+//    tinted cab glass, chrome grille/bumper, LED headlights/scene lights & full EMS lightbar!
+MeshData buildAmbulanceBody() {
+    MeshBuilder mb;
+    const Vec3 emsWhite{0.98f, 0.99f, 1.00f};
+    const Vec3 emsRed{0.92f, 0.09f, 0.11f};
+    const Vec3 stripeGold{0.96f, 0.78f, 0.20f};
+    const Vec3 rubberTrim{0.15f, 0.16f, 0.18f};
+    const Vec3 glass{0.09f, 0.14f, 0.20f};
+    const Vec3 chrome{0.88f, 0.90f, 0.94f};
+    const Vec3 headLED{1.00f, 0.97f, 0.88f};
+    const Vec3 amberLED{1.00f, 0.62f, 0.08f};
+    const Vec4 glassB = carGlassBone();
+    const Vec4 trimB = carTrimBone();
+    const Vec4 chromeB = carChromeBone();
+    const Vec4 ledB = carLedBone(4.5f);
+    const Vec4 headLedB = carLedBone(5.5f);
+
+    // Smooth curved EMS forward chassis cab (z = +0.85..+2.85)
+    std::vector<SmoothCarStation> cabLower = {
+        {0.85f, 0.46f, 0.90f, 1.30f, 1.34f, 0.98f, 1.06f, 1.02f, emsWhite},
+        {1.85f, 0.46f, 0.90f, 1.28f, 1.32f, 0.98f, 1.06f, 1.00f, emsWhite},
+        {2.48f, 0.48f, 0.86f, 1.18f, 1.22f, 0.94f, 1.02f, 0.94f, emsWhite},
+        {2.78f, 0.50f, 0.78f, 1.02f, 1.06f, 0.86f, 0.94f, 0.86f, emsWhite},
+        {2.86f, 0.52f, 0.72f, 0.88f, 0.92f, 0.78f, 0.86f, 0.78f, emsWhite}
+    };
+    addSmoothCarShell(mb, cabLower, true, true);
+
+    // Raked tinted cab windshield & side windows + white sculpted cab roof
+    std::vector<SmoothCarStation> cabGlass = {
+        {0.88f, 1.30f, 1.68f, 2.02f, 2.07f, 0.98f, 0.94f, 0.86f, glass},
+        {1.62f, 1.30f, 1.68f, 2.02f, 2.07f, 0.98f, 0.94f, 0.86f, glass},
+        {2.18f, 1.26f, 1.32f, 1.36f, 1.38f, 0.96f, 0.94f, 0.88f, glass}
+    };
+    addSmoothCarShell(mb, cabGlass, true, false, 0.86f, 1.0f, glassB);
+
+    std::vector<SmoothCarStation> cabRoof = {
+        {0.86f, 2.00f, 2.05f, 2.08f, 2.11f, 0.86f, 0.85f, 0.80f, emsWhite},
+        {1.58f, 2.00f, 2.05f, 2.08f, 2.11f, 0.86f, 0.85f, 0.80f, emsWhite}
+    };
+    addSmoothCarShell(mb, cabRoof, true, true, 0.96f, 1.0f);
+
+    // Tall Boxy EMS Patient Care Module (2.35m wide: x in [-1.175, +1.175], y in [0.46, 2.48], z in [-2.92, +0.90])
+    mb.addBox({-1.175f, 0.46f, -2.92f}, {1.175f, 2.44f, 0.90f}, emsWhite, 2.0f, 1.5f, 0.78f, 1.0f, true);
+    mb.addBox({-1.135f, 2.44f, -2.88f}, {1.135f, 2.51f, 0.86f}, emsWhite * 0.98f, 2.0f, 0.3f, 0.92f, 1.0f, false);
+    // Matte rubber lower rub-rails along patient module sides
+    for (float sx : {-1.0f, 1.0f}) {
+        mb.addBox({sx * 1.182f - 0.025f, 0.48f, -2.90f}, {sx * 1.182f + 0.025f, 0.62f, 0.88f}, rubberTrim, 0.2f, 2.0f, 0.68f, 0.88f, true, trimB);
+    }
+
+    // Bold Crimson-Red Horizontal EMS Rescue Stripes along BOTH sides, cab doors & rear + thin gold pinstripe!
+    for (float sx : {-1.0f, 1.0f}) {
+        float x0 = (sx < 0.0f) ? -1.188f : 1.172f;
+        float x1 = (sx < 0.0f) ? -1.172f : 1.188f;
+        mb.addBox({x0, 0.96f, -2.92f}, {x1, 1.24f, 0.90f}, emsRed, 0.2f, 2.0f, 0.88f, 1.0f, false);
+        mb.addBox({x0, 1.24f, -2.92f}, {x1, 1.28f, 0.90f}, stripeGold, 0.2f, 2.0f, 0.92f, 1.0f, false);
+        // Cab door red stripe continuation
+        float cx0 = (sx < 0.0f) ? -1.072f : 1.055f;
+        float cx1 = (sx < 0.0f) ? -1.055f : 1.072f;
+        mb.addBox({cx0, 0.96f, 0.90f}, {cx1, 1.18f, 2.45f}, emsRed, 0.2f, 1.5f, 0.88f, 1.0f, false);
+        // Bold Bright Red '+' Medical Cross centered on each side panel of patient module!
+        float crossX0 = (sx < 0.0f) ? -1.192f : 1.174f;
+        float crossX1 = (sx < 0.0f) ? -1.174f : 1.192f;
+        mb.addBox({crossX0, 1.44f, -1.18f}, {crossX1, 2.18f, -0.94f}, emsRed, 0.2f, 0.6f, 0.92f, 1.0f, false);
+        mb.addBox({crossX0, 1.69f, -1.43f}, {crossX1, 1.93f, -0.69f}, emsRed, 0.6f, 0.2f, 0.92f, 1.0f, false);
+        // Side upper white/red scene floodlights
+        mb.addBox({crossX0, 2.24f, -2.65f}, {crossX1, 2.38f, -2.35f}, emsRed, 0.2f, 0.2f, 1.0f, 1.0f, false, ledB);
+        mb.addBox({crossX0, 2.24f,  0.35f}, {crossX1, 2.38f,  0.65f}, emsRed, 0.2f, 0.2f, 1.0f, 1.0f, false, ledB);
+        mb.addBox({crossX0, 2.24f, -1.25f}, {crossX1, 2.36f, -0.85f}, headLED, 0.2f, 0.2f, 1.0f, 1.0f, false, ledB);
+    }
+
+    // Rear EMS stripes, double patient doors, recessed tinted rear windows & roof '+' medical cross!
+    mb.addBox({-1.175f, 0.96f, -2.938f}, {1.175f, 1.24f, -2.918f}, emsRed, 1.5f, 0.2f, 0.88f, 1.0f, false);
+    mb.addBox({-0.015f, 0.60f, -2.942f}, {0.015f, 2.36f, -2.918f}, rubberTrim, 0.1f, 1.0f, 0.72f, 0.90f, false, trimB);
+    mb.addBox({-0.88f, 1.54f, -2.936f}, {-0.18f, 2.10f, -2.916f}, glass, 0.5f, 0.5f, 0.86f, 1.0f, false, glassB);
+    mb.addBox({ 0.18f, 1.54f, -2.936f}, { 0.88f, 2.10f, -2.916f}, glass, 0.5f, 0.5f, 0.86f, 1.0f, false, glassB);
+    // Bold Red '+' Medical Cross on top of patient module roof (visible from air & tall buildings!)
+    mb.addBox({-0.18f, 2.508f, -1.78f}, {0.18f, 2.528f, -0.34f}, emsRed, 0.4f, 1.0f, 0.96f, 1.0f, false);
+    mb.addBox({-0.72f, 2.508f, -1.24f}, {0.72f, 2.528f, -0.88f}, emsRed, 1.0f, 0.4f, 0.96f, 1.0f, false);
+
+    // Sculpted wheel arches (front at Z=+1.78, rear at Z=-1.60, Y=0.44)
+    for (float sx : {-1.02f, 1.02f}) {
+        addCurvedWheelArch(mb, sx, 0.44f,  1.78f, 0.48f, 0.055f, rubberTrim, trimB);
+        addCurvedWheelArch(mb, sx * 1.10f, 0.44f, -1.60f, 0.48f, 0.055f, rubberTrim, trimB);
+    }
+
+    // Chrome radiator grille, heavy front & rear chrome step bumpers + side mirrors
+    mb.addBox({-1.02f, 0.44f,  2.76f}, { 1.02f, 0.68f,  2.95f}, chrome, 1.0f, 0.3f, 0.82f, 0.98f, true, chromeB);
+    mb.addBox({-0.66f, 0.74f,  2.80f}, { 0.66f, 1.08f,  2.89f}, rubberTrim, 0.8f, 0.4f, 0.72f, 0.92f, false, trimB);
+    mb.addBox({-0.69f, 0.72f,  2.87f}, { 0.69f, 1.10f,  2.91f}, chrome, 0.8f, 0.2f, 0.88f, 1.0f, false, chromeB);
+    mb.addBox({-1.14f, 0.40f, -3.08f}, { 1.14f, 0.62f, -2.90f}, chrome, 1.2f, 0.3f, 0.80f, 0.98f, true, chromeB);
+    addSleekSideMirrors(mb, 1.00f, 1.44f, 1.66f, rubberTrim, trimB);
+
+    // LED Headlights, Grille EMS Strobes, Rear Taillights & Full-Width Rooftop EMS Lightbar!
+    mb.addBox({-0.96f, 0.82f,  2.74f}, {-0.70f, 1.02f,  2.88f}, headLED, 0.3f, 0.2f, 1.0f, 1.0f, false, headLedB);
+    mb.addBox({ 0.70f, 0.82f,  2.74f}, { 0.96f, 1.02f,  2.88f}, headLED, 0.3f, 0.2f, 1.0f, 1.0f, false, headLedB);
+    mb.addBox({-0.36f, 0.84f,  2.89f}, {-0.14f, 0.96f,  2.94f}, emsRed, 0.2f, 0.2f, 1.0f, 1.0f, false, ledB);
+    mb.addBox({ 0.14f, 0.84f,  2.89f}, { 0.36f, 0.96f,  2.94f}, emsRed, 0.2f, 0.2f, 1.0f, 1.0f, false, ledB);
+    // Rear tail/brake/amber flasher clusters
+    mb.addBox({-1.12f, 0.72f, -2.95f}, {-0.92f, 1.24f, -2.89f}, emsRed, 0.2f, 0.4f, 1.0f, 1.0f, false, ledB);
+    mb.addBox({ 0.92f, 0.72f, -2.95f}, { 1.12f, 1.24f, -2.89f}, emsRed, 0.2f, 0.4f, 1.0f, 1.0f, false, ledB);
+    mb.addBox({-1.10f, 2.22f, -2.95f}, {-0.76f, 2.38f, -2.89f}, emsRed, 0.3f, 0.2f, 1.0f, 1.0f, false, ledB);
+    mb.addBox({ 0.76f, 2.22f, -2.95f}, { 1.10f, 2.38f, -2.89f}, emsRed, 0.3f, 0.2f, 1.0f, 1.0f, false, ledB);
+    mb.addBox({-0.28f, 2.24f, -2.95f}, { 0.28f, 2.36f, -2.89f}, amberLED, 0.4f, 0.2f, 1.0f, 1.0f, false, ledB);
+    // Full-width Rooftop EMS LED Lightbar atop front edge of patient module (y = 2.50..2.66m!)
+    mb.addBox({-1.06f, 2.49f, 0.66f}, { 1.06f, 2.54f, 0.94f}, rubberTrim, 1.5f, 0.2f, 0.84f, 0.96f, true, trimB);
+    mb.addBox({-1.04f, 2.54f, 0.68f}, {-0.34f, 2.66f, 0.92f}, emsRed, 0.6f, 0.2f, 1.0f, 1.0f, true, ledB);
+    mb.addBox({-0.34f, 2.54f, 0.68f}, { 0.34f, 2.66f, 0.92f}, headLED, 0.6f, 0.2f, 1.0f, 1.0f, true, ledB);
+    mb.addBox({ 0.34f, 2.54f, 0.68f}, { 1.04f, 2.66f, 0.92f}, emsRed, 0.6f, 0.2f, 1.0f, 1.0f, true, ledB);
+    return std::move(mb.data);
+}
+
+// 3. Tombstone (Real-world meters: ~0.85m wide, 1.45m tall, 0.32m thick):
+//    Weathered granite stepped plinth, arched beveled headstone tablet, engraved panel & raised stone cross!
+MeshData buildTombstone() {
+    MeshBuilder mb;
+    const Vec3 graniteMain{0.58f, 0.59f, 0.57f};
+    const Vec3 graniteDark{0.44f, 0.45f, 0.44f};
+    const Vec3 graniteLight{0.68f, 0.69f, 0.66f};
+    const Vec4 trim = solidTrimBone();
+
+    // 2-tier stepped weathered granite plinth base (0.85m x 0.32m footprint)
+    mb.addBox({-0.425f, 0.00f, -0.16f}, {0.425f, 0.14f, 0.16f}, graniteDark, 1.2f, 0.3f, 0.62f, 0.86f, false, trim);
+    mb.addBox({-0.360f, 0.14f, -0.13f}, {0.360f, 0.24f, 0.13f}, graniteMain, 1.0f, 0.25f, 0.72f, 0.92f, false, trim);
+
+    // Lower vertical tablet body (x in [-0.31, +0.31], y in [0.24, 1.14], z in [-0.088, +0.088])
+    mb.addBox({-0.31f, 0.24f, -0.088f}, {0.31f, 1.14f, 0.088f}, graniteMain, 0.9f, 1.2f, 0.76f, 0.96f, false, trim);
+
+    // Smooth 12-segment semicircular arched crest (center y = 1.14, radius = 0.31 -> peak at y = 1.45m!)
+    constexpr int ARCH_SEGS = 12;
+    const float archY = 1.14f;
+    const float archR = 0.31f;
+    const float zHalf = 0.088f;
+    for (int i = 0; i < ARCH_SEGS; ++i) {
+        float a0 = PI * float(i) / float(ARCH_SEGS);
+        float a1 = PI * float(i + 1) / float(ARCH_SEGS);
+        float x0 = -std::cos(a0) * archR, y0 = archY + std::sin(a0) * archR;
+        float x1 = -std::cos(a1) * archR, y1 = archY + std::sin(a1) * archR;
+        Vec3 rimN = normalize(Vec3(-(std::cos(a0) + std::cos(a1)), std::sin(a0) + std::sin(a1), 0.0f));
+        // Front & back arched faces + outer curved bevel rim
+        mb.addTri({0.0f, archY,  zHalf}, {x0, y0,  zHalf}, {x1, y1,  zHalf}, {0.5f, 0}, {0, 1}, {1, 1}, graniteMain, 0.92f, 0.96f, 0.96f, {0, 0, 1}, trim);
+        mb.addTri({0.0f, archY, -zHalf}, {x1, y1, -zHalf}, {x0, y0, -zHalf}, {0.5f, 0}, {1, 1}, {0, 1}, graniteMain, 0.92f, 0.96f, 0.96f, {0, 0, -1}, trim);
+        mb.addQuad({x0, y0, zHalf}, {x1, y1, zHalf}, {x1, y1, -zHalf}, {x0, y0, -zHalf},
+                   {0, 0}, {0.25f, 0}, {0.25f, 0.4f}, {0, 0.4f}, graniteLight, 0.94f, 0.96f, 0.96f, 0.94f, rimN, trim);
+    }
+
+    // Recessed darker engraved inscription panel + subtle horizontal carved epitaph text lines
+    mb.addBox({-0.23f, 0.38f, 0.086f}, {0.23f, 1.04f, 0.097f}, graniteDark * 0.95f, 0.6f, 0.8f, 0.72f, 0.88f, false, trim);
+    for (float ly : {0.54f, 0.68f, 0.82f, 0.94f}) {
+        float hw = (ly > 0.88f) ? 0.16f : 0.13f;
+        mb.addBox({-hw, ly, 0.095f}, {hw, ly + 0.022f, 0.104f}, graniteLight * 0.90f, 0.4f, 0.1f, 0.84f, 0.96f, false, trim);
+    }
+
+    // Subtle raised stone cross motif centered in the arched upper tympanum
+    mb.addBox({-0.024f, 1.11f, 0.086f}, {0.024f, 1.35f, 0.106f}, graniteLight, 0.2f, 0.5f, 0.90f, 1.0f, false, trim);
+    mb.addBox({-0.088f, 1.23f, 0.086f}, {0.088f, 1.275f, 0.106f}, graniteLight, 0.5f, 0.2f, 0.90f, 1.0f, false, trim);
+    return std::move(mb.data);
+}
+
+// 4. GraveMausoleum (Unit-normalized [-0.5..+0.5] XZ, [0..1] Y):
+//    Classic Gothic stone mausoleum with stepped base, fluted front pilasters, open doorway
+//    (doorHalfW = 0.22, y in [0, 0.58]), triangular pediment roof with finial cross,
+//    and walk-in marble interior crypt with central stone sarcophagus (indoorBone)!
+MeshData buildGraveMausoleum() {
+    MeshBuilder mb;
+    const Vec3 stoneMain{0.64f, 0.63f, 0.60f};
+    const Vec3 stoneDark{0.46f, 0.46f, 0.44f};
+    const Vec3 stoneLight{0.76f, 0.75f, 0.72f};
+    const Vec3 cryptFloor{0.54f, 0.53f, 0.51f};
+    const Vec3 cryptWall{0.62f, 0.61f, 0.58f};
+    const Vec3 marbleTomb{0.78f, 0.77f, 0.74f};
+    const Vec4 trim = solidTrimBone();
+    const Vec4 inB = indoorBone();
+
+    // Flush threshold apron + split exterior stepped stone plinth around flanks/back
+    mb.addBox({-0.50f, 0.00f, -0.50f}, { 0.50f, 0.015f, 0.50f}, stoneDark, 2.0f, 2.0f, 0.72f, 0.92f, false, trim);
+    mb.addBox({-0.49f, 0.015f, -0.49f}, {-0.455f, 0.085f, 0.44f}, stoneDark * 1.08f, 1.0f, 0.3f, 0.70f, 0.90f, false, trim);
+    mb.addBox({ 0.455f, 0.015f, -0.49f}, { 0.49f,  0.085f, 0.44f}, stoneDark * 1.08f, 1.0f, 0.3f, 0.70f, 0.90f, false, trim);
+    mb.addBox({-0.46f,  0.015f, -0.49f}, { 0.46f,  0.085f, -0.455f}, stoneDark * 1.08f, 1.5f, 0.3f, 0.70f, 0.90f, false, trim);
+
+    // Exterior Gothic stone walls with wide open walk-in front doorway (doorHalfW = 0.22, y in [0, 0.58])
+    addExteriorGroundFloorWalls(mb, -0.46f, 0.46f, -0.46f, 0.42f, 0.395f, 0.00f, 0.580f, 0.22f,
+                                stoneMain, 2.0f, 2.0f, 1.5f, trim, stoneLight, 0.72f, 0.96f);
+    // Solid upper facade frieze band between doorway top (0.58) and cornice (0.72)
+    mb.addBox({-0.465f, 0.580f, -0.465f}, {0.465f, 0.720f, 0.425f}, stoneMain * 1.02f, 2.0f, 0.5f, 0.80f, 0.98f, true, trim);
+
+    // Walk-in Marble Interior Crypt (all indoorBone -> dry in rain, zero exterior parallax!)
+    const float fy = 0.018f, cy = 0.568f, wt = 0.025f;
+    mb.addBox({-0.435f, 0.004f, -0.435f}, {0.435f, fy, 0.395f}, cryptFloor, 3.0f, 3.0f, 0.78f, 0.94f, false, inB);
+    mb.addBox({-0.435f, cy, -0.435f}, {0.435f, 0.582f, 0.395f}, stoneDark * 1.15f, 2.0f, 2.0f, 0.80f, 0.94f, true, inB);
+    mb.addBox({-0.435f, fy, -0.435f}, { 0.435f, cy, -0.435f + wt}, cryptWall, 2.0f, 1.5f, 0.74f, 0.94f, false, inB);
+    mb.addBox({-0.435f, fy, -0.435f + wt}, {-0.435f + wt, cy, 0.395f - wt}, cryptWall * 0.96f, 2.0f, 1.5f, 0.74f, 0.94f, false, inB);
+    mb.addBox({ 0.435f - wt, fy, -0.435f + wt}, { 0.435f, cy, 0.395f - wt}, cryptWall * 0.96f, 2.0f, 1.5f, 0.74f, 0.94f, false, inB);
+    mb.addBox({-0.435f, fy, 0.395f - wt}, {-0.220f, cy, 0.395f}, cryptWall * 0.94f, 0.8f, 1.5f, 0.74f, 0.94f, false, inB);
+    mb.addBox({ 0.220f, fy, 0.395f - wt}, { 0.435f, cy, 0.395f}, cryptWall * 0.94f, 0.8f, 1.5f, 0.74f, 0.94f, false, inB);
+
+    // Central Sculpted Stone Sarcophagus on a stepped marble bier inside the crypt (indoorBone!)
+    mb.addBox({-0.19f, fy, -0.32f}, {0.19f, fy + 0.045f, 0.08f}, stoneDark * 1.1f, 1.2f, 0.2f, 0.74f, 0.90f, false, inB);
+    mb.addBox({-0.15f, fy + 0.045f, -0.28f}, {0.15f, fy + 0.195f, 0.04f}, marbleTomb, 1.0f, 0.5f, 0.80f, 0.96f, false, inB);
+    mb.addFrustum(0.0f, -0.12f, fy + 0.195f, fy + 0.245f, 0.165f, 0.175f, 0.135f, 0.145f, marbleTomb * 1.04f, 0.8f, 0.4f, 0.86f, 1.0f, true, false, inB);
+    mb.addBox({-0.018f, fy + 0.245f, -0.22f}, {0.018f, fy + 0.262f, -0.02f}, stoneLight, 0.2f, 0.6f, 0.92f, 1.0f, false, inB);
+    mb.addBox({-0.068f, fy + 0.245f, -0.165f}, {0.068f, fy + 0.262f, -0.130f}, stoneLight, 0.4f, 0.2f, 0.92f, 1.0f, false, inB);
+
+    // 4 Fluted Gothic front pilasters framing the open doorway (cleanly outside +/-0.22!)
+    for (float px : {-0.435f, -0.255f, 0.255f, 0.435f}) {
+        mb.addCylinder({px, 0.015f, 0.445f}, {px, 0.700f, 0.445f}, 0.030f, 0.026f, 10, stoneLight, false, false, 0.76f, 0.96f, 1.5f, trim, trim);
+        mb.addBox({px - 0.040f, 0.015f, 0.405f}, {px + 0.040f, 0.065f, 0.485f}, stoneDark * 1.15f, 0.3f, 0.2f, 0.70f, 0.88f, false, trim);
+        mb.addBox({px - 0.042f, 0.685f, 0.402f}, {px + 0.042f, 0.720f, 0.488f}, stoneLight, 0.3f, 0.2f, 0.86f, 1.0f, true, trim);
+    }
+
+    // Overhanging stone roof cornice + Triangular Gothic Pediment Roof (y = 0.72..0.92)
+    mb.addBox({-0.51f, 0.720f, -0.50f}, {0.51f, 0.765f, 0.48f}, stoneLight, 2.0f, 0.2f, 0.86f, 1.0f, true, trim);
+    const float pY0 = 0.765f, pYPeak = 0.920f, pZ0 = -0.48f, pZ1 = 0.47f;
+    mb.addTri({-0.48f, pY0, pZ1}, { 0.48f, pY0, pZ1}, {0.0f, pYPeak, pZ1}, {0, 1}, {1, 1}, {0.5f, 0}, stoneMain, 0.90f, 0.90f, 1.0f, {0, 0, 1}, trim);
+    mb.addTri({ 0.48f, pY0, pZ0}, {-0.48f, pY0, pZ0}, {0.0f, pYPeak, pZ0}, {0, 1}, {1, 1}, {0.5f, 0}, stoneMain, 0.88f, 0.88f, 1.0f, {0, 0, -1}, trim);
+    mb.addQuad({-0.52f, pY0 - 0.005f, pZ0 - 0.01f}, {-0.52f, pY0 - 0.005f, pZ1 + 0.015f}, {0.0f, pYPeak + 0.012f, pZ1 + 0.015f}, {0.0f, pYPeak + 0.012f, pZ0 - 0.01f},
+               {0, 0}, {2, 0}, {2, 1}, {0, 1}, stoneDark * 1.15f, 0.86f, 0.88f, 0.98f, 0.98f, Vec3(0.0f), trim);
+    mb.addQuad({0.0f, pYPeak + 0.012f, pZ0 - 0.01f}, {0.0f, pYPeak + 0.012f, pZ1 + 0.015f}, {0.52f, pY0 - 0.005f, pZ1 + 0.015f}, {0.52f, pY0 - 0.005f, pZ0 - 0.01f},
+               {0, 0}, {2, 0}, {2, 1}, {0, 1}, stoneDark * 1.15f, 0.98f, 0.98f, 0.88f, 0.86f, Vec3(0.0f), trim);
+
+    // Sculpted Stone Finial Cross crowning the front pediment peak (y = 0.90..1.00)
+    mb.addBox({-0.016f, 0.905f, 0.440f}, {0.016f, 1.000f, 0.470f}, stoneLight, 0.2f, 0.5f, 0.92f, 1.0f, false, trim);
+    mb.addBox({-0.052f, 0.954f, 0.440f}, {0.052f, 0.978f, 0.470f}, stoneLight, 0.5f, 0.2f, 0.92f, 1.0f, true, trim);
+    return std::move(mb.data);
+}
+
+// 5. CemeteryGate (Real-world meters: ~8.0m wide, 5.4m tall, open 5.6m walkable archway!):
+//    Twin weathered stone gate pillars with classical stone urn finials & ornate black wrought-iron arch!
+MeshData buildCemeteryGate() {
+    MeshBuilder mb;
+    const Vec3 stoneMain{0.62f, 0.61f, 0.58f};
+    const Vec3 stoneDark{0.46f, 0.46f, 0.44f};
+    const Vec3 stoneLight{0.72f, 0.71f, 0.68f};
+    const Vec3 wroughtIron{0.11f, 0.12f, 0.14f};
+    const Vec4 trim = solidTrimBone();
+
+    // Twin weathered stone gate pillars centered at x = +/-3.40m (x in [-4.0..-2.8] & [+2.8..+4.0] -> 5.6m open arch!)
+    for (float sx : {-1.0f, 1.0f}) {
+        float px = sx * 3.40f;
+        // Stepped granite base, shaft, recessed panel accent & overhanging cornice cap
+        mb.addBox({px - 0.60f, 0.00f, -0.60f}, {px + 0.60f, 0.45f, 0.60f}, stoneDark, 1.0f, 0.4f, 0.64f, 0.88f, false, trim);
+        mb.addBox({px - 0.50f, 0.45f, -0.50f}, {px + 0.50f, 3.50f, 0.50f}, stoneMain, 1.0f, 2.2f, 0.74f, 0.96f, false, trim);
+        mb.addBox({px - 0.52f, 0.85f, -0.32f}, {px + 0.52f, 3.15f, 0.32f}, stoneDark * 1.12f, 0.6f, 1.5f, 0.76f, 0.94f, false, trim);
+        mb.addBox({px - 0.64f, 3.50f, -0.64f}, {px + 0.64f, 3.82f, 0.64f}, stoneLight, 1.2f, 0.3f, 0.86f, 1.0f, true, trim);
+
+        // Classical lathe-turned stone urn finial atop each pillar (y = 3.82..4.58m)
+        std::vector<MeshBuilder::LathePt> urn = {
+            {3.82f, 0.28f, stoneDark * 1.1f, 0.82f},
+            {3.92f, 0.22f, stoneMain,        0.86f},
+            {4.02f, 0.14f, stoneMain,        0.88f},
+            {4.22f, 0.30f, stoneLight,       0.94f},
+            {4.36f, 0.26f, stoneLight,       0.96f},
+            {4.46f, 0.18f, stoneMain,        0.96f},
+            {4.56f, 0.08f, stoneLight,       1.00f},
+            {4.60f, 0.001f, stoneLight,      1.00f}
+        };
+        mb.addLathe(urn, 14, false, {px, 0.0f, 0.0f}, true, trim);
+
+        // Ajar ornate black wrought-iron gate wings swung open inward (-Z) flanking the open 5.6m corridor!
+        float hingeX = sx * 2.86f;
+        mb.addBox({hingeX - 0.04f, 0.22f, -1.65f}, {hingeX + 0.04f, 0.34f, 0.02f}, wroughtIron, 0.2f, 1.0f, 0.74f, 0.90f, true, trim);
+        mb.addBox({hingeX - 0.04f, 2.28f, -1.65f}, {hingeX + 0.04f, 2.40f, 0.02f}, wroughtIron, 0.2f, 1.0f, 0.82f, 0.96f, true, trim);
+        for (int p = 0; p < 7; ++p) {
+            float pz = lerpf(-1.58f, -0.10f, float(p) / 6.0f);
+            float topY = 2.48f + 0.36f * (1.0f - float(p) / 6.0f);
+            mb.addCylinder({hingeX, 0.24f, pz}, {hingeX, topY, pz}, 0.020f, 0.018f, 6, wroughtIron, false, false, 0.78f, 0.94f, 1.0f, trim, trim);
+            mb.addCylinder({hingeX, topY, pz}, {hingeX, topY + 0.16f, pz}, 0.032f, 0.004f, 6, wroughtIron, false, true, 0.84f, 1.0f, 1.0f, trim, trim);
+        }
+    }
+
+    // Ornate Black Wrought-Iron Overarching Memorial Arch spanning x in [-2.90, +2.90]!
+    constexpr int ARCH_SEGS = 16;
+    const float spanX = 2.90f;
+    auto evalLowerY = [](float u) { return 3.25f + 1.32f * std::sin(u * PI); };
+    auto evalUpperY = [](float u) { return 3.68f + 1.32f * std::sin(u * PI); };
+    for (int i = 0; i < ARCH_SEGS; ++i) {
+        float u0 = float(i) / float(ARCH_SEGS);
+        float u1 = float(i + 1) / float(ARCH_SEGS);
+        float x0 = lerpf(-spanX, spanX, u0);
+        float x1 = lerpf(-spanX, spanX, u1);
+        Vec3 lo0{x0, evalLowerY(u0), 0.0f}, lo1{x1, evalLowerY(u1), 0.0f};
+        Vec3 hi0{x0, evalUpperY(u0), 0.0f}, hi1{x1, evalUpperY(u1), 0.0f};
+        mb.addCylinder(lo0, lo1, 0.055f, 0.055f, 8, wroughtIron, true, true, 0.84f, 0.98f, 1.0f, trim, trim);
+        mb.addCylinder(hi0, hi1, 0.055f, 0.055f, 8, wroughtIron, true, true, 0.84f, 0.98f, 1.0f, trim, trim);
+        // Vertical decorative iron spear pickets between lower and upper arch ribs
+        if (i > 0) {
+            mb.addCylinder(lo0, hi0, 0.024f, 0.024f, 6, wroughtIron, false, false, 0.82f, 0.96f, 1.0f, trim, trim);
+            mb.addCylinder(hi0, hi0 + Vec3{0.0f, 0.22f, 0.0f}, 0.032f, 0.004f, 6, wroughtIron, false, true, 0.86f, 1.0f, 1.0f, trim, trim);
+        }
+    }
+
+    // Central Wrought-Iron Memorial Cross Crest crowning the arch peak (y = 4.98..5.48m)
+    mb.addCylinder({0.0f, 4.55f, 0.0f}, {0.0f, 5.48f, 0.0f}, 0.038f, 0.030f, 8, wroughtIron, false, true, 0.88f, 1.0f, 1.0f, trim, trim);
+    mb.addCylinder({-0.28f, 5.24f, 0.0f}, {0.28f, 5.24f, 0.0f}, 0.030f, 0.030f, 8, wroughtIron, true, true, 0.88f, 1.0f, 1.0f, trim, trim);
+    return std::move(mb.data);
+}
+
+// 6. BeachBar (Unit-normalized [-0.5..+0.5] XZ, [0..1] Y):
+//    Open-air Tropical Tiki Beach Bar with timber deck, 6 bamboo posts, layered golden-straw
+//    thatched roof, U-shaped bamboo bar counter, back bottle shelf, 6 barstools & surfboard sign!
+MeshData buildBeachBar() {
+    MeshBuilder mb;
+    const Vec3 deckWood{0.62f, 0.44f, 0.28f};
+    const Vec3 bambooCol{0.76f, 0.62f, 0.34f};
+    const Vec3 bambooDark{0.54f, 0.40f, 0.20f};
+    const Vec3 thatchGold{0.84f, 0.70f, 0.36f};
+    const Vec3 thatchShade{0.68f, 0.54f, 0.26f};
+    const Vec3 barTopWood{0.46f, 0.26f, 0.14f};
+    const Vec3 surfTeal{0.14f, 0.74f, 0.78f};
+    const Vec3 surfCoral{0.96f, 0.42f, 0.30f};
+    const Vec3 bulbWarm{1.00f, 0.92f, 0.64f};
+    const Vec4 trim = solidTrimBone();
+    const Vec4 inB = indoorBone();
+
+    // 1. Warm weathered timber deck floor (indoorBone -> dry under thatched canopy!)
+    mb.addBox({-0.50f, 0.00f, -0.50f}, {0.50f, 0.036f, 0.50f}, deckWood, 4.0f, 4.0f, 0.76f, 0.96f, false, inB);
+    mb.addBox({-0.51f, 0.00f, -0.51f}, {0.51f, 0.022f, 0.51f}, bambooDark, 4.0f, 0.2f, 0.68f, 0.86f, false, inB);
+
+    // 2. 6 Sturdy bamboo/timber corner & side support posts + horizontal string-light rafters!
+    for (float px : {-0.44f, 0.44f}) {
+        for (float pz : {-0.44f, 0.0f, 0.44f}) {
+            mb.addCylinder({px, 0.036f, pz}, {px, 0.58f, pz}, 0.034f, 0.028f, 10, bambooCol, false, false, 0.76f, 0.96f, 2.0f, inB, inB);
+            mb.addCylinder({px, 0.50f, pz}, {px, 0.55f, pz}, 0.040f, 0.040f, 8, bambooDark, true, true, 0.80f, 0.96f, 1.0f, inB, inB);
+        }
+        // Longitudinal side eaves beam + warm glowing festoon string-light bulbs
+        mb.addCylinder({px, 0.56f, -0.47f}, {px, 0.56f, 0.47f}, 0.024f, 0.024f, 8, bambooDark, true, true, 0.84f, 0.98f, 1.0f, inB, inB);
+    }
+    for (float pz : {-0.44f, 0.0f, 0.44f}) {
+        mb.addCylinder({-0.47f, 0.56f, pz}, {0.47f, 0.56f, pz}, 0.024f, 0.024f, 8, bambooDark, true, true, 0.84f, 0.98f, 1.0f, inB, inB);
+    }
+    // Warm tropical string-light bulbs hanging along front & side eaves beams
+    for (int i = -3; i <= 3; ++i) {
+        float bx = float(i) * 0.12f;
+        mb.addEllipsoid({bx, 0.525f, 0.44f}, {0.015f, 0.020f, 0.015f}, 5, 6, bulbWarm, 0.0f, 1u, 1.0f, 1.0f, inB);
+    }
+
+    // 3. Pitched 3-tier layered golden-straw thatched tiki roof overhang + bamboo ridge beam!
+    mb.addFrustum(0.0f, 0.0f, 0.54f, 0.70f, 0.58f, 0.58f, 0.44f, 0.42f, thatchShade, 4.0f, 1.5f, 0.78f, 0.94f, true, true, trim);
+    mb.addFrustum(0.0f, 0.0f, 0.67f, 0.84f, 0.47f, 0.45f, 0.28f, 0.24f, thatchGold, 3.5f, 1.5f, 0.84f, 0.98f, true, true, trim);
+    mb.addFrustum(0.0f, 0.0f, 0.81f, 0.98f, 0.31f, 0.27f, 0.14f, 0.04f, thatchGold * 1.05f, 2.5f, 1.5f, 0.90f, 1.0f, true, true, trim);
+    mb.addCylinder({-0.18f, 0.985f, 0.0f}, {0.18f, 0.985f, 0.0f}, 0.024f, 0.024f, 8, bambooDark, true, true, 0.90f, 1.0f, 1.0f, trim, trim);
+
+    // 4. Decorative wooden surfboard sign board mounted on the +Z front gable!
+    mb.addEllipsoid({0.0f, 0.65f, 0.545f}, {0.26f, 0.068f, 0.022f}, 8, 12, surfTeal, 0.0f, 1u, 0.90f, 1.0f, trim);
+    mb.addBox({-0.18f, 0.635f, 0.558f}, {0.18f, 0.665f, 0.574f}, surfCoral, 1.0f, 0.2f, 0.94f, 1.0f, false, trim);
+
+    // 5. U-Shaped Bamboo & Tropical Wood Bar Counter + Back Bottle Display Shelf (indoorBone!)
+    // Front bar span + left & right U-wings
+    mb.addBox({-0.28f, 0.036f,  0.10f}, { 0.28f, 0.22f, 0.19f}, bambooCol, 2.5f, 0.8f, 0.76f, 0.94f, false, inB);
+    mb.addBox({-0.28f, 0.036f, -0.22f}, {-0.19f, 0.22f, 0.10f}, bambooCol * 0.96f, 1.5f, 0.8f, 0.76f, 0.94f, false, inB);
+    mb.addBox({ 0.19f, 0.036f, -0.22f}, { 0.28f, 0.22f, 0.10f}, bambooCol * 0.96f, 1.5f, 0.8f, 0.76f, 0.94f, false, inB);
+    // Overhanging polished mahogany bar top
+    mb.addBox({-0.31f, 0.22f,  0.08f}, { 0.31f, 0.255f, 0.22f}, barTopWood, 2.5f, 0.3f, 0.84f, 0.98f, true, inB);
+    mb.addBox({-0.31f, 0.22f, -0.24f}, {-0.17f, 0.255f, 0.08f}, barTopWood, 1.5f, 0.3f, 0.84f, 0.98f, true, inB);
+    mb.addBox({ 0.17f, 0.22f, -0.24f}, { 0.31f, 0.255f, 0.08f}, barTopWood, 1.5f, 0.3f, 0.84f, 0.98f, true, inB);
+
+    // Back bottle display cabinet & colorful tropical drink bottles
+    mb.addBox({-0.26f, 0.036f, -0.37f}, {0.26f, 0.22f, -0.29f}, bambooDark, 2.0f, 0.6f, 0.74f, 0.92f, false, inB);
+    for (float sy : {0.28f, 0.38f}) {
+        mb.addBox({-0.24f, sy, -0.36f}, {0.24f, sy + 0.018f, -0.30f}, barTopWood, 1.5f, 0.2f, 0.82f, 0.96f, true, inB);
+    }
+    const Vec3 bottleCols[5] = {
+        {0.20f, 0.72f, 0.30f}, {0.92f, 0.62f, 0.14f}, {0.88f, 0.22f, 0.24f},
+        {0.22f, 0.66f, 0.88f}, {0.94f, 0.88f, 0.36f}
+    };
+    for (int b = 0; b < 5; ++b) {
+        float bx = lerpf(-0.18f, 0.18f, float(b) / 4.0f);
+        mb.addCylinder({bx, 0.298f, -0.33f}, {bx, 0.365f, -0.33f}, 0.014f, 0.008f, 6, bottleCols[b], false, true, 0.88f, 1.0f, 1.0f, inB, inB);
+        mb.addCylinder({bx, 0.398f, -0.33f}, {bx, 0.455f, -0.33f}, 0.013f, 0.007f, 6, bottleCols[(b + 2) % 5], false, true, 0.88f, 1.0f, 1.0f, inB, inB);
+    }
+
+    // 6. 6 Tropical Bamboo Barstools around front & sides of U-shaped bar (indoorBone!)
+    const Vec2 stoolPos[6] = {
+        {-0.14f,  0.30f}, { 0.14f,  0.30f},
+        {-0.36f,  0.04f}, {-0.36f, -0.14f},
+        { 0.36f,  0.04f}, { 0.36f, -0.14f}
+    };
+    for (const auto& sp : stoolPos) {
+        mb.addCylinder({sp.x, 0.155f, sp.y}, {sp.x, 0.178f, sp.y}, 0.042f, 0.042f, 10, barTopWood * 1.15f, true, true, 0.84f, 0.98f, 1.0f, inB, inB);
+        mb.addCylinder({sp.x, 0.036f, sp.y}, {sp.x, 0.158f, sp.y}, 0.014f, 0.012f, 8, bambooCol, false, false, 0.74f, 0.90f, 1.0f, inB, inB);
+        mb.addCylinder({sp.x, 0.036f, sp.y}, {sp.x, 0.052f, sp.y}, 0.036f, 0.022f, 8, bambooDark, false, true, 0.70f, 0.86f, 1.0f, inB, inB);
+    }
+    return std::move(mb.data);
+}
+
+// 7. BeachUmbrella (Real-world meters: ~2.6m diameter canopy, 2.35m tall):
+//    Smooth 8-panel scalloped/conical striped canopy, tilted natural wood pole & woven beach towel!
+MeshData buildBeachUmbrella() {
+    MeshBuilder mb;
+    const Vec3 woodPole{0.68f, 0.50f, 0.30f};
+    const Vec3 stripeBright{1.00f, 1.00f, 1.00f}; // Tinted brightly by instance albedoTint!
+    const Vec3 stripeContrast{0.58f, 0.58f, 0.62f}; // Alternating contrast stripe for unmistakable coastal stripes!
+    const Vec3 towelBase{0.96f, 0.94f, 0.88f};
+    const Vec3 towelStripe{0.78f, 0.78f, 0.82f};
+    const Vec4 trim = solidTrimBone();
+
+    // Gently tilted natural wood center pole anchored in sand at (0, 0, 0) -> apex at (0.24, 2.34, 0)
+    const Vec3 baseP{0.0f, 0.0f, 0.0f};
+    const Vec3 apexP{0.24f, 2.34f, 0.0f};
+    const Vec3 axis = normalize(apexP - baseP);
+    const Vec3 right = normalize(cross(Vec3{0.0f, 0.0f, 1.0f}, axis));
+    const Vec3 fwd   = cross(axis, right);
+
+    mb.addCylinder(baseP, apexP + axis * 0.06f, 0.028f, 0.024f, 10, woodPole, false, true, 0.70f, 0.96f, 3.0f, trim, trim);
+    mb.addEllipsoid(apexP + axis * 0.07f, {0.042f, 0.042f, 0.042f}, 6, 8, woodPole * 0.90f, 0.0f, 1u, 0.88f, 1.0f, trim);
+
+    // Smooth 8-panel domed/scalloped beach umbrella canopy (radius 1.32m -> 2.64m diameter!)
+    constexpr int PANELS = 8;
+    const float rRings[4] = {0.00f, 0.46f, 0.96f, 1.32f};
+    const float hRings[4] = {0.00f, -0.09f, -0.25f, -0.46f};
+    auto evalCanopyPt = [&](float r, float hOff, float angle) {
+        Vec3 radial = right * std::cos(angle) + fwd * std::sin(angle);
+        return apexP + axis * hOff + radial * r;
+    };
+
+    for (int p = 0; p < PANELS; ++p) {
+        float a0 = (TWO_PI * float(p)) / float(PANELS);
+        float a1 = (TWO_PI * float(p + 1)) / float(PANELS);
+        float aMid = 0.5f * (a0 + a1);
+        Vec3 radMid = right * std::cos(aMid) + fwd * std::sin(aMid);
+        const Vec3& panelCol = (p & 1) ? stripeContrast : stripeBright;
+        const Vec3 underCol = panelCol * 0.78f;
+
+        // Apex triangle + 2 curved dome bands (explicit outward/inward normals guarantee exact winding!)
+        Vec3 c0 = evalCanopyPt(rRings[1], hRings[1], a0);
+        Vec3 c1 = evalCanopyPt(rRings[1], hRings[1], a1);
+        Vec3 nApex = normalize(axis * 0.95f + radMid * 0.22f);
+        mb.addTri(apexP, c0, c1, {0.5f, 0.0f}, {0.0f, 0.33f}, {1.0f, 0.33f}, panelCol, 1.0f, 0.96f, 0.96f, nApex, trim);
+        mb.addTri(apexP - axis * 0.006f, c1 - axis * 0.006f, c0 - axis * 0.006f, {0.5f, 0.0f}, {1.0f, 0.33f}, {0.0f, 0.33f}, underCol, 0.80f, 0.76f, 0.76f, -nApex, trim);
+
+        for (int ring = 1; ring < 3; ++ring) {
+            Vec3 q00 = evalCanopyPt(rRings[ring],     hRings[ring],     a0);
+            Vec3 q01 = evalCanopyPt(rRings[ring],     hRings[ring],     a1);
+            Vec3 q10 = evalCanopyPt(rRings[ring + 1], hRings[ring + 1], a0);
+            Vec3 q11 = evalCanopyPt(rRings[ring + 1], hRings[ring + 1], a1);
+            float v0 = float(ring) / 3.0f, v1 = float(ring + 1) / 3.0f;
+            Vec3 nBand = normalize(axis * (ring == 1 ? 0.88f : 0.76f) + radMid * (ring == 1 ? 0.42f : 0.62f));
+            mb.addQuad(q00, q01, q11, q10, {0, v0}, {1, v0}, {1, v1}, {0, v1}, panelCol, 0.96f, 0.96f, 0.88f, 0.88f, nBand, trim);
+            mb.addQuad(q01 - axis * 0.006f, q00 - axis * 0.006f, q10 - axis * 0.006f, q11 - axis * 0.006f,
+                       {1, v0}, {0, v0}, {0, v1}, {1, v1}, underCol, 0.76f, 0.76f, 0.70f, 0.70f, -nBand, trim);
+        }
+
+        // Scalloped hanging valance flap around the outer perimeter
+        Vec3 rim0 = evalCanopyPt(rRings[3], hRings[3], a0);
+        Vec3 rim1 = evalCanopyPt(rRings[3], hRings[3], a1);
+        Vec3 val0 = rim0 - axis * 0.14f;
+        Vec3 val1 = rim1 - axis * 0.14f;
+        mb.addQuad(rim0, rim1, val1, val0, {0, 0}, {1, 0}, {1, 0.3f}, {0, 0.3f}, panelCol * 0.96f, 0.90f, 0.90f, 0.84f, 0.84f, radMid, trim);
+        mb.addQuad(rim1, rim0, val0, val1, {1, 0}, {0, 0}, {0, 0.3f}, {1, 0.3f}, underCol, 0.72f, 0.72f, 0.68f, 0.68f, -radMid, trim);
+
+        // Interior wooden umbrella rib spoke
+        mb.addCylinder(apexP - axis * 0.54f, evalCanopyPt(rRings[2], hRings[2] - 0.02f, a0), 0.010f, 0.008f, 5, woodPole * 0.86f, false, false, 0.74f, 0.84f, 1.0f, trim, trim);
+    }
+
+    // Striped woven beach towel / lounger pad laid beside the umbrella base + rolled headrest pillow!
+    mb.addBox({-0.55f, 0.00f, 0.32f}, {1.25f, 0.032f, 1.18f}, towelBase, 2.0f, 1.0f, 0.82f, 0.96f, false, trim);
+    for (int s = 0; s < 5; ++s) {
+        float sx0 = lerpf(-0.48f, 1.05f, float(s) / 4.5f);
+        mb.addBox({sx0, 0.030f, 0.33f}, {sx0 + 0.14f, 0.038f, 1.17f}, towelStripe, 0.3f, 1.0f, 0.88f, 0.98f, false, trim);
+    }
+    mb.addCylinder({-0.44f, 0.085f, 0.38f}, {-0.44f, 0.085f, 1.12f}, 0.072f, 0.072f, 10, stripeBright, true, true, 0.86f, 0.98f, 1.0f, trim, trim);
+    return std::move(mb.data);
+}
+
+// 8. RainUmbrella (Real-world meters: ~1.15m diameter curved dome, 0.95m shaft,
+//    origin (0, 0, 0) at the wooden J-handle grip so pedestrians hold it cleanly!):
+MeshData buildRainUmbrella() {
+    MeshBuilder mb;
+    const Vec3 canopyWhite{1.00f, 1.00f, 1.00f}; // Tinted cleanly by instance albedoTint per pedestrian!
+    const Vec3 canopyUnder{0.82f, 0.82f, 0.84f};
+    const Vec3 steelDark{0.18f, 0.19f, 0.22f};
+    const Vec3 handleWood{0.44f, 0.24f, 0.13f};
+    const Vec4 trim = solidTrimBone();
+
+    // Curved wooden J-handle with hand-grip centered at origin (0, 0, 0)!
+    mb.addCylinder({0.0f, -0.055f, 0.0f}, {0.0f, 0.085f, 0.0f}, 0.015f, 0.014f, 10, handleWood, false, true, 0.80f, 0.96f, 1.0f, trim, trim);
+    constexpr int HOOK_SEGS = 6;
+    const float hookR = 0.044f;
+    for (int i = 0; i < HOOK_SEGS; ++i) {
+        float a0 = PI * float(i) / float(HOOK_SEGS);
+        float a1 = PI * float(i + 1) / float(HOOK_SEGS);
+        Vec3 p0{0.0f, -0.055f - std::sin(a0) * hookR, -hookR + std::cos(a0) * hookR};
+        Vec3 p1{0.0f, -0.055f - std::sin(a1) * hookR, -hookR + std::cos(a1) * hookR};
+        mb.addCylinder(p0, p1, 0.014f, 0.014f, 8, handleWood, i == 0, i == HOOK_SEGS - 1, 0.78f, 0.94f, 1.0f, trim, trim);
+    }
+
+    // Slender dark steel shaft (y = 0.085..0.96m), sliding runner hub & tapered tip ferrule!
+    mb.addCylinder({0.0f, 0.085f, 0.0f}, {0.0f, 0.965f, 0.0f}, 0.0085f, 0.0075f, 8, steelDark, false, false, 0.80f, 0.96f, 2.0f, trim, trim);
+    mb.addCylinder({0.0f, 0.715f, 0.0f}, {0.0f, 0.755f, 0.0f}, 0.016f, 0.016f, 8, steelDark * 1.2f, true, true, 0.82f, 0.96f, 1.0f, trim, trim);
+    mb.addCylinder({0.0f, 0.965f, 0.0f}, {0.0f, 1.035f, 0.0f}, 0.011f, 0.003f, 8, steelDark * 1.3f, false, true, 0.88f, 1.0f, 1.0f, trim, trim);
+
+    // Sleek curved 8-ribbed domed rain canopy (y = 0.72..0.96m, radius = 0.58m -> 1.16m diameter!)
+    constexpr int RIBS = 8;
+    const float rRing[4] = {0.00f, 0.22f, 0.44f, 0.58f};
+    const float yRing[4] = {0.960f, 0.930f, 0.848f, 0.720f};
+    auto domePt = [](float r, float y, float a) {
+        return Vec3{std::cos(a) * r, y, std::sin(a) * r};
+    };
+
+    for (int i = 0; i < RIBS; ++i) {
+        float a0 = (TWO_PI * float(i)) / float(RIBS);
+        float a1 = (TWO_PI * float(i + 1)) / float(RIBS);
+        float aMid = 0.5f * (a0 + a1);
+        Vec3 radMid{std::cos(aMid), 0.0f, std::sin(aMid)};
+
+        Vec3 pTop{0.0f, yRing[0], 0.0f};
+        Vec3 r10 = domePt(rRing[1], yRing[1], a0);
+        Vec3 r11 = domePt(rRing[1], yRing[1], a1);
+        Vec3 nApex = normalize(Vec3{0.0f, 0.96f, 0.0f} + radMid * 0.18f);
+        mb.addTri(pTop, r11, r10, {0.5f, 0.0f}, {1.0f, 0.33f}, {0.0f, 0.33f}, canopyWhite, 1.0f, 0.96f, 0.96f, nApex, trim);
+        mb.addTri(pTop - Vec3{0.0f, 0.004f, 0.0f}, r10 - Vec3{0.0f, 0.004f, 0.0f}, r11 - Vec3{0.0f, 0.004f, 0.0f},
+                  {0.5f, 0.0f}, {0.0f, 0.33f}, {1.0f, 0.33f}, canopyUnder, 0.78f, 0.74f, 0.74f, -nApex, trim);
+
+        for (int k = 1; k < 3; ++k) {
+            Vec3 q00 = domePt(rRing[k],     yRing[k],     a0);
+            Vec3 q01 = domePt(rRing[k],     yRing[k],     a1);
+            Vec3 q10 = domePt(rRing[k + 1], yRing[k + 1], a0);
+            Vec3 q11 = domePt(rRing[k + 1], yRing[k + 1], a1);
+            float v0 = float(k) / 3.0f, v1 = float(k + 1) / 3.0f;
+            Vec3 nBand = normalize(Vec3{0.0f, (k == 1 ? 0.86f : 0.64f), 0.0f} + radMid * (k == 1 ? 0.48f : 0.76f));
+            mb.addQuad(q00, q01, q11, q10, {0, v0}, {1, v0}, {1, v1}, {0, v1}, canopyWhite, 0.96f, 0.96f, 0.88f, 0.88f, nBand, trim);
+            mb.addQuad(q01 - Vec3{0.0f, 0.004f, 0.0f}, q00 - Vec3{0.0f, 0.004f, 0.0f},
+                       q10 - Vec3{0.0f, 0.004f, 0.0f}, q11 - Vec3{0.0f, 0.004f, 0.0f},
+                       {1, v0}, {0, v0}, {0, v1}, {1, v1}, canopyUnder, 0.74f, 0.74f, 0.68f, 0.68f, -nBand, trim);
+        }
+
+        // Interior dark steel stretcher rib from runner hub to mid-dome
+        mb.addCylinder({0.0f, 0.735f, 0.0f}, domePt(rRing[2], yRing[2] - 0.01f, a0), 0.004f, 0.0035f, 5, steelDark, false, false, 0.76f, 0.88f, 1.0f, trim, trim);
+    }
+    return std::move(mb.data);
+}
+
+// 9. AnimalDog (Real-world meters: ~0.70m tall, 0.95m long, facing +Z, Mode 4 GPU quadruped skinning!):
+//    Sculpted friendly dog with rounded chest/torso, tapered snout & black nose, floppy ears,
+//    red collar with gold tag, happy upright wagging tail & 4 articulated legs!
+MeshData buildAnimalDog() {
+    MeshBuilder mb;
+    const Vec3 coatMain{0.88f, 0.74f, 0.54f};
+    const Vec3 coatBelly{0.97f, 0.92f, 0.82f};
+    const Vec3 earCol{0.68f, 0.50f, 0.34f};
+    const Vec3 collarRed{0.88f, 0.14f, 0.14f};
+    const Vec3 tagGold{0.96f, 0.80f, 0.24f};
+    const Vec3 noseBlack{0.08f, 0.07f, 0.07f};
+    const Vec4 bodyB = animalBone(0, 0.0f, 0.0f, 0.0f);
+    const Vec4 headB = animalBone(5, 0.48f, 0.28f, 0.92f);
+    const Vec4 tailB = animalBone(6, 0.47f, -0.35f, 1.00f);
+
+    // Sculpted dog chest, tucked waist, rounded haunches & fluffy cream chest ruff
+    mb.addEllipsoid({0.0f, 0.42f,  0.14f}, {0.150f, 0.155f, 0.245f}, 10, 14, coatMain, 0.02f, 9101u, 0.76f, 0.98f, bodyB);
+    mb.addEllipsoid({0.0f, 0.41f, -0.17f}, {0.138f, 0.142f, 0.220f}, 10, 14, coatMain * 0.96f, 0.02f, 9102u, 0.74f, 0.96f, bodyB);
+    mb.addEllipsoid({0.0f, 0.33f,  0.00f}, {0.110f, 0.080f, 0.240f},  8, 10, coatBelly, 0.01f, 9103u, 0.72f, 0.92f, bodyB);
+    mb.addEllipsoid({0.0f, 0.39f,  0.27f}, {0.120f, 0.115f, 0.105f},  8, 10, coatBelly, 0.02f, 9104u, 0.82f, 0.98f, bodyB);
+
+    // 4 Articulated canine legs with padded paws (parts 1..4)
+    addOrganicLeg(mb, 1, -0.102f, 0.36f,  0.22f, 0.048f, 0.036f, 0.028f,  0.020f, coatMain, coatMain * 0.95f, coatBelly, 0.042f, 0.042f);
+    addOrganicLeg(mb, 2,  0.102f, 0.36f,  0.22f, 0.048f, 0.036f, 0.028f,  0.020f, coatMain, coatMain * 0.95f, coatBelly, 0.042f, 0.042f);
+    addOrganicLeg(mb, 3, -0.104f, 0.36f, -0.23f, 0.056f, 0.036f, 0.028f, -0.035f, coatMain, coatMain * 0.95f, coatBelly, 0.042f, 0.042f);
+    addOrganicLeg(mb, 4,  0.104f, 0.36f, -0.23f, 0.056f, 0.036f, 0.028f, -0.035f, coatMain, coatMain * 0.95f, coatBelly, 0.042f, 0.042f);
+
+    // Arched canine neck + bright red collar band with shiny gold tag!
+    mb.addCylinder({0.0f, 0.45f, 0.26f}, {0.0f, 0.56f, 0.34f}, 0.095f, 0.082f, 10, coatMain, false, true, 0.82f, 0.98f, 1.0f, headB, headB);
+    mb.addCylinder({0.0f, 0.485f, 0.285f}, {0.0f, 0.525f, 0.315f}, 0.104f, 0.098f, 12, collarRed, true, true, 0.86f, 1.0f, 1.0f, headB, headB);
+    mb.addEllipsoid({0.0f, 0.455f, 0.382f}, {0.020f, 0.024f, 0.010f}, 6, 8, tagGold, 0.0f, 1u, 0.92f, 1.0f, headB);
+
+    // Sculpted friendly dog head, tapered snout, glossy black nose, bright eyes & semi-floppy ears!
+    mb.addEllipsoid({0.0f, 0.595f, 0.365f}, {0.105f, 0.102f, 0.118f}, 9, 12, coatMain * 1.03f, 0.01f, 9105u, 0.84f, 1.0f, headB);
+    mb.addCylinder({0.0f, 0.565f, 0.435f}, {0.0f, 0.550f, 0.565f}, 0.068f, 0.042f, 10, coatBelly, false, true, 0.86f, 1.0f, 1.0f, headB, headB);
+    mb.addEllipsoid({0.0f, 0.562f, 0.578f}, {0.032f, 0.025f, 0.022f}, 6, 8, noseBlack, 0.0f, 1u, 0.88f, 1.0f, headB);
+    for (float sx : {-1.0f, 1.0f}) {
+        mb.addEllipsoid({sx * 0.064f, 0.625f, 0.448f}, {0.018f, 0.018f, 0.018f}, 6, 6, noseBlack, 0.0f, 1u, 0.92f, 1.0f, headB);
+        // Cute semi-floppy dog ears arching slightly up then hanging beside cheeks
+        mb.addEllipsoid({sx * 0.098f, 0.670f, 0.335f}, {0.038f, 0.048f, 0.045f}, 6, 8, earCol, 0.01f, 9106u, 0.82f, 0.98f, headB);
+        mb.addEllipsoid({sx * 0.118f, 0.600f, 0.340f}, {0.028f, 0.072f, 0.044f}, 6, 8, earCol * 0.92f, 0.01f, 9107u, 0.78f, 0.96f, headB);
+    }
+
+    // Happy upright curved wagging dog tail (part 6)
+    mb.addCylinder({0.0f, 0.47f, -0.34f}, {0.0f, 0.61f, -0.47f}, 0.034f, 0.026f, 8, coatMain, false, false, 0.82f, 0.96f, 1.0f, tailB, tailB);
+    mb.addCylinder({0.0f, 0.61f, -0.47f}, {0.0f, 0.71f, -0.43f}, 0.026f, 0.012f, 8, coatBelly, false, true, 0.86f, 1.0f, 1.0f, tailB, tailB);
+    return std::move(mb.data);
+}
+
+// 10. AnimalCat (Real-world meters: ~0.38m tall, 0.58m long, facing +Z, Mode 4 GPU quadruped skinning!):
+//     Slender sculpted feline body, round head with crisp pointed triangular ears & pink nose,
+//     tall gracefully curved upright tail & 4 slender articulated paws/legs!
+MeshData buildAnimalCat() {
+    MeshBuilder mb;
+    const Vec3 furMain{0.92f, 0.90f, 0.88f};  // Neutral soft feline fur tinted per cat instance!
+    const Vec3 furBelly{0.98f, 0.97f, 0.96f};
+    const Vec3 earPink{0.96f, 0.68f, 0.72f};
+    const Vec3 nosePink{0.96f, 0.54f, 0.60f};
+    const Vec3 eyeCol{0.18f, 0.34f, 0.14f};
+    const Vec4 bodyB = animalBone(0, 0.0f, 0.0f, 0.0f);
+    const Vec4 headB = animalBone(5, 0.25f, 0.17f, 0.90f);
+    const Vec4 tailB = animalBone(6, 0.25f, -0.21f, 1.00f);
+
+    // Slender graceful feline ribcage, lithe waist & hindquarters
+    mb.addEllipsoid({0.0f, 0.22f,  0.08f}, {0.076f, 0.078f, 0.148f}, 10, 14, furMain, 0.012f, 9201u, 0.76f, 0.98f, bodyB);
+    mb.addEllipsoid({0.0f, 0.22f, -0.11f}, {0.074f, 0.076f, 0.138f}, 10, 14, furMain * 0.96f, 0.012f, 9202u, 0.74f, 0.96f, bodyB);
+    mb.addEllipsoid({0.0f, 0.17f, -0.01f}, {0.056f, 0.042f, 0.145f},  8, 10, furBelly, 0.008f, 9203u, 0.74f, 0.92f, bodyB);
+
+    // 4 Slender articulated feline legs & dainty paws (parts 1..4)
+    addOrganicLeg(mb, 1, -0.052f, 0.19f,  0.14f, 0.024f, 0.018f, 0.014f,  0.012f, furMain, furMain * 0.96f, furBelly, 0.022f, 0.022f);
+    addOrganicLeg(mb, 2,  0.052f, 0.19f,  0.14f, 0.024f, 0.018f, 0.014f,  0.012f, furMain, furMain * 0.96f, furBelly, 0.022f, 0.022f);
+    addOrganicLeg(mb, 3, -0.054f, 0.19f, -0.14f, 0.029f, 0.018f, 0.014f, -0.022f, furMain, furMain * 0.96f, furBelly, 0.022f, 0.022f);
+    addOrganicLeg(mb, 4,  0.054f, 0.19f, -0.14f, 0.029f, 0.018f, 0.014f, -0.022f, furMain, furMain * 0.96f, furBelly, 0.022f, 0.022f);
+
+    // Short arched neck, round feline head, dainty muzzle, pink nose & crisp pointed triangular ears!
+    mb.addCylinder({0.0f, 0.24f, 0.17f}, {0.0f, 0.295f, 0.215f}, 0.048f, 0.042f, 10, furMain, false, true, 0.82f, 0.98f, 1.0f, headB, headB);
+    mb.addEllipsoid({0.0f, 0.305f, 0.235f}, {0.068f, 0.064f, 0.070f}, 9, 12, furMain * 1.03f, 0.008f, 9204u, 0.84f, 1.0f, headB);
+    mb.addEllipsoid({0.0f, 0.285f, 0.295f}, {0.036f, 0.026f, 0.030f}, 7, 10, furBelly, 0.0f, 1u, 0.88f, 1.0f, headB);
+    mb.addEllipsoid({0.0f, 0.292f, 0.324f}, {0.014f, 0.010f, 0.010f}, 6, 6, nosePink, 0.0f, 1u, 0.92f, 1.0f, headB);
+    for (float sx : {-1.0f, 1.0f}) {
+        mb.addEllipsoid({sx * 0.038f, 0.320f, 0.290f}, {0.013f, 0.014f, 0.012f}, 6, 6, eyeCol, 0.0f, 1u, 0.92f, 1.0f, headB);
+        // Crisp pointed triangular feline ears + soft pink inner ear cone
+        mb.addCylinder({sx * 0.044f, 0.348f, 0.228f}, {sx * 0.056f, 0.405f, 0.224f}, 0.025f, 0.004f, 5, furMain * 0.96f, false, true, 0.86f, 1.0f, 1.0f, headB, headB);
+        mb.addCylinder({sx * 0.044f, 0.352f, 0.236f}, {sx * 0.054f, 0.394f, 0.230f}, 0.014f, 0.003f, 5, earPink, false, true, 0.88f, 1.0f, 1.0f, headB, headB);
+    }
+
+    // Tall gracefully S-curved upright feline tail (part 6)
+    mb.addCylinder({0.0f, 0.245f, -0.21f}, {0.0f, 0.355f, -0.29f}, 0.018f, 0.015f, 8, furMain, false, false, 0.82f, 0.96f, 1.0f, tailB, tailB);
+    mb.addCylinder({0.0f, 0.355f, -0.29f}, {0.0f, 0.465f, -0.295f}, 0.015f, 0.013f, 8, furMain * 1.02f, false, false, 0.86f, 0.98f, 1.0f, tailB, tailB);
+    mb.addCylinder({0.0f, 0.465f, -0.295f}, {0.0f, 0.515f, -0.245f}, 0.013f, 0.009f, 8, furBelly, false, true, 0.90f, 1.0f, 1.0f, tailB, tailB);
+    return std::move(mb.data);
+}
+
+// ============================================================================
 // 12. Centered Unit Cube [-0.5..+0.5]^3 for Deferred OBB Decal Projection
 // ============================================================================
 MeshData buildDecalCube() {
@@ -4764,6 +5977,16 @@ std::vector<MeshData> MeshGenerator::generateAllMeshes() {
     meshes[size_t(MeshID::AnimalDeer)]        = buildAnimalDeer();
     meshes[size_t(MeshID::BirdPigeon)]        = buildBirdPigeon();
     meshes[size_t(MeshID::BirdGull)]          = buildBirdGull();
+    meshes[size_t(MeshID::Hospital)]          = buildHospital();
+    meshes[size_t(MeshID::AmbulanceBody)]     = buildAmbulanceBody();
+    meshes[size_t(MeshID::Tombstone)]         = buildTombstone();
+    meshes[size_t(MeshID::GraveMausoleum)]    = buildGraveMausoleum();
+    meshes[size_t(MeshID::CemeteryGate)]      = buildCemeteryGate();
+    meshes[size_t(MeshID::BeachBar)]          = buildBeachBar();
+    meshes[size_t(MeshID::BeachUmbrella)]     = buildBeachUmbrella();
+    meshes[size_t(MeshID::RainUmbrella)]      = buildRainUmbrella();
+    meshes[size_t(MeshID::AnimalDog)]         = buildAnimalDog();
+    meshes[size_t(MeshID::AnimalCat)]         = buildAnimalCat();
     meshes[size_t(MeshID::WaterGrid)]         = buildWaterGrid();
     meshes[size_t(MeshID::TerrainPatch)]      = buildTerrainPatch();
     meshes[size_t(MeshID::DecalCube)]         = buildDecalCube();
