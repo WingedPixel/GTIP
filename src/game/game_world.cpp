@@ -1670,6 +1670,47 @@ void GameWorld::spawnInitialWorldEntities() {
             bh.swarmPos = bh.hiveCenter;
             m_beeHives.push_back(bh);
         }
+
+        // ---- 9b. Schooling Underwater Tropical Reef Fish (120 Colorful Fish across all 3 Coral Reefs & Marina!) ----
+        m_fish.clear();
+        const auto& reefZones = m_city->coralReefZones();
+        if (!reefZones.empty()) {
+            static constexpr std::array<Vec3, 6> kFishPalette = {{
+                {1.00f, 0.46f, 0.08f}, // Clownfish bright tangerine-orange
+                {0.14f, 0.54f, 1.00f}, // Royal Blue Tang
+                {1.00f, 0.88f, 0.12f}, // Lemon Yellow Tang
+                {0.12f, 0.94f, 0.86f}, // Turquoise Parrotfish
+                {1.00f, 0.32f, 0.62f}, // Coral Pink Anthias
+                {0.26f, 0.92f, 0.44f}  // Emerald Reef Wrasse
+            }};
+            const int kTotalFish = 120;
+            m_fish.reserve(kTotalFish);
+            for (int f = 0; f < kTotalFish; ++f) {
+                const auto& rz = reefZones[static_cast<size_t>(f) % reefZones.size()];
+                FishEntity fe{};
+                fe.id = g_aux.nextEntityId++;
+                fe.schoolCenter = rz.center;
+                fe.orbitRadius = randRange(3.5f, rz.radius);
+                fe.orbitAngle = randRange(0.0f, TWO_PI);
+                fe.orbitSpeed = ((f % 2 == 0) ? 1.0f : -1.0f) * randRange(0.32f, 0.68f);
+                fe.depthOffset = randRange(-1.65f, -0.42f);
+                fe.bobSeed = randRange(0.0f, TWO_PI);
+                fe.swimPhase = randRange(0.0f, TWO_PI);
+                fe.prevSwimPhase = fe.swimPhase;
+                fe.swimAmp = randRange(0.11f, 0.17f);
+                fe.scale = randRange(0.85f, 1.55f);
+                fe.tint = kFishPalette[static_cast<size_t>(f / 4) % kFishPalette.size()];
+                float fx = fe.schoolCenter.x + std::cos(fe.orbitAngle) * fe.orbitRadius;
+                float fz = fe.schoolCenter.z + std::sin(fe.orbitAngle) * fe.orbitRadius;
+                float floorH = m_city->getGroundHeight(fx, fz);
+                float fy = clampf(CityWorld::WATER_LEVEL + fe.depthOffset, floorH + 0.35f, CityWorld::WATER_LEVEL - 0.30f);
+                fe.pos = {fx, fy, fz};
+                fe.prevPos = fe.pos;
+                fe.yaw = wrapAngle(fe.orbitAngle + (fe.orbitSpeed > 0.0f ? HALF_PI : -HALF_PI));
+                fe.prevYaw = fe.yaw;
+                m_fish.push_back(fe);
+            }
+        }
     }
 
     // ---- 10. EMS Ambulances (2 Parked at Hospital ER + 1 Patrolling Downtown) ----
@@ -2664,6 +2705,7 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
     updateBirds(dt);
     updateSquirrels(dt);
     updateBeeHives(dt);
+    updateFish(dt);
     updateAmusementPark(dt);
     updatePoliceSystem(dt);
     rebuildDynamicSpatialGrids();
@@ -5512,6 +5554,49 @@ void GameWorld::updateBeeHives(float dt) {
                     m_hud.damageFlashTimer = std::max(m_hud.damageFlashTimer, 0.22f);
                 }
             }
+        }
+    }
+}
+
+// ============================================================================
+// GameWorld::updateFish (120 Schooling Underwater Tropical Reef Fish!)
+// ============================================================================
+void GameWorld::updateFish(float dt) {
+    if (!m_city || m_fish.empty()) return;
+    for (auto& fe : m_fish) {
+        fe.prevPos = fe.pos;
+        fe.prevYaw = fe.yaw;
+        fe.prevPitch = fe.pitch;
+        fe.prevSwimPhase = fe.swimPhase;
+
+        // Playfully dart faster if swimmer or boat zooms right overhead!
+        const float dPlayerSq = distanceSqXZ(fe.pos, m_playerPos);
+        if (dPlayerSq < 10.0f * 10.0f) {
+            fe.dartBoost = std::min(1.0f, fe.dartBoost + dt * 3.5f);
+        } else {
+            fe.dartBoost = std::max(0.0f, fe.dartBoost - dt * 1.2f);
+        }
+
+        const float speedMult = 1.0f + fe.dartBoost * 1.65f;
+        fe.orbitAngle = wrapAngle(fe.orbitAngle + fe.orbitSpeed * speedMult * dt);
+        fe.swimPhase += dt * (6.5f + fe.dartBoost * 7.5f);
+
+        // Smooth figure-8 & circular schooling motion over the coral reef
+        const float radMod = fe.orbitRadius * (0.85f + 0.18f * std::sin(fe.orbitAngle * 2.0f + fe.bobSeed));
+        const float nx = fe.schoolCenter.x + std::cos(fe.orbitAngle) * radMod;
+        const float nz = fe.schoolCenter.z + std::sin(fe.orbitAngle) * radMod;
+        const float floorH = m_city->getGroundHeight(nx, nz);
+        const float waveBob = 0.22f * std::sin(m_simTime * 1.4f + fe.bobSeed);
+        const float minY = floorH + 0.35f;
+        const float maxY = CityWorld::WATER_LEVEL - 0.30f;
+        const float ny = (minY < maxY) ? clampf(CityWorld::WATER_LEVEL + fe.depthOffset + waveBob, minY, maxY) : (maxY - 0.15f);
+
+        const Vec3 delta{nx - fe.pos.x, ny - fe.pos.y, nz - fe.pos.z};
+        fe.pos = {nx, ny, nz};
+        const float horizLen = std::sqrt(delta.x * delta.x + delta.z * delta.z);
+        if (horizLen > 1e-4f) {
+            fe.yaw = approachAngle(fe.yaw, yawFromDirXZ(delta.x, delta.z), dt * 8.0f);
+            fe.pitch = lerpf(fe.pitch, clampf(-std::atan2(delta.y, horizLen), -0.35f, 0.35f), clampf(dt * 6.0f, 0.0f, 1.0f));
         }
     }
 }
@@ -10344,13 +10429,72 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         }
     }
 
-    // ---- 4b3. Active Opt-In Escaped Zoo Animals + Emerald Capture Beacons ----
+    // ---- 4b3. Active Opt-In Escaped Zoo Animals + Sky-Piercing Glowing Columns of Light! ----
     if (m_zooRescueActive) {
-        for (const auto& ea : m_escapedAnimals) {
+        // Identify nearest uncaptured animal so its column pulses extra-bright emerald-gold!
+        int nearestEaIdx = -1;
+        float nearestEaDistSq = 1e12f;
+        for (int idx = 0; idx < static_cast<int>(m_escapedAnimals.size()); ++idx) {
+            if (m_escapedAnimals[static_cast<size_t>(idx)].captured) continue;
+            float dSq = distanceSqXZ(m_escapedAnimals[static_cast<size_t>(idx)].pos, m_playerPos);
+            if (dSq < nearestEaDistSq) { nearestEaDistSq = dSq; nearestEaIdx = idx; }
+        }
+
+        for (int idx = 0; idx < static_cast<int>(m_escapedAnimals.size()); ++idx) {
+            const auto& ea = m_escapedAnimals[static_cast<size_t>(idx)];
             if (ea.captured) continue;
             m_hud.blips.push_back({ea.pos.x, ea.pos.z, 24u});
 
             const float distToCamSq = distanceSqXZ(ea.pos, m_camera.position);
+            const bool isNearest = (idx == nearestEaIdx);
+            const float pulse = 0.84f + 0.16f * std::sin(m_simTime * 5.2f + float(idx) * 1.4f);
+
+            // Tall Sky-Piercing Glowing Column of Light (visible up to 1,200m away above skyscrapers & hills!)
+            if (distToCamSq < 1200.0f * 1200.0f) {
+                const float colRad = (isNearest ? 0.56f : 0.42f) * (0.92f + 0.14f * pulse);
+                const float colH   = isNearest ? 115.0f : 92.0f;
+                const Vec3 beamCol = isNearest ? Vec3{0.32f, 1.00f, 0.52f} : Vec3{0.14f, 0.96f, 0.62f};
+
+                // Primary bright glowing vertical light column shooting straight into the sky
+                RenderInstance beacon{};
+                beacon.mesh = MeshID::CoasterPillar;
+                beacon.model = Mat4::trsYaw(ea.pos + Vec3{0.0f, 0.4f, 0.0f}, 0.0f, {colRad, colH, colRad});
+                beacon.prevModel = Mat4::trsYaw(ea.prevPos + Vec3{0.0f, 0.4f, 0.0f}, 0.0f, {colRad, colH, colRad});
+                beacon.albedoTint = {beamCol.x, beamCol.y, beamCol.z, -1.0f};
+                beacon.pbrParams = {0.10f, 0.0f, (isNearest ? 11.5f : 8.5f) * pulse, static_cast<float>(MaterialType::EmissiveNeon)};
+                beacon.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
+                beacon.prevAnimParams = beacon.animParams;
+                beacon.castShadow = false;
+                m_dynamicInstances.push_back(beacon);
+
+                // Hovering pulsing locator orb at base of sky-beam directly above the missing animal
+                const float orbH = 3.6f + 0.55f * std::sin(m_simTime * 4.4f + float(idx));
+                RenderInstance orb{};
+                orb.mesh = MeshID::TrafficSignalBulb;
+                orb.model = Mat4::trsYaw(ea.pos + Vec3{0.0f, orbH, 0.0f}, 0.0f, Vec3(isNearest ? 3.8f : 2.9f));
+                orb.prevModel = Mat4::trsYaw(ea.prevPos + Vec3{0.0f, orbH, 0.0f}, 0.0f, Vec3(isNearest ? 3.8f : 2.9f));
+                orb.albedoTint = isNearest ? Vec4{0.78f, 1.00f, 0.36f, -1.0f} : Vec4{0.20f, 1.00f, 0.58f, -1.0f};
+                orb.pbrParams = {0.10f, 0.0f, 12.0f * pulse, static_cast<float>(MaterialType::EmissiveNeon)};
+                orb.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
+                orb.prevAnimParams = orb.animParams;
+                orb.castShadow = false;
+                m_dynamicInstances.push_back(orb);
+
+                // Shimmering upward-rising locator light particles along the column (when within 240m)
+                if (distToCamSq < 240.0f * 240.0f && m_particleVertices.size() + 5 < kMaxParticles) {
+                    for (int m = 0; m < 4; ++m) {
+                        float phaseH = std::fmod(m_simTime * 6.5f + float(idx) * 2.1f + float(m) * 4.5f, 18.0f);
+                        float ang = m_simTime * 2.6f + float(m) * 1.57f;
+                        ParticleVertex pv{};
+                        pv.pos = ea.pos + Vec3{std::cos(ang) * 0.85f, 1.0f + phaseH, std::sin(ang) * 0.85f};
+                        pv.size = (isNearest ? 0.52f : 0.38f) * (1.0f - phaseH / 20.0f);
+                        pv.color = {beamCol.x * 8.0f, beamCol.y * 8.0f, beamCol.z * 8.0f, 0.90f};
+                        pv.type = 2.0f;
+                        m_particleVertices.push_back(pv);
+                    }
+                }
+            }
+
             if (distToCamSq < 340.0f * 340.0f) {
                 MeshID mesh = MeshID::AnimalLion;
                 switch (ea.species) {
@@ -10380,20 +10524,25 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                 ai.prevAnimParams = {ea.prevWalkPhase, ea.prevStrideAmp, headDroop, 4.0f};
                 ai.castShadow = (distToCamSq < 180.0f * 180.0f);
                 m_dynamicInstances.push_back(ai);
-
-                // Glowing lime-emerald vertical capture beacon above each escaped animal
-                RenderInstance beacon{};
-                beacon.mesh = MeshID::CoasterPillar;
-                beacon.model = Mat4::trsYaw(ea.pos + Vec3{0.0f, 1.5f * ea.scale, 0.0f}, 0.0f, {0.32f, 18.0f, 0.32f});
-                beacon.prevModel = Mat4::trsYaw(ea.prevPos + Vec3{0.0f, 1.5f * ea.scale, 0.0f}, 0.0f, {0.32f, 18.0f, 0.32f});
-                beacon.albedoTint = {0.18f, 1.0f, 0.44f, -1.0f};
-                beacon.pbrParams = {0.15f, 0.0f, 4.2f, static_cast<float>(MaterialType::EmissiveNeon)};
-                beacon.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
-                beacon.prevAnimParams = beacon.animParams;
-                beacon.castShadow = false;
-                m_dynamicInstances.push_back(beacon);
             }
         }
+    }
+
+    // ---- 4b4. Live Schooling Underwater Tropical Reef Fish (120 GPU-Swishing Fish!) ----
+    for (const auto& fe : m_fish) {
+        const float distToCamSq = distanceSqXZ(fe.pos, m_camera.position);
+        if (distToCamSq > 125.0f * 125.0f) continue;
+        RenderInstance fi{};
+        fi.mesh = MeshID::Fish;
+        fi.model     = Mat4::trs(fe.pos,     fe.yaw,     fe.pitch,     0.0f, Vec3(fe.scale));
+        fi.prevModel = Mat4::trs(fe.prevPos, fe.prevYaw, fe.prevPitch, 0.0f, Vec3(fe.scale));
+        fi.albedoTint = {fe.tint.x, fe.tint.y, fe.tint.z, -1.0f};
+        fi.pbrParams  = {0.26f, 0.14f, 0.22f, static_cast<float>(MaterialType::FabricSkin)};
+        // animParams.w = 5.0f triggers sinusoidal GPU fish swimming tail undulation in shaders/common.glsl!
+        fi.animParams     = {fe.swimPhase,     fe.swimAmp, 0.0f, 5.0f};
+        fi.prevAnimParams = {fe.prevSwimPhase, fe.swimAmp, 0.0f, 5.0f};
+        fi.castShadow = false;
+        m_dynamicInstances.push_back(fi);
     }
 
     // ---- 4c. Live GPU-Flapping City Pigeons & Coastal Seagulls / Sky Birds (160 birds!) ----
@@ -10734,18 +10883,43 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
     if (m_city && m_city->hotelCasino().valid && distanceXZ(m_city->hotelCasino().center, m_camera.position) < 135.0f) {
         const auto& hc = m_city->hotelCasino();
         const Vec3 hcRight = rightFromYaw(hc.facingYaw);
-        const Vec3 chL = hc.center - hcRight * 6.0f + Vec3{0.0f, 6.2f, 0.0f};
-        const Vec3 chR = hc.center + hcRight * 6.0f + Vec3{0.0f, 6.2f, 0.0f};
+        const Vec3 chL = hc.center - hcRight * 6.0f + Vec3{0.0f, 4.6f, 0.0f};
+        const Vec3 chR = hc.center + hcRight * 6.0f + Vec3{0.0f, 4.6f, 0.0f};
         pushLight({
-            {chL.x, chL.y, chL.z, 38.0f},
-            {1.00f, 0.84f, 0.46f, 24.0f},
+            {chL.x, chL.y, chL.z, 36.0f},
+            {1.00f, 0.84f, 0.46f, 22.0f},
             {0.0f, 0.0f, 0.0f, -2.0f}
         });
         pushLight({
-            {chR.x, chR.y, chR.z, 38.0f},
-            {1.00f, 0.84f, 0.46f, 24.0f},
+            {chR.x, chR.y, chR.z, 36.0f},
+            {1.00f, 0.84f, 0.46f, 22.0f},
             {0.0f, 0.0f, 0.0f, -2.0f}
         });
+        // Warm 2nd-floor Luxury Hotel Suite Gallery & Grand Staircase chandeliers!
+        pushLight({
+            {hc.center.x - 4.0f, hc.padY + 9.4f, hc.center.z - 2.0f, 34.0f},
+            {1.00f, 0.86f, 0.56f, 22.0f},
+            {0.0f, 0.0f, 0.0f, -2.0f}
+        });
+        pushLight({
+            {hc.center.x + 12.0f, hc.padY + 9.2f, hc.center.z + 1.0f, 28.0f},
+            {1.00f, 0.82f, 0.48f, 18.0f},
+            {0.0f, 0.0f, 0.0f, -2.0f}
+        });
+    }
+    if (m_zooRescueActive) {
+        // Dynamic glowing emerald beacon lights at each uncaptured escaped zoo animal!
+        for (const auto& ea : m_escapedAnimals) {
+            if (ea.captured) continue;
+            if (distanceXZ(ea.pos, m_camera.position) < 185.0f) {
+                const float pulse = 0.82f + 0.18f * std::sin(m_simTime * 5.2f + float(ea.id));
+                pushLight({
+                    {ea.pos.x, ea.pos.y + 4.2f, ea.pos.z, 34.0f},
+                    {0.18f, 1.00f, 0.48f, 28.0f * pulse},
+                    {0.0f, 0.0f, 0.0f, -2.0f}
+                });
+            }
+        }
     }
     if (m_deliveryActive && m_city &&
         m_deliveryDropIdx >= 0 && m_deliveryDropIdx < static_cast<int>(m_deliveryRoute.size())) {

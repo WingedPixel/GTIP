@@ -259,6 +259,28 @@ struct BeeHiveEntity {
     float shakeTimer = 0.0f;
 };
 
+struct FishEntity {
+    uint32_t id = 0;
+    Vec3 pos;
+    Vec3 prevPos;
+    Vec3 schoolCenter;
+    float orbitRadius = 8.0f;
+    float orbitAngle = 0.0f;
+    float orbitSpeed = 0.55f;
+    float depthOffset = 0.0f;
+    float bobSeed = 0.0f;
+    float yaw = 0.0f;
+    float prevYaw = 0.0f;
+    float pitch = 0.0f;
+    float prevPitch = 0.0f;
+    float swimPhase = 0.0f;
+    float prevSwimPhase = 0.0f;
+    float swimAmp = 0.14f;
+    float scale = 1.0f;
+    float dartBoost = 0.0f;
+    Vec3 tint{1.0f, 0.55f, 0.14f};
+};
+
 struct RideRider {
     uint8_t rideType = 0; // 0=FerrisWheel, 1=Carousel, 2=RollerCoaster, 3=DropTower
     uint8_t slotIndex = 0;
@@ -489,6 +511,7 @@ private:
     std::vector<Bird> m_birds;
     std::vector<Squirrel> m_squirrels;
     std::vector<BeeHiveEntity> m_beeHives;
+    std::vector<FishEntity> m_fish;
     std::vector<RideRider> m_rideRiders;
     std::vector<Projectile> m_projectiles;
     std::vector<Particle> m_particles;
@@ -574,6 +597,7 @@ private:
     void updateBirds(float dt);
     void updateSquirrels(float dt);
     void updateBeeHives(float dt);
+    void updateFish(float dt);
     void updateAmusementPark(float dt);
     int  findNearestFairgroundRide(Vec3& outBoardPos, float& outDist) const;
     bool tryBoardOrExitFairgroundRide();

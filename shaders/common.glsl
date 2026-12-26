@@ -500,6 +500,20 @@ void applyHumanSkinning(inout vec3 pos, inout vec3 nrm, vec4 boneData, vec4 anim
         return;
     }
 
+    // Mode 5 (animParams.w >= 4.5): Smooth Sinusoidal Tropical Fish Swimming Tail Undulation!
+    if (animParams.w >= 4.5) {
+        float phase = animParams.x;
+        float amp   = clamp(animParams.y, 0.0, 0.35);
+        float w     = clamp(boneData.w, 0.0, 1.0); // 0 at head, 1 at forked tail tip
+        float wave  = sin(phase - pos.z * 7.5);
+        float sway  = wave * amp * w;
+        pos.x += sway;
+        // Subtle normal tilt following the lateral body wave
+        float slope = -cos(phase - pos.z * 7.5) * amp * w * 2.2;
+        nrm = normalize(vec3(nrm.x, nrm.y, nrm.z + slope * nrm.x));
+        return;
+    }
+
     // Mode 4 (animParams.w ~ 4.0): Articulated Quadruped 4-Leg Trot, Head Grazing & Tail Swish!
     if (animParams.w >= 3.5) {
         int part = int(boneData.x + 0.5);

@@ -2049,6 +2049,39 @@ Made all **4 beachfront Amusement Park / Fairground rides** fully usable and rid
 
 ---
 
+### Prompt #58 — Zoo Hunt Sky-Piercing Glowing Columns of Light, Grand Royal Hotel Staircase & 2nd-Floor Suite Beds, and Underwater Coral Reefs & Swimming Tropical Fish
+- **Timestamp (Start)**: `2026-12-26T17:21:50-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-26T17:35:00-05:00`
+- **Duration**: `~13m 10s` (Upgraded Zoo Rescue mini-game with 92m–115m sky-piercing glowing emerald columns of light, pulsing locator orbs, rising shimmer motes & dynamic point lights visible up to 1,200m away; expanded Grand Royal Hotel & Casino to a true 2-story walk-in interior with an 18-step crimson-carpeted marble staircase, brushed-gold balustrades, analytical walkable stair/2nd-floor surface in `sampleSupportSurface()`, and 4 furnished luxury hotel guest suites with sculpted king-size beds, pillows, duvets, nightstands & lamps; built procedural `CoralReefCluster` & GPU-swishing `Fish` meshes with Mode 5 sinusoidal tail undulation in `common.glsl`, enhanced coastal water clarity in `water.frag`, placed ~100 coral reef clusters across South Beach, West Coast & Harbor Marina shoals, and spawned 120 schooling tropical fish; verified 0-warning/0-error Release x64 build + 6/6 headless Vulkan validation PASS with `ValErrors=0`/`ValWarnings=0`, updated `PROMPT.md`, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `197 chars` / `40 words` (`~49 est. input tokens`)
+
+#### Exact Prompt
+```text
+in the zoo hunt, give an locator for the player to find the missing animal, like a glowing column of light.  in the hotel there should be stairs up to a floor with beds. add a coral reef and fish to the water.
+```
+
+#### Assistant Response
+```text
+Implemented all three features across 9 source & shader files, verified with a **0-warning, 0-error** Release x64 build and **6/6 headless Vulkan validation PASS** (`ValErrors=0`, `ValWarnings=0`, `StaticInst=12202`, `Peds=1106`):
+
+### 1. Zoo Hunt Sky-Piercing Glowing Columns of Light (`src/game/game_world.cpp`)
+- Every uncaptured escaped zoo animal now projects a **92m–115m tall glowing emerald-cyan column of light** straight into the sky (visible from up to **1,200m away** above skyscrapers and hills), topped by a hovering pulsing locator orb, rising shimmering light particles, and a live pulsing emerald dynamic point light that illuminates the surrounding street.
+- The **nearest** escaped animal's light column pulses brighter and taller (`115m`) with an emerald-gold tint so you can track down every runaway effortlessly.
+
+### 2. Grand Royal Hotel & Casino: Walkable Stairs & 2nd-Floor Luxury Suites with Beds (`src/world/mesh_generator.cpp`, `src/world/city.cpp`, `src/game/game_world.cpp`)
+- **Grand Staircase**: Added an **18-step cream-marble & crimson-carpeted grand staircase** along the East interior wall right inside the front casino entrance, complete with gold stair rods, mahogany posts, and brushed-gold handrails climbing smoothly up to the 2nd floor (`+5.66m`).
+- **2nd-Floor Hotel Suites & Beds**: Built a full walkable 2nd-floor suite gallery with stairwell safety balustrades, ceiling chandeliers, warm dynamic point lights, room dividers, and **4 furnished luxury hotel guest suites** featuring sculpted **king-size beds** (mahogany frames & headboards, white mattresses, twin plump pillows, royal crimson/blue/emerald/gold duvets, cream rugs, and flanking nightstands with glowing bedside lamps).
+- **Analytical Walkable Surfaces (`CityWorld::sampleSupportSurface()`)**: Walking onto the staircase lifts and lowers you step-by-step onto the 2nd floor, while walking underneath on the ground casino floor stays completely unobstructed.
+
+### 3. Underwater Tropical Coral Reefs & 120 Swimming Fish (`src/core/types.h`, `src/world/mesh_generator.cpp`, `src/world/city.h`, `src/world/city.cpp`, `src/game/game_world.h`, `src/game/game_world.cpp`, `shaders/common.glsl`, `shaders/water.frag`, `src/main.cpp`)
+- **Lush Coral Reefs (`MeshID::CoralReefCluster`)**: Sculpted multi-species reef formations (limestone base, pink/orange/magenta branching staghorn coral antlers, golden & turquoise brain-coral domes, tubular reef sponges, and emerald kelp blades) placed across **3 shallow sunlit coastal reef zones** — **South Beach**, **Sunset Pier / West Coast**, and **Harbor Marina Shoals**.
+- **120 Schooling Tropical Fish (`MeshID::Fish`)**: Spawned colorful shoals of Clownfish, Royal Blue Tangs, Yellow Tangs, Turquoise Parrotfish, Coral Anthias, and Emerald Wrasse orbiting smoothly over the coral reefs with **Mode 5 GPU sinusoidal tail-swish animation** (`shaders/common.glsl`), darting faster when you swim or drive a boat overhead.
+- **Clear Coastal Reef Water (`shaders/water.frag`)**: Tuned Beer-Lambert shallow transmittance and solar caustics so colorful coral reefs and swimming fish shine through the turquoise water.
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

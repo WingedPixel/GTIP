@@ -5899,9 +5899,9 @@ MeshData buildHotelCasino() {
     const Vec4 trim = solidTrimBone();
     const Vec4 inB = indoorBone();
 
-    // ---- 1. Exterior Ground-Floor Casino Podium Shell (y in [0.0, 0.16], doorHalfW = 0.17) ----
-    addExteriorGroundFloorWalls(mb, -0.49f, 0.49f, -0.49f, 0.48f, 0.456f, 0.00f, 0.160f, 0.17f,
-                                creamMarble, 4.0f, 4.0f, 1.0f, rigidBone(), goldTrim, 0.74f, 0.96f);
+    // ---- 1. Exterior 2-Story Grand Casino & Hotel Suite Podium Shell (y in [0.0, 0.236], doorHalfW = 0.17) ----
+    addExteriorGroundFloorWalls(mb, -0.49f, 0.49f, -0.49f, 0.48f, 0.456f, 0.00f, 0.236f, 0.17f,
+                                creamMarble, 4.0f, 4.0f, 1.4f, rigidBone(), goldTrim, 0.74f, 0.96f);
 
     // Low dark-marble exterior base plinth flanking the entrance (strictly outside [-0.185, +0.185])
     mb.addBox({-0.50f, 0.000f,  0.478f}, {-0.185f, 0.028f, 0.510f}, darkMarble, 1.5f, 0.2f, 0.72f, 0.90f, false, trim);
@@ -5943,13 +5943,148 @@ MeshData buildHotelCasino() {
         mb.addBox({lx - 0.065f, 0.142f, 0.510f}, {lx + 0.065f, 0.146f, 0.585f}, glowWarm, 0.5f, 0.5f, 1.0f, 1.0f, true, trim);
     }
 
-    // ---- 2. Spacious Walk-In Casino & Hotel Lobby Interior (ALL indoorBone -> 100% dry in rain!) ----
+    // ---- 2. Spacious 2-Story Walk-In Casino Lobby + Grand Staircase + 2nd-Floor Hotel Suite Beds (ALL indoorBone!) ----
     const float ix0 = -0.466f, ix1 = 0.466f, iz0 = -0.466f, iz1 = 0.456f;
-    const float fy = 0.009f, cy = 0.150f, wt = 0.018f;
+    const float fy = 0.009f;     // Ground casino floor (~0.43m above padY)
+    const float f2Bot = 0.111f;  // 1st-floor ceiling underside (~5.33m)
+    const float f2Y = 0.118f;    // 2nd-floor luxury hotel suite deck (~5.66m above padY)
+    const float cy = f2Bot;      // Ground casino ceiling height for 1st-floor pilasters/chandeliers
+    const float cy2 = 0.228f;    // 2nd-floor suite ceiling (~10.94m above padY)
+    const float wt = 0.018f;
 
-    // Lush royal-crimson carpet floor slab & cream ceiling slab
+    // Lush royal-crimson carpet ground floor slab & 2nd-floor ceiling slab
     mb.addBox({ix0 - wt, 0.001f, iz0 - wt}, {ix1 + wt, fy, iz1 + wt}, crimsonDeep, 5.0f, 5.0f, 0.82f, 0.96f, false, inB);
-    mb.addBox({ix0 - wt, cy, iz0 - wt}, {ix1 + wt, 0.159f, iz1 + wt}, ceilCream, 4.0f, 4.0f, 0.88f, 0.98f, true, inB);
+    mb.addBox({ix0 - wt, cy2, iz0 - wt}, {ix1 + wt, 0.236f, iz1 + wt}, ceilCream, 4.0f, 4.0f, 0.88f, 0.98f, true, inB);
+
+    // 2nd-Floor Mezzanine / Hotel Suite Floor Slab (split cleanly around the East Grand Stairwell cutout!)
+    //   Stairwell cutout: x in [+0.352 .. +0.466], z in [-0.260 .. +0.360]
+    const float stX0 = 0.354f, stX1 = 0.460f;
+    const float stZBot = 0.340f, stZTop = -0.260f;
+    // Main West/Center 2nd-floor deck (x in [ix0 .. stX0], full Z)
+    mb.addBox({ix0, f2Bot, iz0}, {stX0, f2Y, iz1}, creamMarble * 0.92f, 4.0f, 4.0f, 0.80f, 0.96f, true, inB);
+    // Top Landing deck North of stairs (x in [stX0 .. ix1], z in [iz0 .. stZTop])
+    mb.addBox({stX0, f2Bot, iz0}, {ix1, f2Y, stZTop}, creamMarble * 0.92f, 1.5f, 1.5f, 0.80f, 0.96f, true, inB);
+    // Front East Balcony stub South of stairs (x in [stX0 .. ix1], z in [stZBot + 0.02 .. iz1])
+    mb.addBox({stX0, f2Bot, stZBot + 0.02f}, {ix1, f2Y, iz1}, creamMarble * 0.92f, 1.0f, 1.0f, 0.80f, 0.96f, true, inB);
+    // Lush plush burgundy carpet over 2nd-floor hotel hallway & rooms
+    mb.addBox({ix0 + 0.006f, f2Y, iz0 + 0.006f}, {stX0 - 0.004f, f2Y + 0.002f, iz1 - 0.006f}, crimsonDeep * 0.92f, 4.0f, 4.0f, 0.84f, 0.98f, false, inB);
+    mb.addBox({stX0 - 0.004f, f2Y, iz0 + 0.006f}, {ix1 - 0.006f, f2Y + 0.002f, stZTop}, crimsonDeep * 0.92f, 1.2f, 1.2f, 0.84f, 0.98f, false, inB);
+
+    // Grand 18-Step Marble & Crimson-Carpet Staircase climbing from Ground Casino (z=+0.34) to 2nd Floor (z=-0.26)!
+    {
+        constexpr int kSteps = 18;
+        const float stepRun = (stZBot - stZTop) / float(kSteps);
+        const float stepRise = (f2Y - fy) / float(kSteps);
+        for (int s = 0; s < kSteps; ++s) {
+            float yTop = fy + float(s + 1) * stepRise;
+            float yBot = std::max(fy, yTop - stepRise * 1.45f);
+            float zFront = stZBot - float(s) * stepRun;
+            float zBack  = zFront - stepRun * 1.05f;
+            // Cream marble stair tread
+            mb.addBox({stX0, yBot, zBack}, {stX1, yTop, zFront}, creamMarble, 1.2f, 0.25f, 0.82f, 0.98f, true, inB);
+            // Royal crimson carpet runner & gold stair-rod trim down the center of each step
+            mb.addBox({stX0 + 0.018f, yTop, zBack + 0.002f}, {stX1 - 0.018f, yTop + 0.0018f, zFront - 0.002f}, carpetRed, 0.8f, 0.2f, 0.88f, 0.98f, false, inB);
+            mb.addBox({stX0 + 0.014f, yTop, zFront - 0.004f}, {stX1 - 0.014f, yTop + 0.0025f, zFront}, goldBright, 0.8f, 0.1f, 0.92f, 1.00f, false, inB);
+        }
+        // Slanted solid marble stringer beam & brushed-gold balustrade handrail flanking the inner stair edge (x = stX0)
+        mb.addCylinder({stX0 + 0.006f, fy + 0.024f, stZBot}, {stX0 + 0.006f, f2Y + 0.024f, stZTop}, 0.007f, 0.007f, 8, goldBright, true, true, 0.90f, 1.00f, 1.0f, inB, inB);
+        mb.addCylinder({stX1 - 0.006f, fy + 0.024f, stZBot}, {stX1 - 0.006f, f2Y + 0.024f, stZTop}, 0.007f, 0.007f, 8, goldBright, true, true, 0.90f, 1.00f, 1.0f, inB, inB);
+        for (int p = 0; p <= 6; ++p) {
+            float u = float(p) / 6.0f;
+            float py = lerpf(fy, f2Y, u);
+            float pz = lerpf(stZBot, stZTop, u);
+            mb.addCylinder({stX0 + 0.006f, py, pz}, {stX0 + 0.006f, py + 0.024f, pz}, 0.0045f, 0.0045f, 6, mahogany, false, false, 0.82f, 0.96f, 1.0f, inB, inB);
+        }
+        // 2nd-floor safety brass guardrail along the stairwell edge (x = stX0, z in [stZTop .. stZBot + 0.02])
+        mb.addBox({stX0 - 0.008f, f2Y + 0.020f, stZTop}, {stX0 + 0.004f, f2Y + 0.025f, stZBot + 0.02f}, goldBright, 0.2f, 2.0f, 0.92f, 1.00f, true, inB);
+        mb.addBox({stX0 - 0.006f, f2Y + 0.002f, stZTop}, {stX0 + 0.002f, f2Y + 0.006f, stZBot + 0.02f}, mahogany,   0.2f, 2.0f, 0.80f, 0.94f, true, inB);
+        for (int b = 0; b <= 8; ++b) {
+            float bz = lerpf(stZTop + 0.01f, stZBot + 0.01f, float(b) / 8.0f);
+            mb.addCylinder({stX0 - 0.002f, f2Y, bz}, {stX0 - 0.002f, f2Y + 0.022f, bz}, 0.0038f, 0.0038f, 6, goldTrim, false, false, 0.86f, 0.98f, 1.0f, inB, inB);
+        }
+    }
+
+    // 2nd-Floor Luxury Hotel Guest Suites with 4 Sculpted King-Size Beds, Nightstands, Glowing Lamps & Room Dividers!
+    {
+        const Vec3 sheetWhite{0.96f, 0.95f, 0.92f};
+        const Vec3 duvetRoyalBlue{0.14f, 0.28f, 0.56f};
+        const Vec3 duvetEmerald{0.12f, 0.44f, 0.30f};
+        const Vec3 duvetBurgundy{0.58f, 0.10f, 0.18f};
+        const Vec3 duvetGold{0.78f, 0.56f, 0.18f};
+        const Vec3 rugCream{0.88f, 0.83f, 0.72f};
+
+        // Helper to build a detailed king-size luxury hotel bed (facing +Z or +X) with nightstands & lamps!
+        auto addHotelBed = [&](float bx, float bz, bool faceEast, const Vec3& duvetCol) {
+            // Bed extents in normalized HotelCasino units (w=40m, h=48m, d=28m -> 0.065 X = 2.6m wide, 0.092 Z = 2.58m long)
+            const float bw = faceEast ? 0.048f : 0.036f; // half-width along X
+            const float bd = faceEast ? 0.052f : 0.064f; // half-length along Z
+            const float bedBaseY = f2Y + 0.002f;
+            const float mattBot  = bedBaseY + 0.008f;
+            const float mattTop  = mattBot + 0.009f;
+
+            // Plush cream under-bed area rug
+            mb.addBox({bx - bw - 0.025f, f2Y + 0.002f, bz - bd - 0.025f},
+                      {bx + bw + 0.025f, f2Y + 0.0035f, bz + bd + 0.025f}, rugCream, 1.2f, 1.2f, 0.86f, 0.98f, false, inB);
+            // Mahogany bed platform frame + gilded trim
+            mb.addBox({bx - bw, bedBaseY, bz - bd}, {bx + bw, mattBot, bz + bd}, mahogany, 1.0f, 1.0f, 0.72f, 0.88f, false, inB);
+            // Crisp white mattress
+            mb.addBox({bx - bw * 0.94f, mattBot, bz - bd * 0.94f}, {bx + bw * 0.94f, mattTop, bz + bd * 0.94f}, sheetWhite, 1.0f, 1.0f, 0.86f, 0.98f, false, inB);
+
+            if (!faceEast) {
+                // Headboard on North (-Z), bed faces South (+Z)
+                mb.addBox({bx - bw * 1.04f, bedBaseY, bz - bd - 0.008f}, {bx + bw * 1.04f, mattTop + 0.022f, bz - bd + 0.004f}, mahogany, 1.0f, 0.6f, 0.76f, 0.94f, false, inB);
+                mb.addBox({bx - bw * 1.06f, mattTop + 0.020f, bz - bd - 0.009f}, {bx + bw * 1.06f, mattTop + 0.024f, bz - bd + 0.006f}, goldBright, 1.0f, 0.1f, 0.90f, 1.00f, true, inB);
+                // Quilted royal duvet blanket covering lower 72% of bed + gold runner throw
+                mb.addBox({bx - bw * 0.98f, mattBot + 0.003f, bz - bd * 0.30f}, {bx + bw * 0.98f, mattTop + 0.0025f, bz + bd * 0.97f}, duvetCol, 1.0f, 1.0f, 0.84f, 0.98f, false, inB);
+                mb.addBox({bx - bw * 0.99f, mattTop + 0.002f, bz + bd * 0.50f}, {bx + bw * 0.99f, mattTop + 0.0035f, bz + bd * 0.78f}, goldTrim, 1.0f, 0.3f, 0.88f, 1.00f, false, inB);
+                // Twin plump white hotel pillows
+                for (float ps : {-0.45f, 0.45f}) {
+                    mb.addEllipsoid({bx + ps * bw, mattTop + 0.004f, bz - bd * 0.66f}, {bw * 0.36f, 0.0045f, bd * 0.22f}, 6, 8, sheetWhite, 0.0f, 1u, 0.92f, 1.00f, inB);
+                }
+                // Flanking mahogany nightstands & glowing warm bedside lamps
+                for (float ns : {-1.0f, 1.0f}) {
+                    float nx = bx + ns * (bw + 0.018f);
+                    float nz = bz - bd * 0.72f;
+                    mb.addBox({nx - 0.012f, bedBaseY, nz - 0.016f}, {nx + 0.012f, bedBaseY + 0.014f, nz + 0.016f}, mahogany, 0.4f, 0.4f, 0.74f, 0.90f, false, inB);
+                    mb.addCylinder({nx, bedBaseY + 0.014f, nz}, {nx, bedBaseY + 0.022f, nz}, 0.003f, 0.002f, 6, goldTrim, false, false, 0.88f, 0.98f, 1.0f, inB, inB);
+                    mb.addEllipsoid({nx, bedBaseY + 0.025f, nz}, {0.008f, 0.0055f, 0.010f}, 6, 8, glowWarm, 0.0f, 1u, 1.00f, 1.00f, inB);
+                }
+            } else {
+                // Headboard on West (-X), bed faces East (+X)
+                mb.addBox({bx - bw - 0.008f, bedBaseY, bz - bd * 1.04f}, {bx - bw + 0.004f, mattTop + 0.022f, bz + bd * 1.04f}, mahogany, 0.6f, 1.0f, 0.76f, 0.94f, false, inB);
+                mb.addBox({bx - bw - 0.009f, mattTop + 0.020f, bz - bd * 1.06f}, {bx - bw + 0.006f, mattTop + 0.024f, bz + bd * 1.06f}, goldBright, 0.1f, 1.0f, 0.90f, 1.00f, true, inB);
+                mb.addBox({bx - bw * 0.30f, mattBot + 0.003f, bz - bd * 0.98f}, {bx + bw * 0.97f, mattTop + 0.0025f, bz + bd * 0.98f}, duvetCol, 1.0f, 1.0f, 0.84f, 0.98f, false, inB);
+                mb.addBox({bx + bw * 0.50f, mattTop + 0.002f, bz - bd * 0.99f}, {bx + bw * 0.78f, mattTop + 0.0035f, bz + bd * 0.99f}, goldTrim, 0.3f, 1.0f, 0.88f, 1.00f, false, inB);
+                for (float ps : {-0.45f, 0.45f}) {
+                    mb.addEllipsoid({bx - bw * 0.66f, mattTop + 0.004f, bz + ps * bd}, {bw * 0.22f, 0.0045f, bd * 0.36f}, 6, 8, sheetWhite, 0.0f, 1u, 0.92f, 1.00f, inB);
+                }
+                for (float ns : {-1.0f, 1.0f}) {
+                    float nx = bx - bw * 0.72f;
+                    float nz = bz + ns * (bd + 0.022f);
+                    mb.addBox({nx - 0.014f, bedBaseY, nz - 0.016f}, {nx + 0.014f, bedBaseY + 0.014f, nz + 0.016f}, mahogany, 0.4f, 0.4f, 0.74f, 0.90f, false, inB);
+                    mb.addCylinder({nx, bedBaseY + 0.014f, nz}, {nx, bedBaseY + 0.022f, nz}, 0.003f, 0.002f, 6, goldTrim, false, false, 0.88f, 0.98f, 1.0f, inB, inB);
+                    mb.addEllipsoid({nx, bedBaseY + 0.025f, nz}, {0.008f, 0.0055f, 0.010f}, 6, 8, glowWarm, 0.0f, 1u, 1.00f, 1.00f, inB);
+                }
+            }
+        };
+
+        // Place 4 Furnished Luxury Hotel Suites on Floor 2 (wide open central hallway so player walks effortlessly between all 4 rooms!)
+        addHotelBed(-0.28f, -0.34f, false, duvetBurgundy);  // Suite 201 (NW Royal Crimson Suite)
+        addHotelBed( 0.08f, -0.34f, false, duvetRoyalBlue); // Suite 202 (North Royal Blue Suite)
+        addHotelBed(-0.34f,  0.24f, true,  duvetEmerald);   // Suite 203 (SW Emerald Suite)
+        addHotelBed( 0.10f,  0.26f, false, duvetGold);      // Suite 204 (South Gold Penthouse Suite)
+
+        // Partial decorative suite partition walls (with wide walk-in archways so you NEVER get stuck!)
+        mb.addBox({-0.105f, f2Y, iz0}, {-0.095f, cy2, -0.15f}, creamMarble * 0.95f, 1.5f, 1.0f, 0.80f, 0.96f, false, inB);
+        mb.addBox({-0.460f, f2Y, -0.04f}, {-0.26f, cy2, -0.028f}, creamMarble * 0.95f, 1.5f, 1.0f, 0.80f, 0.96f, false, inB);
+        mb.addBox({-0.085f, f2Y,  0.14f}, {-0.075f, cy2,  iz1}, creamMarble * 0.95f, 1.5f, 1.0f, 0.80f, 0.96f, false, inB);
+
+        // Warm glowing ceiling chandeliers lighting the 2nd-floor suite gallery & staircase!
+        for (float ch2X : {-0.26f, 0.08f, 0.36f}) {
+            mb.addCylinder({ch2X, cy2 - 0.006f, 0.0f}, {ch2X, cy2, 0.0f}, 0.068f, 0.074f, 12, goldTrim, true, false, 0.88f, 0.98f, 1.0f, inB, inB);
+            mb.addCylinder({ch2X, cy2 - 0.014f, 0.0f}, {ch2X, cy2 - 0.005f, 0.0f}, 0.054f, 0.062f, 12, glowWarm, true, false, 1.00f, 1.00f, 1.0f, inB, inB);
+        }
+    }
 
     // Patterned gold Art-Deco geometric casino floor inlay borders + interior crimson red-carpet runner!
     mb.addBox({-0.150f, fy, -0.22f}, { 0.150f, fy + 0.002f, iz1}, carpetRed, 1.0f, 2.0f, 0.88f, 0.98f, false, inB);
@@ -5960,12 +6095,14 @@ MeshData buildHotelCasino() {
     mb.addBox({ix0 + 0.03f, fy, iz0 + 0.048f}, {ix0 + 0.048f, fy + 0.0018f, iz1 - 0.03f}, goldTrim, 0.2f, 3.0f, 0.88f, 0.98f, false, inB);
     mb.addBox({ix1 - 0.048f, fy, iz0 + 0.048f}, {ix1 - 0.03f, fy + 0.0018f, iz1 - 0.03f}, goldTrim, 0.2f, 3.0f, 0.88f, 0.98f, false, inB);
 
-    // Cream marble interior perimeter walls (open front doorway [-0.17, +0.17])
-    mb.addBox({ix0 - wt, fy, iz0 - wt}, {ix1 + wt, cy, iz0}, creamMarble, 3.5f, 1.2f, 0.78f, 0.96f, false, inB);
-    mb.addBox({ix0 - wt, fy, iz0}, {ix0, cy, iz1}, creamMarble * 0.97f, 3.5f, 1.2f, 0.78f, 0.96f, false, inB);
-    mb.addBox({ix1, fy, iz0}, {ix1 + wt, cy, iz1}, creamMarble * 0.97f, 3.5f, 1.2f, 0.78f, 0.96f, false, inB);
-    mb.addBox({ix0 - wt, fy, iz1}, {-0.170f, cy, iz1 + wt}, creamMarble * 0.95f, 1.2f, 1.2f, 0.78f, 0.96f, false, inB);
-    mb.addBox({ 0.170f, fy, iz1}, {ix1 + wt, cy, iz1 + wt}, creamMarble * 0.95f, 1.2f, 1.2f, 0.78f, 0.96f, false, inB);
+    // Cream marble interior perimeter walls spanning BOTH floors (open front doorway [-0.17, +0.17] on Ground Floor, sealed above!)
+    mb.addBox({ix0 - wt, fy, iz0 - wt}, {ix1 + wt, cy2, iz0}, creamMarble, 3.5f, 2.0f, 0.78f, 0.96f, false, inB);
+    mb.addBox({ix0 - wt, fy, iz0}, {ix0, cy2, iz1}, creamMarble * 0.97f, 3.5f, 2.0f, 0.78f, 0.96f, false, inB);
+    mb.addBox({ix1, fy, iz0}, {ix1 + wt, cy2, iz1}, creamMarble * 0.97f, 3.5f, 2.0f, 0.78f, 0.96f, false, inB);
+    mb.addBox({ix0 - wt, fy, iz1}, {-0.170f, cy2, iz1 + wt}, creamMarble * 0.95f, 1.2f, 2.0f, 0.78f, 0.96f, false, inB);
+    mb.addBox({ 0.170f, fy, iz1}, {ix1 + wt, cy2, iz1 + wt}, creamMarble * 0.95f, 1.2f, 2.0f, 0.78f, 0.96f, false, inB);
+    // Upper front wall transom enclosing the 2nd-floor suite facade cleanly above the ground entrance doorway
+    mb.addBox({-0.170f, f2Bot, iz1}, {0.170f, cy2, iz1 + wt}, creamMarble * 0.95f, 1.2f, 1.0f, 0.78f, 0.96f, false, inB);
 
     // Interior mahogany lower wainscoting panels, brushed-gold chair rail & upper gold crown molding!
     const float waisH = fy + 0.042f;
@@ -6054,22 +6191,22 @@ MeshData buildHotelCasino() {
         mb.addEllipsoid({0.0f, fy + 0.095f, iz0 + 0.020f}, {0.048f, 0.024f, 0.007f}, 6, 10, goldBright, 0.0f, 1u, 0.94f, 1.0f, inB);
     }
 
-    // ---- 3. Luxury Upper Hotel Tower (y in [0.16, 1.00], Tiered Art-Deco Setback Silhouette!) ----
-    // Podium transition belt cornice (y = 0.160..0.180)
-    mb.addBox({-0.508f, 0.160f, -0.508f}, {0.508f, 0.174f, 0.502f}, warmStone, 4.0f, 0.2f, 0.84f, 0.98f, true, trim);
-    mb.addBox({-0.514f, 0.174f, -0.514f}, {0.514f, 0.182f, 0.508f}, goldTrim,  4.0f, 0.15f, 0.90f, 1.00f, true, trim);
+    // ---- 3. Luxury Upper Hotel Tower (y in [0.236, 1.00], Tiered Art-Deco Setback Silhouette!) ----
+    // Podium transition belt cornice (y = 0.236..0.254)
+    mb.addBox({-0.508f, 0.236f, -0.508f}, {0.508f, 0.246f, 0.502f}, warmStone, 4.0f, 0.2f, 0.84f, 0.98f, true, trim);
+    mb.addBox({-0.514f, 0.246f, -0.514f}, {0.514f, 0.254f, 0.508f}, goldTrim,  4.0f, 0.15f, 0.90f, 1.00f, true, trim);
 
-    // Tier 1: Lower Luxury Hotel Podium (y = 0.182..0.516, illuminated windows via addArchitecturalBox!)
-    mb.addArchitecturalBox({-0.460f, 0.182f, -0.460f}, {0.460f, 0.516f, 0.460f}, creamMarble, 4.0f, 4.0f, 4.0f, 0.78f, 0.96f);
+    // Tier 1: Lower Luxury Hotel Podium (y = 0.254..0.516, illuminated windows via addArchitecturalBox!)
+    mb.addArchitecturalBox({-0.460f, 0.254f, -0.460f}, {0.460f, 0.516f, 0.460f}, creamMarble, 4.0f, 4.0f, 3.2f, 0.78f, 0.96f);
     // Horizontal golden Art-Deco spandrel band mid-podium + vertical gold pilasters on corners & bay dividers
-    mb.addBox({-0.474f, 0.340f, -0.474f}, {0.474f, 0.354f, 0.474f}, goldTrim, 4.0f, 0.15f, 0.88f, 0.98f, true, trim);
+    mb.addBox({-0.474f, 0.376f, -0.474f}, {0.474f, 0.390f, 0.474f}, goldTrim, 4.0f, 0.15f, 0.88f, 0.98f, true, trim);
     for (float px : {-0.462f, -0.155f, 0.155f, 0.462f}) {
-        mb.addBox({px - 0.022f, 0.182f,  0.448f}, {px + 0.022f, 0.518f,  0.482f}, goldTrim, 0.25f, 3.0f, 0.80f, 0.98f, false, trim);
-        mb.addBox({px - 0.022f, 0.182f, -0.482f}, {px + 0.022f, 0.518f, -0.448f}, goldTrim, 0.25f, 3.0f, 0.80f, 0.98f, false, trim);
+        mb.addBox({px - 0.022f, 0.254f,  0.448f}, {px + 0.022f, 0.518f,  0.482f}, goldTrim, 0.25f, 3.0f, 0.80f, 0.98f, false, trim);
+        mb.addBox({px - 0.022f, 0.254f, -0.482f}, {px + 0.022f, 0.518f, -0.448f}, goldTrim, 0.25f, 3.0f, 0.80f, 0.98f, false, trim);
     }
     for (float pz : {-0.155f, 0.155f}) {
-        mb.addBox({-0.482f, 0.182f, pz - 0.022f}, {-0.448f, 0.518f, pz + 0.022f}, goldTrim, 0.25f, 3.0f, 0.80f, 0.98f, false, trim);
-        mb.addBox({ 0.448f, 0.182f, pz - 0.022f}, { 0.482f, 0.518f, pz + 0.022f}, goldTrim, 0.25f, 3.0f, 0.80f, 0.98f, false, trim);
+        mb.addBox({-0.482f, 0.254f, pz - 0.022f}, {-0.448f, 0.518f, pz + 0.022f}, goldTrim, 0.25f, 3.0f, 0.80f, 0.98f, false, trim);
+        mb.addBox({ 0.448f, 0.254f, pz - 0.022f}, { 0.482f, 0.518f, pz + 0.022f}, goldTrim, 0.25f, 3.0f, 0.80f, 0.98f, false, trim);
     }
     // Tier 1 Setback Parapet Cornice + 4 Corner Art-Deco Gold Pylons (y = 0.516..0.548)
     mb.addBox({-0.486f, 0.516f, -0.486f}, {0.486f, 0.532f, 0.486f}, warmStone, 3.0f, 0.2f, 0.88f, 1.00f, true, trim);
@@ -6902,6 +7039,117 @@ MeshData buildSeaCave() {
 }
 
 // ============================================================================
+// 11c. Underwater Tropical Coral Reef Cluster & GPU-Animated Reef Fish
+// ============================================================================
+MeshData buildCoralReefCluster() {
+    MeshBuilder mb;
+    const Vec3 reefRock{0.34f, 0.33f, 0.30f};
+    const Vec3 coralPink{0.98f, 0.34f, 0.46f};
+    const Vec3 coralOrange{1.00f, 0.50f, 0.16f};
+    const Vec3 coralMagenta{0.92f, 0.22f, 0.72f};
+    const Vec3 brainGold{0.96f, 0.78f, 0.20f};
+    const Vec3 spongeTeal{0.14f, 0.86f, 0.82f};
+    const Vec3 kelpGreen{0.18f, 0.72f, 0.36f};
+    const Vec3 coralViolet{0.62f, 0.30f, 0.92f};
+
+    // 1. Irregular limestone coral reef base mound anchored into the seabed
+    mb.addEllipsoid({ 0.00f, 0.18f,  0.00f}, {1.65f, 0.44f, 1.50f}, 7, 10, reefRock,        0.16f, 5101u, 0.65f, 0.92f);
+    mb.addEllipsoid({-0.78f, 0.14f,  0.52f}, {0.95f, 0.34f, 0.82f}, 6, 8,  reefRock * 1.12f,0.14f, 5102u, 0.68f, 0.92f);
+    mb.addEllipsoid({ 0.82f, 0.16f, -0.45f}, {0.88f, 0.36f, 0.90f}, 6, 8,  reefRock * 0.92f,0.14f, 5103u, 0.66f, 0.90f);
+
+    // 2. Sculpted Golden Brain-Coral & Turquoise Pillow-Coral Domes
+    mb.addEllipsoid({ 0.52f, 0.48f,  0.48f}, {0.58f, 0.42f, 0.56f}, 8, 12, brainGold,  0.10f, 5104u, 0.78f, 1.00f);
+    mb.addEllipsoid({-0.62f, 0.42f, -0.44f}, {0.52f, 0.38f, 0.48f}, 7, 10, spongeTeal, 0.12f, 5105u, 0.78f, 1.00f);
+    mb.addEllipsoid({ 0.05f, 0.44f, -0.78f}, {0.42f, 0.34f, 0.42f}, 7, 10, coralViolet,0.12f, 5106u, 0.78f, 1.00f);
+
+    // 3. Branching Staghorn Coral Antlers (coral-pink, tangerine-orange & magenta!)
+    auto addStaghorn = [&](Vec3 base, float height, const Vec3& col, float yawBase) {
+        Vec3 stemTop = base + Vec3{0.0f, height * 0.52f, 0.0f};
+        mb.addCylinder(base, stemTop, 0.12f, 0.08f, 7, col * 0.88f, false, true, 0.78f, 0.96f);
+        for (int b = 0; b < 4; ++b) {
+            float a = yawBase + float(b) * (TWO_PI * 0.25f) + 0.25f;
+            Vec3 mid = stemTop + Vec3{std::cos(a) * 0.34f, height * 0.48f, std::sin(a) * 0.34f};
+            mb.addCylinder(stemTop, mid, 0.075f, 0.042f, 7, col, false, true, 0.84f, 1.00f);
+            // Secondary forked antler tips
+            for (float s : {-0.45f, 0.45f}) {
+                Vec3 tip = mid + Vec3{std::cos(a + s) * 0.22f, height * 0.32f, std::sin(a + s) * 0.22f};
+                mb.addCylinder(mid, tip, 0.040f, 0.018f, 6, col * 1.08f, false, true, 0.88f, 1.00f);
+            }
+        }
+    };
+    addStaghorn({-0.20f, 0.40f,  0.18f}, 1.35f, coralPink,    0.20f);
+    addStaghorn({ 0.75f, 0.36f, -0.35f}, 1.15f, coralOrange,  1.05f);
+    addStaghorn({-0.88f, 0.30f,  0.42f}, 1.05f, coralMagenta, 2.10f);
+
+    // 4. Clustered Turquoise & Violet Tubular Reef Sponges
+    for (int t = 0; t < 5; ++t) {
+        float a = float(t) * (TWO_PI / 5.0f) + 0.4f;
+        Vec3 tb{0.25f + std::cos(a) * 0.24f, 0.38f, -0.15f + std::sin(a) * 0.24f};
+        Vec3 tt = tb + Vec3{std::cos(a) * 0.14f, 0.68f + 0.16f * float(t % 3), std::sin(a) * 0.14f};
+        mb.addCylinder(tb, tt, 0.075f, 0.095f, 8, (t & 1) ? spongeTeal : coralViolet, false, true, 0.82f, 1.00f);
+    }
+
+    // 5. Lush Swaying Emerald Kelp Blades & Sea-Fan Fronds framing the reef edge
+    for (int k = 0; k < 6; ++k) {
+        float a = float(k) * (TWO_PI / 6.0f) + 0.3f;
+        Vec3 kb{std::cos(a) * 1.12f, 0.22f, std::sin(a) * 1.12f};
+        Vec3 km = kb + Vec3{std::cos(a) * 0.18f, 0.65f, std::sin(a) * 0.18f};
+        Vec3 kt = km + Vec3{-std::sin(a) * 0.18f, 0.58f, std::cos(a) * 0.18f};
+        mb.addCylinder(kb, km, 0.055f, 0.042f, 5, kelpGreen * 0.90f, false, false, 0.76f, 0.94f);
+        mb.addCylinder(km, kt, 0.042f, 0.012f, 5, kelpGreen * 1.10f, false, true,  0.84f, 1.00f);
+    }
+
+    return std::move(mb.data);
+}
+
+MeshData buildFish() {
+    MeshBuilder mb;
+    const Vec3 bodyCol{1.00f, 1.00f, 1.00f};     // Modulated per-fish via instance albedoTint!
+    const Vec3 finCol{0.92f, 0.96f, 1.00f};
+    const Vec3 stripeWhite{0.98f, 0.98f, 0.98f};
+    const Vec3 eyeDark{0.06f, 0.06f, 0.08f};
+
+    // Bone weights encode tail-swish flexibility in boneData.w (0 = head, 1 = forked tail tip -> Mode 5 shader!)
+    const Vec4 bHead{0.0f, 0.0f, 0.0f, 0.08f};
+    const Vec4 bMid {0.0f, 0.0f, 0.0f, 0.35f};
+    const Vec4 bBack{0.0f, 0.0f, 0.0f, 0.72f};
+    const Vec4 bTail{0.0f, 0.0f, 0.0f, 1.00f};
+
+    // Streamlined tropical fish body (+Z = nose, -Z = tail, ~0.68m long so clearly visible through turquoise water!)
+    mb.addEllipsoid({0.0f, 0.0f,  0.04f}, {0.085f, 0.165f, 0.28f}, 8, 12, bodyCol, 0.0f, 1u, 0.88f, 1.00f, bMid);
+    // Bright central tropical reef band ring around midsection
+    mb.addEllipsoid({0.0f, 0.0f,  0.08f}, {0.089f, 0.155f, 0.055f}, 6, 10, stripeWhite, 0.0f, 1u, 0.92f, 1.00f, bHead);
+    // Tapered caudal peduncle leading to forked tail
+    mb.addCylinder({0.0f, 0.0f, -0.18f}, {0.0f, 0.0f, -0.32f}, 0.065f, 0.025f, 8, bodyCol * 0.94f, false, false, 0.86f, 0.98f, 1.0f, bBack, bTail);
+
+    // Forked V-shaped Caudal Tail Fin (double-sided quads for crisp visibility from every angle!)
+    Vec3 tRoot{0.0f, 0.00f, -0.29f};
+    Vec3 tTop {0.0f, 0.16f, -0.46f};
+    Vec3 tMid {0.0f, 0.00f, -0.37f};
+    Vec3 tBot {0.0f,-0.16f, -0.46f};
+    mb.addQuad(tRoot, tTop, tMid, tBot, {0,0},{1,0},{1,1},{0,1}, finCol, 0.90f, 0.96f, 0.94f, 0.96f, { 1,0,0}, bTail);
+    mb.addQuad(tBot, tMid, tTop, tRoot, {0,0},{1,0},{1,1},{0,1}, finCol, 0.96f, 0.94f, 0.96f, 0.90f, {-1,0,0}, bTail);
+
+    // Tall Dorsal Ridge Fin & Ventral Fin
+    Vec3 d0{0.0f, 0.13f,  0.14f}, d1{0.0f, 0.25f, -0.04f}, d2{0.0f, 0.18f, -0.20f}, d3{0.0f, 0.08f, -0.22f};
+    mb.addQuad(d0, d1, d2, d3, {0,0},{1,0},{1,1},{0,1}, finCol, 0.90f, 0.98f, 0.96f, 0.88f, { 1,0,0}, bMid);
+    mb.addQuad(d3, d2, d1, d0, {0,0},{1,0},{1,1},{0,1}, finCol, 0.88f, 0.96f, 0.98f, 0.90f, {-1,0,0}, bMid);
+
+    // Swept Left & Right Pectoral Side Fins + Dark Eyes
+    for (float sx : {-1.0f, 1.0f}) {
+        Vec3 p0{sx * 0.075f, -0.02f,  0.11f};
+        Vec3 p1{sx * 0.200f, -0.06f,  0.00f};
+        Vec3 p2{sx * 0.170f, -0.08f, -0.09f};
+        Vec3 p3{sx * 0.070f, -0.05f, -0.03f};
+        mb.addQuad(p0, p1, p2, p3, {0,0},{1,0},{1,1},{0,1}, finCol, 0.90f, 0.96f, 0.94f, 0.88f, {0, 1, 0}, bHead);
+        mb.addQuad(p3, p2, p1, p0, {0,0},{1,0},{1,1},{0,1}, finCol, 0.88f, 0.94f, 0.96f, 0.90f, {0,-1, 0}, bHead);
+        mb.addEllipsoid({sx * 0.055f, 0.045f, 0.21f}, {0.018f, 0.020f, 0.020f}, 5, 6, eyeDark, 0.0f, 1u, 0.95f, 1.00f, bHead);
+    }
+
+    return std::move(mb.data);
+}
+
+// ============================================================================
 // 12. Centered Unit Cube [-0.5..+0.5]^3 for Deferred OBB Decal Projection
 // ============================================================================
 MeshData buildDecalCube() {
@@ -7022,6 +7270,8 @@ std::vector<MeshData> MeshGenerator::generateAllMeshes() {
     meshes[size_t(MeshID::DeliveryPackage)]   = buildDeliveryPackage();
     meshes[size_t(MeshID::RangerKiosk)]       = buildRangerKiosk();
     meshes[size_t(MeshID::SeaCave)]           = buildSeaCave();
+    meshes[size_t(MeshID::CoralReefCluster)]  = buildCoralReefCluster();
+    meshes[size_t(MeshID::Fish)]              = buildFish();
     meshes[size_t(MeshID::WaterGrid)]         = buildWaterGrid();
     meshes[size_t(MeshID::TerrainPatch)]      = buildTerrainPatch();
     meshes[size_t(MeshID::DecalCube)]         = buildDecalCube();

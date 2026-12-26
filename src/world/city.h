@@ -169,6 +169,12 @@ struct SeaCaveInfo {
     float halfD = 13.0f;
 };
 
+struct CoralReefZone {
+    Vec3 center;
+    float radius = 14.0f;
+    float floorY = -2.4f;
+};
+
 struct HouseInfo {
     Vec3 center;
     Vec3 doorPos;
@@ -438,6 +444,7 @@ public:
     const DeliveryDepotInfo& deliveryDepot() const { return m_deliveryDepot; }
     const ZooRangerInfo& zooRanger() const { return m_zooRanger; }
     const std::vector<SeaCaveInfo>& seaCaves() const { return m_seaCaves; }
+    const std::vector<CoralReefZone>& coralReefZones() const { return m_coralReefZones; }
     const std::vector<HouseInfo>& houses() const { return m_houses; }
     const std::vector<BeachSpot>& beachSpots() const { return m_beachSpots; }
     const std::vector<BuildingInteriorBox>& allBuildingInteriors() const { return m_allBuildingInteriors; }
@@ -471,6 +478,7 @@ private:
     DeliveryDepotInfo m_deliveryDepot;
     ZooRangerInfo m_zooRanger;
     std::vector<SeaCaveInfo> m_seaCaves;
+    std::vector<CoralReefZone> m_coralReefZones;
     std::vector<HouseInfo> m_houses;
     std::vector<BeachSpot> m_beachSpots;
     std::vector<BuildingInteriorBox> m_allBuildingInteriors;

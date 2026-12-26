@@ -189,16 +189,16 @@ void main() {
     vec3 sunCol = scene.sunColorTimeOfDay.rgb;
     float sunUp = smoothstep(-0.08, 0.14, sunDir.y);
 
-    // Animated shallow underwater solar caustics (opticalDepth < 6m, Graphics #21)
-    if (opticalDepth < 6.0 && sunUp > 0.02 && camDist < 120.0) {
-        float caustFade = smoothstep(0.04, 0.35, opticalDepth) * (1.0 - smoothstep(2.2, 6.0, opticalDepth)) * (1.0 - smoothstep(45.0, 120.0, camDist));
+    // Animated shallow underwater solar caustics (opticalDepth < 6.5m, Graphics #21)
+    if (opticalDepth < 6.5 && sunUp > 0.02 && camDist < 135.0) {
+        float caustFade = smoothstep(0.04, 0.35, opticalDepth) * (1.0 - smoothstep(2.4, 6.5, opticalDepth)) * (1.0 - smoothstep(50.0, 135.0, camDist));
         vec2 bedXZ = vWorldPos.xz + N.xz * (opticalDepth * 0.35) - sunDir.xz * (opticalDepth / max(sunDir.y, 0.25));
         float caust = evalSolarCaustics(bedXZ, time);
-        underwaterHDR += sunCol * (caust * sunInt * sunUp * caustFade * 0.42);
+        underwaterHDR += sunCol * (caust * sunInt * sunUp * caustFade * 0.52);
     }
 
-    // Beer-Lambert turquoise-to-deep-navy water absorption
-    vec3 transmittance = exp(-opticalDepth * vec3(0.32, 0.105, 0.055));
+    // Beer-Lambert turquoise-to-deep-navy water absorption (crystal coastal clarity so coral reefs & fish shine through!)
+    vec3 transmittance = exp(-opticalDepth * vec3(0.24, 0.088, 0.048));
     vec3 shallowColor = vec3(0.04, 0.27, 0.31);
     vec3 deepColor    = vec3(0.008, 0.042, 0.088);
     vec3 waterScatter = mix(deepColor, shallowColor, exp(-opticalDepth * 0.22));

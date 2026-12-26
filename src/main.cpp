@@ -543,6 +543,8 @@ const char* meshIdToString(gtip::MeshID id) {
         case MeshID::DeliveryPackage:      return "DeliveryPackage";
         case MeshID::RangerKiosk:          return "RangerKiosk";
         case MeshID::SeaCave:              return "SeaCave";
+        case MeshID::CoralReefCluster:     return "CoralReefCluster";
+        case MeshID::Fish:                 return "Fish";
         case MeshID::WaterGrid:            return "WaterGrid";
         case MeshID::TerrainPatch:      return "TerrainPatch";
         case MeshID::DecalCube:         return "DecalCube";

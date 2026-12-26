@@ -531,6 +531,31 @@ bool CityWorld::sampleSupportSurface(float x, float z, float currentY, float& ou
         }
     }
 
+    // Walkable Grand Royal Hotel & Casino Staircase + 2nd-Floor Luxury Hotel Suite Deck!
+    if (m_hotelCasino.valid) {
+        const float lx = x - m_hotelCasino.center.x;
+        const float lz = z - m_hotelCasino.center.z;
+        if (std::abs(lx) <= m_hotelCasino.halfW - 0.8f && std::abs(lz) <= m_hotelCasino.halfD - 0.8f) {
+            const float floor1Y = m_hotelCasino.padY + 0.43f;
+            const float floor2Y = m_hotelCasino.padY + 5.66f;
+            // East Grand Staircase (x_norm in [+0.354..+0.460] -> lx in [+14.16..+18.40], z_norm in [-0.260..+0.340] -> lz in [-7.28..+9.52])
+            if (lx >= 13.7f && lx <= 18.8f && lz >= -7.8f && lz <= 10.2f) {
+                const float t = clampf((9.52f - lz) / 16.80f, 0.0f, 1.0f);
+                const float stairY = lerpf(floor1Y, floor2Y, t);
+                if (currentY >= stairY - 2.2f && currentY <= stairY + 2.6f) {
+                    outY = stairY;
+                    if (outNormal) *outNormal = normalize(Vec3{0.0f, 1.0f, 0.31f});
+                    return true;
+                }
+            } else if (currentY >= m_hotelCasino.padY + 3.6f) {
+                // 2nd-floor suite deck & top landing (player stays cleanly on Floor 2 while casino ground floor below stays unobstructed!)
+                outY = floor2Y;
+                if (outNormal) *outNormal = Vec3{0.0f, 1.0f, 0.0f};
+                return true;
+            }
+        }
+    }
+
     float pierH = 0.0f;
     if (pointOnPier(x, z, &pierH)) {
         outY = pierH;
@@ -2205,6 +2230,7 @@ void CityWorld::generate(uint32_t seed) {
     m_deliveryDepot = DeliveryDepotInfo{};
     m_zooRanger = ZooRangerInfo{};
     m_seaCaves.clear();
+    m_coralReefZones.clear();
     m_houses.clear();
     m_beachSpots.clear();
     m_allBuildingInteriors.clear();
@@ -5285,6 +5311,67 @@ void CityWorld::generate(uint32_t seed) {
                           0.0f, 0.0f, 0.0f, Vec3(2.1f)),
                 {1.00f, 0.58f, 0.16f}, MaterialType::EmissiveNeon, 0.15f, 0.0f, 5.2f, false
             ));
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // PHASE 6D2: Lush Underwater Tropical Coral Reefs (South Beach, West Coast & Harbor Shoals!)
+    // ------------------------------------------------------------------------
+    {
+        struct ReefBelt { float x0, x1, zScanMin, zScanMax; int clusterCount; };
+        const std::array<ReefBelt, 3> reefBelts = {{
+            { 255.0f,  505.0f, 610.0f, 740.0f, 48 }, // South Beach Coral Reef (offshore from Beach Bar & Sea Caves!)
+            {-415.0f, -168.0f, 608.0f, 740.0f, 40 }, // Sunset Pier / West Coast Coral Reef!
+            { -75.0f,  140.0f, 198.0f, 330.0f, 30 }  // Harbor Marina Sunlit Shoals (right beside the piers & boats!)
+        }};
+        const std::array<Vec3, 5> reefTints = {{
+            {1.06f, 0.96f, 0.98f}, // Vibrant warm coral
+            {0.96f, 1.06f, 1.02f}, // Turquoise-accent reef
+            {1.08f, 1.02f, 0.90f}, // Sunlit amber-gold reef
+            {1.02f, 0.92f, 1.08f}, // Magenta-violet reef
+            {0.98f, 1.04f, 0.96f}  // Lush emerald kelp reef
+        }};
+
+        for (size_t bIdx = 0; bIdx < reefBelts.size(); ++bIdx) {
+            const auto& belt = reefBelts[bIdx];
+            int placed = 0;
+            for (int i = 0; i < belt.clusterCount; ++i) {
+                float u = (float(i) + rng.range(0.15f, 0.85f)) / float(belt.clusterCount);
+                float rx = lerpf(belt.x0, belt.x1, u);
+                // Scan seaward to locate crystal-clear shallow reef shelf (-0.85m to -3.60m water depth!)
+                float targetDepth = rng.range(-3.20f, -1.05f);
+                float bestZ = -1.0f;
+                float bestY = -2.0f;
+                float bestErr = 1e9f;
+                for (float z = belt.zScanMin; z <= belt.zScanMax; z += 1.25f) {
+                    float h = getGroundHeight(rx, z);
+                    if (h <= -0.75f && h >= -4.85f) {
+                        float err = std::abs(h - targetDepth);
+                        if (err < bestErr) {
+                            bestErr = err;
+                            bestZ = z;
+                            bestY = h;
+                        }
+                    }
+                }
+                if (bestZ < 0.0f) continue;
+
+                float scXY = rng.range(1.15f, 1.95f);
+                float scY  = rng.range(1.05f, 1.65f);
+                // Keep tallest staghorn coral tips comfortably below the wave troughs (y <= -0.22m)!
+                float maxSafeH = std::max(0.40f, (WATER_LEVEL - 0.24f - bestY) / 1.70f);
+                scY = std::min(scY, maxSafeH);
+
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::CoralReefCluster,
+                    Mat4::trs({rx, bestY - 0.06f, bestZ}, rng.range(0.0f, TWO_PI), 0.0f, 0.0f, {scXY, scY, scXY}),
+                    reefTints[size_t(placed) % reefTints.size()], MaterialType::FabricSkin, 0.78f, 0.02f, 0.06f, false
+                ));
+                if (placed % 7 == 0) {
+                    m_coralReefZones.push_back(CoralReefZone{{rx, bestY, bestZ}, 16.0f, bestY});
+                }
+                ++placed;
+            }
         }
     }
 

@@ -125,6 +125,8 @@ enum class MeshID : uint32_t {
     DeliveryPackage,
     RangerKiosk,
     SeaCave,
+    CoralReefCluster,
+    Fish,
     WaterGrid,
     TerrainPatch,
     DecalCube,
