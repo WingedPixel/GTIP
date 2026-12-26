@@ -1,3 +1,5 @@
+// Copyright 2026 Andrew Ellem (WingedPixel)
+// SPDX-License-Identifier: Apache-2.0
 // GTIP Shared GLSL 460 Definitions, GPU Human Skinning & Descriptor Contracts
 // Included by all vertex, fragment, and compute shaders via #include "common.glsl"
 

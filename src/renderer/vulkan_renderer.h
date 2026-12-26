@@ -1,3 +1,5 @@
+// Copyright 2026 Andrew Ellem (WingedPixel)
+// SPDX-License-Identifier: Apache-2.0
 #pragma once
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX

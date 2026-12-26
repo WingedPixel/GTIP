@@ -1,3 +1,5 @@
+// Copyright 2026 Andrew Ellem (WingedPixel)
+// SPDX-License-Identifier: Apache-2.0
 #include "texture_generator.h"
 #include "../core/math.h"
 #include <algorithm>

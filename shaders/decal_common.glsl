@@ -1,3 +1,5 @@
+// Copyright 2026 Andrew Ellem (WingedPixel)
+// SPDX-License-Identifier: Apache-2.0
 // Shared Procedural PBR Deferred Decal Evaluation (10 Urban & Gameplay Archetypes)
 // Included by decal_albedo_norm.frag and decal_pbr.frag
 

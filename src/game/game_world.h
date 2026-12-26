@@ -1,3 +1,5 @@
+// Copyright 2026 Andrew Ellem (WingedPixel)
+// SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "../core/math.h"
 #include "../core/types.h"

@@ -1,3 +1,5 @@
+// Copyright 2026 Andrew Ellem (WingedPixel)
+// SPDX-License-Identifier: Apache-2.0
 #include "audio/audio_engine.h"
 
 #ifndef WIN32_LEAN_AND_MEAN

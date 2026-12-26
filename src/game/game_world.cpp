@@ -1,3 +1,5 @@
+// Copyright 2026 Andrew Ellem (WingedPixel)
+// SPDX-License-Identifier: Apache-2.0
 #include "game/game_world.h"
 #include "renderer/gpu_types.h"
 #include "world/glb_loader.h"

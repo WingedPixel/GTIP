@@ -1,3 +1,5 @@
+# Copyright 2026 Andrew Ellem (WingedPixel)
+# SPDX-License-Identifier: Apache-2.0
 $ErrorActionPreference = "Stop"
 $glslc = "D:\VulkanSDK\1.4.370.0\Bin\glslc.exe"
 if (-not (Test-Path $glslc)) {

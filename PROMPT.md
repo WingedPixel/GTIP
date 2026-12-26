@@ -1816,6 +1816,52 @@ Added the **Apache License 2.0** to the repository (`LICENSE`), updated `README.
 
 ---
 
+### Prompt #51 — Per-File License Header Recommendation
+- **Timestamp (Start)**: `2026-12-26T10:36:13-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-26T10:36:35-05:00`
+- **Duration**: `~22s` (Advised on Apache 2.0 per-file header best practices: recommended compact 2-line SPDX headers vs 13-line Appendix boilerplate across C++, GLSL shaders with `#version 460` preserved on line 1, and PowerShell scripts)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `50 chars` / `9 words` (`~12 est. input tokens`)
+
+#### Exact Prompt
+```text
+should we add an approproate licence to each file?
+```
+
+#### Assistant Response
+```text
+Explained that while the root `LICENSE` file legally covers the repository, adding a compact 2-line SPDX header (`Copyright 2026 Andrew Ellem (WingedPixel)` + `SPDX-License-Identifier: Apache-2.0`) is modern open-source best practice (option 1 recommended vs option 2 full 13-line Apache boilerplate), keeping `#version 460` on line 1 of every GLSL shader, and asked which option to apply across the codebase.
+```
+
+---
+
+### Prompt #52 — Add Compact Apache-2.0 SPDX Headers Across All Source, Shader & Script Files
+- **Timestamp (Start)**: `2026-12-26T10:37:32-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-26T10:40:15-05:00`
+- **Duration**: `~2m 43s` (Added 2-line Apache-2.0 SPDX headers to all 72 files: 20 C++ headers/sources, 49 GLSL shaders/includes with `#version 460` kept on line 1, and 3 PowerShell scripts; verified 47/47 shader builds + Release x64 `GTIP.exe` with 0 warnings/errors + headless Vulkan validation `ValErrors=0`; logged Prompts #51 & #52 in `PROMPT.md`, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `1 char` / `1 word` (`~1 est. input token`)
+
+#### Exact Prompt
+```text
+1
+```
+
+#### Assistant Response
+```text
+Added the compact 2-line **Apache-2.0 SPDX header** across all **72 source files** in the repository:
+- **20** C++20 headers & sources (`src/**/*.h`, `src/**/*.cpp`)
+- **49** GLSL shaders & shared includes (`shaders/*.vert`, `*.frag`, `*.comp`, `*.glsl` — keeping `#version 460` on line 1 of every compiled shader)
+- **3** PowerShell build & validation scripts (`build.ps1`, `build_shaders.ps1`, `validate_headless.ps1`)
+
+Verified everything builds and runs cleanly:
+- `build.ps1 -Config Release`: all 47 shaders + Release x64 `GTIP.exe` built with `0` warnings and `0` errors.
+- `validate_headless.ps1 -Config Release -Frames 15`: `city_clear` & `ocean_waves` **PASS** (`ValErrors=0`, `ValWarnings=0`, `ExitCode=0`).
+- Logged Prompts #51 and #52 in `PROMPT.md`, committed, and pushed to `origin main`.
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

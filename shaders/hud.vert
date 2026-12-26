@@ -1,4 +1,6 @@
 #version 460
+// Copyright 2026 Andrew Ellem (WingedPixel)
+// SPDX-License-Identifier: Apache-2.0
 
 layout(location = 0) in vec2 inPosNDC;
 layout(location = 1) in vec4 inColor;
