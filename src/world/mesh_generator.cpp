@@ -7465,6 +7465,209 @@ MeshData buildWeaponLaserGun() {
 // ============================================================================
 // 12. Centered Unit Cube [-0.5..+0.5]^3 for Deferred OBB Decal Projection
 // ============================================================================
+// ============================================================================
+// 11e. Rideable Fire-Breathing Dragon (Body + Articulated Left/Right Wings + Fireball)
+//      Real-world meters, facing +Z, ~12.5m nose-to-tail, ~17m wingspan!
+// ============================================================================
+MeshData buildDragonBody() {
+    MeshBuilder mb;
+    const Vec3 scaleCrimson{0.62f, 0.09f, 0.08f};
+    const Vec3 scaleDark{0.34f, 0.06f, 0.07f};
+    const Vec3 bellyGold{0.84f, 0.58f, 0.22f};
+    const Vec3 hornObsidian{0.11f, 0.10f, 0.12f};
+    const Vec3 clawIvory{0.92f, 0.88f, 0.78f};
+    const Vec3 eyeAmber{1.00f, 0.84f, 0.14f};
+    const Vec3 fireCore{1.00f, 0.46f, 0.08f};
+    const Vec3 saddleLeather{0.26f, 0.15f, 0.09f};
+    const Vec4 trim = solidTrimBone();
+
+    // 1. Muscular Armored Dragon Torso, Broad Chest & Segmented Golden Underbelly Plates
+    mb.addEllipsoid({0.0f, 1.88f,  0.65f}, {1.28f, 1.05f, 1.85f}, 10, 14, scaleCrimson, 0.03f, 7101u, 0.74f, 0.96f, trim);
+    mb.addEllipsoid({0.0f, 1.72f, -0.75f}, {1.02f, 0.86f, 1.45f}, 9,  12, scaleDark,    0.03f, 7102u, 0.72f, 0.94f, trim);
+    mb.addEllipsoid({0.0f, 2.08f,  1.25f}, {1.12f, 0.85f, 1.05f}, 8,  12, scaleCrimson * 1.08f, 0.02f, 7103u, 0.78f, 0.98f, trim);
+    // Golden armored belly plates along underside
+    for (int p = 0; p < 6; ++p) {
+        float pz = lerpf(-1.55f, 1.95f, float(p) / 5.0f);
+        float pw = lerpf(0.52f, 0.88f, std::sin(float(p) / 5.0f * PI) * 0.7f + 0.3f);
+        mb.addEllipsoid({0.0f, 1.02f + float(p) * 0.06f, pz}, {pw, 0.28f, 0.44f}, 6, 10, bellyGold, 0.0f, 1u, 0.76f, 0.96f, trim);
+    }
+
+    // Rider's Leather & Brass Dragon Saddle nestled between the shoulder blades (z = +0.55, y = 2.75)
+    mb.addBox({-0.54f, 2.68f, -0.05f}, {0.54f, 2.94f, 1.05f}, saddleLeather, 1.0f, 1.0f, 0.76f, 0.94f, false, trim);
+    mb.addBox({-0.58f, 2.92f,  0.88f}, {0.58f, 3.22f, 1.12f}, bellyGold * 0.85f, 0.6f, 0.4f, 0.84f, 0.98f, false, trim);
+    mb.addBox({-0.56f, 2.92f, -0.14f}, {0.56f, 3.16f, 0.08f}, saddleLeather * 0.85f, 0.6f, 0.4f, 0.78f, 0.94f, false, trim);
+
+    // 2. Sinuous S-Curved Armored Neck sweeping up to Fierce Horned Skull
+    const Vec3 neckPts[4] = {
+        {0.0f, 2.15f, 1.85f},
+        {0.0f, 2.62f, 2.75f},
+        {0.0f, 3.18f, 3.55f},
+        {0.0f, 3.36f, 4.25f}
+    };
+    const float neckR[4] = {0.74f, 0.58f, 0.48f, 0.44f};
+    for (int s = 0; s < 3; ++s) {
+        mb.addCylinder(neckPts[s], neckPts[s + 1], neckR[s], neckR[s + 1], 10, scaleCrimson, false, false, 0.76f, 0.96f, 1.0f, trim, trim);
+        Vec3 mid = (neckPts[s] + neckPts[s + 1]) * 0.5f;
+        mb.addEllipsoid(mid + Vec3{0.0f, -neckR[s] * 0.62f, 0.08f}, {neckR[s] * 0.72f, 0.24f, 0.48f}, 6, 8, bellyGold, 0.0f, 1u, 0.80f, 0.98f, trim);
+    }
+
+    // 3. Sculpted Horned Dragon Skull, Open Fire-Lit Jaws, Ivory Fangs & Glowing Amber Eyes!
+    const Vec3 headC{0.0f, 3.38f, 4.45f};
+    mb.addEllipsoid(headC, {0.58f, 0.48f, 0.72f}, 9, 12, scaleCrimson * 1.05f, 0.02f, 7104u, 0.80f, 0.98f, trim);
+    // Upper snout & flared nostrils extending to z = +5.70
+    mb.addCylinder({0.0f, 3.44f, 4.68f}, {0.0f, 3.32f, 5.68f}, 0.44f, 0.26f, 10, scaleCrimson, false, true, 0.80f, 0.98f, 1.0f, trim, trim);
+    mb.addEllipsoid({0.0f, 3.42f, 5.56f}, {0.28f, 0.16f, 0.20f}, 6, 8, scaleDark, 0.0f, 1u, 0.78f, 0.96f, trim);
+    // Open lower jaw angled downward + glowing molten fire throat core inside mouth!
+    mb.addCylinder({0.0f, 3.04f, 4.42f}, {0.0f, 2.74f, 5.52f}, 0.36f, 0.18f, 10, scaleDark, false, true, 0.74f, 0.94f, 1.0f, trim, trim);
+    mb.addEllipsoid({0.0f, 3.12f, 4.92f}, {0.24f, 0.18f, 0.36f}, 6, 8, fireCore, 0.0f, 1u, 1.00f, 1.00f, trim);
+    // Sharp ivory dragon fangs along upper & lower jaws
+    for (float sx : {-1.0f, 1.0f}) {
+        mb.addCylinder({sx * 0.22f, 3.24f, 5.42f}, {sx * 0.20f, 2.98f, 5.46f}, 0.055f, 0.008f, 6, clawIvory, false, true, 0.92f, 1.00f, 1.0f, trim, trim);
+        mb.addCylinder({sx * 0.28f, 3.28f, 5.12f}, {sx * 0.26f, 3.08f, 5.15f}, 0.045f, 0.008f, 6, clawIvory, false, true, 0.92f, 1.00f, 1.0f, trim, trim);
+        mb.addCylinder({sx * 0.18f, 2.86f, 5.34f}, {sx * 0.16f, 3.04f, 5.36f}, 0.042f, 0.008f, 6, clawIvory, false, true, 0.92f, 1.00f, 1.0f, trim, trim);
+        // Fierce brow ridge + glowing amber dragon eyes
+        mb.addBox({sx * 0.32f - 0.12f, 3.60f, 4.46f}, {sx * 0.32f + 0.12f, 3.74f, 4.92f}, scaleDark, 0.4f, 0.4f, 0.78f, 0.96f, false, trim);
+        mb.addEllipsoid({sx * 0.42f, 3.50f, 4.74f}, {0.11f, 0.09f, 0.13f}, 6, 8, eyeAmber, 0.0f, 1u, 1.00f, 1.00f, trim);
+        // Twin massive curved obsidian crown horns sweeping backward!
+        Vec3 h0{sx * 0.34f, 3.68f, 4.22f};
+        Vec3 h1{sx * 0.68f, 4.18f, 3.45f};
+        Vec3 h2{sx * 0.88f, 4.48f, 2.52f};
+        mb.addCylinder(h0, h1, 0.14f, 0.09f, 8, hornObsidian, false, false, 0.76f, 0.96f, 1.0f, trim, trim);
+        mb.addCylinder(h1, h2, 0.09f, 0.015f, 8, hornObsidian, false, true, 0.82f, 1.00f, 1.0f, trim, trim);
+        // Cheek frill spikes
+        mb.addCylinder({sx * 0.48f, 3.24f, 4.18f}, {sx * 0.92f, 3.28f, 3.62f}, 0.08f, 0.012f, 6, hornObsidian, false, true, 0.78f, 0.98f, 1.0f, trim, trim);
+    }
+
+    // 4. Serrated Obsidian Dorsal Ridge Spines running from Neck through Back & Tail
+    for (int sp = 0; sp < 10; ++sp) {
+        float u = float(sp) / 9.0f;
+        float sz = lerpf(3.85f, -5.40f, u);
+        float sy = (sz > 1.8f) ? lerpf(2.75f, 3.65f, clampf((sz - 1.8f) / 2.2f, 0.0f, 1.0f))
+                               : ((sz > -1.8f) ? (2.68f - std::abs(sz - 0.3f) * 0.15f)
+                                               : lerpf(2.20f, 1.15f, clampf((-1.8f - sz) / 3.8f, 0.0f, 1.0f)));
+        float sh = (sz > 0.0f && sz < 1.3f) ? 0.22f : lerpf(0.55f, 0.28f, u); // Low over saddle seat!
+        mb.addCylinder({0.0f, sy, sz}, {0.0f, sy + sh, sz - 0.24f}, 0.10f, 0.012f, 6, hornObsidian, false, true, 0.76f, 0.98f, 1.0f, trim, trim);
+    }
+
+    // 5. Long Sweeping 5-Segment Whip Tail + Barbed Obsidian Arrowhead Tail Fin (z = -1.6m -> -7.0m!)
+    const Vec3 tailPts[6] = {
+        {0.0f, 1.65f, -1.65f},
+        {0.0f, 1.48f, -2.85f},
+        {0.0f, 1.34f, -4.05f},
+        {0.0f, 1.24f, -5.15f},
+        {0.0f, 1.20f, -6.15f},
+        {0.0f, 1.24f, -6.95f}
+    };
+    const float tailR[6] = {0.72f, 0.52f, 0.38f, 0.26f, 0.17f, 0.08f};
+    for (int t = 0; t < 5; ++t) {
+        mb.addCylinder(tailPts[t], tailPts[t + 1], tailR[t], tailR[t + 1], 9, (t & 1) ? scaleDark : scaleCrimson, false, false, 0.74f, 0.96f, 1.0f, trim, trim);
+    }
+    // Barbed spade tail fin at tip
+    Vec3 tip = tailPts[5];
+    Vec3 tBase = tailPts[4];
+    Vec3 tTip = tip + Vec3{0.0f, 0.05f, -0.95f};
+    Vec3 tL = tip + Vec3{-0.68f, 0.02f, -0.18f};
+    Vec3 tR = tip + Vec3{ 0.68f, 0.02f, -0.18f};
+    mb.addTri(tBase, tL, tTip, {0.5f,0}, {0,0.5f}, {0.5f,1}, hornObsidian, 0.78f, 0.88f, 0.96f, {0, 1, 0}, trim);
+    mb.addTri(tBase, tTip, tR, {0.5f,0}, {0.5f,1}, {1,0.5f}, hornObsidian, 0.78f, 0.96f, 0.88f, {0, 1, 0}, trim);
+    mb.addTri(tBase, tTip, tL, {0.5f,0}, {0.5f,1}, {0,0.5f}, hornObsidian, 0.72f, 0.88f, 0.80f, {0,-1, 0}, trim);
+    mb.addTri(tBase, tR, tTip, {0.5f,0}, {1,0.5f}, {0.5f,1}, hornObsidian, 0.72f, 0.80f, 0.88f, {0,-1, 0}, trim);
+
+    // 6. 4 Powerful Muscular Clawed Draconic Legs grounded at y = 0.0m!
+    struct LegAnchor { float sx, zTop, zMid, zFoot; };
+    const LegAnchor legs[4] = {
+        {-1.0f,  1.45f,  1.62f,  1.88f},
+        { 1.0f,  1.45f,  1.62f,  1.88f},
+        {-1.0f, -1.25f, -1.58f, -1.18f},
+        { 1.0f, -1.25f, -1.58f, -1.18f}
+    };
+    for (const auto& lg : legs) {
+        Vec3 hip{lg.sx * 0.98f, 1.48f, lg.zTop};
+        Vec3 knee{lg.sx * 1.24f, 0.82f, lg.zMid};
+        Vec3 ankle{lg.sx * 1.18f, 0.22f, lg.zFoot};
+        mb.addEllipsoid(hip, {0.42f, 0.52f, 0.52f}, 7, 10, scaleDark, 0.02f, 7105u, 0.74f, 0.94f, trim);
+        mb.addCylinder(hip, knee, 0.34f, 0.24f, 8, scaleCrimson, false, true, 0.74f, 0.94f, 1.0f, trim, trim);
+        mb.addCylinder(knee, ankle, 0.24f, 0.19f, 8, scaleDark, false, true, 0.72f, 0.92f, 1.0f, trim, trim);
+        mb.addEllipsoid({ankle.x, 0.14f, ankle.z + 0.18f}, {0.28f, 0.14f, 0.34f}, 6, 8, scaleDark, 0.0f, 1u, 0.70f, 0.90f, trim);
+        // 3 Curved Ivory Talons per foot
+        for (float tc : {-0.18f, 0.0f, 0.18f}) {
+            mb.addCylinder({ankle.x + tc, 0.14f, ankle.z + 0.38f},
+                           {ankle.x + tc * 1.2f, 0.02f, ankle.z + 0.72f}, 0.055f, 0.010f, 6, clawIvory, false, true, 0.88f, 1.00f, 1.0f, trim, trim);
+        }
+    }
+    return std::move(mb.data);
+}
+
+// Articulated Dragon Wing (pivoted cleanly at shoulder socket (0,0,0), extends 7.6m along -X or +X!)
+MeshData buildDragonWing(bool isRight) {
+    MeshBuilder mb;
+    const float sx = isRight ? 1.0f : -1.0f;
+    const Vec3 boneCrimson{0.48f, 0.08f, 0.08f};
+    const Vec3 boneDark{0.24f, 0.06f, 0.07f};
+    const Vec3 membTop{0.58f, 0.11f, 0.09f};
+    const Vec3 membGlow{0.84f, 0.26f, 0.08f}; // Warm ember-lit underside leathery membrane!
+    const Vec3 clawIvory{0.92f, 0.88f, 0.78f};
+    const Vec4 trim = solidTrimBone();
+
+    // Primary Wing Arm Skeleton: Shoulder (0,0,0) -> Elbow -> Wrist (with wicked wingtip claw!)
+    const Vec3 pShoulder{0.0f, 0.0f, 0.0f};
+    const Vec3 pElbow{sx * 2.45f, 0.48f, -0.45f};
+    const Vec3 pWrist{sx * 5.25f, 1.15f,  0.55f};
+    mb.addCylinder(pShoulder, pElbow, 0.28f, 0.21f, 8, boneCrimson, true, true, 0.76f, 0.96f, 1.0f, trim, trim);
+    mb.addCylinder(pElbow,    pWrist, 0.21f, 0.15f, 8, boneCrimson, true, true, 0.78f, 0.98f, 1.0f, trim, trim);
+    // Sharp curved wing-thumb claw projecting forward from wrist
+    mb.addCylinder(pWrist, pWrist + Vec3{sx * 0.25f, 0.35f, 0.78f}, 0.09f, 0.015f, 6, clawIvory, false, true, 0.90f, 1.00f, 1.0f, trim, trim);
+
+    // 4 Long Fanned Wing Bone Phalanges radiating from Wrist out to 7.8m tip & sweeping back 4.8m!
+    const Vec3 fingerTips[4] = {
+        {sx * 7.85f, 1.25f, -0.25f}, // Leading tip phalange (7.85m half-span!)
+        {sx * 7.15f, 0.65f, -2.55f}, // Outer-mid phalange
+        {sx * 5.35f, 0.20f, -4.15f}, // Inner-mid phalange
+        {sx * 2.95f,-0.15f, -4.55f}  // Trailing inner phalange
+    };
+    const Vec3 flankAnchor{sx * 0.22f, -0.35f, -2.65f};
+
+    for (int f = 0; f < 4; ++f) {
+        mb.addCylinder(pWrist, fingerTips[f], 0.10f, 0.035f, 7, boneDark, true, true, 0.76f, 0.96f, 1.0f, trim, trim);
+    }
+
+    // Helper for double-sided taut leathery wing membrane triangle (crimson top + warm ember-lit underside!)
+    auto addMembraneTri = [&](const Vec3& a, const Vec3& b, const Vec3& c) {
+        Vec3 n = cross(b - a, c - a);
+        if (n.y < 0.0f) {
+            mb.addTri(a, c, b, {0,0}, {1,0}, {0.5f,1}, membTop,  0.76f, 0.92f, 0.86f, Vec3(0.0f), trim);
+            mb.addTri(a, b, c, {0,0}, {0.5f,1}, {1,0}, membGlow, 0.82f, 0.96f, 0.90f, Vec3(0.0f), trim);
+        } else {
+            mb.addTri(a, b, c, {0,0}, {1,0}, {0.5f,1}, membTop,  0.76f, 0.92f, 0.86f, Vec3(0.0f), trim);
+            mb.addTri(a, c, b, {0,0}, {0.5f,1}, {1,0}, membGlow, 0.82f, 0.96f, 0.90f, Vec3(0.0f), trim);
+        }
+    };
+
+    // 3 Fanned Webbing Panels between the 4 Wing Phalanges + Inner Patagium connecting Wing to Dragon Flank!
+    addMembraneTri(pWrist, fingerTips[0], fingerTips[1]);
+    addMembraneTri(pWrist, fingerTips[1], fingerTips[2]);
+    addMembraneTri(pWrist, fingerTips[2], fingerTips[3]);
+    addMembraneTri(pWrist, fingerTips[3], pElbow);
+    addMembraneTri(pElbow, fingerTips[3], flankAnchor);
+    addMembraneTri(pElbow, flankAnchor,   pShoulder);
+
+    return std::move(mb.data);
+}
+
+// Blazing Dragon Fireball Projectile (white-gold molten core + swept solar flame fins!)
+MeshData buildFireball() {
+    MeshBuilder mb;
+    const Vec3 coreWhite{1.00f, 0.96f, 0.72f};
+    const Vec3 flameGold{1.00f, 0.62f, 0.14f};
+    const Vec3 flameRed{0.98f, 0.22f, 0.05f};
+    const Vec4 trim = solidTrimBone();
+
+    mb.addEllipsoid({0.0f, 0.0f,  0.12f}, {0.52f, 0.52f, 0.62f}, 8, 12, coreWhite, 0.08f, 7201u, 1.0f, 1.0f, trim);
+    mb.addEllipsoid({0.0f, 0.0f, -0.18f}, {0.64f, 0.64f, 0.78f}, 7, 10, flameGold, 0.14f, 7202u, 1.0f, 1.0f, trim);
+    mb.addCylinder({0.0f, 0.0f, -0.25f}, {0.0f, 0.0f, -1.65f}, 0.46f, 0.04f, 8, flameRed, false, true, 1.0f, 1.0f, 1.0f, trim, trim);
+    return std::move(mb.data);
+}
+
 MeshData buildDecalCube() {
     MeshBuilder mb;
     mb.addBox({-0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, 0.5f}, {1.0f, 1.0f, 1.0f},
@@ -7591,6 +7794,10 @@ std::vector<MeshData> MeshGenerator::generateAllMeshes() {
     meshes[size_t(MeshID::AnimalSloth)]          = buildAnimalSloth();
     meshes[size_t(MeshID::SchoolBuilding)]       = buildSchoolBuilding();
     meshes[size_t(MeshID::WeaponLaserGun)]       = buildWeaponLaserGun();
+    meshes[size_t(MeshID::DragonBody)]           = buildDragonBody();
+    meshes[size_t(MeshID::DragonWingL)]          = buildDragonWing(false);
+    meshes[size_t(MeshID::DragonWingR)]          = buildDragonWing(true);
+    meshes[size_t(MeshID::Fireball)]             = buildFireball();
     meshes[size_t(MeshID::WaterGrid)]            = buildWaterGrid();
     meshes[size_t(MeshID::TerrainPatch)]      = buildTerrainPatch();
     meshes[size_t(MeshID::DecalCube)]         = buildDecalCube();

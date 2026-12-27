@@ -167,6 +167,12 @@ const VehicleProfile& getVehicleProfile(MeshID mesh) {
         MeshID::CarWheel, 0,
         {{}, {}, {}, {}, {}, {}}
     };
+    static const VehicleProfile kDragon = {
+        "Fire-Breathing Dragon", 112.0f, 14.0f, 46.0f, 34.0f, 6.0f, 2.35f, 9.5f, 4.40f, 3.80f, 1400.0f,
+        0.34f, 1.00f, 5.60f, 2.95f, 0.0f, -6.50f, 1.40f, -6.50f, 0.0f, 2.40f, 4.60f, 3.40f, 18.5f,
+        MeshID::CarWheel, 0,
+        {{}, {}, {}, {}, {}, {}}
+    };
 
     switch (mesh) {
         case MeshID::SportsCarBody:    return kSports;
@@ -179,6 +185,7 @@ const VehicleProfile& getVehicleProfile(MeshID mesh) {
         case MeshID::TankHull:         return kTank;
         case MeshID::FighterJet:       return kJet;
         case MeshID::HelicopterBody:   return kHeli;
+        case MeshID::DragonBody:       return kDragon;
         case MeshID::SedanBody:
         default:                       return kSedan;
     }
@@ -961,6 +968,24 @@ void GameWorld::spawnInitialWorldEntities() {
             heli.playerControlled = false;
             m_vehicles.push_back(heli);
         }
+    }
+
+    // 2e. Spawn the Rideable Fire-Breathing Dragon resting inside its Forest Edge Cave!
+    if (m_city && m_city->dragonCave().valid) {
+        const auto& dc = m_city->dragonCave();
+        Vehicle dragon{};
+        dragon.id = g_aux.nextEntityId++;
+        dragon.pos = dc.dragonSpawnPos;
+        dragon.prevPos = dragon.pos;
+        dragon.yaw = dc.yaw;
+        dragon.prevYaw = dragon.yaw;
+        dragon.bodyColor = {1.0f, 1.0f, 1.0f};
+        dragon.bodyMesh = MeshID::DragonBody;
+        dragon.health = getVehicleProfile(MeshID::DragonBody).maxHealth;
+        dragon.isDragon = true;
+        dragon.occupiedByAI = false;
+        dragon.playerControlled = false;
+        m_vehicles.push_back(dragon);
     }
 
     // 3. Spawn 56+ AI civilian traffic vehicles (all 6 car/truck types!) + 8 patrolling Police Cruisers
@@ -2817,6 +2842,8 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
                 updateBoatPhysics(veh, dt, throttle, steer);
             } else if (veh.isTank) {
                 updateTankPhysics(veh, dt, throttle, steer, gfx.debugMenuOpen ? InputState{} : input);
+            } else if (veh.isDragon) {
+                updateDragonPhysics(veh, dt, gfx.debugMenuOpen ? InputState{} : input);
             } else if (veh.isJet) {
                 updateJetPhysics(veh, dt, gfx.debugMenuOpen ? InputState{} : input);
             } else if (veh.isHeli) {
@@ -2830,7 +2857,7 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
             // Keep player anchored to vehicle seat (only if still inside — flooded auto-exit or jet ejection clears m_activeVehicleIdx!)
             if (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) {
                 const Vehicle& curVeh = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
-                float seatY = curVeh.isHeli ? 1.55f : (curVeh.isJet ? 1.85f : (curVeh.isTank ? 1.95f : (curVeh.isBoat ? 0.85f : (curVeh.bodyMesh == MeshID::SemiBoxTruckBody ? 1.55f : 0.78f))));
+                float seatY = curVeh.isDragon ? 3.05f : (curVeh.isHeli ? 1.55f : (curVeh.isJet ? 1.85f : (curVeh.isTank ? 1.95f : (curVeh.isBoat ? 0.85f : (curVeh.bodyMesh == MeshID::SemiBoxTruckBody ? 1.55f : 0.78f)))));
                 m_playerPos = curVeh.pos + Vec3{0.0f, seatY, 0.0f};
                 m_playerVel = curVeh.vel;
                 m_playerYaw = curVeh.isTank ? curVeh.turretYaw : curVeh.yaw;
@@ -2949,7 +2976,7 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
             if (v.isHeli) {
                 engMode = 4;
                 rpmNorm = clampf(0.32f + v.throttleLevel * 0.65f + (input.isDown(VK_SPACE) ? 0.22f : 0.0f), 0.28f, 1.22f);
-            } else if (v.isJet) {
+            } else if (v.isJet || v.isDragon) {
                 engMode = 3;
                 rpmNorm = clampf(0.22f + v.throttleLevel * 0.78f + (input.isDown(VK_SHIFT) ? 0.25f : 0.0f), 0.18f, 1.25f);
             } else if (v.isTank) {
@@ -3065,7 +3092,7 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
             for (int i = 0; i < static_cast<int>(m_vehicles.size()); ++i) {
                 const Vehicle& v = m_vehicles[static_cast<size_t>(i)];
                 if (v.wrecked) continue;
-                float maxR = kInteractRadius + ((v.isJet || v.isHeli) ? 4.2f : (v.isTank ? 2.5f : (v.isTruck ? 1.5f : 0.0f)));
+                float maxR = kInteractRadius + ((v.isJet || v.isHeli || v.isDragon) ? 4.8f : (v.isTank ? 2.5f : (v.isTruck ? 1.5f : 0.0f)));
                 float d = distanceXZ(v.pos, m_playerPos);
                 if (d < maxR && d < bestDist) {
                     bestDist = d;
@@ -3074,7 +3101,9 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
             }
             if (bestIdx >= 0) {
                 const Vehicle& v = m_vehicles[static_cast<size_t>(bestIdx)];
-                if (v.isHeli) {
+                if (v.isDragon) {
+                    m_hud.interactPrompt = "Press [F] to Mount Fire-Breathing Dragon (Fireballs)";
+                } else if (v.isHeli) {
                     m_hud.interactPrompt = "Press [F] to Pilot AH-64 Attack Chopper (Bombs)";
                 } else if (v.isJet) {
                     m_hud.interactPrompt = "Press [F] to Pilot F-22 Strike Jet";
@@ -5150,6 +5179,240 @@ void GameWorld::updateJetPhysics(Vehicle& j, float dt, const InputState& input) 
 }
 
 // ============================================================================
+// GameWorld::updateDragonPhysics (Rideable Fire-Breathing Dragon — Jet Flight + Wingbeats + Fireballs!)
+// ============================================================================
+void GameWorld::updateDragonPhysics(Vehicle& d, float dt, const InputState& input) {
+    d.prevPos = d.pos;
+    d.prevYaw = d.yaw;
+    d.prevWingFlapPhase = d.wingFlapPhase;
+    if (d.cannonCooldown > 0.0f) d.cannonCooldown = std::max(0.0f, d.cannonCooldown - dt);
+    if (d.fireCooldown   > 0.0f) d.fireCooldown   = std::max(0.0f, d.fireCooldown - dt);
+    if (d.fireBreathTimer > 0.0f) d.fireBreathTimer = std::max(0.0f, d.fireBreathTimer - dt);
+
+    if (d.wrecked) {
+        d.vel.y -= kGravity * dt;
+        d.pos += d.vel * dt;
+        return;
+    }
+
+    const VehicleProfile& prof = getVehicleProfile(MeshID::DragonBody);
+
+    // Jet-like Throttle: W accelerates, S slows/hovers, Shift+W engages Fiery Wing Rush!
+    const bool wingBoost = input.isDown(VK_SHIFT) && input.isDown('W');
+    if (input.isDown('W')) {
+        d.throttleLevel = clampf(d.throttleLevel + dt * 0.90f, 0.0f, 1.0f);
+    } else if (input.isDown('S')) {
+        d.throttleLevel = clampf(d.throttleLevel - dt * 1.05f, 0.0f, 1.0f);
+    } else {
+        float groundY0 = m_city ? std::max(0.2f, m_city->getGroundHeight(d.pos.x, d.pos.z)) : CityWorld::GROUND_LEVEL;
+        if (d.pos.y > groundY0 + 3.0f) {
+            d.throttleLevel = lerpf(d.throttleLevel, 0.42f, clampf(dt * 0.65f, 0.0f, 1.0f));
+        } else {
+            d.throttleLevel = clampf(d.throttleLevel - dt * 0.60f, 0.0f, 1.0f);
+        }
+    }
+
+    const float targetSpeed = d.throttleLevel * (wingBoost ? prof.maxFwdSpeed * 1.24f : prof.maxFwdSpeed);
+    const float accelRate   = (targetSpeed > d.speed) ? (wingBoost ? 56.0f : 38.0f) : 30.0f;
+    if (d.speed < targetSpeed) d.speed = std::min(targetSpeed, d.speed + accelRate * dt);
+    else                       d.speed = std::max(targetSpeed, d.speed - accelRate * dt);
+
+    // Ground / cave floor / ocean clearance underneath the dragon
+    float surfY = sampleOceanWaveHeight(d.pos.x, d.pos.z, m_simTime) + 1.2f;
+    if (m_city) {
+        float gH = 0.0f;
+        if (m_city->sampleSupportSurface(d.pos.x, d.pos.z, d.pos.y + 2.5f, gH)) {
+            surfY = std::max(surfY, gH);
+        }
+    }
+
+    float turnInput = 0.0f;
+    if (input.isDown('A')) turnInput -= 1.0f;
+    if (input.isDown('D')) turnInput += 1.0f;
+
+    float pitchInput = 0.0f;
+    if (input.isDown(VK_SPACE)) pitchInput += 1.0f;
+    if (input.isDown(VK_CONTROL) || input.isDown('C')) pitchInput -= 1.0f;
+
+    const bool airborne = (d.pos.y > surfY + 1.0f) || (d.speed > 18.0f) || (pitchInput > 0.5f);
+
+    if (airborne) {
+        float yawRate = 1.85f * clampf(d.speed / 30.0f, 0.55f, 1.30f);
+        d.yaw = wrapAngle(d.yaw - turnInput * yawRate * dt);
+
+        if (std::abs(turnInput) < 0.05f && g_aux.camManualLookCooldown > 0.8f) {
+            float dYaw = wrapAngle(m_camera.yaw - d.yaw);
+            d.yaw = wrapAngle(d.yaw + clampf(dYaw, -1.2f, 1.2f) * dt * 1.9f);
+            turnInput = clampf(-dYaw * 0.9f, -0.75f, 0.75f);
+        }
+
+        float targetRoll = clampf(-turnInput * 0.92f, -1.00f, 1.00f);
+        d.roll = lerpf(d.roll, targetRoll, clampf(dt * 5.0f, 0.0f, 1.0f));
+
+        if (std::abs(pitchInput) > 0.05f) {
+            d.pitch = clampf(d.pitch - pitchInput * 1.30f * dt, -0.90f, 0.84f);
+        } else if (g_aux.camManualLookCooldown > 0.8f) {
+            float desiredPitch = clampf(-m_camera.pitch, -0.80f, 0.76f);
+            d.pitch = lerpf(d.pitch, desiredPitch, clampf(dt * 2.8f, 0.0f, 1.0f));
+        } else {
+            d.pitch = lerpf(d.pitch, -0.02f, clampf(dt * 2.0f, 0.0f, 1.0f));
+        }
+
+        // Smooth automatic lift-off when accelerating out of the cave or holding Space!
+        if (d.pos.y <= surfY + 1.6f && d.speed > 20.0f && d.pitch > -0.14f && pitchInput >= 0.0f) {
+            d.pitch = lerpf(d.pitch, -0.24f, clampf(dt * 3.8f, 0.0f, 1.0f));
+        }
+    } else {
+        float steerRate = 1.65f;
+        d.yaw   = wrapAngle(d.yaw - turnInput * steerRate * dt);
+        d.roll  = lerpf(d.roll, 0.0f, clampf(dt * 6.0f, 0.0f, 1.0f));
+        d.pitch = lerpf(d.pitch, 0.0f, clampf(dt * 6.0f, 0.0f, 1.0f));
+    }
+
+    const float climbAngle = -d.pitch;
+    Vec3 noseDir = normalize(Vec3{
+        std::sin(d.yaw) * std::cos(climbAngle),
+        std::sin(climbAngle),
+        std::cos(d.yaw) * std::cos(climbAngle)
+    });
+
+    // Jet flight velocity + responsive VTOL dragon wing-lift on SPACE so flying out of the Forest Cave feels effortless!
+    Vec3 targetVel = noseDir * d.speed;
+    if (pitchInput > 0.5f && d.speed < 28.0f) {
+        targetVel.y += 14.0f;
+    } else if (pitchInput < -0.5f && d.speed < 18.0f && d.pos.y > surfY + 0.5f) {
+        targetVel.y -= 12.0f;
+    }
+    float vBlend = clampf(dt * 5.6f, 0.0f, 1.0f);
+    d.vel = d.vel + (targetVel - d.vel) * vBlend;
+    d.pos += d.vel * dt;
+
+    constexpr float kAirLimit = CityWorld::CITY_HALF_EXTENT + 320.0f;
+    d.pos.x = clampf(d.pos.x, -kAirLimit, kAirLimit);
+    d.pos.z = clampf(d.pos.z, -kAirLimit, kAirLimit);
+    d.pos.y = clampf(d.pos.y, surfY, 400.0f);
+
+    if (d.pos.y <= surfY + 0.05f) {
+        d.pos.y = surfY;
+        if (d.vel.y < 0.0f) d.vel.y = 0.0f;
+        if (d.pitch > 0.0f) d.pitch = 0.0f;
+    }
+
+    // Forgiving rocky cave / skyscraper collision deflection
+    if (m_city) {
+        Vec2 dxz{d.pos.x, d.pos.z};
+        Vec2 colN{};
+        if (m_city->resolveCircleCollision(dxz, 3.4f, d.pos.y + 0.6f, 3.2f, &colN)) {
+            d.pos.x = dxz.x;
+            d.pos.z = dxz.y;
+            float impactSpd = -(d.vel.x * colN.x + d.vel.z * colN.y);
+            if (impactSpd > 10.0f) {
+                d.vel.x += colN.x * impactSpd * 1.25f;
+                d.vel.z += colN.y * impactSpd * 1.25f;
+                d.speed *= 0.72f;
+                if (m_audio) m_audio->playImpact(0.95f);
+                if (impactSpd > 22.0f) {
+                    damageEnvironmentAt(d.pos, 9.0f, impactSpd * 2.5f, true);
+                }
+            }
+        }
+    }
+
+    // Articulated rhythmic Dragon Wingbeat Phase (slow idle breath -> powerful rhythmic wingbeats -> tucked dive glide!)
+    const bool divingFast = airborne && (d.pitch > 0.25f) && (d.speed > 45.0f);
+    float flapFreq = airborne
+        ? (divingFast ? 0.8f : (5.4f + d.throttleLevel * 4.2f + (wingBoost ? 3.0f : 0.0f) + (pitchInput > 0.5f ? 2.5f : 0.0f)))
+        : (1.5f + d.throttleLevel * 4.5f);
+    d.wingFlapPhase = std::fmod(d.wingFlapPhase + dt * flapFreq, TWO_PI * 100.0f);
+
+    // Compute world-space Dragon Open Jaw position for Fireballs, Flame Breath & Ember Sparks!
+    const Mat4 dRot = Mat4::rotateY(d.yaw) * Mat4::rotateX(d.pitch) * Mat4::rotateZ(d.roll);
+    const Vec3 jawPos = d.pos + dRot.transformPoint({0.0f, 3.08f, 5.65f});
+
+    // Subtle glowing ember sparks drifting from the dragon's fiery jaws during flight & boost!
+    if (wingBoost || rand01() < dt * (airborne ? 18.0f : 7.0f)) {
+        spawnParticle(
+            jawPos,
+            d.vel * 0.45f + noseDir * randRange(2.5f, 7.5f) + Vec3{randRange(-0.8f, 0.8f), randRange(-0.4f, 0.9f), randRange(-0.8f, 0.8f)},
+            wingBoost ? Vec4{12.0f, 6.4f, 1.4f, 1.0f} : Vec4{10.0f, 4.2f, 0.8f, 0.95f},
+            wingBoost ? randRange(0.45f, 0.85f) : randRange(0.22f, 0.42f),
+            0.22f,
+            1.0f
+        );
+    }
+
+    // Left Click (LMB): Shoot Massive Blazing Explosive Dragon Fireballs!
+    if (input.mouseDown(0) && d.cannonCooldown <= 0.0f) {
+        Vec3 fireDir = noseDir;
+        if (dot(m_camera.forward, noseDir) > 0.55f) {
+            fireDir = normalize(noseDir + (m_camera.forward - noseDir) * 0.72f);
+        }
+
+        float fYaw   = std::atan2(fireDir.x, fireDir.z);
+        float fPitch = -std::asin(clampf(fireDir.y, -0.95f, 0.95f));
+
+        Projectile fb{};
+        fb.pos         = jawPos;
+        fb.prevPos     = jawPos;
+        fb.vel         = fireDir * (std::max(d.speed, 32.0f) + 148.0f);
+        fb.life        = 5.2f;
+        fb.damage      = 285.0f;
+        fb.blastRadius = 20.5f;
+        fb.yaw         = fYaw;
+        fb.pitch       = fPitch;
+        fb.kind        = 5; // Blazing Dragon Fireball!
+        fb.fromPlayer  = true;
+        m_projectiles.push_back(fb);
+
+        d.cannonCooldown = 0.28f;
+        d.fireBreathTimer = 0.35f;
+        if (m_audio) m_audio->playGunshot(5);
+        // Fiery jaw eruption burst!
+        for (int s = 0; s < 14; ++s) {
+            spawnParticle(
+                jawPos,
+                d.vel * 0.35f + fireDir * randRange(8.0f, 22.0f) + Vec3{randRange(-2.2f, 2.2f), randRange(-1.8f, 2.0f), randRange(-2.2f, 2.2f)},
+                (s < 8) ? Vec4{13.0f, 6.2f, 1.2f, 1.0f} : Vec4{8.5f, 2.2f, 0.4f, 0.92f},
+                randRange(0.45f, 1.15f),
+                randRange(0.18f, 0.42f),
+                1.0f
+            );
+        }
+        addWantedHeat(0.45f, "DRAGON FIREBALL BARRAGE");
+    }
+
+    // Right Click (RMB): Continuous Roaring Dragon Flame Breath Stream!
+    if (input.mouseDown(1)) {
+        d.fireBreathTimer = 0.25f;
+        Vec3 breathDir = (dot(m_camera.forward, noseDir) > 0.55f) ? m_camera.forward : noseDir;
+        for (int k = 0; k < 4; ++k) {
+            Vec3 spread{randRange(-0.14f, 0.14f), randRange(-0.12f, 0.12f), randRange(-0.14f, 0.14f)};
+            Vec3 bDir = normalize(breathDir + spread);
+            bool hotCore = (k < 2);
+            spawnParticle(
+                jawPos + bDir * randRange(0.4f, 1.6f),
+                d.vel * 0.4f + bDir * randRange(34.0f, 52.0f),
+                hotCore ? Vec4{14.0f, 7.2f, 1.6f, 1.0f} : Vec4{9.5f, 2.6f, 0.4f, 0.92f},
+                hotCore ? randRange(0.75f, 1.35f) : randRange(1.25f, 2.20f),
+                hotCore ? 0.34f : 0.52f,
+                1.0f
+            );
+        }
+        if (d.fireCooldown <= 0.0f) {
+            d.fireCooldown = 0.16f;
+            Vec3 scorchPt = jawPos + breathDir * 16.0f;
+            damageEnvironmentAt(scorchPt, 12.0f, 65.0f, true);
+            smashPropsAlongMotion(jawPos + breathDir * 12.0f, breathDir * 24.0f, 7.5f, true, true);
+            if (m_audio) m_audio->playImpact(0.55f);
+        }
+    }
+
+    if (!airborne && d.speed > 4.0f) {
+        smashPropsAlongMotion(d.pos, d.vel, 4.8f, true, true);
+    }
+}
+
+// ============================================================================
 // GameWorld::updateHeliPhysics (Pilotable AH-64 Attack Chopper + Aerial Bombs!)
 // ============================================================================
 void GameWorld::updateHeliPhysics(Vehicle& h, float dt, const InputState& input) {
@@ -6743,6 +7006,16 @@ void GameWorld::updateDestructibles(float dt) {
                     inst.albedoTint = {db.baseTint.x * soot, db.baseTint.y * soot, db.baseTint.z * soot, db.baseTint.w};
                     m_city->markStaticInstanceDirty(db.staticInstanceIdx);
                 }
+                // Collapse & extinguish every attached lighted neon sign, rooftop beacon, lamp & interior fixture!
+                const float attachSinkStep = (dt / 2.65f) * (2.0f * p) * db.scale.y * 0.96f;
+                for (uint32_t aIdx : db.attachedInstanceIndices) {
+                    if (aIdx >= statics.size()) continue;
+                    auto& aInst = statics[aIdx];
+                    aInst.prevModel = aInst.model;
+                    aInst.model.m[13] -= attachSinkStep;
+                    aInst.pbrParams.z = 0.0f; // Power cut — neon signs go dark immediately as building collapses!
+                    m_city->markStaticInstanceDirty(aIdx);
+                }
 
                 // Billowing collapse dust plumes & secondary floor blowouts!
                 db.smokeTimer -= dt;
@@ -6768,6 +7041,13 @@ void GameWorld::updateDestructibles(float dt) {
                         statics[db.staticInstanceIdx].model = Mat4::scale({0.0f, 0.0f, 0.0f});
                         statics[db.staticInstanceIdx].prevModel = statics[db.staticInstanceIdx].model;
                         m_city->markStaticInstanceDirty(db.staticInstanceIdx);
+                    }
+                    for (uint32_t aIdx : db.attachedInstanceIndices) {
+                        if (aIdx >= statics.size()) continue;
+                        statics[aIdx].model = Mat4::scale({0.0f, 0.0f, 0.0f});
+                        statics[aIdx].prevModel = statics[aIdx].model;
+                        statics[aIdx].pbrParams.z = 0.0f;
+                        m_city->markStaticInstanceDirty(aIdx);
                     }
                     if (db.colliderIdx >= 0) {
                         const int32_t colCnt = std::max<int32_t>(1, db.colliderCount);
@@ -7078,6 +7358,17 @@ void GameWorld::updateTrafficAI(float dt) {
             } else {
                 if (v.isHeli) {
                     v.rotorSpin = std::fmod(v.rotorSpin + dt * 4.5f, TWO_PI * 100.0f);
+                } else if (v.isDragon) {
+                    v.prevWingFlapPhase = v.wingFlapPhase;
+                    v.wingFlapPhase = std::fmod(v.wingFlapPhase + dt * 1.45f, TWO_PI * 100.0f);
+                    if (v.fireBreathTimer > 0.0f) v.fireBreathTimer = std::max(0.0f, v.fireBreathTimer - dt);
+                    // Occasional glowing ember breath puff while resting inside its Forest Cave!
+                    if (distanceSqXZ(v.pos, m_camera.position) < 95.0f * 95.0f && rand01() < dt * 2.2f) {
+                        const Mat4 dRot = Mat4::rotateY(v.yaw) * Mat4::rotateX(v.pitch) * Mat4::rotateZ(v.roll);
+                        Vec3 jawP = v.pos + dRot.transformPoint({0.0f, 3.08f, 5.65f});
+                        spawnParticle(jawP, forwardFromYaw(v.yaw) * randRange(1.2f, 3.2f) + Vec3{randRange(-0.4f, 0.4f), randRange(0.4f, 1.4f), randRange(-0.4f, 0.4f)},
+                                      {11.0f, 4.6f, 0.9f, 0.95f}, randRange(0.22f, 0.44f), 0.55f, 1.0f);
+                    }
                 }
                 float surfY = sampleOceanWaveHeight(v.pos.x, v.pos.z, m_simTime);
                 bool overWater = true;
@@ -7176,7 +7467,7 @@ void GameWorld::updateTrafficAI(float dt) {
             continue;
         }
 
-        if (v.isHeli || v.isJet || v.isTank) {
+        if (v.isHeli || v.isJet || v.isTank || v.isDragon) {
             continue;
         }
 
@@ -8898,7 +9189,8 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
     const bool inHeavyWeaponVeh = (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) &&
         (m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isTank ||
          m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isJet ||
-         m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isHeli);
+         m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isHeli ||
+         m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isDragon);
     const bool aiming = !m_debugFlyMode && (m_activeVehicleIdx < 0) && !g_aux.playerSwimming && input.mouseDown(1);
     m_hud.aiming = aiming;
 
@@ -9154,8 +9446,8 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
                 continue;
             }
             if (proj.kind >= 1) {
-                // Explosive RPG rocket (1), 120mm tank shell (2), jet AGM missile (3), or 500lb heli bomb (4)!
-                float blastScale = (proj.kind == 1) ? 1.30f : ((proj.kind == 2) ? 1.48f : ((proj.kind == 3) ? 1.45f : 1.72f));
+                // Explosive RPG rocket (1), 120mm tank shell (2), jet AGM missile (3), 500lb heli bomb (4), or Dragon Fireball (5)!
+                float blastScale = (proj.kind == 1) ? 1.30f : ((proj.kind == 2) ? 1.48f : ((proj.kind == 3) ? 1.45f : ((proj.kind == 5) ? 1.68f : 1.72f)));
                 spawnExplosion(hitPos + hitNormal * 0.35f, blastScale, proj.fromPlayer);
                 if (hitKind == 2 && hitIdx >= 0) {
                     Vehicle& v = m_vehicles[static_cast<size_t>(hitIdx)];
@@ -9348,7 +9640,25 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
             proj.pitch = -std::atan2(proj.vel.y, spdXZ);
         }
         proj.pos += step;
-        if (proj.kind == 4) {
+        if (proj.kind == 5) {
+            // Blazing Dragon Fireball: roaring fiery comet tail + glowing ember sparks & dark volcanic smoke!
+            spawnParticle(
+                proj.pos - stepDir * 0.8f,
+                -stepDir * randRange(4.0f, 10.0f) + Vec3{randRange(-1.6f, 1.6f), randRange(-1.0f, 1.8f), randRange(-1.6f, 1.6f)},
+                Vec4{14.0f, 6.2f, 1.2f, 1.0f},
+                randRange(0.75f, 1.35f),
+                0.22f,
+                1.0f
+            );
+            spawnParticle(
+                proj.pos - stepDir * 1.6f,
+                Vec3{randRange(-1.2f, 1.2f), randRange(0.5f, 2.2f), randRange(-1.2f, 1.2f)},
+                Vec4{0.24f, 0.20f, 0.18f, 0.72f},
+                randRange(0.85f, 1.45f),
+                0.78f,
+                0.0f
+            );
+        } else if (proj.kind == 4) {
             // Subtle aerodynamic vapor slipstream trail behind falling aerial bomb
             if (rand01() < dt * 28.0f) {
                 spawnParticle(
@@ -9651,8 +9961,8 @@ void GameWorld::tryEnterOrExitVehicle() {
                 m_playerPos.y = sampleOceanWaveHeight(m_playerPos.x, m_playerPos.z, m_simTime) - 0.35f;
                 g_aux.playerSwimming = true;
             }
-        } else if (v.isJet || v.isHeli) {
-            // Safe pilot ejection / landing exit!
+        } else if (v.isJet || v.isHeli || v.isDragon) {
+            // Safe pilot ejection / dragon dismount!
             Vec3 exitPos = v.pos + leftFromYaw(v.yaw) * 4.2f;
             float surfY = CityWorld::GROUND_LEVEL;
             if (m_city) {
@@ -9664,7 +9974,7 @@ void GameWorld::tryEnterOrExitVehicle() {
             m_playerVel = {v.vel.x * 0.25f, 4.5f, v.vel.z * 0.25f};
             m_playerPrevPos = m_playerPos;
             v.throttleLevel = 0.0f;
-            m_hud.statusBanner = v.isHeli ? "EXITED ATTACK CHOPPER!" : "EJECTED FROM STRIKE JET!";
+            m_hud.statusBanner = v.isDragon ? "DISMOUNTED FIRE-BREATHING DRAGON!" : (v.isHeli ? "EXITED ATTACK CHOPPER!" : "EJECTED FROM STRIKE JET!");
             m_bannerTimer = 2.5f;
             return;
         } else {
@@ -9694,7 +10004,7 @@ void GameWorld::tryEnterOrExitVehicle() {
     for (int i = 0; i < static_cast<int>(m_vehicles.size()); ++i) {
         const Vehicle& v = m_vehicles[static_cast<size_t>(i)];
         if (v.wrecked) continue;
-        float maxR = kInteractRadius + ((v.isJet || v.isHeli) ? 4.2f : (v.isTank ? 2.5f : (v.isTruck ? 1.5f : 0.0f)));
+        float maxR = kInteractRadius + ((v.isJet || v.isHeli || v.isDragon) ? 4.8f : (v.isTank ? 2.5f : (v.isTruck ? 1.5f : 0.0f)));
         float d = distanceXZ(v.pos, m_playerPos);
         if (d < maxR && std::abs(v.pos.y - m_playerPos.y) < 4.5f && d < bestDist) {
             bestDist = d;
@@ -9737,7 +10047,10 @@ void GameWorld::tryEnterOrExitVehicle() {
             addWantedHeat(0.45f, "GRAND THEFT AUTO");
         }
 
-        if (v.isHeli) {
+        if (v.isDragon) {
+            m_hud.statusBanner = "FIRE-BREATHING DRAGON  |  [W/SHIFT] SOAR  [SPACE/CTRL] PITCH/LIFT  [A/D] BANK  [LMB] FIREBALLS  [RMB] FLAME BREATH";
+            m_bannerTimer = 6.0f;
+        } else if (v.isHeli) {
             m_hud.statusBanner = "AH-64 ATTACK CHOPPER  |  [SPACE/CTRL] ALT  [W/S] FLY  [A/D] TURN  [LMB] DROP BOMBS  [RMB] 20MM";
             m_bannerTimer = 5.5f;
         } else if (v.isJet) {
@@ -10042,7 +10355,7 @@ void GameWorld::updateCamera(float dt, const InputState& input) {
         }
     } else if (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) {
         const Vehicle& v = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
-        if (v.isJet || v.isHeli) {
+        if (v.isJet || v.isHeli || v.isDragon) {
             if (g_aux.camManualLookCooldown <= 0.35f) {
                 m_camera.yaw = approachAngle(m_camera.yaw, v.yaw, dt * (v.isHeli ? 3.2f : 4.2f));
                 float idealPitch = v.isHeli ? -0.26f : clampf(-v.pitch - 0.14f, -0.85f, 0.72f);
@@ -10092,7 +10405,9 @@ void GameWorld::updateCamera(float dt, const InputState& input) {
             m_camera.position = m_playerPos + Vec3{0.0f, 1.12f, 0.0f};
         } else if (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) {
             const Vehicle& v = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
-            if (v.isHeli) {
+            if (v.isDragon) {
+                m_camera.position = v.pos + Vec3{0.0f, 3.85f, 0.0f} + forwardFromYaw(v.yaw) * 1.45f;
+            } else if (v.isHeli) {
                 m_camera.position = v.pos + Vec3{0.0f, 2.20f, 0.0f} + forwardFromYaw(v.yaw) * 2.15f;
             } else if (v.isJet) {
                 m_camera.position = v.pos + Vec3{0.0f, 2.55f, 0.0f} + forwardFromYaw(v.yaw) * 3.10f;
@@ -10532,6 +10847,9 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         if (m_city->school().valid) {
             m_hud.blips.push_back({m_city->school().center.x, m_city->school().center.z, 27u});
         }
+        if (m_city->dragonCave().valid) {
+            m_hud.blips.push_back({m_city->dragonCave().center.x, m_city->dragonCave().center.z, 28u});
+        }
 
         // Weather-Dependent Beach Umbrellas (all 24 colorful umbrellas visible ONLY in sunny weather; stowed in Rain/Fog!)
         const bool sunnyBeach =
@@ -10590,6 +10908,9 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                     (v.playerControlled && g_aux.playerBraking) ? 0.35f : 0.0f,
                     static_cast<float>(16 + glbInfo.albedoTextureLayer)
                 };
+            } else if (v.isDragon) {
+                body.albedoTint = {1.0f, 1.0f, 1.0f, -1.0f};
+                body.pbrParams = {0.42f, 0.22f, (v.fireBreathTimer > 0.0f) ? 0.55f : 0.14f, static_cast<float>(MaterialType::FabricSkin)};
             } else {
                 const bool matteFinish = (v.bodyMesh == MeshID::SemiBoxTruckBody || v.isTank || v.isJet || v.isHeli);
                 body.albedoTint = {v.bodyColor.x, v.bodyColor.y, v.bodyColor.z, -1.0f};
@@ -10620,6 +10941,40 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                 tur.prevAnimParams = tur.animParams;
                 tur.castShadow = (distToCam < 240.0f);
                 m_dynamicInstances.push_back(tur);
+            }
+
+            // Render Articulated Flapping Left & Right Dragon Wings attached to Shoulder Sockets!
+            if (v.isDragon) {
+                const Mat4 dRot     = Mat4::rotateY(v.yaw) * Mat4::rotateX(v.pitch) * Mat4::rotateZ(v.roll);
+                const Mat4 prevDRot = Mat4::rotateY(v.prevYaw) * Mat4::rotateX(v.pitch) * Mat4::rotateZ(v.roll);
+                const bool flying   = (v.speed > 10.0f) || (v.throttleLevel > 0.15f);
+                const bool diving   = flying && (v.pitch > 0.25f) && (v.speed > 45.0f);
+                const float amp     = diving ? 0.10f : (flying ? 0.62f : 0.14f);
+                const float baseAng = diving ? 0.12f : (flying ? 0.08f : 0.34f); // Rests wings slightly raised in cave!
+                const float flapAng     = baseAng + std::sin(v.wingFlapPhase)     * amp;
+                const float prevFlapAng = baseAng + std::sin(v.prevWingFlapPhase) * amp;
+                const float sweepAng    = diving ? 0.38f : 0.0f;
+
+                for (int side = 0; side < 2; ++side) {
+                    const float sx = (side == 0) ? -1.0f : 1.0f;
+                    const Vec3 sock{sx * 0.92f, 2.28f, 0.95f};
+                    const Vec3 wPos     = v.pos     + dRot.transformPoint(sock);
+                    const Vec3 prevWPos = v.prevPos + prevDRot.transformPoint(sock);
+                    // Right wing (+X) tilts UP with +rotateZ, Left wing (-X) tilts UP with -rotateZ!
+                    const Mat4 wingLocal     = Mat4::rotateZ(sx * flapAng)     * Mat4::rotateY(-sx * sweepAng);
+                    const Mat4 prevWingLocal = Mat4::rotateZ(sx * prevFlapAng) * Mat4::rotateY(-sx * sweepAng);
+
+                    RenderInstance wi{};
+                    wi.mesh = (side == 0) ? MeshID::DragonWingL : MeshID::DragonWingR;
+                    wi.model     = Mat4::translate(wPos)     * dRot     * wingLocal;
+                    wi.prevModel = Mat4::translate(prevWPos) * prevDRot * prevWingLocal;
+                    wi.albedoTint = {1.0f, 1.0f, 1.0f, -1.0f};
+                    wi.pbrParams = {0.48f, 0.16f, (v.fireBreathTimer > 0.0f) ? 0.45f : 0.12f, static_cast<float>(MaterialType::FabricSkin)};
+                    wi.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
+                    wi.prevAnimParams = wi.animParams;
+                    wi.castShadow = (distToCam < 280.0f);
+                    m_dynamicInstances.push_back(wi);
+                }
             }
 
             // Render spinning 4-blade Main Rotor Assembly atop HelicopterBody!
@@ -10717,33 +11072,37 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         }
 
         if (!v.wrecked && !v.playerControlled) {
-            float maxBlipD = (v.isTank || v.isJet || v.isHeli || v.isAmbulance) ? 1400.0f : 260.0f;
+            float maxBlipD = (v.isTank || v.isJet || v.isHeli || v.isAmbulance || v.isDragon) ? 1400.0f : 260.0f;
             if (distanceXZ(v.pos, m_playerPos) < maxBlipD) {
                 uint32_t kind = 0;
-                if (v.isAmbulance) kind = 20u;
-                else if (v.isHeli) kind = v.isPolice ? 16u : 10u;
-                else if (v.isJet)  kind = 9u;
-                else if (v.isTank) kind = 8u;
-                else if (v.isBoat) kind = v.isPolice ? 3u : 2u;
-                else               kind = v.isPolice ? 1u : 0u;
+                if (v.isDragon)        kind = 29u;
+                else if (v.isAmbulance) kind = 20u;
+                else if (v.isHeli)     kind = v.isPolice ? 16u : 10u;
+                else if (v.isJet)      kind = 9u;
+                else if (v.isTank)     kind = 8u;
+                else if (v.isBoat)     kind = v.isPolice ? 3u : 2u;
+                else                   kind = v.isPolice ? 1u : 0u;
                 m_hud.blips.push_back({v.pos.x, v.pos.z, kind});
             }
         }
     }
 
-    // ---- 3b. Active Flying Rockets, 120mm Tank Shells, Jet AGM Missiles & Helicopter Bombs ----
+    // ---- 3b. Active Flying Rockets, 120mm Tank Shells, Jet AGM Missiles, Helicopter Bombs & Dragon Fireballs ----
     for (const auto& proj : m_projectiles) {
         if (proj.kind < 1) continue;
-        const bool isBomb = (proj.kind == 4);
-        float mScale = isBomb ? 1.25f : ((proj.kind == 2) ? 0.65f : ((proj.kind == 3) ? 1.15f : 0.85f));
+        const bool isBomb     = (proj.kind == 4);
+        const bool isFireball = (proj.kind == 5);
+        float mScale = isFireball ? 1.45f : (isBomb ? 1.25f : ((proj.kind == 2) ? 0.65f : ((proj.kind == 3) ? 1.15f : 0.85f)));
         RenderInstance mi{};
-        mi.mesh = isBomb ? MeshID::Bomb : MeshID::Missile;
+        mi.mesh = isFireball ? MeshID::Fireball : (isBomb ? MeshID::Bomb : MeshID::Missile);
         mi.model = Mat4::trs(proj.pos, proj.yaw, proj.pitch, 0.0f, {mScale, mScale, mScale});
         mi.prevModel = Mat4::trs(proj.prevPos, proj.yaw, proj.pitch, 0.0f, {mScale, mScale, mScale});
-        mi.albedoTint = isBomb ? Vec4{0.92f, 0.94f, 0.88f, -1.0f} : Vec4{0.96f, 0.96f, 0.98f, -1.0f};
-        mi.pbrParams = isBomb
-            ? Vec4{0.42f, 0.58f, 0.0f, static_cast<float>(MaterialType::WoodMetal)}
-            : Vec4{0.26f, 0.55f, 0.85f, static_cast<float>(MaterialType::WoodMetal)};
+        mi.albedoTint = isFireball ? Vec4{1.00f, 0.62f, 0.14f, -1.0f} : (isBomb ? Vec4{0.92f, 0.94f, 0.88f, -1.0f} : Vec4{0.96f, 0.96f, 0.98f, -1.0f});
+        mi.pbrParams = isFireball
+            ? Vec4{0.12f, 0.0f, 6.2f, static_cast<float>(MaterialType::EmissiveNeon)}
+            : (isBomb
+                ? Vec4{0.42f, 0.58f, 0.0f, static_cast<float>(MaterialType::WoodMetal)}
+                : Vec4{0.26f, 0.55f, 0.85f, static_cast<float>(MaterialType::WoodMetal)});
         mi.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
         mi.prevAnimParams = mi.animParams;
         mi.castShadow = isBomb;
@@ -11315,12 +11674,13 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         }
     }
 
-    // Priority 3b: Active Flying Missiles / Rockets & Jet Afterburner Glow Lights
+    // Priority 3b: Active Flying Missiles / Rockets / Dragon Fireballs & Jet/Dragon Glow Lights
     for (const auto& proj : m_projectiles) {
         if (proj.kind < 1) continue;
+        const bool isFb = (proj.kind == 5);
         pushLight({
-            {proj.pos.x, proj.pos.y, proj.pos.z, 26.0f},
-            {1.0f, 0.56f, 0.16f, 22.0f},
+            {proj.pos.x, proj.pos.y, proj.pos.z, isFb ? 44.0f : 26.0f},
+            isFb ? Vec4{1.0f, 0.44f, 0.08f, 42.0f} : Vec4{1.0f, 0.56f, 0.16f, 22.0f},
             {0.0f, 0.0f, 0.0f, -2.0f}
         });
     }
@@ -11333,7 +11693,24 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                 {0.45f, 0.68f, 1.0f, 18.0f * pv.throttleLevel},
                 {0.0f, 0.0f, 0.0f, -2.0f}
             });
+        } else if (pv.isDragon) {
+            const Mat4 dRot = Mat4::rotateY(pv.yaw) * Mat4::rotateX(pv.pitch) * Mat4::rotateZ(pv.roll);
+            Vec3 jawL = pv.pos + dRot.transformPoint({0.0f, 3.12f, 5.65f});
+            float flare = (pv.fireBreathTimer > 0.0f) ? 48.0f : 14.0f;
+            pushLight({
+                {jawL.x, jawL.y, jawL.z, (pv.fireBreathTimer > 0.0f) ? 46.0f : 22.0f},
+                {1.0f, 0.42f, 0.08f, flare},
+                {0.0f, 0.0f, 0.0f, -2.0f}
+            });
         }
+    }
+    // Fiery volcanic brazier & cavern glow inside the Forest Edge Dragon Cave!
+    if (m_city && m_city->dragonCave().valid && distanceXZ(m_city->dragonCave().center, m_camera.position) < 220.0f) {
+        const auto& dc = m_city->dragonCave();
+        const float flicker = 0.88f + 0.12f * std::sin(m_simTime * 11.0f);
+        pushLight({{dc.center.x, dc.floorY + 6.5f, dc.center.z + 2.5f, 44.0f}, {1.00f, 0.46f, 0.10f, 38.0f * flicker}, {0,0,0,-2.0f}});
+        pushLight({{dc.center.x - 10.6f, dc.floorY + 3.2f, dc.mouthPos.z + 3.4f, 28.0f}, {1.00f, 0.42f, 0.08f, 26.0f * flicker}, {0,0,0,-2.0f}});
+        pushLight({{dc.center.x + 10.6f, dc.floorY + 3.2f, dc.mouthPos.z + 3.4f, 28.0f}, {1.00f, 0.42f, 0.08f, 26.0f * flicker}, {0,0,0,-2.0f}});
     }
 
     // Priority 3c: Police Pursuit Helicopter High-Intensity Searchlight Spotlight + Amusement Park Midway + Enterable Halls!
@@ -11647,8 +12024,9 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
     m_hud.inVehicle = (m_activeVehicleIdx >= 0);
     m_hud.inBoat = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isBoat);
     m_hud.inTank = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isTank);
-    m_hud.inJet  = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isJet);
-    m_hud.inHeli = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isHeli);
+    m_hud.inJet    = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isJet);
+    m_hud.inHeli   = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isHeli);
+    m_hud.inDragon = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isDragon);
     m_hud.debugFlyMode  = m_debugFlyMode;
     m_hud.debugFlySpeed = m_debugFlySpeed;
     m_hud.speedKmh = (m_activeVehicleIdx >= 0)
@@ -11663,6 +12041,9 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
     if (m_hud.inTank) {
         const Vehicle& tv = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
         m_hud.vehicleWeaponReady = clampf(1.0f - tv.cannonCooldown / 1.65f, 0.0f, 1.0f);
+    } else if (m_hud.inDragon) {
+        const Vehicle& dv = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
+        m_hud.vehicleWeaponReady = clampf(1.0f - dv.cannonCooldown / 0.28f, 0.0f, 1.0f);
     } else if (m_hud.inJet) {
         const Vehicle& jv = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
         m_hud.vehicleWeaponReady = clampf(1.0f - jv.cannonCooldown / 0.36f, 0.0f, 1.0f);

@@ -4742,9 +4742,10 @@ struct VulkanRenderer::Impl {
             std::snprintf(scoreBuf, sizeof(scoreBuf), "SCORE %07d", hud.score);
             hb.addText(px + 14.0f, py + 71.0f, 1.6f, scoreBuf, colGold);
 
-            // Weapon & Ammo readout (adapts for Tank 120mm Cannon, Fighter Jet AGM Missiles & Heli Bombs!)
+            // Weapon & Ammo readout (adapts for Tank 120mm Cannon, Fighter Jet AGM Missiles, Heli Bombs & Dragon Fireballs!)
             const char* wName = "PISTOL";
             if (hud.inTank) wName = "120MM TANK CANNON";
+            else if (hud.inDragon) wName = "DRAGON FIREBALLS + BREATH";
             else if (hud.inJet) wName = "AGM MISSILES + 20MM";
             else if (hud.inHeli) wName = "AERIAL BOMBS + 20MM";
             else if (hud.weapon == WeaponType::AssaultRifle) wName = "ASSAULT RIFLE";
@@ -4752,14 +4753,16 @@ struct VulkanRenderer::Impl {
             else if (hud.weapon == WeaponType::RocketLauncher) wName = "ROCKET LAUNCHER";
             else if (hud.weapon == WeaponType::LaserGun) wName = "PULSE LASER GUN";
             hb.addText(px + 14.0f, py + 92.0f, 1.55f, wName,
-                       (hud.inTank || hud.inJet || hud.inHeli || hud.weapon == WeaponType::LaserGun) ? colCyan : colMuted);
+                       hud.inDragon ? Vec4{1.00f, 0.46f, 0.12f, 1.0f} :
+                       ((hud.inTank || hud.inJet || hud.inHeli || hud.weapon == WeaponType::LaserGun) ? colCyan : colMuted));
 
             char ammoBuf[64];
-            if (hud.inTank || hud.inJet || hud.inHeli) {
+            if (hud.inTank || hud.inJet || hud.inHeli || hud.inDragon) {
                 const bool ready = (hud.vehicleWeaponReady >= 0.99f);
-                std::snprintf(ammoBuf, sizeof(ammoBuf), ready ? (hud.inHeli ? "BOMBS READY [LMB]" : "WEAPON READY [LMB]") : "LOADING %d%%",
+                const char* readyLabel = hud.inDragon ? "FIRE READY [LMB/RMB]" : (hud.inHeli ? "BOMBS READY [LMB]" : "WEAPON READY [LMB]");
+                std::snprintf(ammoBuf, sizeof(ammoBuf), ready ? readyLabel : "CHARGING %d%%",
                               static_cast<int>(hud.vehicleWeaponReady * 100.0f));
-                hb.addText(px + 14.0f, py + 111.0f, 1.65f, ammoBuf, ready ? colGreen : colGold);
+                hb.addText(px + 14.0f, py + 111.0f, 1.65f, ammoBuf, ready ? (hud.inDragon ? Vec4{1.00f, 0.62f, 0.16f, 1.0f} : colGreen) : colGold);
             } else if (hud.reloading) {
                 std::snprintf(ammoBuf, sizeof(ammoBuf), "RELOADING...");
                 hb.addText(px + 14.0f, py + 111.0f, 1.8f, ammoBuf, colGold);
@@ -5033,6 +5036,18 @@ struct VulkanRenderer::Impl {
                     hb.addRect(bx - 6.0f, by - 6.0f, 12.0f, 12.0f, Vec4{0.12f, 0.08f, 0.01f, 0.95f});
                     hb.addRect(bx - 5.0f, by - 5.0f, 10.0f, 10.0f, Vec4{1.00f, 0.84f, 0.10f, 0.99f});
                     hb.addText(bx - 2.5f, by - 3.4f, 0.98f, "S", Vec4{0.10f, 0.06f, 0.01f, 1.0f}, false);
+                } else if (b.kind == 28) {
+                    // Forest Edge Dragon Cave: volcanic slate arch with blazing crimson-orange flame core
+                    hb.addCircle(bx, by, 7.0f, 12, Vec4{0.10f, 0.04f, 0.03f, 0.96f});
+                    hb.addCircle(bx, by, 5.8f, 12, Vec4{0.34f, 0.28f, 0.30f, 0.98f});
+                    hb.addRect(bx - 2.8f, by - 1.3f, 5.6f, 5.2f, Vec4{0.08f, 0.04f, 0.04f, 0.99f});
+                    hb.addCircle(bx, by - 1.2f, 2.8f, 10, Vec4{0.08f, 0.04f, 0.04f, 0.99f});
+                    hb.addCircle(bx, by + 0.5f, 1.9f, 8, Vec4{1.00f, 0.42f, 0.08f, 1.00f});
+                } else if (b.kind == 29) {
+                    // Rideable Fire-Breathing Dragon: fiery crimson-orange diamond with gold border!
+                    hb.addDiamond(bx, by, 7.4f, Vec4{1.00f, 0.78f, 0.18f, 0.98f});
+                    hb.addDiamond(bx, by, 5.6f, Vec4{0.92f, 0.16f, 0.08f, 0.99f});
+                    hb.addCircle(bx, by, 1.8f, 8, Vec4{1.00f, 0.86f, 0.24f, 1.0f});
                 }
             }
 
@@ -5069,11 +5084,11 @@ struct VulkanRenderer::Impl {
         // 4. Bottom-Right: Speedometer / Flight Altimeter / Debug Fly Telemetry & Time-of-Day Clock
         {
             const float panelW = hud.debugFlyMode ? 274.0f : 228.0f;
-            const float panelH = hud.debugFlyMode ? 116.0f : ((hud.inJet || hud.inHeli) ? 116.0f : ((hud.inVehicle || hud.inBoat) ? 92.0f : 42.0f));
+            const float panelH = hud.debugFlyMode ? 116.0f : ((hud.inJet || hud.inHeli || hud.inDragon) ? 116.0f : ((hud.inVehicle || hud.inBoat) ? 92.0f : 42.0f));
             const float px = W - panelW - 22.0f;
             const float py = H - panelH - 22.0f;
             hb.addRect(px, py, panelW, panelH, colBgDark);
-            hb.addRect(px, py, panelW, 2.5f, (hud.debugFlyMode || hud.inBoat || hud.inJet) ? colCyan : ((hud.inTank || hud.inHeli) ? colGreen : colGold));
+            hb.addRect(px, py, panelW, 2.5f, hud.inDragon ? Vec4{1.00f, 0.44f, 0.10f, 1.0f} : ((hud.debugFlyMode || hud.inBoat || hud.inJet) ? colCyan : ((hud.inTank || hud.inHeli) ? colGreen : colGold)));
 
             float yCur = py + 12.0f;
             if (hud.debugFlyMode) {
@@ -5091,24 +5106,24 @@ struct VulkanRenderer::Impl {
                 hb.addText(px + 14.0f, yCur, 1.50f, posBuf, colWhite);
                 yCur += 24.0f;
             } else if (hud.inVehicle || hud.inBoat) {
-                const bool useKnots = hud.inBoat || hud.inJet || hud.inHeli;
+                const bool useKnots = hud.inBoat || hud.inJet || hud.inHeli || hud.inDragon;
                 const float spdVal = useKnots ? (hud.speedKmh * 0.539957f) : hud.speedKmh;
                 const char* unit = useKnots ? "KTS" : "KM/H";
                 char spdBuf[64];
                 std::snprintf(spdBuf, sizeof(spdBuf), "%03d %s", static_cast<int>(std::round(std::abs(spdVal))), unit);
-                hb.addText(px + 14.0f, yCur, 2.8f, spdBuf, useKnots ? colCyan : colWhite);
+                hb.addText(px + 14.0f, yCur, 2.8f, spdBuf, hud.inDragon ? Vec4{1.00f, 0.62f, 0.18f, 1.0f} : (useKnots ? colCyan : colWhite));
 
-                const float maxSpd = hud.inJet ? 260.0f : (hud.inHeli ? 140.0f : (hud.inBoat ? 65.0f : (hud.inTank ? 85.0f : 220.0f)));
+                const float maxSpd = (hud.inJet || hud.inDragon) ? 260.0f : (hud.inHeli ? 140.0f : (hud.inBoat ? 65.0f : (hud.inTank ? 85.0f : 220.0f)));
                 const float ratio = clampf(std::abs(spdVal) / maxSpd, 0.0f, 1.0f);
                 hb.addRect(px + 14.0f, yCur + 28.0f, panelW - 28.0f, 8.0f, Vec4{0.15f, 0.18f, 0.24f, 0.85f});
                 hb.addRect(px + 14.0f, yCur + 28.0f, (panelW - 28.0f) * ratio, 8.0f,
-                           ratio > 0.82f ? colRed : (useKnots ? colCyan : colGold));
+                           hud.inDragon ? Vec4{1.00f, 0.36f, 0.08f, 0.98f} : (ratio > 0.82f ? colRed : (useKnots ? colCyan : colGold)));
                 yCur += 46.0f;
-                if (hud.inJet || hud.inHeli) {
+                if (hud.inJet || hud.inHeli || hud.inDragon) {
                     char altBuf[64];
-                    std::snprintf(altBuf, sizeof(altBuf), hud.inHeli ? "ALT %03d M  |  BOMBS" : "ALT %03d M  |  AGM",
+                    std::snprintf(altBuf, sizeof(altBuf), hud.inDragon ? "ALT %03d M  |  FIRE" : (hud.inHeli ? "ALT %03d M  |  BOMBS" : "ALT %03d M  |  AGM"),
                                   static_cast<int>(std::round(hud.altitudeM)));
-                    hb.addText(px + 14.0f, yCur, 1.75f, altBuf, hud.inHeli ? colGold : colGreen);
+                    hb.addText(px + 14.0f, yCur, 1.75f, altBuf, hud.inDragon ? Vec4{1.00f, 0.54f, 0.14f, 1.0f} : (hud.inHeli ? colGold : colGreen));
                     yCur += 24.0f;
                 }
             }
@@ -5164,6 +5179,17 @@ struct VulkanRenderer::Impl {
                     hb.addRect(cx - 1.2f, cy - 30.0f, 2.4f, 10.0f, tCol);
                     hb.addRect(cx - 1.2f, cy + 20.0f, 2.4f, 10.0f, tCol);
                     hb.addRect(cx - 2.0f, cy - 2.0f, 4.0f, 4.0f, colRed);
+                } else if (hud.inDragon) {
+                    // Fiery crimson-gold draconic fireball targeting reticle!
+                    const Vec4 dCol{1.00f, 0.48f, 0.12f, 0.94f};
+                    const Vec4 dCore{1.00f, 0.86f, 0.26f, 0.98f};
+                    hb.addRing(cx, cy, 16.0f, 18.2f, 24, dCol);
+                    hb.addDiamond(cx, cy, 8.0f, Vec4{1.00f, 0.32f, 0.06f, 0.20f});
+                    hb.addLine({cx - 30.0f, cy - 10.0f}, {cx - 18.0f, cy}, 2.2f, dCol);
+                    hb.addLine({cx - 30.0f, cy + 10.0f}, {cx - 18.0f, cy}, 2.2f, dCol);
+                    hb.addLine({cx + 30.0f, cy - 10.0f}, {cx + 18.0f, cy}, 2.2f, dCol);
+                    hb.addLine({cx + 30.0f, cy + 10.0f}, {cx + 18.0f, cy}, 2.2f, dCol);
+                    hb.addCircle(cx, cy, 2.8f, 10, dCore);
                 } else if (hud.inJet) {
                     // Supersonic Fighter Jet HUD missile targeting pipper & flight brackets
                     const Vec4 jCol{0.18f, 1.00f, 0.42f, 0.92f};

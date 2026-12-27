@@ -2514,6 +2514,7 @@ void CityWorld::generate(uint32_t seed) {
     m_deliveryDepot = DeliveryDepotInfo{};
     m_zooRanger = ZooRangerInfo{};
     m_seaCaves.clear();
+    m_dragonCave = DragonCaveInfo{};
     m_coralReefZones.clear();
     m_undergroundBase = UndergroundBaseInfo{};
     m_school = SchoolInfo{};
@@ -3793,6 +3794,29 @@ void CityWorld::generate(uint32_t seed) {
         queueBench(sCx + 13.5f, sCz + 20.5f, 0.0f);
     }
 
+    {
+        // 5. Forest Edge Dragon's Lair Cave at (-116, -376) on the rocky Southern border of Whispering Pines Forest!
+        //    Wide 34m x 19m x 34m cavernous stone grotto opening South (+Z) onto an unobstructed forest takeoff meadow!
+        const float dcCx = -116.0f;
+        const float dcCz = -376.0f;
+        const float natH = sampleHeightGridBilinear(m_heightmap, dcCx, dcCz);
+        const float apronH = sampleHeightGridBilinear(m_heightmap, dcCx, dcCz + 32.0f);
+        const float dcPadY = std::max(GROUND_LEVEL + 2.5f, 0.55f * natH + 0.45f * apronH);
+
+        // Carve cavern floor pad + clear grassy takeoff clearing directly South of the cave mouth
+        m_carvedPads.push_back(BuildingPad{dcCx, dcCz, 17.5f, 17.5f, 0.0f, dcPadY, 14.0f, kBiomeGrass});
+        m_carvedPads.push_back(BuildingPad{dcCx, dcCz + 32.0f, 15.0f, 16.0f, 0.0f, dcPadY, 14.0f, kBiomeGrass});
+
+        m_dragonCave.valid          = true;
+        m_dragonCave.center         = {dcCx, dcPadY, dcCz};
+        m_dragonCave.mouthPos       = {dcCx, dcPadY, dcCz + 17.0f};
+        m_dragonCave.dragonSpawnPos = {dcCx, dcPadY + 0.17f, dcCz + 2.5f};
+        m_dragonCave.floorY         = dcPadY;
+        m_dragonCave.yaw            = 0.0f; // Faces South (+Z) straight out toward the clearing & skyline!
+        m_dragonCave.halfW          = 17.0f;
+        m_dragonCave.halfD          = 17.0f;
+    }
+
     // ------------------------------------------------------------------------
     // PHASE 3B: Organic Winding-Roadside Outskirts Development (ZERO Grid!)
     //   Places hillside villas, coastal homes, curved-frontage midrises & industrial
@@ -4139,6 +4163,14 @@ void CityWorld::generate(uint32_t seed) {
         }
         if (hitsPad) continue;
 
+        auto inDragonClearing = [&](float xTest, float zTest) -> bool {
+            return m_dragonCave.valid &&
+                   std::abs(xTest - m_dragonCave.center.x) < 25.0f &&
+                   zTest > (m_dragonCave.center.z - 24.0f) &&
+                   zTest < (m_dragonCave.center.z + 56.0f);
+        };
+        if (inDragonClearing(px, pz)) continue;
+
         DistrictType dist = getDistrict(px, pz);
         if (dist == DistrictType::PineForest) {
             // Spawn natural dense pine groves (1 hero pine + 1-2 companion pines!) around clearings & dirt trails
@@ -4147,21 +4179,21 @@ void CityWorld::generate(uint32_t seed) {
             for (int c = 0; c < companions; ++c) {
                 float cx2 = px + rng.range(-9.5f, 9.5f);
                 float cz2 = pz + rng.range(-9.5f, 9.5f);
-                if (isClearOfRoadsAndTrails(cx2, cz2, 2.2f)) {
+                if (isClearOfRoadsAndTrails(cx2, cz2, 2.2f) && !inDragonClearing(cx2, cz2)) {
                     queuePine(cx2, cz2, rng.range(0.88f, 1.56f));
                 }
             }
             if (rng.next01() < 0.48f) {
                 float bx = px + rng.range(-4.2f, 4.2f);
                 float bz = pz + rng.range(-4.2f, 4.2f);
-                if (isClearOfRoadsAndTrails(bx, bz, 1.6f)) {
+                if (isClearOfRoadsAndTrails(bx, bz, 1.6f) && !inDragonClearing(bx, bz)) {
                     queueBush(bx, bz, rng.range(0.85f, 1.42f));
                 }
             }
             if (rng.next01() < 0.16f) {
                 float rx = px + rng.range(-6.5f, 6.5f);
                 float rz = pz + rng.range(-6.5f, 6.5f);
-                if (isClearOfRoadsAndTrails(rx, rz, 2.4f)) {
+                if (isClearOfRoadsAndTrails(rx, rz, 2.4f) && !inDragonClearing(rx, rz)) {
                     queueBoulder(rx, rz, rng.range(1.2f, 2.5f));
                 }
             }
@@ -4968,22 +5000,30 @@ void CityWorld::generate(uint32_t seed) {
         db.health = db.maxHealth;
         m_destructibleBuildings.push_back(db);
 
+        // Helper: attach all lighted neon signs, beacons, lamps & interior props to this DestructibleBuilding
+        // so destroying the building cleanly collapses & extinguishes every sign (zero floating lighted signs!)
+        auto pushAttachedInst = [&](const RenderInstance& inst) {
+            uint32_t idx = static_cast<uint32_t>(m_staticInstances.size());
+            m_staticInstances.push_back(inst);
+            m_destructibleBuildings.back().attachedInstanceIndices.push_back(idx);
+        };
+
         if (b.mesh == MeshID::Hospital) {
             // Bright glowing red neon '+' cross bars on the front Hospital facade
             const float crossCenterY = b.padY + b.h * 0.74f;
             const float frontZ = b.cz + b.d * 0.5f + 0.25f;
-            m_staticInstances.push_back(makeStaticInst(
+            pushAttachedInst(makeStaticInst(
                 MeshID::GroundQuad,
                 Mat4::trs({b.cx, crossCenterY + 2.30f, frontZ}, 0.0f, 0.0f, 0.0f, {1.15f, 4.60f, 0.24f}),
                 {1.00f, 0.14f, 0.16f}, MaterialType::EmissiveNeon, 0.15f, 0.0f, 4.6f, false
             ));
-            m_staticInstances.push_back(makeStaticInst(
+            pushAttachedInst(makeStaticInst(
                 MeshID::GroundQuad,
                 Mat4::trs({b.cx, crossCenterY + 0.575f, frontZ}, 0.0f, 0.0f, 0.0f, {4.60f, 1.15f, 0.24f}),
                 {1.00f, 0.14f, 0.16f}, MaterialType::EmissiveNeon, 0.15f, 0.0f, 4.6f, false
             ));
             // Glowing red EMERGENCY / ER header bar above ambulance portico
-            m_staticInstances.push_back(makeStaticInst(
+            pushAttachedInst(makeStaticInst(
                 MeshID::GroundQuad,
                 Mat4::trs({b.cx, b.padY + 5.75f, b.cz + b.d * 0.5f + 0.22f}, 0.0f, 0.0f, 0.0f, {11.0f, 0.62f, 0.22f}),
                 {1.00f, 0.18f, 0.20f}, MaterialType::EmissiveNeon, 0.15f, 0.0f, 4.2f, false
@@ -4991,12 +5031,12 @@ void CityWorld::generate(uint32_t seed) {
             // Twin glowing red ER entrance beacon lamps flanking the front entrance
             for (float sx : {-1.0f, 1.0f}) {
                 Vec3 lampPos{b.cx + sx * 6.8f, b.padY + 2.85f, b.cz + b.d * 0.5f + 1.85f};
-                m_staticInstances.push_back(makeStaticInst(
+                pushAttachedInst(makeStaticInst(
                     MeshID::CoasterPillar,
                     Mat4::trs({lampPos.x, b.padY, lampPos.z}, 0.0f, 0.0f, 0.0f, {0.36f, 2.75f, 0.36f}),
                     {0.84f, 0.86f, 0.90f}, MaterialType::WoodMetal, 0.36f, 0.68f, 0.0f, true
                 ));
-                m_staticInstances.push_back(makeStaticInst(
+                pushAttachedInst(makeStaticInst(
                     MeshID::TrafficSignalBulb,
                     Mat4::trs(lampPos, 0.0f, 0.0f, 0.0f, {2.8f, 2.8f, 2.8f}),
                     {1.00f, 0.20f, 0.22f}, MaterialType::EmissiveNeon, 0.15f, 0.0f, 4.8f, false
@@ -5014,22 +5054,22 @@ void CityWorld::generate(uint32_t seed) {
             // Luxury gold & magenta neon marquee sign bars across the front canopy & skyline crown
             const float canopyFrontZ = b.cz + b.d * 0.5f + 1.25f;
             const float facadeFrontZ = b.cz + b.d * 0.5f + 0.26f;
-            m_staticInstances.push_back(makeStaticInst(
+            pushAttachedInst(makeStaticInst(
                 MeshID::GroundQuad,
                 Mat4::trs({b.cx, b.padY + 7.20f, canopyFrontZ}, 0.0f, 0.0f, 0.0f, {16.5f, 0.65f, 0.24f}),
                 {1.00f, 0.82f, 0.24f}, MaterialType::EmissiveNeon, 0.14f, 0.0f, 4.6f, false
             ));
-            m_staticInstances.push_back(makeStaticInst(
+            pushAttachedInst(makeStaticInst(
                 MeshID::GroundQuad,
                 Mat4::trs({b.cx, b.padY + 7.95f, canopyFrontZ}, 0.0f, 0.0f, 0.0f, {14.0f, 0.42f, 0.22f}),
                 {1.00f, 0.18f, 0.72f}, MaterialType::EmissiveNeon, 0.14f, 0.0f, 4.8f, false
             ));
-            m_staticInstances.push_back(makeStaticInst(
+            pushAttachedInst(makeStaticInst(
                 MeshID::GroundQuad,
                 Mat4::trs({b.cx, b.padY + b.h * 0.88f, facadeFrontZ}, 0.0f, 0.0f, 0.0f, {18.0f, 1.05f, 0.26f}),
                 {1.00f, 0.84f, 0.28f}, MaterialType::EmissiveNeon, 0.14f, 0.0f, 4.6f, false
             ));
-            m_staticInstances.push_back(makeStaticInst(
+            pushAttachedInst(makeStaticInst(
                 MeshID::GroundQuad,
                 Mat4::trs({b.cx, b.padY + b.h * 0.845f, facadeFrontZ}, 0.0f, 0.0f, 0.0f, {15.0f, 0.48f, 0.24f}),
                 {1.00f, 0.20f, 0.76f}, MaterialType::EmissiveNeon, 0.14f, 0.0f, 4.4f, false
@@ -5038,12 +5078,12 @@ void CityWorld::generate(uint32_t seed) {
             // Twin glowing golden entrance globe pillars flanking the grand red-carpet entry
             for (float sx : {-1.0f, 1.0f}) {
                 Vec3 lampPos{b.cx + sx * 7.8f, b.padY + 3.15f, b.cz + b.d * 0.5f + 2.4f};
-                m_staticInstances.push_back(makeStaticInst(
+                pushAttachedInst(makeStaticInst(
                     MeshID::CoasterPillar,
                     Mat4::trs({lampPos.x, b.padY, lampPos.z}, 0.0f, 0.0f, 0.0f, {0.42f, 3.05f, 0.42f}),
                     {0.92f, 0.76f, 0.34f}, MaterialType::WoodMetal, 0.28f, 0.78f, 0.0f, true
                 ));
-                m_staticInstances.push_back(makeStaticInst(
+                pushAttachedInst(makeStaticInst(
                     MeshID::TrafficSignalBulb,
                     Mat4::trs(lampPos, 0.0f, 0.0f, 0.0f, {3.0f, 3.0f, 3.0f}),
                     {1.00f, 0.84f, 0.28f}, MaterialType::EmissiveNeon, 0.14f, 0.0f, 4.8f, false
@@ -5058,7 +5098,7 @@ void CityWorld::generate(uint32_t seed) {
             //   1) Row of 5 glowing Slot Machines along the West wing (facing East +X)
             for (int s = 0; s < 5; ++s) {
                 float sz = b.cz - 4.0f + float(s) * 2.0f;
-                m_staticInstances.push_back(makeStaticInst(
+                pushAttachedInst(makeStaticInst(
                     MeshID::SlotMachine,
                     Mat4::trs({b.cx - 13.5f, b.padY + 0.12f, sz}, HALF_PI, 0.0f, 0.0f, Vec3(1.0f)),
                     {0.98f, 0.84f, 0.42f}, MaterialType::WoodMetal, 0.28f, 0.45f, 0.85f, true
@@ -5068,7 +5108,7 @@ void CityWorld::generate(uint32_t seed) {
                 ++m_destructibleBuildings.back().colliderCount;
             }
             //   2) Blackjack Casino Table at center of walk-in casino floor (facing South +Z, emerald felt)
-            m_staticInstances.push_back(makeStaticInst(
+            pushAttachedInst(makeStaticInst(
                 MeshID::CasinoTable,
                 Mat4::trs({m_hotelCasino.blackjackPos.x, b.padY + 0.12f, m_hotelCasino.blackjackPos.z}, 0.0f, 0.0f, 0.0f, Vec3(1.0f)),
                 {0.14f, 0.72f, 0.34f}, MaterialType::WoodMetal, 0.48f, 0.14f, 0.12f, true
@@ -5077,7 +5117,7 @@ void CityWorld::generate(uint32_t seed) {
                              {m_hotelCasino.blackjackPos.x + 1.28f, b.padY + 1.08f, m_hotelCasino.blackjackPos.z + 0.62f}}, b.dist, false);
             ++m_destructibleBuildings.back().colliderCount;
             //   3) Roulette Casino Table in East wing of walk-in casino floor (facing West -X, crimson/gold felt)
-            m_staticInstances.push_back(makeStaticInst(
+            pushAttachedInst(makeStaticInst(
                 MeshID::CasinoTable,
                 Mat4::trs({m_hotelCasino.roulettePos.x, b.padY + 0.12f, m_hotelCasino.roulettePos.z}, -HALF_PI, 0.0f, 0.0f, Vec3(1.0f)),
                 {0.82f, 0.18f, 0.24f}, MaterialType::WoodMetal, 0.48f, 0.14f, 0.12f, true
@@ -5093,7 +5133,7 @@ void CityWorld::generate(uint32_t seed) {
 
         if (b.mesh == MeshID::SchoolBuilding) {
             // Bright School-Bus Yellow illuminated facade banner + courtyard flagpole & playground swing-set frame!
-            m_staticInstances.push_back(makeStaticInst(
+            pushAttachedInst(makeStaticInst(
                 MeshID::GroundQuad,
                 Mat4::trs({b.cx, b.padY + 7.65f, b.cz + b.d * 0.5f + 1.55f}, 0.0f, 0.0f, 0.0f, {14.5f, 0.58f, 0.22f}),
                 {1.00f, 0.84f, 0.12f}, MaterialType::EmissiveNeon, 0.15f, 0.0f, 3.8f, false
@@ -5101,17 +5141,17 @@ void CityWorld::generate(uint32_t seed) {
             // Outdoor Playground Swing-Set Frame in the sunny west schoolyard!
             const float pgX = b.cx - 11.5f;
             const float pgZ = b.cz + b.d * 0.5f + 5.8f;
-            m_staticInstances.push_back(makeStaticInst(
+            pushAttachedInst(makeStaticInst(
                 MeshID::CoasterPillar,
                 Mat4::trs({pgX - 2.6f, b.padY, pgZ}, 0.0f, 0.0f, 0.0f, {0.22f, 3.2f, 0.22f}),
                 {0.96f, 0.22f, 0.18f}, MaterialType::WoodMetal, 0.35f, 0.45f, 0.0f, true
             ));
-            m_staticInstances.push_back(makeStaticInst(
+            pushAttachedInst(makeStaticInst(
                 MeshID::CoasterPillar,
                 Mat4::trs({pgX + 2.6f, b.padY, pgZ}, 0.0f, 0.0f, 0.0f, {0.22f, 3.2f, 0.22f}),
                 {0.96f, 0.22f, 0.18f}, MaterialType::WoodMetal, 0.35f, 0.45f, 0.0f, true
             ));
-            m_staticInstances.push_back(makeStaticInst(
+            pushAttachedInst(makeStaticInst(
                 MeshID::GroundQuad,
                 Mat4::trs({pgX, b.padY + 3.18f, pgZ}, 0.0f, 0.0f, 0.0f, {5.5f, 0.20f, 0.22f}),
                 {1.00f, 0.80f, 0.14f}, MaterialType::WoodMetal, 0.35f, 0.45f, 0.0f, true
@@ -5119,12 +5159,12 @@ void CityWorld::generate(uint32_t seed) {
             addCollider(AABB{{pgX - 2.75f, b.padY, pgZ - 0.20f}, {pgX - 2.45f, b.padY + 3.25f, pgZ + 0.20f}}, b.dist, false);
             addCollider(AABB{{pgX + 2.45f, b.padY, pgZ - 0.20f}, {pgX + 2.75f, b.padY + 3.25f, pgZ + 0.20f}}, b.dist, false);
             // Schoolyard Flagpole on the east courtyard lawn
-            m_staticInstances.push_back(makeStaticInst(
+            pushAttachedInst(makeStaticInst(
                 MeshID::CoasterPillar,
                 Mat4::trs({b.cx + 12.0f, b.padY, b.cz + b.d * 0.5f + 5.5f}, 0.0f, 0.0f, 0.0f, {0.16f, 7.2f, 0.16f}),
                 {0.88f, 0.90f, 0.94f}, MaterialType::ChromeMetal, 0.25f, 0.85f, 0.0f, true
             ));
-            m_staticInstances.push_back(makeStaticInst(
+            pushAttachedInst(makeStaticInst(
                 MeshID::TrafficSignalBulb,
                 Mat4::trs({b.cx + 12.0f, b.padY + 7.25f, b.cz + b.d * 0.5f + 5.5f}, 0.0f, 0.0f, 0.0f, Vec3(1.5f)),
                 {1.00f, 0.86f, 0.24f}, MaterialType::EmissiveNeon, 0.15f, 0.0f, 3.2f, false
@@ -5138,12 +5178,12 @@ void CityWorld::generate(uint32_t seed) {
             // Iconic twin glowing cobalt-blue Police Precinct globe lamps flanking the grand entrance stairs!
             for (float sx : {-1.0f, 1.0f}) {
                 Vec3 lampPos{b.cx + sx * 6.8f, b.padY + 2.85f, b.cz + b.d * 0.5f + 1.85f};
-                m_staticInstances.push_back(makeStaticInst(
+                pushAttachedInst(makeStaticInst(
                     MeshID::CoasterPillar,
                     Mat4::trs({lampPos.x, b.padY, lampPos.z}, 0.0f, 0.0f, 0.0f, {0.36f, 2.75f, 0.36f}),
                     {0.16f, 0.20f, 0.26f}, MaterialType::WoodMetal, 0.38f, 0.72f, 0.0f, true
                 ));
-                m_staticInstances.push_back(makeStaticInst(
+                pushAttachedInst(makeStaticInst(
                     MeshID::TrafficSignalBulb,
                     Mat4::trs(lampPos, 0.0f, 0.0f, 0.0f, {2.8f, 2.8f, 2.8f}),
                     {0.18f, 0.58f, 1.00f}, MaterialType::EmissiveNeon, 0.15f, 0.0f, 4.8f, false
@@ -5153,14 +5193,14 @@ void CityWorld::generate(uint32_t seed) {
                 ++m_destructibleBuildings.back().colliderCount;
             }
             // Bright illuminated blue POLICE HQ sign bar above front portico + 4 rooftop helipad corner beacons!
-            m_staticInstances.push_back(makeStaticInst(
+            pushAttachedInst(makeStaticInst(
                 MeshID::GroundQuad,
                 Mat4::trs({b.cx, b.padY + b.h * 0.88f, b.cz + b.d * 0.5f - 0.85f}, 0.0f, 0.0f, 0.0f, {14.5f, 0.75f, 0.22f}),
                 {0.20f, 0.62f, 1.00f}, MaterialType::EmissiveNeon, 0.15f, 0.0f, 4.2f, false
             ));
             for (float sx : {-1.0f, 1.0f}) {
                 for (float sz : {-1.0f, 1.0f}) {
-                    m_staticInstances.push_back(makeStaticInst(
+                    pushAttachedInst(makeStaticInst(
                         MeshID::TrafficSignalBulb,
                         Mat4::trs({b.cx + sx * 12.2f, b.padY + b.h + 0.18f, b.cz + sz * 8.6f}, 0.0f, 0.0f, 0.0f, {1.4f, 1.4f, 1.4f}),
                         {0.25f, 0.78f, 1.00f}, MaterialType::EmissiveNeon, 0.15f, 0.0f, 3.6f, false
@@ -5178,7 +5218,7 @@ void CityWorld::generate(uint32_t seed) {
                                                                   : (bp->depth * 0.5f + 0.24f);
             float signY = (bp->type == StoreType::Bank) ? (bp->height * 0.80f) : (bp->height * 0.72f);
             Vec3 signPos = bPos + fwd * signOut + Vec3(0.0f, signY, 0.0f);
-            m_staticInstances.push_back(makeStaticInst(
+            pushAttachedInst(makeStaticInst(
                 MeshID::GroundQuad,
                 Mat4::trs(signPos, bp->facingYaw, 0.0f, 0.0f, {bp->width * 0.70f, 0.52f, 0.18f}),
                 bp->neonColor, MaterialType::EmissiveNeon, 0.20f, 0.10f, 3.2f, false
@@ -5786,6 +5826,49 @@ void CityWorld::generate(uint32_t seed) {
                 Mat4::trs({sc.center.x + side * (cw * 0.22f), sc.floorY + ch * 0.36f, sc.center.z + cd * 0.06f},
                           0.0f, 0.0f, 0.0f, Vec3(2.1f)),
                 {1.00f, 0.58f, 0.16f}, MaterialType::EmissiveNeon, 0.15f, 0.0f, 5.2f, false
+            ));
+        }
+    }
+
+    // Emit the Dramatic Forest Edge Dragon's Lair Cave at (-116, -376) with glowing volcanic fire braziers!
+    if (m_dragonCave.valid) {
+        const auto& dc = m_dragonCave;
+        const float cw = dc.halfW * 2.0f; // 34.0m wide
+        const float ch = 19.0f;           // 19.0m tall (11.0m inner cavern arch clearance!)
+        const float cd = dc.halfD * 2.0f; // 34.0m deep
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::SeaCave,
+            Mat4::trs({dc.center.x, dc.floorY, dc.center.z}, dc.yaw, 0.0f, 0.0f, {cw, ch, cd}),
+            {0.58f, 0.56f, 0.60f}, MaterialType::FabricSkin, 0.94f, 0.04f, 0.0f, true
+        ));
+
+        int32_t dCaveColFirst = -1, dCaveColCount = 0;
+        addWalkInBuildingColliders(dc.center.x, dc.center.z, dc.floorY, cw, ch, cd, dc.yaw,
+                                   DistrictType::PineForest, MeshID::SeaCave, dCaveColFirst, dCaveColCount);
+
+        // Twin blazing volcanic fire braziers flanking the Dragon Cave mouth + glowing inner ember torches!
+        for (float side : {-1.0f, 1.0f}) {
+            // Outer stone brazier pedestals flanking the 21m wide cave mouth (cleanly clear of outer rock boulders!)
+            float bx = dc.center.x + side * 10.6f;
+            float bz = dc.mouthPos.z + 3.4f;
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::CoasterPillar,
+                Mat4::trs({bx, dc.floorY, bz}, 0.0f, 0.0f, 0.0f, {1.15f, 2.3f, 1.15f}),
+                {0.26f, 0.24f, 0.25f}, MaterialType::Concrete, 0.88f, 0.05f, 0.0f, true
+            ));
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::TrafficSignalBulb,
+                Mat4::trs({bx, dc.floorY + 2.65f, bz}, 0.0f, 0.0f, 0.0f, Vec3(4.2f)),
+                {1.00f, 0.42f, 0.08f}, MaterialType::EmissiveNeon, 0.14f, 0.0f, 6.2f, false
+            ));
+            addCollider(AABB{{bx - 0.65f, dc.floorY - 1.0f, bz - 0.65f},
+                             {bx + 0.65f, dc.floorY + 2.8f, bz + 0.65f}}, DistrictType::PineForest, false);
+            // Inner cavern wall torches illuminating the resting Dragon!
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::TrafficSignalBulb,
+                Mat4::trs({dc.center.x + side * (cw * 0.22f), dc.floorY + ch * 0.36f, dc.center.z + cd * 0.06f},
+                          0.0f, 0.0f, 0.0f, Vec3(2.8f)),
+                {1.00f, 0.46f, 0.10f}, MaterialType::EmissiveNeon, 0.15f, 0.0f, 5.8f, false
             ));
         }
     }

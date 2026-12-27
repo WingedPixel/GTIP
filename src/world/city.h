@@ -170,6 +170,17 @@ struct SeaCaveInfo {
     float halfD = 13.0f;
 };
 
+struct DragonCaveInfo {
+    bool valid = false;
+    Vec3 center;
+    Vec3 mouthPos;
+    Vec3 dragonSpawnPos;
+    float floorY = 6.0f;
+    float yaw = 0.0f;
+    float halfW = 17.0f;
+    float halfD = 17.0f;
+};
+
 struct CoralReefZone {
     Vec3 center;
     float radius = 14.0f;
@@ -283,8 +294,9 @@ struct BuildingCollider {
 struct DestructibleBuilding {
     uint32_t staticInstanceIdx = 0;
     int32_t  plinthInstanceIdx = -1;
+    std::vector<uint32_t> attachedInstanceIndices; // Lighted neon signs, rooftop beacons, lamps & interior props destroyed with building!
     int32_t  colliderIdx = -1;
-    int32_t  colliderCount = 1; // 5 for split walk-in perimeter wall colliders!
+    int32_t  colliderCount = 1; // Split walk-in perimeter + lintel + interior fixture colliders!
     Vec3     center{};
     Vec3     scale{20.0f, 30.0f, 20.0f};
     float    yaw = 0.0f;
@@ -470,6 +482,7 @@ public:
     const DeliveryDepotInfo& deliveryDepot() const { return m_deliveryDepot; }
     const ZooRangerInfo& zooRanger() const { return m_zooRanger; }
     const std::vector<SeaCaveInfo>& seaCaves() const { return m_seaCaves; }
+    const DragonCaveInfo& dragonCave() const { return m_dragonCave; }
     const std::vector<CoralReefZone>& coralReefZones() const { return m_coralReefZones; }
     const UndergroundBaseInfo& undergroundBase() const { return m_undergroundBase; }
     const SchoolInfo& school() const { return m_school; }
@@ -507,6 +520,7 @@ private:
     DeliveryDepotInfo m_deliveryDepot;
     ZooRangerInfo m_zooRanger;
     std::vector<SeaCaveInfo> m_seaCaves;
+    DragonCaveInfo m_dragonCave;
     std::vector<CoralReefZone> m_coralReefZones;
     UndergroundBaseInfo m_undergroundBase;
     SchoolInfo m_school;

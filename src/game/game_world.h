@@ -35,6 +35,7 @@ struct Vehicle {
     bool isTank = false;
     bool isJet = false;
     bool isHeli = false;
+    bool isDragon = false;
     bool sirenOn = false;
     bool playerControlled = false;
     bool occupiedByAI = true;
@@ -54,6 +55,9 @@ struct Vehicle {
     float recoilOffset = 0.0f;
     float throttleLevel = 0.0f;
     float rotorSpin = 0.0f;
+    float wingFlapPhase = 0.0f;
+    float prevWingFlapPhase = 0.0f;
+    float fireBreathTimer = 0.0f;
     float cannonCooldown = 0.0f;
     int   missileSide = 0;
 
@@ -142,7 +146,7 @@ struct Projectile {
     float blastRadius = 0.0f;
     float yaw = 0.0f;
     float pitch = 0.0f;
-    uint8_t kind = 0; // 0=bullet, 1=RPG rocket, 2=120mm tank shell, 3=jet AGM missile, 4=helicopter bomb
+    uint8_t kind = 0; // 0=bullet, 1=RPG rocket, 2=120mm tank shell, 3=jet AGM missile, 4=helicopter bomb, 5=dragon fireball
     bool fromPlayer = true;
 };
 
@@ -610,6 +614,7 @@ private:
     void updateVehiclePhysics(Vehicle& v, float dt, float throttle, float steer, bool handbrake, bool boost);
     void updateTankPhysics(Vehicle& t, float dt, float throttle, float steer, const InputState& input);
     void updateJetPhysics(Vehicle& j, float dt, const InputState& input);
+    void updateDragonPhysics(Vehicle& d, float dt, const InputState& input);
     void updateHeliPhysics(Vehicle& h, float dt, const InputState& input);
     void updateAnimals(float dt);
     void updateBirds(float dt);

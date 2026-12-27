@@ -2199,6 +2199,38 @@ Audited all procedural building/landmark meshes in `src/world/mesh_generator.cpp
 
 ---
 
+### Prompt #63 — Forest Edge Dragon Cave, Rideable Fire-Breathing Dragon & Destroyed Building Lighted Sign Cleanup
+- **Timestamp (Start)**: `2026-12-26T22:02:16-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-26T22:14:30-05:00`
+- **Duration**: `~12m 14s` (Added a giant 34m×19m×34m Forest Edge Dragon's Lair Cave at `(-116, -376)` on the southern rim of Whispering Pines Forest with twin blazing entrance braziers, inner cavern torches, carved grassy takeoff clearing & volcanic cave minimap icon; sculpted 4 new procedural meshes in `src/world/mesh_generator.cpp` — `DragonBody`, articulated `DragonWingL`/`DragonWingR` with ~17m wingspan, and `Fireball`; implemented `GameWorld::updateDragonPhysics()` with jet-like supersonic flight, VTOL cave lift-off, dynamic wingbeat flapping, `[LMB]` explosive blazing Fireballs & `[RMB]` continuous Dragon Flame Breath, fiery Dragon HUD/reticle & city-wide minimap blip; fixed destroyed buildings leaving behind lighted neon signs by tracking every attached sign/beacon/lamp/interior prop in `DestructibleBuilding::attachedInstanceIndices` and extinguishing/collapsing/hiding them in `updateDestructibles()`; verified 0-warning/0-error Release x64 build, 6/6 headless Vulkan validation PASS with `ValErrors=0`/`ValWarnings=0`, visually verified `dragon_cave.png`, updated `PROMPT.md`, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `225 chars` / `40 words` (`~56 est. input tokens`)
+
+#### Exact Prompt
+```text
+add a cave at the edge of the forest, inside the cave is a fire breathing dragon you can ride. it behaves like a jet but has dragon wings and shoots fireballs.  when some builings are destroyed their  lighted signs remain.
+```
+
+#### Assistant Response
+```text
+Added the **Forest Edge Dragon Cave**, a **rideable fire-breathing Dragon** with jet-like flight, articulated flapping wings, and explosive fireballs, and fixed **destroyed buildings leaving behind lighted signs**:
+
+- **Forest Edge Dragon Cave (`(-116, -376)`)** (`src/world/city.h`, `src/world/city.cpp`):
+  - Carved a wide 34m × 19m × 34m volcanic-slate Dragon's Lair Cave directly into the rocky southern edge of **Whispering Pines Forest** (`(-116, -376)`), opening South onto a tree-free grassy takeoff clearing overlooking Central Park & Downtown.
+  - Added twin glowing entrance fire braziers, inner cavern torches, dynamic warm fire lighting, exact walk-in cave colliders, and a fiery volcanic cave arch minimap icon (`kind = 28`).
+- **Rideable Fire-Breathing Dragon & Fireballs** (`src/core/types.h`, `src/world/mesh_generator.cpp`, `src/game/game_world.h`, `src/game/game_world.cpp`, `src/renderer/vulkan_renderer.cpp`):
+  - **Procedural Meshes**: Added `MeshID::DragonBody` (crimson-obsidian scales, golden armored belly, horned skull with glowing amber eyes & open fiery jaws, dorsal spines, barbed whip tail, 4 clawed legs, and rider saddle), articulated `MeshID::DragonWingL` & `MeshID::DragonWingR` (~17m wingspan with double-sided crimson/ember membranes), and `MeshID::Fireball`.
+  - **Jet-Like Flight + Wingbeats**: Mount with `[F]` inside the cave; flies like the F-22 Fighter Jet (`W/S` throttle, `Shift+W` fiery wing boost, `A/D` banked turns, `Space/Ctrl` climb/dive, mouse-aim assist) plus VTOL wing-lift on `Space` for effortless takeoff straight out of the cave mouth. Wings dynamically beat faster when climbing/boosting, breathe slowly while resting in the cave, and tuck sleekly during high-speed dives.
+  - **Fireballs & Flame Breath**: `[LMB]` shoots high-velocity blazing **Fireballs** (`proj.kind = 5`) from the dragon's open jaws with live orange dynamic point lights, comet smoke/ember trails, and massive building-destroying fiery explosions; `[RMB]` unleashes a continuous roaring **Dragon Flame Breath** stream.
+  - **HUD & Minimap**: Added fiery crimson-gold Dragon crosshair reticle, `DRAGON FIREBALLS + BREATH` / `ALT | FIRE` telemetry, and a city-wide crimson-gold Dragon minimap diamond (`kind = 29`).
+- **Fixed Lighted Signs Remaining After Building Destruction** (`src/world/city.h`, `src/world/city.cpp`, `src/game/game_world.cpp`):
+  - Added `DestructibleBuilding::attachedInstanceIndices` and registered every building's lighted neon storefront signs (Banks, Jewelry Stores, Corner Stores), Hospital red `+` crosses & ER header/lamps, Hotel & Casino gold/magenta marquee signs, pillars & interior casino fixtures, Academy School yellow facade banner & yard props, and Police Station `POLICE HQ` sign, entrance lamps & rooftop helipad beacons.
+  - Updated `GameWorld::updateDestructibles()` so all attached signs immediately lose power (`pbrParams.z = 0`), sink down with the collapsing building, and scale to `0` permanently once collapsed.
+- **Build & Validation**: Release x64 built cleanly (`0` warnings, `0` errors), passed **6/6 headless Vulkan validation scenarios** (`city_clear` `190.2 FPS`, `ocean_waves` `259.2 FPS`, `rainy_city` `163.2 FPS`, `wire_overlay` `210.7 FPS`, `rvt_pages` `205.1 FPS`, `debug_dropdown` `205.2 FPS`; `ValErrors=0`, `ValWarnings=0`), and visually verified `dragon_cave.png`.
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

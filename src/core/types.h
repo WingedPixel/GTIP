@@ -133,6 +133,10 @@ enum class MeshID : uint32_t {
     AnimalSloth,
     SchoolBuilding,
     WeaponLaserGun,
+    DragonBody,
+    DragonWingL,
+    DragonWingR,
+    Fireball,
     WaterGrid,
     TerrainPatch,
     DecalCube,
@@ -354,6 +358,7 @@ struct HUDState {
     bool inTank = false;
     bool inJet = false;
     bool inHeli = false;
+    bool inDragon = false;
     bool debugFlyMode = false;
     float debugFlySpeed = 36.0f;
     float speedKmh = 0.0f;
