@@ -2656,6 +2656,34 @@ Added physical, motion-sensor **automatic bi-parting sliding glass doors** acros
 
 ---
 
+### Prompt #77 — Align Hero Sports Car Side Door Windows Flush to A-Pillar, Roof Rail, B-Pillar & Door Beltline in Blender 5.3.1
+- **Timestamp (Start)**: `2026-12-27T18:40:26-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-27T18:43:15-05:00`
+- **Duration**: `~2m 49s` (Diagnosed the exact cause of the side door window misalignment & A-pillar corner gap in `assets/vehicles/sports_car.glb`: `cabin_half_width` narrowed to `0.71m` at the windshield base while the door shoulder sat at `0.85m`, and `Side_Window_L/R` used independent boundary equations from `APillar`, `Roof_Panel`, and `BPillar`; fixed in live **Blender 5.3.1** by widening the windshield cowl base to `0.825m` directly onto the sculpted door beltline and generating `Side_Window_L/R` as an exact mathematical **Coons boundary-blended surface patch** sharing identical edge curves with `APillar_L/R`, `Roof_Panel`, `BPillar_L/R`, and `Body_Chassis`'s door beltline; added matte-black `Door_WindowSill_L/R` weatherstrip trim and triangular `Mirror_Sail_L/R` A-pillar mirror gussets with wing mirror stalks mounted cleanly into the sails, sealed the B-pillar-to-buttress seam, visually verified Front 3/4, Direct Side Profile, and Rear 3/4 EEVEE PBR renders in Blender and verified live in GTIP [`25,446` verts, `27,058` tris, `10 mats`, `203.4 FPS`, `ValErrors=0`, `ValWarnings=0`], updated `PROMPT.md`, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `50 chars` / `9 words` (`~13 est. input tokens`)
+
+#### Exact Prompt
+```text
+better! the side door windows are not aligned door.
+```
+
+#### Assistant Response
+```text
+Aligned both side door windows on [sports_car.glb](file:///c:/Projects/GTIP/assets/vehicles/sports_car.glb) flush to the doors, A-pillars, roof rails, and B-pillars in **Blender 5.3.1**:
+
+- **Root Cause**: The windshield cowl base (`cabin_half_width = 0.71 m`) sat inboard of the sculpted door shoulder (`0.85 m`), and `Side_Window_L/R` used separate equations from `APillar_L/R` and `Roof_Panel`, leaving a triangular gap at the front window corner and misaligned edges along the door top.
+- **Exact Coons-Patch Fix in Blender 5.3.1**:
+  - Widened the windshield cowl base cleanly to `0.825 m` so both A-pillars land directly on the sculpted door beltline.
+  - Replaced `Side_Window_L/R` with an exact **Coons boundary-blended surface patch** sharing the identical mathematical edge curves of `APillar_L/R` (front), `Roof_Panel` (top), `BPillar_L/R` (rear), and the sculpted `Body_Chassis` door beltline (bottom), with subtle coupe glass crown strictly in the interior so all 4 edges lock airtight with zero gaps.
+  - Added matte-black `Door_WindowSill_L/R` rubber weatherstrip moldings along the door beltline and triangular `Mirror_Sail_L/R` A-pillar gussets with the wing mirrors mounted cleanly into them, plus sealed the B-pillar-to-flying-buttress transition.
+- **Visual & Vulkan Verification**:
+  - Visually inspected Front 3/4, Direct Side Profile, and Rear 3/4 full-PBR EEVEE renders in Blender 5.3.1 confirming 100% flush window-to-door and window-to-pillar alignment.
+  - Verified live in GTIP (`25,446 verts, 27,058 tris, 10 mats, embedded 1024x1024 PBR tex layer 0, procedural wheels kept`, `203.4 FPS`, `ValErrors=0`, `ValWarnings=0`).
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build
