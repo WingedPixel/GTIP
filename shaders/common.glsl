@@ -180,8 +180,11 @@ layout(set = 0, binding = 26, std430) readonly buffer OceanInteractorBuffer {
     uint pad2;
     GpuOceanInteractor items[64];
 } oceanInteractors;
-// Imported glTF 2.0 (.glb) Asset Embedded PBR Textures (1024^2xN: RGB=sRGB BaseColor, A=Linear Roughness, 16x AF)
+// Imported glTF 2.0 (.glb) Asset Embedded Full-PBR Textures (1024^2xN, 16x AF):
+//   binding 27: RGB=sRGB BaseColor, A=Linear Roughness
+//   binding 28: RG=Tangent-Space Normal XY, B=Linear Metallic, A=Baked Ambient Occlusion
 layout(set = 0, binding = 27) uniform sampler2DArray uAssetAlbedoArray;
+layout(set = 0, binding = 28) uniform sampler2DArray uAssetNormalArray;
 
 // Shared CDLOD Quadtree Terrain Vertex Geomorphing + Heightmap Displacement
 vec3 evalTerrainVertex(vec2 patchUV, float isSkirt, GpuTerrainNode node, bool enableMorph, out vec2 outHeightUV, out vec4 outHmSample) {

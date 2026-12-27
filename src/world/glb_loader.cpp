@@ -608,6 +608,10 @@ struct GltfMaterial {
     float clearcoatFactor = -1.0f; // <0 means auto-derive from roughness
     int baseColorTexIdx = -1;
     int metallicRoughnessTexIdx = -1;
+    int normalTexIdx = -1;
+    int occlusionTexIdx = -1;
+    float normalScale = 1.0f;
+    float occlusionStrength = 1.0f;
     bool doubleSided = false;
 };
 
@@ -664,7 +668,7 @@ struct VehicleSlotSpec {
     bool isBoat;
 };
 
-constexpr std::array<VehicleSlotSpec, 9> kVehicleSlots = {{
+constexpr std::array<VehicleSlotSpec, 12> kVehicleSlots = {{
     {MeshID::SportsCarBody,    "sports_car.glb",   "Sports Car",     4.60f,  0.00f, false},
     {MeshID::SedanBody,        "sedan.glb",        "Sedan",          4.70f,  0.00f, false},
     {MeshID::MuscleCarBody,    "muscle_car.glb",   "Muscle Car",     4.80f,  0.00f, false},
@@ -672,8 +676,11 @@ constexpr std::array<VehicleSlotSpec, 9> kVehicleSlots = {{
     {MeshID::PickupTruckBody,  "pickup_truck.glb", "Pickup Truck",   5.50f,  0.00f, false},
     {MeshID::SemiBoxTruckBody, "box_truck.glb",    "Box Truck",      7.40f,  0.00f, false},
     {MeshID::PoliceCarBody,    "police_car.glb",   "Police Cruiser", 4.75f,  0.00f, false},
+    {MeshID::AmbulanceBody,    "ambulance.glb",    "EMS Ambulance",  5.80f,  0.00f, false},
     {MeshID::SpeedBoatHull,    "speedboat.glb",    "Speedboat",      6.60f, -0.35f, true},
-    {MeshID::PatrolBoatHull,   "patrol_boat.glb",  "Patrol Boat",    7.80f, -0.40f, true}
+    {MeshID::PatrolBoatHull,   "patrol_boat.glb",  "Patrol Boat",    7.80f, -0.40f, true},
+    {MeshID::CarWheel,         "car_wheel.glb",    "Alloy Car Wheel",  0.00f, 0.00f, false},
+    {MeshID::TruckWheel,       "truck_wheel.glb",  "Heavy Truck Wheel",0.00f, 0.00f, false}
 }};
 
 struct VehicleCfgOverride {
@@ -687,6 +694,7 @@ struct VehicleCfgOverride {
 struct GlbRegistryState {
     std::array<GlbVehicleOverrideInfo, static_cast<size_t>(MeshID::Count)> overrides{};
     std::vector<ProceduralTexture> albedoLayers;
+    std::vector<ProceduralTexture> normalLayers;
     bool anyLoaded = false;
 };
 
@@ -933,6 +941,14 @@ GlbLoadResult GlbLoader::loadGlbFile(const std::string& filePath,
                     if (const auto* idx = mrt->get("index")) mat.metallicRoughnessTexIdx = idx->asInt(-1);
                 }
             }
+            if (const auto* nt = mJson.get("normalTexture"); nt && nt->isObject()) {
+                if (const auto* idx = nt->get("index")) mat.normalTexIdx = idx->asInt(-1);
+                if (const auto* sc = nt->get("scale"))  mat.normalScale = clampf(sc->asFloat(1.0f), 0.0f, 3.0f);
+            }
+            if (const auto* ot = mJson.get("occlusionTexture"); ot && ot->isObject()) {
+                if (const auto* idx = ot->get("index"))    mat.occlusionTexIdx = idx->asInt(-1);
+                if (const auto* st = ot->get("strength"))  mat.occlusionStrength = clampf(st->asFloat(1.0f), 0.0f, 1.0f);
+            }
             if (const auto* ef = mJson.get("emissiveFactor"); ef && ef->isArray() && ef->arrVal.size() >= 3) {
                 float er = ef->arrVal[0].asFloat(0.0f);
                 float eg = ef->arrVal[1].asFloat(0.0f);
@@ -948,17 +964,27 @@ GlbLoadResult GlbLoader::loadGlbFile(const std::string& filePath,
                         mat.clearcoatFactor = clampf(cf->asFloat(0.0f), 0.0f, 1.0f);
                     }
                 }
+                if (const auto* em = exts->get("KHR_materials_emissive_strength"); em && em->isObject()) {
+                    if (const auto* es = em->get("emissiveStrength")) {
+                        mat.emissiveStrength = std::max(mat.emissiveStrength, clampf(es->asFloat(0.0f), 0.0f, 10.0f));
+                    }
+                }
             }
             materials.push_back(mat);
         }
     }
     res.materialCount = static_cast<uint32_t>(materials.size());
 
-    // 9. Collect distinct (baseColorImageIdx, metallicRoughnessImageIdx) texture pairs used across materials
+    // 9. Collect distinct (baseColor, metallicRoughness, normal, occlusion) texture sets used across materials
     struct TexPairKey {
         int baseImg = -1;
         int mrImg = -1;
+        int normImg = -1;
+        int occImg = -1;
         float roughScale = 0.45f;
+        float metalScale = 0.15f;
+        float normScale = 1.0f;
+        float occStrength = 1.0f;
     };
     std::vector<TexPairKey> uniqueTexPairs;
     std::vector<int> materialToSlot(materials.size(), -1);
@@ -966,28 +992,34 @@ GlbLoadResult GlbLoader::loadGlbFile(const std::string& filePath,
     bool anyMaterialUntextured = false;
 
     for (size_t mi = 0; mi < materials.size(); ++mi) {
-        int baseImg = -1;
-        int mrImg = -1;
-        if (materials[mi].baseColorTexIdx >= 0 &&
-            static_cast<size_t>(materials[mi].baseColorTexIdx) < textureToImage.size()) {
-            baseImg = textureToImage[static_cast<size_t>(materials[mi].baseColorTexIdx)];
-        }
-        if (materials[mi].metallicRoughnessTexIdx >= 0 &&
-            static_cast<size_t>(materials[mi].metallicRoughnessTexIdx) < textureToImage.size()) {
-            mrImg = textureToImage[static_cast<size_t>(materials[mi].metallicRoughnessTexIdx)];
-        }
-        if (baseImg >= 0 && static_cast<size_t>(baseImg) < images.size()) {
+        auto resolveImg = [&](int texIdx) -> int {
+            if (texIdx >= 0 && static_cast<size_t>(texIdx) < textureToImage.size()) {
+                int ii = textureToImage[static_cast<size_t>(texIdx)];
+                if (ii >= 0 && static_cast<size_t>(ii) < images.size()) return ii;
+            }
+            return -1;
+        };
+        int baseImg = resolveImg(materials[mi].baseColorTexIdx);
+        int mrImg   = resolveImg(materials[mi].metallicRoughnessTexIdx);
+        int normImg = resolveImg(materials[mi].normalTexIdx);
+        int occImg  = resolveImg(materials[mi].occlusionTexIdx);
+        if (baseImg >= 0) {
             anyMaterialHasTexture = true;
             int found = -1;
             for (size_t k = 0; k < uniqueTexPairs.size(); ++k) {
-                if (uniqueTexPairs[k].baseImg == baseImg && uniqueTexPairs[k].mrImg == mrImg) {
+                if (uniqueTexPairs[k].baseImg == baseImg && uniqueTexPairs[k].mrImg == mrImg &&
+                    uniqueTexPairs[k].normImg == normImg && uniqueTexPairs[k].occImg == occImg) {
                     found = static_cast<int>(k);
                     break;
                 }
             }
             if (found < 0) {
                 found = static_cast<int>(uniqueTexPairs.size());
-                uniqueTexPairs.push_back({baseImg, mrImg, materials[mi].roughnessFactor});
+                uniqueTexPairs.push_back({
+                    baseImg, mrImg, normImg, occImg,
+                    materials[mi].roughnessFactor, materials[mi].metallicFactor,
+                    materials[mi].normalScale, materials[mi].occlusionStrength
+                });
             }
             materialToSlot[mi] = found;
         } else {
@@ -995,7 +1027,9 @@ GlbLoadResult GlbLoader::loadGlbFile(const std::string& filePath,
         }
     }
 
-    // Build 1024x1024 embedded texture layer (single full-res 1024x1024, or 2x2 512x512 atlas if multi-textured)
+    // Build 1024x1024 embedded Full-PBR texture layers:
+    //   albedoRoughnessTex: RGB=sRGB BaseColor, A=Linear Roughness
+    //   normalMetalAoTex:   RG=Tangent Normal XY, B=Linear Metallic, A=Baked AO
     const std::filesystem::path glbDir = std::filesystem::path(filePath).parent_path();
     bool useAtlas2x2 = false;
     int whiteSlot = -1;
@@ -1014,21 +1048,26 @@ GlbLoadResult GlbLoader::loadGlbFile(const std::string& filePath,
         res.albedoRoughnessTex.width = ASSET_TEX_SIZE;
         res.albedoRoughnessTex.height = ASSET_TEX_SIZE;
         res.albedoRoughnessTex.rgba.assign(size_t(ASSET_TEX_SIZE) * ASSET_TEX_SIZE * 4u, 255u);
-        // Default alpha roughness = 0.45 for untextured white fallback region
-        for (size_t i = 3; i < res.albedoRoughnessTex.rgba.size(); i += 4) {
-            res.albedoRoughnessTex.rgba[i] = static_cast<uint8_t>(0.45f * 255.0f);
+        res.normalMetalAoTex.width = ASSET_TEX_SIZE;
+        res.normalMetalAoTex.height = ASSET_TEX_SIZE;
+        res.normalMetalAoTex.rgba.assign(size_t(ASSET_TEX_SIZE) * ASSET_TEX_SIZE * 4u, 255u);
+        for (size_t i = 0; i < res.albedoRoughnessTex.rgba.size(); i += 4) {
+            res.albedoRoughnessTex.rgba[i + 3] = static_cast<uint8_t>(0.45f * 255.0f);
+            res.normalMetalAoTex.rgba[i + 0] = 128; // Flat tangent normal X=0
+            res.normalMetalAoTex.rgba[i + 1] = 128; // Flat tangent normal Y=0
+            res.normalMetalAoTex.rgba[i + 2] = 0;   // Dielectric default metallic
+            res.normalMetalAoTex.rgba[i + 3] = 255; // Full AO = 1.0
         }
 
         const size_t maxSlots = useAtlas2x2 ? (anyMaterialUntextured ? 3u : 4u) : 1u;
         if (useAtlas2x2 && anyMaterialUntextured) {
-            whiteSlot = 3; // Bottom-right quadrant stays pure white (255,255,255) for untextured primitives
+            whiteSlot = 3; // Bottom-right quadrant stays neutral white/flat for untextured primitives
         }
 
         bool anyDecoded = false;
         const size_t slotsToDecode = std::min(texCount, maxSlots);
         for (size_t s = 0; s < slotsToDecode; ++s) {
-            std::vector<uint8_t> encodedBase;
-            std::vector<uint8_t> rgbaBase;
+            std::vector<uint8_t> encodedBase, rgbaBase;
             if (!loadImageBytes(images[static_cast<size_t>(uniqueTexPairs[s].baseImg)],
                                 bufferViews, binData, glbDir, encodedBase)) {
                 continue;
@@ -1037,35 +1076,77 @@ GlbLoadResult GlbLoader::loadGlbFile(const std::string& filePath,
                 continue;
             }
 
-            // Optional metallicRoughnessTexture (glTF spec: G channel = roughness)
+            // Optional metallicRoughnessTexture (glTF spec: G = roughness, B = metallic)
             std::vector<uint8_t> rgbaMr;
             bool hasMr = false;
-            if (uniqueTexPairs[s].mrImg >= 0 &&
-                static_cast<size_t>(uniqueTexPairs[s].mrImg) < images.size()) {
+            if (uniqueTexPairs[s].mrImg >= 0) {
                 std::vector<uint8_t> encodedMr;
                 if (loadImageBytes(images[static_cast<size_t>(uniqueTexPairs[s].mrImg)],
                                    bufferViews, binData, glbDir, encodedMr)) {
                     hasMr = decodeImageMemoryWIC(encodedMr.data(), encodedMr.size(), tileSize, tileSize, rgbaMr);
                 }
             }
+            // Optional tangent-space normalTexture (RG = tangent normal XY)
+            std::vector<uint8_t> rgbaNorm;
+            bool hasNorm = false;
+            if (uniqueTexPairs[s].normImg >= 0) {
+                std::vector<uint8_t> encodedNorm;
+                if (loadImageBytes(images[static_cast<size_t>(uniqueTexPairs[s].normImg)],
+                                   bufferViews, binData, glbDir, encodedNorm)) {
+                    hasNorm = decodeImageMemoryWIC(encodedNorm.data(), encodedNorm.size(), tileSize, tileSize, rgbaNorm);
+                }
+            }
+            // Optional occlusionTexture (glTF spec: R = baked AO; may share image with mrImg ORM!)
+            std::vector<uint8_t> rgbaOcc;
+            bool hasOcc = false;
+            const bool occSharesMr = (uniqueTexPairs[s].occImg >= 0 && uniqueTexPairs[s].occImg == uniqueTexPairs[s].mrImg && hasMr);
+            if (uniqueTexPairs[s].occImg >= 0 && !occSharesMr) {
+                std::vector<uint8_t> encodedOcc;
+                if (loadImageBytes(images[static_cast<size_t>(uniqueTexPairs[s].occImg)],
+                                   bufferViews, binData, glbDir, encodedOcc)) {
+                    hasOcc = decodeImageMemoryWIC(encodedOcc.data(), encodedOcc.size(), tileSize, tileSize, rgbaOcc);
+                }
+            }
 
             const uint32_t ox = useAtlas2x2 ? (static_cast<uint32_t>(s & 1u) * tileSize) : 0u;
             const uint32_t oy = useAtlas2x2 ? (static_cast<uint32_t>((s >> 1u) & 1u) * tileSize) : 0u;
             const float roughFactor = uniqueTexPairs[s].roughScale;
+            const float metalFactor = uniqueTexPairs[s].metalScale;
+            const float normScale   = uniqueTexPairs[s].normScale;
+            const float occStr      = uniqueTexPairs[s].occStrength;
 
             for (uint32_t y = 0; y < tileSize; ++y) {
-                const uint8_t* srcRow = rgbaBase.data() + size_t(y) * tileSize * 4u;
-                const uint8_t* mrRow  = hasMr ? (rgbaMr.data() + size_t(y) * tileSize * 4u) : nullptr;
-                uint8_t* dstRow = res.albedoRoughnessTex.rgba.data() + (size_t(oy + y) * ASSET_TEX_SIZE + ox) * 4u;
+                const uint8_t* srcRow  = rgbaBase.data() + size_t(y) * tileSize * 4u;
+                const uint8_t* mrRow   = hasMr   ? (rgbaMr.data()   + size_t(y) * tileSize * 4u) : nullptr;
+                const uint8_t* nrmRow  = hasNorm ? (rgbaNorm.data() + size_t(y) * tileSize * 4u) : nullptr;
+                const uint8_t* occRow  = occSharesMr ? mrRow : (hasOcc ? (rgbaOcc.data() + size_t(y) * tileSize * 4u) : nullptr);
+                uint8_t* dstAlbRow = res.albedoRoughnessTex.rgba.data() + (size_t(oy + y) * ASSET_TEX_SIZE + ox) * 4u;
+                uint8_t* dstNrmRow = res.normalMetalAoTex.rgba.data()   + (size_t(oy + y) * ASSET_TEX_SIZE + ox) * 4u;
                 for (uint32_t x = 0; x < tileSize; ++x) {
-                    dstRow[x * 4 + 0] = srcRow[x * 4 + 0];
-                    dstRow[x * 4 + 1] = srcRow[x * 4 + 1];
-                    dstRow[x * 4 + 2] = srcRow[x * 4 + 2];
+                    dstAlbRow[x * 4 + 0] = srcRow[x * 4 + 0];
+                    dstAlbRow[x * 4 + 1] = srcRow[x * 4 + 1];
+                    dstAlbRow[x * 4 + 2] = srcRow[x * 4 + 2];
                     float r = roughFactor;
+                    float m = metalFactor;
                     if (mrRow) {
                         r = clampf((float(mrRow[x * 4 + 1]) / 255.0f) * roughFactor, 0.04f, 1.0f);
+                        m = clampf((float(mrRow[x * 4 + 2]) / 255.0f) * metalFactor, 0.0f, 1.0f);
                     }
-                    dstRow[x * 4 + 3] = static_cast<uint8_t>(clampf(r * 255.0f + 0.5f, 10.0f, 255.0f));
+                    dstAlbRow[x * 4 + 3] = static_cast<uint8_t>(clampf(r * 255.0f + 0.5f, 10.0f, 255.0f));
+
+                    float nx = 0.0f, ny = 0.0f;
+                    if (nrmRow) {
+                        nx = clampf(((float(nrmRow[x * 4 + 0]) / 255.0f) * 2.0f - 1.0f) * normScale, -0.96f, 0.96f);
+                        ny = clampf(((float(nrmRow[x * 4 + 1]) / 255.0f) * 2.0f - 1.0f) * normScale, -0.96f, 0.96f);
+                    }
+                    float aoVal = 1.0f;
+                    if (occRow) {
+                        aoVal = lerpf(1.0f, float(occRow[x * 4 + 0]) / 255.0f, occStr);
+                    }
+                    dstNrmRow[x * 4 + 0] = static_cast<uint8_t>(clampf((nx * 0.5f + 0.5f) * 255.0f + 0.5f, 0.0f, 255.0f));
+                    dstNrmRow[x * 4 + 1] = static_cast<uint8_t>(clampf((ny * 0.5f + 0.5f) * 255.0f + 0.5f, 0.0f, 255.0f));
+                    dstNrmRow[x * 4 + 2] = static_cast<uint8_t>(clampf(m * 255.0f + 0.5f, 0.0f, 255.0f));
+                    dstNrmRow[x * 4 + 3] = static_cast<uint8_t>(clampf(aoVal * 255.0f + 0.5f, 20.0f, 255.0f));
                 }
             }
             anyDecoded = true;
@@ -1084,6 +1165,9 @@ GlbLoadResult GlbLoader::loadGlbFile(const std::string& filePath,
             res.albedoRoughnessTex.rgba.clear();
             res.albedoRoughnessTex.width = 0;
             res.albedoRoughnessTex.height = 0;
+            res.normalMetalAoTex.rgba.clear();
+            res.normalMetalAoTex.width = 0;
+            res.normalMetalAoTex.height = 0;
         }
     }
 
@@ -1443,20 +1527,26 @@ GlbLoadResult GlbLoader::loadGlbFile(const std::string& filePath,
         orientedBox.max.z = std::max(orientedBox.max.z, v.pos.z);
     }
 
-    const Vec3 ext = orientedBox.max - orientedBox.min;
-    const float currentLen = std::max(ext.z, 1e-4f);
-    const float scale = (targetLengthMeters > 0.0f)
-        ? ((targetLengthMeters / currentLen) * extraScale)
-        : extraScale;
+    if (targetLengthMeters > 0.0f) {
+        const Vec3 ext = orientedBox.max - orientedBox.min;
+        const float currentLen = std::max(ext.z, 1e-4f);
+        const float scale = (targetLengthMeters / currentLen) * extraScale;
+        const float centerX = 0.5f * (orientedBox.min.x + orientedBox.max.x);
+        const float centerZ = 0.5f * (orientedBox.min.z + orientedBox.max.z);
+        const float minY    = orientedBox.min.y;
 
-    const float centerX = 0.5f * (orientedBox.min.x + orientedBox.max.x);
-    const float centerZ = 0.5f * (orientedBox.min.z + orientedBox.max.z);
-    const float minY    = orientedBox.min.y;
-
-    for (auto& v : combined.vertices) {
-        v.pos.x = (v.pos.x - centerX) * scale;
-        v.pos.y = (v.pos.y - minY) * scale + yOffsetMeters;
-        v.pos.z = (v.pos.z - centerZ) * scale;
+        for (auto& v : combined.vertices) {
+            v.pos.x = (v.pos.x - centerX) * scale;
+            v.pos.y = (v.pos.y - minY) * scale + yOffsetMeters;
+            v.pos.z = (v.pos.z - centerZ) * scale;
+        }
+    } else if (std::abs(extraScale - 1.0f) > 1e-4f || std::abs(yOffsetMeters) > 1e-4f) {
+        // Centered parts (e.g., spinning wheels): preserve exact axle origin (0,0,0)!
+        for (auto& v : combined.vertices) {
+            v.pos.x *= extraScale;
+            v.pos.y = v.pos.y * extraScale + yOffsetMeters;
+            v.pos.z *= extraScale;
+        }
     }
 
     res.mesh = std::move(combined);
@@ -1468,6 +1558,7 @@ void GlbLoader::clearRegistry() {
     auto& reg = registry();
     reg.overrides = {};
     reg.albedoLayers.clear();
+    reg.normalLayers.clear();
     reg.anyLoaded = false;
 }
 
@@ -1497,10 +1588,11 @@ void GlbLoader::applyVehicleOverrides(std::vector<MeshData>& meshes, std::vector
         if (it != cfgMap.end()) cfg = it->second;
 
         const float yOff = slot.defaultYOffset + cfg.yOffset;
+        const bool isWheelSlot = (slot.meshId == MeshID::CarWheel || slot.meshId == MeshID::TruckWheel);
         GlbLoadResult r = loadGlbFile(glbPath.string(),
                                       slot.targetLength,
                                       yOff,
-                                      true,
+                                      !isWheelSlot,
                                       cfg.yawDeg,
                                       cfg.scale,
                                       cfg.hasYaw);
@@ -1529,6 +1621,7 @@ void GlbLoader::applyVehicleOverrides(std::vector<MeshData>& meshes, std::vector
         if (r.hasEmbeddedTexture && !r.albedoRoughnessTex.rgba.empty()) {
             info.albedoTextureLayer = static_cast<int32_t>(reg.albedoLayers.size());
             reg.albedoLayers.push_back(std::move(r.albedoRoughnessTex));
+            reg.normalLayers.push_back(std::move(r.normalMetalAoTex));
         }
 
         reg.overrides[idx] = info;
@@ -1563,6 +1656,10 @@ const GlbVehicleOverrideInfo& GlbLoader::getVehicleOverride(MeshID id) {
 
 const std::vector<ProceduralTexture>& GlbLoader::getAssetAlbedoLayers() {
     return registry().albedoLayers;
+}
+
+const std::vector<ProceduralTexture>& GlbLoader::getAssetNormalLayers() {
+    return registry().normalLayers;
 }
 
 bool GlbLoader::hasAnyVehicleOverrides() {

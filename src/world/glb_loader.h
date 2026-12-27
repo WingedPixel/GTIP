@@ -13,6 +13,7 @@ struct GlbLoadResult {
     bool success = false;
     MeshData mesh;
     ProceduralTexture albedoRoughnessTex; // 1024x1024 RGBA8: RGB=sRGB baseColor, A=linear PBR roughness
+    ProceduralTexture normalMetalAoTex;   // 1024x1024 RGBA8: RG=tangent normal XY, B=linear metallic, A=baked AO
     bool hasEmbeddedTexture = false;
     uint32_t materialCount = 0;
     uint32_t primitiveCount = 0;
@@ -56,9 +57,10 @@ public:
     // Query override state for any MeshID (safe to call every frame from GameWorld).
     static const GlbVehicleOverrideInfo& getVehicleOverride(MeshID id);
 
-    // Embedded 1024x1024 RGBA8 texture layers for uAssetAlbedoArray (Set 0 binding 27).
-    // Empty if no textured .glb vehicles were loaded (renderer uploads a 1-layer white fallback).
+    // Embedded 1024x1024 RGBA8 texture layers for uAssetAlbedoArray (binding 27) & uAssetNormalArray (binding 28).
+    // Empty if no textured .glb vehicles were loaded (renderer uploads a 1-layer fallback).
     static const std::vector<ProceduralTexture>& getAssetAlbedoLayers();
+    static const std::vector<ProceduralTexture>& getAssetNormalLayers();
 
     // True if at least one vehicle .glb override was loaded.
     static bool hasAnyVehicleOverrides();

@@ -577,6 +577,7 @@ struct VulkanRenderer::Impl {
     VkImageView oceanNormFoamMip0View = VK_NULL_HANDLE; // Mip-0 storage view for ocean_fft_normals.comp
     GpuImage oceanRippleTex[2];   // 256x256   RGBA16F true ping-pong dynamic height field PDE state
     GpuImage assetAlbedoArray;    // 1024^2xN  RGBA8_UNORM imported .glb embedded Albedo(sRGB)+Roughness(A)
+    GpuImage assetNormalArray;    // 1024^2xN  RGBA8_UNORM imported .glb embedded NormalXY(RG)+Metallic(B)+AO(A)
     GpuImage dummyWhiteTex;
     GpuImage dummyBlackTex;
 
@@ -1785,9 +1786,9 @@ struct VulkanRenderer::Impl {
     bool createDescriptorLayoutsAndPool() {
         // Set 0: 0..1 UBO, 2..5 SSBO, 6..11 Samplers, 12..13 SSBO, 14..16 RVT Samplers, 17..18 RVT SSBOs,
         //        19..22 Cloud/Wetness Samplers, 23..25 Ocean FFT/Ripple Samplers, 26 OceanInteractor SSBO,
-        //        27 Imported GLB Asset Albedo/Roughness 2DArray Sampler
-        std::array<VkDescriptorSetLayoutBinding, 28> b0{};
-        for (uint32_t i = 0; i < 28; ++i) {
+        //        27 Imported GLB Asset Albedo/Roughness 2DArray, 28 Imported GLB Asset Normal/Metal/AO 2DArray
+        std::array<VkDescriptorSetLayoutBinding, 29> b0{};
+        for (uint32_t i = 0; i < 29; ++i) {
             b0[i].binding = i;
             b0[i].descriptorCount = 1;
             b0[i].stageFlags = VK_SHADER_STAGE_ALL;
@@ -2054,16 +2055,31 @@ struct VulkanRenderer::Impl {
         if (!uploadTexture2D(1, 1, whitePx, VK_FORMAT_R8G8B8A8_UNORM, dummyWhiteTex)) return false;
         if (!uploadTexture2D(1, 1, blackPx, VK_FORMAT_R8G8B8A8_UNORM, dummyBlackTex)) return false;
 
-        // 2a. Upload Embedded glTF 2.0 (.glb) Asset Albedo/Roughness 2DArray (1024^2xN w/ GPU mips + 16x AF)
+        // 2a. Upload Embedded glTF 2.0 (.glb) Asset Full-PBR 2DArrays (1024^2xN w/ GPU mips + 16x AF)
         const auto& glbLayers = GlbLoader::getAssetAlbedoLayers();
+        const auto& glbNormLayers = GlbLoader::getAssetNormalLayers();
         if (!glbLayers.empty()) {
             if (!uploadLayeredTextureWithMips(glbLayers.data(), static_cast<uint32_t>(glbLayers.size()),
                                               VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_VIEW_TYPE_2D_ARRAY, 0,
                                               assetAlbedoArray)) return false;
-            logMsg("Uploaded GLB Asset PBR Texture2DArray (" + std::to_string(assetAlbedoArray.width) + "x" +
+            if (glbNormLayers.size() == glbLayers.size()) {
+                if (!uploadLayeredTextureWithMips(glbNormLayers.data(), static_cast<uint32_t>(glbNormLayers.size()),
+                                                  VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_VIEW_TYPE_2D_ARRAY, 0,
+                                                  assetNormalArray)) return false;
+            } else {
+                ProceduralTexture flatNorm{};
+                flatNorm.width = 4; flatNorm.height = 4;
+                flatNorm.rgba.resize(4u * 4u * 4u);
+                for (size_t i = 0; i < flatNorm.rgba.size(); i += 4) {
+                    flatNorm.rgba[i + 0] = 128; flatNorm.rgba[i + 1] = 128; flatNorm.rgba[i + 2] = 0; flatNorm.rgba[i + 3] = 255;
+                }
+                if (!uploadLayeredTextureWithMips(&flatNorm, 1u, VK_FORMAT_R8G8B8A8_UNORM,
+                                                  VK_IMAGE_VIEW_TYPE_2D_ARRAY, 0, assetNormalArray)) return false;
+            }
+            logMsg("Uploaded GLB Asset Full-PBR Texture2DArrays (" + std::to_string(assetAlbedoArray.width) + "x" +
                    std::to_string(assetAlbedoArray.height) + "x" + std::to_string(assetAlbedoArray.layers) + ", " +
                    std::to_string(assetAlbedoArray.mipLevels) + " mips, " +
-                   std::to_string(static_cast<int>(maxAnisotropy)) + "x AF).");
+                   std::to_string(static_cast<int>(maxAnisotropy)) + "x AF: Albedo/Rough + Normal/Metal/AO).");
         } else {
             ProceduralTexture fallbackLayer{};
             fallbackLayer.width = 4;
@@ -2077,6 +2093,14 @@ struct VulkanRenderer::Impl {
             }
             if (!uploadLayeredTextureWithMips(&fallbackLayer, 1u, VK_FORMAT_R8G8B8A8_UNORM,
                                               VK_IMAGE_VIEW_TYPE_2D_ARRAY, 0, assetAlbedoArray)) return false;
+            ProceduralTexture fallbackNorm{};
+            fallbackNorm.width = 4; fallbackNorm.height = 4;
+            fallbackNorm.rgba.resize(4u * 4u * 4u);
+            for (size_t i = 0; i < fallbackNorm.rgba.size(); i += 4) {
+                fallbackNorm.rgba[i + 0] = 128; fallbackNorm.rgba[i + 1] = 128; fallbackNorm.rgba[i + 2] = 0; fallbackNorm.rgba[i + 3] = 255;
+            }
+            if (!uploadLayeredTextureWithMips(&fallbackNorm, 1u, VK_FORMAT_R8G8B8A8_UNORM,
+                                              VK_IMAGE_VIEW_TYPE_2D_ARRAY, 0, assetNormalArray)) return false;
         }
 
         // 2b. Upload 4096x4096 RGBA16F Carved Heightmap Terrain Texture (R=height, G=nx, B=nz, A=biome)
@@ -2295,7 +2319,7 @@ struct VulkanRenderer::Impl {
                 {f.rvtBakeJobsSSBO.buffer, 0, sizeof(GpuRvtBakeJob) * RVT_MAX_BAKES_PER_FRAME},  // binding 18
                 {f.oceanInteractorSSBO.buffer, 0, sizeof(GpuOceanInteractorBuffer)}              // binding 26
             };
-            VkDescriptorImageInfo ii[17] = {
+            VkDescriptorImageInfo ii[18] = {
                 {samplerLinearRepeat,   albedoArray.view,         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 6
                 {samplerLinearRepeat,   normalArray.view,         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 7
                 {samplerLinearRepeat,   ormArray.view,            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 8
@@ -2312,10 +2336,11 @@ struct VulkanRenderer::Impl {
                 {samplerLinearRepeat3D, oceanDispArray.view,      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 23
                 {samplerLinearRepeat3D, oceanNormFoamArray.view,  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 24
                 {samplerLinearClamp,    oceanRippleTex[0].view,   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 25
-                {samplerLinearRepeat,   assetAlbedoArray.view,    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}  // binding 27 (16x AF!)
+                {samplerLinearRepeat,   assetAlbedoArray.view,    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // binding 27 (16x AF!)
+                {samplerLinearRepeat,   assetNormalArray.view,    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}  // binding 28 (16x AF!)
             };
 
-            std::array<VkWriteDescriptorSet, 28> writes{};
+            std::array<VkWriteDescriptorSet, 29> writes{};
             for (uint32_t b = 0; b < 6; ++b) {
                 writes[b].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
                 writes[b].dstSet = f.set0;
@@ -2376,6 +2401,12 @@ struct VulkanRenderer::Impl {
             writes[27].descriptorCount = 1;
             writes[27].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
             writes[27].pImageInfo = &ii[16];
+            writes[28].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            writes[28].dstSet = f.set0;
+            writes[28].dstBinding = 28;
+            writes[28].descriptorCount = 1;
+            writes[28].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            writes[28].pImageInfo = &ii[17];
             vkUpdateDescriptorSets(device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
         }
 
@@ -7638,6 +7669,7 @@ struct VulkanRenderer::Impl {
         destroyImage(oceanRippleTex[0]);
         destroyImage(oceanRippleTex[1]);
         destroyImage(assetAlbedoArray);
+        destroyImage(assetNormalArray);
         destroyImage(dummyWhiteTex);
         destroyImage(dummyBlackTex);
 

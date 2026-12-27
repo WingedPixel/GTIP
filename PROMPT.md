@@ -2231,6 +2231,41 @@ Added the **Forest Edge Dragon Cave**, a **rideable fire-breathing Dragon** with
 
 ---
 
+### Prompt #64 — Physically Based GLB Vehicle Fleet (Geometry, Full 4-Map PBR & Embedded 1024² Textures)
+- **Timestamp (Start)**: `2026-12-26T22:05:43-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-26T22:31:00-05:00`
+- **Duration**: `~25m 17s` (Upgraded GTIP's glTF 2.0 `.glb` loader, Vulkan 1.4 renderer, and G-Buffer shader from basic 2-channel textures to full 4-map PBR — 1024×1024 embedded BaseColor, Linear Roughness, Sobel Tangent-Space Normal Map, Linear Metallic, Baked AO, dual-lobe automotive clearcoat + metallic paint micro-flake + selective fleet paint tinting via Set 0 binding 28 `uAssetNormalArray`; expanded `kVehicleSlots` from 9 to 12 slots including `ambulance.glb`, `car_wheel.glb`, and `truck_wheel.glb` with axle-origin preservation; built standalone zero-dependency C++20 glTF 2.0 generator `tools/generate_glb_vehicles.cpp` emitting all 12 physically sculpted bicubic Catmull-Rom `.glb` vehicles & hollow-rim 5-twin-spoke PBR wheels into `assets/vehicles/` plus `assets/vehicles/vehicles.cfg`; wired live spinning/steering PBR GLB wheels & per-car fleet paint tinting in `game_world.cpp`; visually inspected street & harbor screenshots, fixed outward triangle winding and hollow concave wheel rims, rebuilt Release x64 with 0 warnings/errors, verified 6/6 headless Vulkan validation PASS at `165.9–260.7 FPS` with `ValErrors=0`/`ValWarnings=0`, updated `PROMPT.md`, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `125 chars` / `19 words` (`~31 est. input tokens`)
+
+#### Exact Prompt
+```text
+now that we have glb based models, can we create more realistic vechicles with physically based geometry, materials and textures?
+```
+
+#### Assistant Response
+```text
+Upgraded GTIP's `.glb` pipeline to **full 4-map PBR** and built a complete **12-asset physically sculpted glTF 2.0 vehicle & wheel fleet** in `assets/vehicles/`:
+
+- **Full 4-Map PBR GLB Pipeline** (`src/world/glb_loader.h`, `src/world/glb_loader.cpp`, `src/renderer/vulkan_renderer.cpp`, `shaders/common.glsl`, `shaders/gbuffer.frag`):
+  - Added full glTF 2.0 parsing for `normalTexture`, `occlusionTexture` (including packed ORM textures), `metallicRoughnessTexture` (`G` roughness + `B` metallic), `KHR_materials_clearcoat`, and `KHR_materials_emissive_strength`.
+  - Added `uAssetNormalArray` (`1024×1024×12` RGBA8_UNORM with 11 GPU mipmaps + 16× anisotropic filtering: `RG` tangent normal XY, `B` linear metallic, `A` baked AO) at **Set 0 binding 28** alongside `uAssetAlbedoArray` (`RGB` sRGB baseColor, `A` linear roughness) at binding 27.
+  - Upgraded `shaders/gbuffer.frag` (`matType >= 16`) to reconstruct tangent-space normals, combine baked AO, add fine metallic paint micro-flake, render dual-lobe automotive clearcoat, and apply per-vehicle fleet paint tinting (`vAlbedoTint.rgb`) selectively to clearcoated paint panels so glass, chrome, carbon fiber, grilles, LEDs, and rubber keep authentic physical materials.
+  - Expanded `kVehicleSlots` from 9 to **12 slots** (`ambulance.glb`, `car_wheel.glb`, and `truck_wheel.glb`) and preserved `(0, 0, 0)` axle centering for spinning wheel assets.
+- **Physically Sculpted 12-Model GLB Fleet Generator** (`tools/generate_glb_vehicles.cpp`, `assets/vehicles/*.glb`, `assets/vehicles/vehicles.cfg`):
+  - Built a standalone native C++20 glTF 2.0 `.glb` generator (using Windows WIC for embedded lossless 1024×1024 Albedo, ORM, and Sobel Normal PNGs) producing all 12 assets:
+    - **Road Vehicles (8)**: `sports_car.glb`, `sedan.glb`, `muscle_car.glb`, `suv.glb`, `pickup_truck.glb`, `box_truck.glb`, `police_car.glb`, and `ambulance.glb` — bicubic Catmull-Rom lofted bodywork with circular wheel-arch cutouts & dark inner liners, curved tinted greenhouses with A/B/C pillars, recessed honeycomb grilles, 2×2 twill carbon splitters/diffusers, projector LED headlights & crimson LED taillights, mirrors, door handles, chrome exhausts, and class-specific liveries/hardware (GT wing, V8 hood scoop, roof rails, pickup rollbar & off-road lights, corrugated aluminum freight box, Police black-and-white livery + pushbar + red/blue lightbar, EMS Ambulance livery + strobes).
+    - **Marine Vessels (2)**: `speedboat.glb` (stepped V-hull, planked marine teak sun-deck, wraparound sport windshield, twin stern-drives) and `patrol_boat.glb` (RIB collar, armored wheelhouse, stainless radar arch, radome, emergency strobes).
+    - **Spinning & Steering PBR Wheels (2)**: `car_wheel.glb` (contoured radial chevron tire tread & ribbed sidewall, hollow concave brushed-alloy rim lip, forged 5-twin-spoke star, lug bolts, cross-drilled steel brake rotor & crimson brake caliper) and `truck_wheel.glb` (heavy 8-spoke commercial wheel).
+- **Gameplay Integration** (`src/game/game_world.cpp`):
+  - Enabled selective per-car fleet paint tinting on civilian GLB cars/trucks/speedboats while preserving crisp untinted liveries on Police Cruisers, EMS Ambulances, Box Trucks, and Patrol Boats.
+  - Wired `CarWheel` / `TruckWheel` live spinning & steering instances to render with the full-PBR `car_wheel.glb` / `truck_wheel.glb` meshes and texture layers.
+- **Build, Visual Inspection & Validation**:
+  - Compiled & ran `tools/generate_glb_vehicles.cpp` (12/12 `.glb` files generated cleanly), built GTIP Release x64 with **0 warnings / 0 errors** (all 47 SPIR-V shaders + C++20), confirmed all 12 GLB overrides and `1024×1024×12` Full-PBR texture arrays loaded in `gtip_runtime.log`, visually verified street vehicles (`glb_spawn.png`) and harbor boats (`glb_harbor_boats.png`) after fixing outward triangle winding and hollow rim geometry, and passed **6/6 headless Vulkan validation scenarios** (`city_clear` `199.1 FPS`, `ocean_waves` `260.7 FPS`, `rainy_city` `165.9 FPS`, `wire_overlay` `210.0 FPS`, `rvt_pages` `194.0 FPS`, `debug_dropdown` `193.4 FPS`; `ValErrors=0`, `ValWarnings=0`).
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

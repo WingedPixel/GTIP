@@ -622,31 +622,44 @@ void main() {
         texNormal.xy += evalMicroNormalDetail(vWorldPos, 3.8, 0.009 * microFade);
         normalStrength = 0.75;
     } else if (matType >= 16) {
-        // Imported glTF 2.0 (.glb) 3D Vehicle/Asset with Embedded 1024x1024 PBR Albedo (RGB sRGB) + Roughness (A)!
+        // Imported glTF 2.0 (.glb) 3D Vehicle/Asset with Embedded 1024x1024 Full 4-Map PBR:
+        //   uAssetAlbedoArray: RGB = sRGB BaseColor, A = Linear Roughness
+        //   uAssetNormalArray: RG  = Tangent Normal XY, B = Linear Metallic, A = Baked AO
         float assetLayer = float(matType - 16);
         vec4 rawAsset = texture(uAssetAlbedoArray, vec3(vUV, assetLayer));
+        vec4 rawNorm  = texture(uAssetNormalArray, vec3(vUV, assetLayer));
         vec3 assetLin = pow(max(rawAsset.rgb, vec3(0.0)), vec3(2.2));
-        albedo = assetLin * vVertColor.rgb * vAlbedoTint.rgb;
-        ao = clamp(vVertColor.a, 0.20, 1.0);
 
-        // Combine per-texel glTF metallicRoughnessTexture (alpha) with per-primitive glTF material scalars
+        // Combine per-texel glTF metallicRoughnessTexture (A=rough, B=metal) with per-primitive scalars
         float primRough = (vAnimParams.x > 0.01) ? vAnimParams.x : vPbrParams.x;
         float texRough  = rawAsset.a;
-        roughness = clamp(mix(primRough, texRough, 0.85), 0.06, 0.96);
-        metallic  = clamp((vAnimParams.y > 0.001) ? vAnimParams.y : vPbrParams.y, 0.0, 0.95);
+        roughness = clamp(mix(primRough, texRough, 0.85), 0.05, 0.96);
+        float texMetal  = rawNorm.b;
+        metallic  = clamp(max(texMetal, (vAnimParams.y > 0.001) ? vAnimParams.y : vPbrParams.y), 0.0, 0.98);
         emissive  = max(vPbrParams.z, vAnimParams.z);
 
         // Glossy painted body & glass get automotive clearcoat; matte tires/grilles stay rough & non-coated
         float glossMask = smoothstep(0.62, 0.18, roughness);
         float baseCoat  = (vAnimParams.w > 0.001) ? vAnimParams.w : 0.85;
-        coat = clamp(baseCoat * glossMask, 0.0, 0.95);
+        coat = clamp(baseCoat * glossMask, 0.0, 0.96);
 
-        // Subtle metallic flake micro-normal only on glossy clearcoated surfaces
+        // Apply per-car fleet paint color ONLY to clearcoated body paint panels (vAlbedoTint.a > 0.5 && coat >= 0.78),
+        // keeping tinted glass, chrome, brake calipers, grilles, headlights, taillights & rubber tires untouched!
+        vec3 paintTint = (vAlbedoTint.a > 0.5 && baseCoat > 0.78 && metallic < 0.75) ? vAlbedoTint.rgb : vec3(1.0);
+        albedo = assetLin * vVertColor.rgb * paintTint;
+        ao = clamp(vVertColor.a * rawNorm.a, 0.18, 1.0);
+
+        // Reconstruct true tangent-space normal map from uAssetNormalArray.rg + subtle metallic paint micro-flake!
+        vec2 mapNxy = rawNorm.rg * 2.0 - 1.0;
+        float mapNz = sqrt(max(1.0 - dot(mapNxy, mapNxy), 0.04));
+        vec3 mapN   = vec3(mapNxy, mapNz);
+
         vec3 flakeCoord = vWorldPos * 235.0;
         float flakeX = hash21(floor(flakeCoord.xz + flakeCoord.y * 1.37)) - 0.5;
         float flakeY = hash21(floor(flakeCoord.xy * 1.19 - flakeCoord.z * 0.93)) - 0.5;
-        texNormal = normalize(vec3(flakeX * 0.08, flakeY * 0.08, 1.0));
-        normalStrength = 0.22 * glossMask * mix(0.35, 1.0, microFade);
+        float paintFlakeMask = smoothstep(0.76, 0.86, baseCoat) * glossMask * mix(0.35, 1.0, microFade);
+        texNormal = normalize(vec3(mapN.xy + vec2(flakeX, flakeY) * (0.045 * paintFlakeMask), mapN.z));
+        normalStrength = 1.0;
     }
 
     vec3 localN = normalize(vec3(texNormal.xy * normalStrength, max(texNormal.z, 0.1)));

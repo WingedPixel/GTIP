@@ -10900,10 +10900,16 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                         : static_cast<float>(MaterialType::WoodMetal)
                 };
             } else if (glbInfo.loaded && glbInfo.albedoTextureLayer >= 0) {
-                // Imported textured .glb vehicle: preserve full embedded 1024x1024 PBR texture color!
-                body.albedoTint = {1.0f, 1.0f, 1.0f, -1.0f};
+                // Imported textured .glb vehicle: preserve full embedded 1024x1024 4-map PBR textures,
+                // and allow per-vehicle metallic paint tinting on clearcoated civilian body panels!
+                const bool useFleetTint = (!v.isPolice && !v.isAmbulance &&
+                                           v.bodyMesh != MeshID::SemiBoxTruckBody &&
+                                           v.bodyMesh != MeshID::PatrolBoatHull);
+                body.albedoTint = useFleetTint
+                    ? Vec4{v.bodyColor.x, v.bodyColor.y, v.bodyColor.z, 1.0f}
+                    : Vec4{1.0f, 1.0f, 1.0f, 0.0f};
                 body.pbrParams = {
-                    v.isBoat ? 0.24f : 0.22f,
+                    v.isBoat ? 0.24f : 0.16f,
                     v.isBoat ? 0.20f : 0.45f,
                     (v.playerControlled && g_aux.playerBraking) ? 0.35f : 0.0f,
                     static_cast<float>(16 + glbInfo.albedoTextureLayer)
@@ -11001,6 +11007,8 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
             const bool skipProceduralWheels = glbInfo.loaded && glbInfo.hasIntegratedWheels;
             if (!v.isBoat && !skipProceduralWheels && distToCam < 240.0f) {
                 const VehicleProfile& prof = getVehicleProfile(v.bodyMesh);
+                const GlbVehicleOverrideInfo& wheelGlb = GlbLoader::getVehicleOverride(prof.wheelMesh);
+                const bool useGlbWheelPbr = wheelGlb.loaded && wheelGlb.albedoTextureLayer >= 0;
                 const Mat4 carRot = Mat4::rotateY(v.yaw) * Mat4::rotateX(v.pitch) * Mat4::rotateZ(v.roll);
                 const Mat4 prevCarRot = Mat4::rotateY(v.prevYaw) * Mat4::rotateX(v.pitch) * Mat4::rotateZ(v.roll);
                 const Mat4 wScaleMat = Mat4::scale({prof.wheelScale, prof.wheelScale, prof.wheelScale});
@@ -11015,8 +11023,13 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                     wi.mesh = prof.wheelMesh;
                     wi.model = Mat4::translate(wWorld) * Mat4::rotateY(v.yaw + steerYaw) * Mat4::rotateX(v.wheelSpin) * wScaleMat;
                     wi.prevModel = Mat4::translate(wPrev) * Mat4::rotateY(v.prevYaw + steerYaw) * Mat4::rotateX(v.wheelSpin) * wScaleMat;
-                    wi.albedoTint = {0.14f, 0.14f, 0.15f, -1.0f};
-                    wi.pbrParams = {0.82f, 0.18f, 0.0f, static_cast<float>(MaterialType::Asphalt)};
+                    if (useGlbWheelPbr) {
+                        wi.albedoTint = {1.0f, 1.0f, 1.0f, 0.0f};
+                        wi.pbrParams = {0.42f, 0.45f, 0.0f, static_cast<float>(16 + wheelGlb.albedoTextureLayer)};
+                    } else {
+                        wi.albedoTint = {0.14f, 0.14f, 0.15f, -1.0f};
+                        wi.pbrParams = {0.82f, 0.18f, 0.0f, static_cast<float>(MaterialType::Asphalt)};
+                    }
                     wi.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
                     wi.prevAnimParams = wi.animParams;
                     wi.castShadow = (distToCam < 110.0f);
