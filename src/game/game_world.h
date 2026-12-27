@@ -174,6 +174,20 @@ struct Animal {
     bool panicked = false;
     bool inZoo = true;
     bool isPet = false; // Live house/yard pet Dog or Cat!
+
+    // Tree & Building Climbing State (used by City Sloths!)
+    uint8_t climbState = 0;       // 0=ground wander, 1=climbing up, 2=perched/hanging high, 3=climbing down
+    bool climbIsBuilding = false;
+    int32_t climbDestructibleIdx = -1;
+    Vec3 climbAnchor{};           // Wall base contact point (building) or trunk base center (tree)
+    Vec2 climbNormalXZ{0.0f, 1.0f}; // Outward normal (building wall) or radial direction (tree trunk)
+    float climbRadius = 0.0f;     // Tree trunk radius (for tree spiral climbing)
+    float climbH = 0.0f;
+    float climbTargetH = 0.0f;
+    float climbMaxH = 0.0f;
+    float climbPitch = 0.0f;
+    float prevClimbPitch = 0.0f;
+    float climbCooldown = 0.0f;
 };
 
 struct EscapedZooAnimal {
@@ -222,6 +236,38 @@ struct Bird {
     float orbitAngle = 0.0f;
     float orbitSpeed = 0.45f;
     bool airborne = false;
+    Vec3 tint{1.0f, 1.0f, 1.0f};
+};
+
+struct CaveBat {
+    uint32_t id = 0;
+    Vec3 caveCenter{};
+    Vec3 roostPos{};
+    float caveHalfW = 10.0f;
+    float caveHalfD = 10.0f;
+    float caveFloorY = 2.0f;
+    float caveCeilingY = 9.0f;
+    Vec3 pos{};
+    Vec3 prevPos{};
+    Vec3 vel{};
+    float yaw = 0.0f;
+    float prevYaw = 0.0f;
+    float pitch = 0.0f;
+    float prevPitch = 0.0f;
+    float roll = 0.0f;
+    float prevRoll = 0.0f;
+    float flapPhase = 0.0f;
+    float prevFlapPhase = 0.0f;
+    float flapAmp = 0.0f;
+    float prevFlapAmp = 0.0f;
+    float orbitAngle = 0.0f;
+    float orbitSpeed = 1.6f;
+    float orbitRadius = 4.5f;
+    float heightPhase = 0.0f;
+    float stateTimer = 0.0f;
+    float scale = 1.0f;
+    bool roosting = false;
+    bool startled = false;
     Vec3 tint{1.0f, 1.0f, 1.0f};
 };
 
@@ -530,6 +576,7 @@ private:
     std::vector<Pedestrian> m_peds;
     std::vector<Animal> m_animals;
     std::vector<Bird> m_birds;
+    std::vector<CaveBat> m_caveBats;
     std::vector<Squirrel> m_squirrels;
     std::vector<BeeHiveEntity> m_beeHives;
     std::vector<FishEntity> m_fish;
@@ -618,6 +665,7 @@ private:
     void updateHeliPhysics(Vehicle& h, float dt, const InputState& input);
     void updateAnimals(float dt);
     void updateBirds(float dt);
+    void updateCaveBats(float dt);
     void updateSquirrels(float dt);
     void updateBeeHives(float dt);
     void updateFish(float dt);

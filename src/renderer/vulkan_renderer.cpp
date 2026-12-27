@@ -5816,7 +5816,7 @@ struct VulkanRenderer::Impl {
             hb.addText(26.0f, 24.0f, 1.5f, miniBuf, colGold);
         }
 
-        // Top-Center Interactive Debug View Dropdown Selector (open/close with [F12] or click!)
+        // Top-Center Interactive Debug View Dropdown Selector + Dedicated [RESET WORLD] Button!
         const bool showDebugDropdownBar = settings.showDebugOverlay || settings.debugMenuOpen || settings.debugViewMode > 0;
         const DebugDropdownLayout dd = DebugDropdownLayout::compute(W, H);
         if (showDebugDropdownBar) {
@@ -5833,6 +5833,15 @@ struct VulkanRenderer::Impl {
             std::snprintf(hdrBuf, sizeof(hdrBuf), "DEBUG [F12]: %.28s", getDebugViewLabel(settings.debugViewMode));
             hb.addText(dd.x + 10.0f, dd.y + 9.0f, 1.38f, hdrBuf, activeDbg ? colCyan : colWhite, false);
 
+            // Dedicated Top-Bar [RESET WORLD] Button right beside the Debug header (click when cursor unlocked or Ctrl+R!)
+            const bool rstHover = settings.resetButtonHover;
+            const Vec4 rstBg = rstHover ? Vec4{0.52f, 0.12f, 0.14f, 0.96f} : Vec4{0.24f, 0.07f, 0.09f, 0.88f};
+            const Vec4 rstBorder = rstHover ? colGold : Vec4{0.92f, 0.34f, 0.28f, 0.85f};
+            hb.addRect(dd.resetX, dd.resetY, dd.resetW, dd.resetH, rstBg);
+            hb.addRect(dd.resetX, dd.resetY, dd.resetW, 2.5f, rstHover ? colGold : colRed);
+            hb.addRectOutline(dd.resetX, dd.resetY, dd.resetW, dd.resetH, 1.3f, rstBorder);
+            hb.addText(dd.resetX + 10.0f, dd.resetY + 9.0f, 1.34f, "RESET WORLD", rstHover ? colWhite : colGold, false);
+
             // Crisp vector dropdown chevron button on the right side of the header
             const float btnX = dd.x + dd.w - 26.0f;
             hb.addRect(btnX, dd.y + 3.0f, 23.0f, dd.headerH - 6.0f, Vec4{0.10f, 0.18f, 0.28f, 0.85f});
@@ -5846,7 +5855,7 @@ struct VulkanRenderer::Impl {
 
             if (settings.debugMenuOpen) {
                 const float footerH = 22.0f;
-                const float totalListH = dd.listH + footerH;
+                const float totalListH = (dd.menuResetY - dd.listY) + dd.menuResetH + footerH + 4.0f;
                 hb.addRect(dd.x - 2.0f, dd.listY - 2.0f, dd.w + 4.0f, totalListH + 4.0f, Vec4{0.01f, 0.02f, 0.04f, 0.55f});
                 hb.addRect(dd.x, dd.listY, dd.w, totalListH, Vec4{0.04f, 0.06f, 0.10f, 0.94f});
                 hb.addRectOutline(dd.x, dd.listY, dd.w, totalListH, 1.4f, colCyan);
@@ -5872,11 +5881,18 @@ struct VulkanRenderer::Impl {
                     }
                 }
 
+                // Prominent clickable [RESET WORLD] action button inside the [F12] menu!
+                const Vec4 mrBg = rstHover ? Vec4{0.62f, 0.14f, 0.16f, 0.96f} : Vec4{0.34f, 0.09f, 0.11f, 0.92f};
+                hb.addRect(dd.x + 4.0f, dd.menuResetY, dd.w - 8.0f, dd.menuResetH, mrBg);
+                hb.addRectOutline(dd.x + 4.0f, dd.menuResetY, dd.w - 8.0f, dd.menuResetH, 1.2f, rstHover ? colGold : colRed);
+                hb.addText(dd.x + 16.0f, dd.menuResetY + 7.0f, 1.38f,
+                           "RESET ENTIRE WORLD  [CTRL+R / HOME]", rstHover ? colWhite : colGold, false);
+
                 // Footer control hint inside dropdown
-                const float fy = dd.listY + dd.listH;
+                const float fy = dd.menuResetY + dd.menuResetH + 3.0f;
                 hb.addRect(dd.x + 2.0f, fy, dd.w - 4.0f, footerH - 2.0f, Vec4{0.06f, 0.09f, 0.15f, 0.92f});
                 hb.addText(dd.x + 10.0f, fy + 6.0f, 1.20f,
-                           "CLICK ITEM OR UP/DOWN + ENTER  |  BKSP RESET", colCyan, false);
+                           "CLICK ITEM OR UP/DOWN + ENTER  |  BKSP VIEW RESET", colCyan, false);
             }
         }
 
@@ -7805,6 +7821,18 @@ void VulkanRenderer::onResize(uint32_t width, uint32_t height) {
     if (width > 0 && height > 0) {
         m_impl->framebufferResized = true;
     }
+}
+
+void VulkanRenderer::onWorldReset(const CityWorld& city) {
+    if (!m_impl || !m_impl->initialized) return;
+    if (m_impl->device != VK_NULL_HANDLE) {
+        vkDeviceWaitIdle(m_impl->device);
+    }
+    m_impl->staticBucketsBuilt = false;
+    m_impl->rebuildStaticBuckets(city);
+    m_impl->taaHistoryValid = false;
+    m_impl->cloudHistoryValid = false;
+    m_impl->hasPrevViewProj = false;
 }
 
 bool VulkanRenderer::renderFrame(const CityWorld& city, const GameWorld& game,

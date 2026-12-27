@@ -2376,6 +2376,64 @@ Blender is not currently connected. To finish connecting it:
 
 ---
 
+### Prompt #68 — Cave Bats, Reset World Button & Building/Tree-Climbing Sloths
+- **Timestamp (Start)**: `2026-12-27T15:24:27-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-27T15:41:30-05:00`
+- **Duration**: `~17m` (Added `MeshID::CaveBat` with scalloped double-sided leathery bat wings, pointed ears, glowing amber eyes & GPU wing-flap skinning; spawned roosting & swirling cave bat colonies in all Coastal Sea Caves and the Forest Edge Dragon Cave with ceiling roosting, swirling cavern figure-8 flight, and player/gunfire startle bursts; upgraded 34 city sloths with a full vertical building-facade & tree-trunk climbing AI state machine including safe drop on building destruction and upright wall/trunk clinging posture; added clickable top-bar `RESET WORLD` button, clickable `[F12]` dropdown `RESET ENTIRE WORLD [CTRL+R / HOME]` button, `[Ctrl+R]`/`[Home]` instant hotkey, and full `VulkanRenderer::onWorldReset(city)` GPU static bucket + TAA/cloud history reset; verified 0-warning/0-error Release x64 build, 6/6 headless Vulkan validation PASS, and visually verified `debug_dropdown.png`)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `84 chars` / `17 words` (`~21 est. input tokens`)
+
+#### Exact Prompt
+```text
+add bats to caves, add a button to reset the world, have the sloths climb buildings and trees
+```
+
+#### Assistant Response
+```text
+Added **Cave Bats** across all caves, a clickable **Reset World** button (plus hotkey), and **building- & tree-climbing Sloths**:
+
+- **Cave Bats in Every Cave** (`src/core/types.h`, `src/world/mesh_generator.cpp`, `src/game/game_world.h`, `src/game/game_world.cpp`):
+  - Sculpted `MeshID::CaveBat` (`buildCaveBat()`) with a dark furry body, pointed ears, warm amber eyes, gripping hind feet, and scalloped double-sided leathery wings (~0.92m wingspan) driven by GTIP's GPU wing-flap skinning (`animParams.w = 3.0`).
+  - Spawned **14 bats inside every Coastal Sea Cave** and **26 bats inside the Forest Edge Dragon Cave**: ~40% roost upside-down on the cavern ceiling and burst into swirling flight when the player enters or fires nearby, while flying bats weave erratic figure-8 cavern loops with rapid wingbeats and banking rolls before returning to roost.
+- **Building- & Tree-Climbing Sloths** (`src/game/game_world.h`, `src/game/game_world.cpp`):
+  - Expanded city sloths to **34** across Downtown skyscrapers, Emerald Central Park, Whispering Pines Forest edge, Academy School, Zoo, and Amusement Park — with ~60% starting already clinging and climbing nearby buildings or tree trunks so you spot them right away.
+  - Added a 4-state climbing AI (`ground wander` → `climbing up` → `perched/hanging high` → `climbing down`): sloths latch onto intact building facades (respecting rotated building OBBs) or spiral gently up tree trunks facing inward with an upright vertical pitch (`-80°`) and slow alternating limb strides, hang peacefully up high, and safely let go back to ground if a building they are climbing is destroyed.
+- **Reset World Button & Hotkey** (`src/core/types.h`, `src/game/game_world.cpp`, `src/renderer/vulkan_renderer.h`, `src/renderer/vulkan_renderer.cpp`, `src/main.cpp`):
+  - Added a clickable **`RESET WORLD`** button right beside the top-center `DEBUG [F12]` bar (click whenever cursor is unlocked via `[Esc]` or `[F12]`), a clickable **`RESET ENTIRE WORLD [CTRL+R / HOME]`** action button inside the `[F12]` dropdown menu, and an instant **`[Ctrl+R]`** / **`[Home]`** keyboard shortcut.
+  - Resetting regenerates `CityWorld`, re-initializes `GameWorld` (restoring every destroyed building, lighted sign, knocked-over street prop, vehicle, pedestrian, animal, cave bat, and player state), and invokes `VulkanRenderer::onWorldReset(city)` to rebuild static GPU buckets and clear TAA/cloud history cleanly.
+```
+
+---
+
+### Prompt #69 — Zoo Animal Rescue Mini-Game Timer & Subtle Locator Light Column
+- **Timestamp (Start)**: `2026-12-27T15:39:00-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-27T15:41:30-05:00`
+- **Duration**: `~2m 30s` (Increased Zoo Animal Rescue mini-game base timer from 180s to 360s [6 minutes] plus +45s bonus time awarded per captured animal on both `[E]` net capture and tranquilizer shot capture; redesigned the escaped-animal locator light column in `src/game/game_world.cpp` to be 4× slimmer [0.13m/0.09m radius], lower height [62m/46m], softer sage-emerald emissive glow [2.4/1.55 instead of 11.5/8.5], smaller hovering orb, gentler rising motes, and a softer 14m/6.5-intensity point light; built Release x64 with 0 warnings/0 errors, verified 6/6 headless Vulkan validation PASS at `162.9–264.2 FPS` with `ValErrors=0`/`ValWarnings=0`, visually verified `debug_dropdown.png`, updated `PROMPT.md`, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `64 chars` / `12 words` (`~16 est. input tokens`)
+
+#### Exact Prompt
+```text
+animal minigame time is too short and make the light bar more subtle
+```
+
+#### Assistant Response
+```text
+Extended the **Zoo Animal Rescue** timer and toned down the locator light column (bundled with the Cave Bats, Climbing Sloths, and Reset World button build):
+
+- **More Generous Zoo Animal Rescue Timer** (`src/game/game_world.cpp`):
+  - Doubled the starting timer from `180s` (3 min) to **`360s` (6 minutes)**.
+  - Added **`+45s` bonus time** whenever you capture an escaped animal (via `[E]` net capture or tranquilizer shot capture), displayed live in the capture banner.
+- **More Subtle Locator Light Column** (`src/game/game_world.cpp`):
+  - Slimmed the vertical locator beam by ~4× (`0.13m` nearest / `0.09m` others vs `0.56m / 0.42m`), lowered its height (`62m / 46m`), and reduced HDR emissive intensity from `11.5 / 8.5` down to a soft **`2.4 / 1.55`** sage-emerald glow so it stays visible across the skyline without overwhelming bloom.
+  - Scaled down the hovering locator orb (`1.35 / 1.00` at `2.6 / 1.8` emissive), softened the rising dust motes (2 small low-alpha particles), and reduced the local point light from `34m @ 28.0` to a gentle `14m @ 6.5`.
+- **Build & Validation**:
+  - Release x64 compiled & linked with **0 warnings / 0 errors** (all 47 shaders + C++20).
+  - Passed **6/6 headless Vulkan validation scenarios** (`city_clear` `200.1 FPS`, `ocean_waves` `264.2 FPS`, `rainy_city` `162.9 FPS`, `wire_overlay` `216.5 FPS`, `rvt_pages` `201.9 FPS`, `debug_dropdown` `199.2 FPS`; `ValErrors=0`, `ValWarnings=0`) and visually verified the `RESET WORLD` buttons in `debug_dropdown.png`.
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

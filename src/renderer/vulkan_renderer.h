@@ -35,6 +35,7 @@ public:
     bool init(const RendererConfig& cfg, CityWorld& city);
     void shutdown();
     void onResize(uint32_t width, uint32_t height);
+    void onWorldReset(const CityWorld& city);
 
     bool renderFrame(
         const CityWorld& city,

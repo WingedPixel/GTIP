@@ -137,6 +137,7 @@ enum class MeshID : uint32_t {
     DragonWingL,
     DragonWingR,
     Fireball,
+    CaveBat,
     WaterGrid,
     TerrainPatch,
     DecalCube,
@@ -264,6 +265,8 @@ struct GraphicsSettings {
     int debugViewMode = 0; // 0=Final, 1..18=Offscreen/PostFX/Clouds/Wetness/RVT-Pages Visualizer
     bool debugMenuOpen = false;
     int debugMenuHover = -1;
+    bool resetButtonHover = false;
+    bool worldResetRequested = false;
 };
 
 static constexpr int DEBUG_VIEW_COUNT = 19;
@@ -302,29 +305,52 @@ struct DebugDropdownLayout {
     float rowH = 22.0f;
     float listY = 44.0f;
     float listH = 22.0f * float(DEBUG_VIEW_COUNT) + 8.0f;
+    // Dedicated top-bar Reset World button right beside the Debug header + inside the dropdown!
+    float resetX = 0.0f;
+    float resetY = 14.0f;
+    float resetW = 134.0f;
+    float resetH = 28.0f;
+    float menuResetY = 44.0f;
+    float menuResetH = 26.0f;
 
     static DebugDropdownLayout compute(float screenW, float screenH) {
         DebugDropdownLayout l{};
-        l.w = (screenW - 40.0f < 396.0f) ? ((screenW - 40.0f > 280.0f) ? (screenW - 40.0f) : 280.0f) : 396.0f;
-        l.x = (screenW - l.w) * 0.5f;
+        l.resetW = 136.0f;
+        const float gap = 8.0f;
+        const float maxTotalW = (screenW - 40.0f > 320.0f) ? (screenW - 40.0f) : 320.0f;
+        const float availW = maxTotalW - l.resetW - gap;
+        l.w = (availW < 396.0f) ? ((availW > 260.0f) ? availW : 260.0f) : 396.0f;
+        const float totalW = l.w + gap + l.resetW;
+        l.x = (screenW - totalW) * 0.5f;
         l.y = 14.0f;
         l.headerH = 28.0f;
-        const float maxListH = (screenH - 80.0f > 180.0f) ? (screenH - 80.0f) : 180.0f;
+        l.resetX = l.x + l.w + gap;
+        l.resetY = l.y;
+        l.resetH = l.headerH;
+        const float maxListH = (screenH - 116.0f > 180.0f) ? (screenH - 116.0f) : 180.0f;
         const float fitRow = std::floor((maxListH - 8.0f) / float(DEBUG_VIEW_COUNT));
         l.rowH = (fitRow < 22.0f) ? ((fitRow > 14.0f) ? fitRow : 14.0f) : 22.0f;
         l.listY = l.y + l.headerH + 2.0f;
         l.listH = l.rowH * float(DEBUG_VIEW_COUNT) + 8.0f;
+        l.menuResetY = l.listY + l.listH + 2.0f;
+        l.menuResetH = 26.0f;
         return l;
     }
 
     bool hitHeader(float px, float py) const {
         return px >= x && px <= (x + w) && py >= y && py <= (y + headerH);
     }
+    bool hitResetBtn(float px, float py) const {
+        return px >= resetX && px <= (resetX + resetW) && py >= resetY && py <= (resetY + resetH);
+    }
+    bool hitMenuResetBtn(float px, float py) const {
+        return px >= (x + 3.0f) && px <= (x + w - 3.0f) && py >= menuResetY && py <= (menuResetY + menuResetH);
+    }
     bool hitList(float px, float py) const {
-        return px >= x && px <= (x + w) && py >= listY && py <= (listY + listH);
+        return px >= x && px <= (x + w) && py >= listY && py <= (menuResetY + menuResetH + 22.0f);
     }
     int hitRowIndex(float px, float py) const {
-        if (!hitList(px, py)) return -1;
+        if (px < x || px > (x + w) || py < listY || py > (listY + listH)) return -1;
         const float relY = py - (listY + 4.0f);
         if (relY < 0.0f) return -1;
         const int idx = static_cast<int>(relY / rowH);

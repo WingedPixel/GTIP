@@ -239,7 +239,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             const auto dd = gtip::DebugDropdownLayout::compute(
                 static_cast<float>(std::max(1u, state->clientWidth)),
                 static_cast<float>(std::max(1u, state->clientHeight)));
-            const bool hitDropdownUi = menuOpen || (headerVisible && dd.hitHeader(mx, my));
+            const bool hitDropdownUi = menuOpen || (headerVisible && (dd.hitHeader(mx, my) || dd.hitResetBtn(mx, my)));
             if (!state->input->cursorLocked && !state->smokeTest && !hitDropdownUi) {
                 state->applyCursorLock(true);
                 return 0;
@@ -551,6 +551,11 @@ const char* meshIdToString(gtip::MeshID id) {
         case MeshID::AnimalSloth:          return "AnimalSloth";
         case MeshID::SchoolBuilding:       return "SchoolBuilding";
         case MeshID::WeaponLaserGun:       return "WeaponLaserGun";
+        case MeshID::DragonBody:           return "DragonBody";
+        case MeshID::DragonWingL:          return "DragonWingL";
+        case MeshID::DragonWingR:          return "DragonWingR";
+        case MeshID::Fireball:             return "Fireball";
+        case MeshID::CaveBat:              return "CaveBat";
         case MeshID::WaterGrid:            return "WaterGrid";
         case MeshID::TerrainPatch:      return "TerrainPatch";
         case MeshID::DecalCube:         return "DecalCube";
@@ -1327,6 +1332,28 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR /*lp
         const bool simStep = headless || smokeTest || appState.active;
         if (simStep) {
             game.update(dt, input, settings);
+        }
+        if (settings.worldResetRequested) {
+            settings.worldResetRequested = false;
+            settings.debugMenuOpen = false;
+            settings.debugMenuHover = -1;
+            settings.resetButtonHover = false;
+            settings.debugViewMode = 0;
+            settings.wireframeMode = gtip::WireframeMode::Off;
+            settings.weather = gtip::WeatherType::PartlyCloudy;
+            settings.timeOfDay = 16.75f;
+            settings.rainIntensity = 0.0f;
+            settings.wetness = 0.0f;
+            settings.fogWeatherBoost = 0.0f;
+            settings.cloudCoverage = 0.54f;
+            city.generate(2026);
+            game.init(&city, audioOk ? &audio : nullptr);
+            renderer.onWorldReset(city);
+            game.showNotificationBanner("WORLD RESET  |  ALL BUILDINGS, TRAFFIC, ANIMALS & PLAYER RESTORED!", 4.2f);
+            logApp("World reset triggered by player: restored CityWorld, GameWorld & GPU static buffers.");
+            if (!headless && !smokeTest) {
+                appState.applyCursorLock(true);
+            }
         }
         if (!headless && !smokeTest && settings.debugMenuOpen != prevDebugMenuOpen) {
             appState.applyCursorLock(!settings.debugMenuOpen);

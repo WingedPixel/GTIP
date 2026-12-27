@@ -7677,6 +7677,66 @@ MeshData buildDecalCube() {
 
 } // namespace
 
+// ============================================================================
+// Cave Bat (Scalloped Leathery Wings + Pointed Ears + GPU Wing-Flap Skinning!)
+// ============================================================================
+MeshData buildCaveBat() {
+    MeshBuilder mb;
+    const Vec3 furDark{0.14f, 0.12f, 0.14f};
+    const Vec3 furBelly{0.22f, 0.18f, 0.19f};
+    const Vec3 wingLeather{0.18f, 0.14f, 0.17f};
+    const Vec3 wingFinger{0.10f, 0.08f, 0.10f};
+    const Vec3 eyeGlow{0.92f, 0.52f, 0.14f};
+    const Vec4 bodyB = animalBone(0, 0.18f, 0.0f, 0.0f);
+    const Vec4 headB = animalBone(3, 0.20f, 0.11f, 1.0f);
+
+    // Compact furry nocturnal bat body + tiny tail membrane
+    mb.addEllipsoid({0.0f, 0.18f, 0.00f}, {0.068f, 0.062f, 0.135f}, 8, 10, furDark, 0.006f, 941u, 0.80f, 1.0f, bodyB);
+    mb.addEllipsoid({0.0f, 0.155f, 0.01f}, {0.052f, 0.040f, 0.105f}, 6, 8, furBelly, 0.0f, 1u, 0.78f, 0.96f, bodyB);
+    // Pointed bat head, snout, twin tall pointed ears & tiny glowing amber eyes
+    mb.addEllipsoid({0.0f, 0.205f, 0.125f}, {0.052f, 0.048f, 0.060f}, 8, 10, furDark, 0.0f, 1u, 0.84f, 1.0f, headB);
+    mb.addCylinder({0.0f, 0.196f, 0.17f}, {0.0f, 0.190f, 0.215f}, 0.022f, 0.010f, 6, furBelly, false, true, 0.85f, 1.0f, 1.0f, headB, headB);
+    for (float sx : {-1.0f, 1.0f}) {
+        mb.addCylinder({sx * 0.032f, 0.235f, 0.115f}, {sx * 0.052f, 0.305f, 0.128f}, 0.018f, 0.003f, 5, furDark, false, true, 0.86f, 1.0f, 1.0f, headB, headB);
+        mb.addEllipsoid({sx * 0.028f, 0.216f, 0.168f}, {0.011f, 0.011f, 0.011f}, 5, 6, eyeGlow, 0.0f, 1u, 1.0f, 1.0f, headB);
+        // Tiny rear gripping feet (for hanging upside down from cave roofs!)
+        mb.addCylinder({sx * 0.024f, 0.155f, -0.12f}, {sx * 0.026f, 0.135f, -0.18f}, 0.008f, 0.005f, 5, wingFinger, false, true, 0.8f, 1.0f, 1.0f, bodyB, bodyB);
+    }
+    // Tail uropatagium V-membrane
+    mb.addQuad({-0.035f, 0.165f, -0.11f}, {0.035f, 0.165f, -0.11f}, {0.055f, 0.155f, -0.22f}, {-0.055f, 0.155f, -0.22f},
+               {0,0}, {1,0}, {1,1}, {0,1}, wingLeather, 0.80f, 0.80f, 0.86f, 0.86f, {0,1,0}, bodyB);
+    mb.addQuad({-0.055f, 0.155f, -0.22f}, {0.055f, 0.155f, -0.22f}, {0.035f, 0.165f, -0.11f}, {-0.035f, 0.165f, -0.11f},
+               {0,0}, {1,0}, {1,1}, {0,1}, wingLeather * 0.88f, 0.78f, 0.78f, 0.82f, 0.82f, {0,-1,0}, bodyB);
+
+    // Scalloped double-sided leathery bat wings (~0.92m wingspan) driven by avian GPU flap bones (1 & 2)!
+    for (int sideIdx = 0; sideIdx < 2; ++sideIdx) {
+        const float s = (sideIdx == 0) ? -1.0f : 1.0f;
+        const int bId = (sideIdx == 0) ? 1 : 2;
+        const Vec4 bIn  = animalBone(bId, 0.19f, 0.02f, 0.42f);
+        const Vec4 bOut = animalBone(bId, 0.19f, 0.02f, 1.00f);
+
+        // Leading-edge wing arm & swept tip finger struts
+        Vec3 sh{s * 0.050f, 0.195f,  0.055f};
+        Vec3 wr{s * 0.235f, 0.245f,  0.095f};
+        Vec3 tp{s * 0.460f, 0.205f,  0.015f};
+        Vec3 f2{s * 0.375f, 0.185f, -0.155f};
+        Vec3 f1{s * 0.195f, 0.175f, -0.175f};
+        Vec3 hp{s * 0.048f, 0.165f, -0.110f};
+
+        mb.addCylinder(sh, wr, 0.011f, 0.008f, 5, wingFinger, false, true, 0.85f, 1.0f, 1.0f, bIn, bIn);
+        mb.addCylinder(wr, tp, 0.008f, 0.004f, 5, wingFinger, false, true, 0.85f, 1.0f, 1.0f, bOut, bOut);
+        mb.addCylinder(wr, f2, 0.007f, 0.003f, 5, wingFinger, false, true, 0.85f, 1.0f, 1.0f, bOut, bOut);
+        mb.addCylinder(wr, f1, 0.007f, 0.003f, 5, wingFinger, false, true, 0.85f, 1.0f, 1.0f, bIn, bIn);
+
+        // Inner & outer leathery bat wing membranes (double-sided for crisp backlighting!)
+        mb.addQuad(sh, wr, f1, hp, {0,0}, {1,0}, {1,1}, {0,1}, wingLeather, 0.84f, 0.90f, 0.88f, 0.80f, {0,1,0}, bIn);
+        mb.addQuad(hp, f1, wr, sh, {0,0}, {1,0}, {1,1}, {0,1}, wingLeather * 0.86f, 0.78f, 0.84f, 0.84f, 0.78f, {0,-1,0}, bIn);
+        mb.addQuad(wr, tp, f2, f1, {0,0}, {1,0}, {1,1}, {0,1}, wingLeather * 0.94f, 0.86f, 0.94f, 0.90f, 0.84f, {0,1,0}, bOut);
+        mb.addQuad(f1, f2, tp, wr, {0,0}, {1,0}, {1,1}, {0,1}, wingLeather * 0.82f, 0.80f, 0.86f, 0.86f, 0.80f, {0,-1,0}, bOut);
+    }
+    return std::move(mb.data);
+}
+
 std::vector<MeshData> MeshGenerator::generateAllMeshes() {
     std::vector<MeshData> meshes(static_cast<size_t>(MeshID::Count));
 
@@ -7798,6 +7858,7 @@ std::vector<MeshData> MeshGenerator::generateAllMeshes() {
     meshes[size_t(MeshID::DragonWingL)]          = buildDragonWing(false);
     meshes[size_t(MeshID::DragonWingR)]          = buildDragonWing(true);
     meshes[size_t(MeshID::Fireball)]             = buildFireball();
+    meshes[size_t(MeshID::CaveBat)]              = buildCaveBat();
     meshes[size_t(MeshID::WaterGrid)]            = buildWaterGrid();
     meshes[size_t(MeshID::TerrainPatch)]      = buildTerrainPatch();
     meshes[size_t(MeshID::DecalCube)]         = buildDecalCube();

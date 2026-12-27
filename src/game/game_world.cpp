@@ -773,13 +773,14 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
     m_hud.weapon = m_weapon;
     m_hud.ammoInMag = m_magAmmo[static_cast<int>(m_weapon)];
     m_hud.ammoReserve = m_reserveAmmo[static_cast<int>(m_weapon)];
-    m_hud.statusBanner = "GTIP  |  [1-5] RPG/LASER  |  [F] CAR/TANK/JET/HELI  |  [N] FLY  |  [F12] DEBUG  |  [B] LOG BUG";
+    m_hud.statusBanner = "GTIP  |  [1-5] RPG/LASER  |  [F] CAR/TANK/JET/HELI  |  [N] FLY  |  [F12] MENU  |  [CTRL+R] RESET";
 
     // Clear & reserve containers for massive living city scale
     m_vehicles.clear();
     m_peds.clear();
     m_animals.clear();
     m_birds.clear();
+    m_caveBats.clear();
     m_projectiles.clear();
     m_particles.clear();
     m_fallingProps.clear();
@@ -792,8 +793,9 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
 
     m_vehicles.reserve(165);
     m_peds.reserve(1420);
-    m_animals.reserve(420);
+    m_animals.reserve(440);
     m_birds.reserve(200);
+    m_caveBats.reserve(128);
     m_projectiles.reserve(160);
     m_particles.reserve(kMaxParticles);
     m_dynamicInstances.reserve(8200);
@@ -2239,14 +2241,17 @@ void GameWorld::spawnInitialWorldEntities() {
         }
     }
 
-    // ---- 18. 22 Wandering City Sloths (Slowly Ambling Around Downtown, Park, School, Zoo & Trails!) ----
+    // ---- 18. 34 Building- & Tree-Climbing City Sloths (Downtown Skyscrapers, Park Trees, School, Zoo & Trails!) ----
     if (m_city) {
-        const std::array<Vec2, 11> slothAnchors = {{
+        const std::array<Vec2, 14> slothAnchors = {{
             {   8.0f,   22.0f}, // Downtown right near spawn!
             { -22.0f,  -12.0f}, // Downtown Main Ave
+            {  26.0f,  -26.0f}, // Downtown Skyscraper Row East
+            { -32.0f,   28.0f}, // Downtown Skyscraper Row West
             {  44.0f,  -40.0f}, // Midtown East Plaza
             {-136.0f,  -62.0f}, // Emerald Central Park
             {-152.0f,  -84.0f}, // Emerald Central Park West Lawn
+            {-116.0f, -265.0f}, // Whispering Pines Forest Edge Trees
             { 384.0f,  488.0f}, // Suburban Island Academy School Courtyard
             { -36.0f, -152.0f}, // Grand Royal Hotel Plaza
             {  36.0f, -152.0f}, // General Hospital Plaza
@@ -2254,7 +2259,9 @@ void GameWorld::spawnInitialWorldEntities() {
             {-245.0f,  515.0f}, // Beachfront Amusement Park
             { -72.0f,   76.0f}  // South Downtown Boulevard
         }};
-        for (int sl = 0; sl < 22; ++sl) {
+        const auto& trees = m_city->squirrelSpawns();
+        const auto& bldgs = m_city->destructibleBuildings();
+        for (int sl = 0; sl < 34; ++sl) {
             const Vec2& anc = slothAnchors[static_cast<size_t>(sl) % slothAnchors.size()];
             Vec2 sxz{anc.x + randRange(-14.0f, 14.0f), anc.y + randRange(-14.0f, 14.0f)};
             float sy = std::max(0.15f, m_city->getGroundHeight(sxz.x, sxz.y));
@@ -2268,7 +2275,7 @@ void GameWorld::spawnInitialWorldEntities() {
             sloth.pos = {sxz.x, sy, sxz.y};
             sloth.prevPos = sloth.pos;
             sloth.homePos = sloth.pos;
-            sloth.roamRadius = 42.0f; // Free city-block wandering range!
+            sloth.roamRadius = 48.0f; // Free city-block wandering & climbing range!
             sloth.yaw = randRange(-PI, PI);
             sloth.prevYaw = sloth.yaw;
             sloth.walkPhase = randRange(0.0f, TWO_PI);
@@ -2276,10 +2283,151 @@ void GameWorld::spawnInitialWorldEntities() {
             sloth.scale = randRange(0.95f, 1.25f);
             sloth.tint = (sl % 3 == 0) ? Vec3{1.05f, 0.98f, 0.92f} : ((sl % 3 == 1) ? Vec3{0.92f, 0.90f, 0.88f} : Vec3{1.00f, 0.94f, 0.86f});
             sloth.targetXZ = {sxz.x + randRange(-12.0f, 12.0f), sxz.y + randRange(-12.0f, 12.0f)};
-            sloth.stateTimer = randRange(4.0f, 10.0f);
+            sloth.stateTimer = randRange(2.0f, 6.0f);
+            sloth.climbCooldown = randRange(0.5f, 4.0f);
             sloth.inZoo = false;
             sloth.isPet = false;
+
+            // Start ~60% of city sloths ALREADY climbing a nearby building facade or tree trunk so players spot them right away!
+            if (sl % 5 != 0) {
+                const bool preferTree = (sl % 2 == 1);
+                bool attached = false;
+                if (preferTree && !trees.empty()) {
+                    float bestD2 = 44.0f * 44.0f;
+                    int bestTi = -1;
+                    for (size_t ti = 0; ti < trees.size(); ++ti) {
+                        const float d2 = distanceSqXZ(sloth.pos, trees[ti].treePos);
+                        if (d2 < bestD2 && trees[ti].trunkHeight > 2.2f) {
+                            bestD2 = d2;
+                            bestTi = static_cast<int>(ti);
+                        }
+                    }
+                    if (bestTi >= 0) {
+                        const auto& tr = trees[static_cast<size_t>(bestTi)];
+                        const float ang = randRange(0.0f, TWO_PI);
+                        sloth.climbState = 1;
+                        sloth.climbIsBuilding = false;
+                        sloth.climbDestructibleIdx = -1;
+                        sloth.climbAnchor = tr.treePos;
+                        sloth.climbNormalXZ = {std::cos(ang), std::sin(ang)};
+                        sloth.climbRadius = tr.trunkRadius;
+                        sloth.climbMaxH = std::max(2.6f, tr.trunkHeight * 0.96f);
+                        sloth.climbH = randRange(0.9f, sloth.climbMaxH * 0.72f);
+                        sloth.climbTargetH = randRange(sloth.climbMaxH * 0.65f, sloth.climbMaxH);
+                        sloth.climbPitch = -HALF_PI * 0.88f;
+                        sloth.prevClimbPitch = sloth.climbPitch;
+                        const float rad = sloth.climbRadius + 0.22f * sloth.scale;
+                        sloth.pos = {tr.treePos.x + sloth.climbNormalXZ.x * rad, tr.treePos.y + sloth.climbH, tr.treePos.z + sloth.climbNormalXZ.y * rad};
+                        sloth.prevPos = sloth.pos;
+                        sloth.yaw = yawFromDirXZ(-sloth.climbNormalXZ.x, -sloth.climbNormalXZ.y);
+                        sloth.prevYaw = sloth.yaw;
+                        sloth.homePos = tr.treePos;
+                        attached = true;
+                    }
+                }
+                if (!attached && !bldgs.empty()) {
+                    float bestD2 = 52.0f * 52.0f;
+                    int bestBi = -1;
+                    for (size_t bi = 0; bi < bldgs.size(); ++bi) {
+                        if (bldgs[bi].state != 0 || bldgs[bi].scale.y < 6.0f) continue;
+                        const float d2 = distanceSqXZ(sloth.pos, bldgs[bi].center);
+                        if (d2 < bestD2) {
+                            bestD2 = d2;
+                            bestBi = static_cast<int>(bi);
+                        }
+                    }
+                    if (bestBi >= 0) {
+                        const auto& db = bldgs[static_cast<size_t>(bestBi)];
+                        const float halfX = db.scale.x * 0.485f;
+                        const float halfZ = db.scale.z * 0.485f;
+                        const int side = sl & 3;
+                        const float along = randRange(-0.52f, 0.52f);
+                        float lx = 0.0f, lz = 0.0f, lnx = 0.0f, lnz = 0.0f;
+                        if (side == 0)      { lx =  halfX; lz = along * halfZ; lnx =  1.0f; lnz =  0.0f; }
+                        else if (side == 1) { lx = -halfX; lz = along * halfZ; lnx = -1.0f; lnz =  0.0f; }
+                        else if (side == 2) { lx = along * halfX; lz =  halfZ; lnx =  0.0f; lnz =  1.0f; }
+                        else                { lx = along * halfX; lz = -halfZ; lnx =  0.0f; lnz = -1.0f; }
+                        const float cY = std::cos(db.yaw), sY = std::sin(db.yaw);
+                        const float wx = db.center.x + lx * cY + lz * sY;
+                        const float wz = db.center.z - lx * sY + lz * cY;
+                        const Vec2 wn{lnx * cY + lnz * sY, -lnx * sY + lnz * cY};
+                        sloth.climbState = 1;
+                        sloth.climbIsBuilding = true;
+                        sloth.climbDestructibleIdx = static_cast<int32_t>(bestBi);
+                        sloth.climbAnchor = {wx, db.center.y, wz};
+                        sloth.climbNormalXZ = wn;
+                        sloth.climbRadius = 0.0f;
+                        sloth.climbMaxH = std::min(34.0f, std::max(4.0f, db.scale.y * 0.86f));
+                        sloth.climbH = randRange(1.4f, std::min(sloth.climbMaxH * 0.65f, 14.0f));
+                        sloth.climbTargetH = randRange(std::max(3.2f, sloth.climbMaxH * 0.55f), sloth.climbMaxH);
+                        sloth.climbPitch = -HALF_PI * 0.88f;
+                        sloth.prevClimbPitch = sloth.climbPitch;
+                        const float wallOff = 0.28f * sloth.scale;
+                        sloth.pos = {wx + wn.x * wallOff, db.center.y + sloth.climbH, wz + wn.y * wallOff};
+                        sloth.prevPos = sloth.pos;
+                        sloth.yaw = yawFromDirXZ(-wn.x, -wn.y);
+                        sloth.prevYaw = sloth.yaw;
+                        sloth.homePos = sloth.climbAnchor;
+                    }
+                }
+            }
             m_animals.push_back(sloth);
+        }
+    }
+
+    // ---- 19. Roosting & Swooping Cave Bats in ALL Sea Caves & the Forest Edge Dragon Cave! ----
+    if (m_city) {
+        auto spawnBatColony = [&](const Vec3& caveCenter, float floorY, float halfW, float halfD, float ceilingClear, int count) {
+            for (int bi = 0; bi < count; ++bi) {
+                CaveBat bat{};
+                bat.id = g_aux.nextEntityId++;
+                bat.caveCenter = caveCenter;
+                bat.caveHalfW = std::max(3.5f, halfW * 0.72f);
+                bat.caveHalfD = std::max(3.5f, halfD * 0.72f);
+                bat.caveFloorY = floorY;
+                bat.caveCeilingY = floorY + ceilingClear;
+                const float rx = randRange(-bat.caveHalfW * 0.75f, bat.caveHalfW * 0.75f);
+                const float rz = randRange(-bat.caveHalfD * 0.75f, bat.caveHalfD * 0.75f);
+                bat.roostPos = {caveCenter.x + rx, bat.caveCeilingY - randRange(0.25f, 0.95f), caveCenter.z + rz};
+                bat.orbitAngle = randRange(0.0f, TWO_PI);
+                bat.orbitSpeed = (bi % 2 == 0 ? 1.0f : -1.0f) * randRange(1.25f, 2.35f);
+                bat.orbitRadius = randRange(2.0f, std::min(bat.caveHalfW, bat.caveHalfD) * 0.85f);
+                bat.heightPhase = randRange(0.0f, TWO_PI);
+                bat.scale = randRange(0.78f, 1.18f);
+                bat.roosting = (bi % 5 < 2); // 40% hanging upside-down on cave ceiling, 60% actively swooping!
+                if (bat.roosting) {
+                    bat.pos = bat.roostPos;
+                    bat.yaw = randRange(-PI, PI);
+                    bat.pitch = 0.0f;
+                    bat.roll = PI; // Upside-down roosting posture!
+                    bat.flapAmp = 0.0f;
+                    bat.stateTimer = randRange(6.0f, 18.0f);
+                } else {
+                    const float fy = lerpf(floorY + 2.4f, bat.caveCeilingY - 1.2f, rand01());
+                    bat.pos = {caveCenter.x + std::cos(bat.orbitAngle) * bat.orbitRadius, fy,
+                               caveCenter.z + std::sin(bat.orbitAngle) * bat.orbitRadius};
+                    bat.yaw = bat.orbitAngle + (bat.orbitSpeed > 0.0f ? HALF_PI : -HALF_PI);
+                    bat.flapAmp = 0.90f;
+                    bat.stateTimer = randRange(10.0f, 24.0f);
+                }
+                bat.prevPos = bat.pos;
+                bat.prevYaw = bat.yaw;
+                bat.prevPitch = bat.pitch;
+                bat.prevRoll = bat.roll;
+                bat.flapPhase = randRange(0.0f, TWO_PI);
+                bat.prevFlapPhase = bat.flapPhase;
+                bat.prevFlapAmp = bat.flapAmp;
+                bat.tint = (bi % 3 == 0) ? Vec3{0.92f, 0.88f, 0.95f} : ((bi % 3 == 1) ? Vec3{1.05f, 0.96f, 0.90f} : Vec3{0.82f, 0.84f, 0.90f});
+                m_caveBats.push_back(bat);
+            }
+        };
+
+        for (const auto& sc : m_city->seaCaves()) {
+            spawnBatColony(sc.center, sc.floorY, sc.halfW, sc.halfD, 7.2f, 14);
+        }
+        if (m_city->dragonCave().valid) {
+            const auto& dc = m_city->dragonCave();
+            spawnBatColony(dc.center, dc.floorY, dc.halfW, dc.halfD, 13.5f, 26);
         }
     }
 
@@ -2460,6 +2608,7 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
         a.prevWalkPhase = a.walkPhase;
         a.prevStrideAmp = a.strideAmp;
         a.prevGrazePitch = a.grazePitch;
+        a.prevClimbPitch = a.climbPitch;
     }
     for (auto& ea : m_escapedAnimals) {
         ea.prevPos = ea.pos;
@@ -2474,6 +2623,14 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
         b.prevRoll = b.roll;
         b.prevFlapPhase = b.flapPhase;
         b.prevFlapAmp = b.flapAmp;
+    }
+    for (auto& bat : m_caveBats) {
+        bat.prevPos = bat.pos;
+        bat.prevYaw = bat.yaw;
+        bat.prevPitch = bat.pitch;
+        bat.prevRoll = bat.roll;
+        bat.prevFlapPhase = bat.flapPhase;
+        bat.prevFlapAmp = bat.flapAmp;
     }
 
     // Decay HUD timers & threat timer
@@ -2666,6 +2823,19 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
         static_cast<float>(std::max(1u, input.viewportWidth)),
         static_cast<float>(std::max(1u, input.viewportHeight)));
 
+    // Global World Reset Hotkey: [Ctrl+R] or [Home] restores the entire open world immediately!
+    if ((input.isDown(VK_CONTROL) && input.wasPressed('R')) || input.wasPressed(VK_HOME)) {
+        gfx.worldResetRequested = true;
+        gfx.debugMenuOpen = false;
+        gfx.debugMenuHover = -1;
+        gfx.resetButtonHover = false;
+    }
+
+    // Track hover & clicks on the top-bar [RESET WORLD] button and the [F12] dropdown menu
+    const bool hoverTopReset = debugHeaderVisible && !input.cursorLocked && ddLayout.hitResetBtn(input.mouseX(), input.mouseY());
+    const bool hoverMenuReset = gfx.debugMenuOpen && ddLayout.hitMenuResetBtn(input.mouseX(), input.mouseY());
+    gfx.resetButtonHover = hoverTopReset || hoverMenuReset;
+
     if (input.wasPressed(VK_F12)) {
         gfx.debugMenuOpen = !gfx.debugMenuOpen;
         gfx.debugMenuHover = gfx.debugMenuOpen ? gfx.debugViewMode : -1;
@@ -2675,6 +2845,8 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
         const int hoverRow = ddLayout.hitRowIndex(input.mouseX(), input.mouseY());
         if (hoverRow >= 0) {
             gfx.debugMenuHover = hoverRow;
+        } else if (hoverMenuReset) {
+            gfx.debugMenuHover = -1;
         }
         // Keyboard Up/Down & Mouse Wheel navigate and live-preview views immediately
         int stepDir = 0;
@@ -2692,7 +2864,11 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
             m_hud.statusBanner = std::string("DEBUG VIEW  |  ") + getDebugViewLabel(gfx.debugViewMode);
             m_bannerTimer = 2.6f;
         } else if (input.mousePressed(0)) {
-            if (hoverRow >= 0) {
+            if (hoverMenuReset || hoverTopReset) {
+                gfx.worldResetRequested = true;
+                gfx.debugMenuOpen = false;
+                gfx.debugMenuHover = -1;
+            } else if (hoverRow >= 0) {
                 gfx.debugViewMode = hoverRow;
                 gfx.debugMenuOpen = false;
                 m_hud.statusBanner = std::string("DEBUG VIEW  |  ") + getDebugViewLabel(gfx.debugViewMode);
@@ -2703,11 +2879,14 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
         }
     } else {
         gfx.debugMenuHover = -1;
-        // When cursor is unlocked (e.g. via Esc), clicking the top-center dropdown header opens the menu
-        if (!input.cursorLocked && debugHeaderVisible && input.mousePressed(0) &&
-            ddLayout.hitHeader(input.mouseX(), input.mouseY())) {
-            gfx.debugMenuOpen = true;
-            gfx.debugMenuHover = gfx.debugViewMode;
+        // When cursor is unlocked (e.g. via Esc), clicking [RESET WORLD] resets immediately, or clicking DEBUG opens the menu
+        if (!input.cursorLocked && debugHeaderVisible && input.mousePressed(0)) {
+            if (ddLayout.hitResetBtn(input.mouseX(), input.mouseY())) {
+                gfx.worldResetRequested = true;
+            } else if (ddLayout.hitHeader(input.mouseX(), input.mouseY())) {
+                gfx.debugMenuOpen = true;
+                gfx.debugMenuHover = gfx.debugViewMode;
+            }
         }
     }
 
@@ -2908,6 +3087,7 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
     updatePedestrians(dt);
     updateAnimals(dt);
     updateBirds(dt);
+    updateCaveBats(dt);
     updateSquirrels(dt);
     updateBeeHives(dt);
     updateFish(dt);
@@ -3488,7 +3668,7 @@ void GameWorld::startZooRescueMiniGame() {
     }
 
     m_zooRescueActive = true;
-    m_zooRescueTimer = 180.0f;
+    m_zooRescueTimer = 360.0f; // Generous 6-minute base timer (+45s bonus per capture!)
     m_zooRescueCaptured = 0;
     m_zooRescueEarnings = 0;
     m_hud.statusBanner = "ZOO ANIMAL RESCUE! CAPTURE 6 ESCAPED ANIMALS ([E] NET OR TRANQ SHOT)  |  [X] CANCEL";
@@ -4107,6 +4287,7 @@ void GameWorld::updateMiniGames(float dt, const InputState& input) {
             if (input.wasPressed('E')) {
                 ea.captured = true;
                 ++m_zooRescueCaptured;
+                m_zooRescueTimer += 45.0f;
                 m_playerCash += 2000;
                 m_zooRescueEarnings += 2000;
                 m_hud.score += 1500;
@@ -4133,7 +4314,7 @@ void GameWorld::updateMiniGames(float dt, const InputState& input) {
                     m_hud.statusBanner = "ALL 6 ZOO ANIMALS SAFELY RETURNED! +$15,000 TOTAL!";
                     m_bannerTimer = 5.5f;
                 } else {
-                    m_hud.statusBanner = "CAPTURED " + ea.label + "! +$2,000  (" +
+                    m_hud.statusBanner = "CAPTURED " + ea.label + "! +$2,000  +45s  (" +
                                          std::to_string(m_zooRescueCaptured) + "/" + std::to_string(totalAnimals) + ")";
                     m_bannerTimer = 3.2f;
                 }
@@ -5584,7 +5765,215 @@ void GameWorld::updateAnimals(float dt) {
             case AnimalSpecies::Deer:     baseSpeed = 3.40f; break;
             case AnimalSpecies::Dog:      baseSpeed = 2.65f; break;
             case AnimalSpecies::Cat:      baseSpeed = 2.05f; break;
-            case AnimalSpecies::Sloth:    baseSpeed = 0.62f; break; // Adorably slow wandering city sloth!
+            case AnimalSpecies::Sloth:    baseSpeed = 0.62f; break; // Adorably slow wandering & climbing city sloth!
+        }
+
+        // ---- Dedicated Sloth Tree & Building Wall Climbing AI! ----
+        if (a.species == AnimalSpecies::Sloth && m_city) {
+            a.climbCooldown = std::max(0.0f, a.climbCooldown - dt);
+            if (a.climbState > 0) {
+                // If climbing a building that was destroyed/collapsed, safely let go and return to ground!
+                bool supportLost = false;
+                if (a.climbIsBuilding) {
+                    const auto& bldgs = m_city->destructibleBuildings();
+                    if (a.climbDestructibleIdx < 0 ||
+                        static_cast<size_t>(a.climbDestructibleIdx) >= bldgs.size() ||
+                        bldgs[static_cast<size_t>(a.climbDestructibleIdx)].state != 0) {
+                        supportLost = true;
+                    }
+                }
+                if (supportLost) {
+                    a.climbState = 0;
+                    a.climbH = 0.0f;
+                    a.climbPitch = 0.0f;
+                    a.climbDestructibleIdx = -1;
+                    a.pos.y = std::max(0.15f, m_city->getGroundHeight(a.pos.x, a.pos.z));
+                    a.climbCooldown = 6.0f;
+                    a.stateTimer = 4.0f;
+                    continue;
+                }
+
+                // Spooked sloths climb faster up out of harm's way (or down if already high)!
+                if (g_aux.threatTimer > 0.0f && distanceXZ(a.pos, g_aux.lastThreatPos) < 34.0f && a.climbState == 2) {
+                    a.climbState = 1;
+                    a.climbTargetH = std::min(a.climbMaxH, a.climbH + 4.0f);
+                }
+
+                float climbSpd = 0.0f;
+                if (a.climbState == 1) {
+                    // Climbing UP tree trunk or skyscraper facade!
+                    climbSpd = 0.78f;
+                    a.climbH += climbSpd * dt;
+                    if (a.climbH >= a.climbTargetH) {
+                        a.climbH = a.climbTargetH;
+                        a.climbState = 2; // Hang & relax perched high up!
+                        a.stateTimer = randRange(7.0f, 15.0f);
+                    }
+                } else if (a.climbState == 2) {
+                    // Perched / hanging peacefully on building wall or high tree trunk!
+                    a.stateTimer -= dt;
+                    if (a.stateTimer <= 0.0f) {
+                        if (rand01() < 0.35f && a.climbH < a.climbMaxH - 1.5f) {
+                            a.climbState = 1;
+                            a.climbTargetH = std::min(a.climbMaxH, a.climbH + randRange(2.5f, 7.5f));
+                        } else {
+                            a.climbState = 3; // Slowly climb back down
+                        }
+                    }
+                } else if (a.climbState == 3) {
+                    // Climbing DOWN back to street/park ground
+                    climbSpd = 0.68f;
+                    a.climbH -= climbSpd * dt;
+                    if (a.climbH <= 0.06f) {
+                        a.climbH = 0.0f;
+                        a.climbState = 0;
+                        a.climbDestructibleIdx = -1;
+                        a.climbCooldown = randRange(7.0f, 16.0f);
+                        a.stateTimer = randRange(5.0f, 10.0f);
+                        a.homePos = a.pos;
+                        a.targetXZ = {a.pos.x + a.climbNormalXZ.x * 8.0f + randRange(-6.0f, 6.0f),
+                                      a.pos.z + a.climbNormalXZ.y * 8.0f + randRange(-6.0f, 6.0f)};
+                    }
+                }
+
+                // Gently spiral around tree trunks while climbing; keep crisp vertical climb on building facades
+                if (!a.climbIsBuilding && climbSpd > 0.01f) {
+                    const float curAng = std::atan2(a.climbNormalXZ.y, a.climbNormalXZ.x);
+                    const float dAng = (a.climbState == 1 ? 0.32f : -0.26f) * dt;
+                    a.climbNormalXZ = {std::cos(curAng + dAng), std::sin(curAng + dAng)};
+                }
+                const float standOff = a.climbIsBuilding ? (0.28f * a.scale) : (a.climbRadius + 0.22f * a.scale);
+                const float baseGroundY = std::max(a.climbAnchor.y, m_city->getGroundHeight(a.climbAnchor.x + a.climbNormalXZ.x * standOff,
+                                                                                            a.climbAnchor.z + a.climbNormalXZ.y * standOff));
+                a.pos = {
+                    a.climbAnchor.x + a.climbNormalXZ.x * standOff,
+                    (a.climbState == 0) ? baseGroundY : (a.climbAnchor.y + a.climbH),
+                    a.climbAnchor.z + a.climbNormalXZ.y * standOff
+                };
+                // Face INTO the building wall or tree trunk while tilted upright vertically!
+                const float faceYaw = yawFromDirXZ(-a.climbNormalXZ.x, -a.climbNormalXZ.y);
+                a.yaw = approachAngle(a.yaw, faceYaw, 5.0f * dt);
+                const float targetPitch = (a.climbState == 0) ? 0.0f : (-HALF_PI * 0.88f);
+                a.climbPitch = lerpf(a.climbPitch, targetPitch, clampf(dt * 4.5f, 0.0f, 1.0f));
+                a.speed = climbSpd;
+                if (climbSpd > 0.05f) {
+                    a.walkPhase += climbSpd * dt * 3.1f;
+                    if (a.walkPhase > TWO_PI * 100.0f) a.walkPhase -= TWO_PI * 100.0f;
+                    a.strideAmp = lerpf(a.strideAmp, 1.05f, clampf(dt * 5.0f, 0.0f, 1.0f));
+                } else {
+                    a.strideAmp = lerpf(a.strideAmp, 0.08f, clampf(dt * 3.5f, 0.0f, 1.0f));
+                }
+                a.grazePitch = lerpf(a.grazePitch, 0.14f * std::sin(m_simTime * 1.1f + static_cast<float>(a.id)), clampf(dt * 2.0f, 0.0f, 1.0f));
+                continue;
+            }
+
+            // Ground-wandering sloth: smoothly return pitch to level and look for nearby trees or buildings to climb!
+            a.climbPitch = lerpf(a.climbPitch, 0.0f, clampf(dt * 5.0f, 0.0f, 1.0f));
+            if (a.climbCooldown <= 0.0f && !a.panicked) {
+                // Check if close enough to latch onto a nearby tree trunk
+                const auto& trees = m_city->squirrelSpawns();
+                bool latched = false;
+                for (const auto& tr : trees) {
+                    const float dx = a.pos.x - tr.treePos.x;
+                    const float dz = a.pos.z - tr.treePos.z;
+                    const float d2 = dx * dx + dz * dz;
+                    const float reach = tr.trunkRadius + 1.35f;
+                    if (d2 < reach * reach && tr.trunkHeight > 2.2f) {
+                        const float d = std::max(0.05f, std::sqrt(d2));
+                        a.climbState = 1;
+                        a.climbIsBuilding = false;
+                        a.climbDestructibleIdx = -1;
+                        a.climbAnchor = tr.treePos;
+                        a.climbNormalXZ = {dx / d, dz / d};
+                        a.climbRadius = tr.trunkRadius;
+                        a.climbMaxH = std::max(2.6f, tr.trunkHeight * 0.96f);
+                        a.climbH = 0.20f;
+                        a.climbTargetH = randRange(a.climbMaxH * 0.65f, a.climbMaxH);
+                        latched = true;
+                        break;
+                    }
+                }
+                // Otherwise check if right next to an intact building facade to latch & climb!
+                if (!latched) {
+                    const auto& bldgs = m_city->destructibleBuildings();
+                    for (size_t bi = 0; bi < bldgs.size(); ++bi) {
+                        const auto& db = bldgs[bi];
+                        if (db.state != 0 || db.scale.y < 6.0f) continue;
+                        const float dx = a.pos.x - db.center.x;
+                        const float dz = a.pos.z - db.center.z;
+                        const float maxR = std::max(db.scale.x, db.scale.z) * 0.65f + 2.2f;
+                        if (dx * dx + dz * dz > maxR * maxR) continue;
+                        // Transform sloth position into building local XZ
+                        const float cY = std::cos(db.yaw), sY = std::sin(db.yaw);
+                        const float lx =  dx * cY - dz * sY;
+                        const float lz =  dx * sY + dz * cY;
+                        const float hx = db.scale.x * 0.485f;
+                        const float hz = db.scale.z * 0.485f;
+                        const float distX = std::abs(lx) - hx;
+                        const float distZ = std::abs(lz) - hz;
+                        if (distX < 1.4f && distZ < 1.4f && (distX > -1.2f || distZ > -1.2f)) {
+                            float clx = lx, clz = lz, lnx = 0.0f, lnz = 0.0f;
+                            if (distX > distZ) {
+                                lnx = (lx >= 0.0f) ? 1.0f : -1.0f;
+                                clx = lnx * hx;
+                                clz = clampf(lz, -hz * 0.72f, hz * 0.72f);
+                            } else {
+                                lnz = (lz >= 0.0f) ? 1.0f : -1.0f;
+                                clz = lnz * hz;
+                                clx = clampf(lx, -hx * 0.72f, hx * 0.72f);
+                            }
+                            const float wx = db.center.x + clx * cY + clz * sY;
+                            const float wz = db.center.z - clx * sY + clz * cY;
+                            const Vec2 wn{lnx * cY + lnz * sY, -lnx * sY + lnz * cY};
+                            a.climbState = 1;
+                            a.climbIsBuilding = true;
+                            a.climbDestructibleIdx = static_cast<int32_t>(bi);
+                            a.climbAnchor = {wx, db.center.y, wz};
+                            a.climbNormalXZ = wn;
+                            a.climbRadius = 0.0f;
+                            a.climbMaxH = std::min(34.0f, std::max(4.0f, db.scale.y * 0.86f));
+                            a.climbH = 0.20f;
+                            a.climbTargetH = randRange(std::max(3.2f, a.climbMaxH * 0.50f), a.climbMaxH);
+                            latched = true;
+                            break;
+                        }
+                    }
+                }
+                if (latched) continue;
+
+                // Actively steer ground sloths toward a nearby tree or building wall when picking a new destination!
+                if (a.stateTimer <= 0.1f) {
+                    float bestScore = 36.0f * 36.0f;
+                    Vec2 bestAim = a.targetXZ;
+                    bool foundClimbTarget = false;
+                    if ((a.id & 1u) == 0u) {
+                        for (const auto& tr : trees) {
+                            const float d2 = distanceSqXZ(a.pos, tr.treePos);
+                            if (d2 < bestScore && tr.trunkHeight > 2.2f) {
+                                bestScore = d2;
+                                bestAim = {tr.treePos.x, tr.treePos.z};
+                                foundClimbTarget = true;
+                            }
+                        }
+                    }
+                    if (!foundClimbTarget) {
+                        const auto& bldgs = m_city->destructibleBuildings();
+                        for (const auto& db : bldgs) {
+                            if (db.state != 0 || db.scale.y < 6.0f) continue;
+                            const float d2 = distanceSqXZ(a.pos, db.center);
+                            if (d2 < bestScore) {
+                                bestScore = d2;
+                                bestAim = {db.center.x, db.center.z};
+                                foundClimbTarget = true;
+                            }
+                        }
+                    }
+                    if (foundClimbTarget) {
+                        a.targetXZ = bestAim;
+                        a.stateTimer = randRange(8.0f, 16.0f);
+                    }
+                }
+            }
         }
 
         // Animals get spooked by nearby explosions/gunfire!
@@ -5847,6 +6236,92 @@ void GameWorld::updateBirds(float dt) {
             b.pitch = 0.0f;
             b.roll  = 0.0f;
         }
+    }
+}
+
+// ============================================================================
+// GameWorld::updateCaveBats (Roosting & Swirling Cave Bat Colonies in All Caves!)
+// ============================================================================
+void GameWorld::updateCaveBats(float dt) {
+    for (auto& bat : m_caveBats) {
+        const float distPlayer = distance(bat.pos, m_playerPos);
+        const bool threatNear = (g_aux.threatTimer > 0.0f && distance(bat.pos, g_aux.lastThreatPos) < 42.0f);
+        const bool disturbed = (distPlayer < 17.0f) || threatNear;
+
+        bat.stateTimer -= dt;
+        if (bat.roosting) {
+            // Hanging upside-down from cavern ceiling rock; burst into swirling flight if disturbed or timer expires!
+            bat.pos = bat.roostPos;
+            bat.vel = {0.0f, 0.0f, 0.0f};
+            bat.roll = PI;
+            bat.pitch = 0.06f * std::sin(m_simTime * 2.2f + static_cast<float>(bat.id));
+            bat.flapAmp = 0.0f;
+            if (disturbed || bat.stateTimer <= 0.0f) {
+                bat.roosting = false;
+                bat.startled = disturbed;
+                bat.stateTimer = disturbed ? randRange(12.0f, 22.0f) : randRange(10.0f, 20.0f);
+                bat.orbitAngle = std::atan2(bat.pos.z - bat.caveCenter.z, bat.pos.x - bat.caveCenter.x);
+                bat.vel = {std::cos(bat.orbitAngle + HALF_PI) * 5.0f, -2.4f, std::sin(bat.orbitAngle + HALF_PI) * 5.0f};
+                bat.flapAmp = 0.95f;
+            }
+            continue;
+        }
+
+        // Flying bat: if calm and timer expired, swoop smoothly back up to roost upside-down on cave ceiling!
+        if (!disturbed && bat.stateTimer <= 0.0f) {
+            Vec3 toRoost = bat.roostPos - bat.pos;
+            float dRoost = toRoost.length();
+            if (dRoost < 0.75f) {
+                bat.roosting = true;
+                bat.startled = false;
+                bat.pos = bat.roostPos;
+                bat.vel = {0.0f, 0.0f, 0.0f};
+                bat.roll = PI;
+                bat.pitch = 0.0f;
+                bat.flapAmp = 0.0f;
+                bat.stateTimer = randRange(7.0f, 18.0f);
+                continue;
+            }
+            Vec3 desiredVel = (toRoost / std::max(0.05f, dRoost)) * 5.2f;
+            bat.vel = bat.vel + (desiredVel - bat.vel) * clampf(dt * 4.5f, 0.0f, 1.0f);
+            bat.pos += bat.vel * dt;
+        } else {
+            // Erratic swirling cavern figure-8 & looping flight inside & right around the cave mouth!
+            const float boost = bat.startled ? 1.45f : 1.0f;
+            bat.orbitAngle = wrapAngle(bat.orbitAngle + bat.orbitSpeed * boost * dt);
+            const float seed = static_cast<float>(bat.id) * 1.37f;
+            const float rx = bat.caveHalfW * (0.45f + 0.42f * std::sin(bat.orbitAngle * 1.0f + seed));
+            const float rz = bat.caveHalfD * (0.45f + 0.42f * std::cos(bat.orbitAngle * 1.5f + seed * 0.7f));
+            const float tgtX = bat.caveCenter.x + std::cos(bat.orbitAngle) * rx;
+            const float tgtZ = bat.caveCenter.z + std::sin(bat.orbitAngle) * rz;
+            const float minFlyY = bat.caveFloorY + 2.2f;
+            const float maxFlyY = std::max(minFlyY + 1.5f, bat.caveCeilingY - 0.85f);
+            const float hWave = 0.5f + 0.5f * std::sin(m_simTime * (1.8f * boost) + bat.heightPhase);
+            const float tgtY = lerpf(minFlyY, maxFlyY, hWave);
+
+            Vec3 toTgt{tgtX - bat.pos.x, tgtY - bat.pos.y, tgtZ - bat.pos.z};
+            float dTgt = toTgt.length();
+            Vec3 dir = (dTgt > 0.1f) ? (toTgt / dTgt) : forwardFromYaw(bat.yaw);
+            const float speed = (6.8f + 2.4f * std::sin(m_simTime * 2.4f + seed)) * boost;
+            Vec3 desiredVel = dir * speed;
+            bat.vel = bat.vel + (desiredVel - bat.vel) * clampf(dt * 4.2f, 0.0f, 1.0f);
+            bat.pos += bat.vel * dt;
+            bat.pos.y = clampf(bat.pos.y, minFlyY - 0.3f, bat.caveCeilingY - 0.35f);
+        }
+
+        const float horizSpd = std::hypot(bat.vel.x, bat.vel.z);
+        if (horizSpd > 0.15f) {
+            const float targetYaw = std::atan2(bat.vel.x, bat.vel.z);
+            const float yawDelta = wrapAngle(targetYaw - bat.yaw);
+            bat.yaw = approachAngle(bat.yaw, targetYaw, dt * 8.5f);
+            bat.roll = lerpf(bat.roll, clampf(-yawDelta * 2.6f, -0.78f, 0.78f), clampf(dt * 6.5f, 0.0f, 1.0f));
+            bat.pitch = lerpf(bat.pitch, clampf(-std::atan2(bat.vel.y, horizSpd), -0.45f, 0.45f), clampf(dt * 5.5f, 0.0f, 1.0f));
+        }
+        // Rapid leathery bat wingbeat!
+        const float flapRate = bat.startled ? 23.0f : 18.5f;
+        bat.flapAmp = lerpf(bat.flapAmp, 0.94f, clampf(dt * 7.0f, 0.0f, 1.0f));
+        bat.flapPhase += dt * flapRate;
+        if (bat.flapPhase > TWO_PI * 100.0f) bat.flapPhase -= TWO_PI * 100.0f;
     }
 }
 
@@ -9395,6 +9870,7 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
                         // Already tranquilized -> instant humane net capture!
                         ea.captured = true;
                         ++m_zooRescueCaptured;
+                        m_zooRescueTimer += 45.0f;
                         m_playerCash += 2000;
                         m_zooRescueEarnings += 2000;
                         m_hud.score += 1500;
@@ -9419,7 +9895,7 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
                             m_hud.statusBanner = "ALL 6 ZOO ANIMALS SAFELY RETURNED! +$15,000 TOTAL!";
                             m_bannerTimer = 5.5f;
                         } else {
-                            m_hud.statusBanner = "CAPTURED " + ea.label + "! +$2,000  (" +
+                            m_hud.statusBanner = "CAPTURED " + ea.label + "! +$2,000  +45s  (" +
                                                  std::to_string(m_zooRescueCaptured) + "/" + std::to_string(totalAnimals) + ")";
                             m_bannerTimer = 3.2f;
                         }
@@ -11270,8 +11746,14 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         float prevWaddle = std::sin(a.prevWalkPhase) * a.prevStrideAmp * waddleScale;
         RenderInstance ai{};
         ai.mesh = mesh;
-        ai.model     = Mat4::trs(a.pos + Vec3{0.0f, bob, 0.0f}, a.yaw, 0.0f, waddle, sc);
-        ai.prevModel = Mat4::trs(a.prevPos + Vec3{0.0f, prevBob, 0.0f}, a.prevYaw, 0.0f, prevWaddle, sc);
+        const float pitch = (a.species == AnimalSpecies::Sloth) ? a.climbPitch : 0.0f;
+        const float prevPitch = (a.species == AnimalSpecies::Sloth) ? a.prevClimbPitch : 0.0f;
+        const Vec3 bobVec = (a.species == AnimalSpecies::Sloth && a.climbState > 0)
+            ? Vec3{0.0f, 0.0f, 0.0f} : Vec3{0.0f, bob, 0.0f};
+        const Vec3 prevBobVec = (a.species == AnimalSpecies::Sloth && a.climbState > 0)
+            ? Vec3{0.0f, 0.0f, 0.0f} : Vec3{0.0f, prevBob, 0.0f};
+        ai.model     = Mat4::trs(a.pos + bobVec, a.yaw, pitch, waddle, sc);
+        ai.prevModel = Mat4::trs(a.prevPos + prevBobVec, a.prevYaw, prevPitch, prevWaddle, sc);
         ai.albedoTint = {tint.x, tint.y, tint.z, -1.0f};
         ai.pbrParams  = {0.80f, 0.02f, 0.0f, static_cast<float>(MaterialType::FabricSkin)};
         // animParams.w = 4.0f activates articulated 4-leg quadruped walk, head grazing & tail swish in common.glsl!
@@ -11342,46 +11824,46 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
             const bool isNearest = (idx == nearestEaIdx);
             const float pulse = 0.84f + 0.16f * std::sin(m_simTime * 5.2f + float(idx) * 1.4f);
 
-            // Tall Sky-Piercing Glowing Column of Light (visible up to 1,200m away above skyscrapers & hills!)
-            if (distToCamSq < 1200.0f * 1200.0f) {
-                const float colRad = (isNearest ? 0.56f : 0.42f) * (0.92f + 0.14f * pulse);
-                const float colH   = isNearest ? 115.0f : 92.0f;
-                const Vec3 beamCol = isNearest ? Vec3{0.32f, 1.00f, 0.52f} : Vec3{0.14f, 0.96f, 0.62f};
+            // Subtle, slender locator light column (easy to spot from afar without blowing out bloom!)
+            if (distToCamSq < 1100.0f * 1100.0f) {
+                const float colRad = (isNearest ? 0.13f : 0.09f) * (0.94f + 0.08f * pulse);
+                const float colH   = isNearest ? 62.0f : 46.0f;
+                const Vec3 beamCol = isNearest ? Vec3{0.34f, 0.88f, 0.62f} : Vec3{0.24f, 0.72f, 0.56f};
 
-                // Primary bright glowing vertical light column shooting straight into the sky
+                // Slender soft vertical locator beam
                 RenderInstance beacon{};
                 beacon.mesh = MeshID::CoasterPillar;
-                beacon.model = Mat4::trsYaw(ea.pos + Vec3{0.0f, 0.4f, 0.0f}, 0.0f, {colRad, colH, colRad});
-                beacon.prevModel = Mat4::trsYaw(ea.prevPos + Vec3{0.0f, 0.4f, 0.0f}, 0.0f, {colRad, colH, colRad});
+                beacon.model = Mat4::trsYaw(ea.pos + Vec3{0.0f, 0.6f, 0.0f}, 0.0f, {colRad, colH, colRad});
+                beacon.prevModel = Mat4::trsYaw(ea.prevPos + Vec3{0.0f, 0.6f, 0.0f}, 0.0f, {colRad, colH, colRad});
                 beacon.albedoTint = {beamCol.x, beamCol.y, beamCol.z, -1.0f};
-                beacon.pbrParams = {0.10f, 0.0f, (isNearest ? 11.5f : 8.5f) * pulse, static_cast<float>(MaterialType::EmissiveNeon)};
+                beacon.pbrParams = {0.25f, 0.0f, (isNearest ? 2.40f : 1.55f) * pulse, static_cast<float>(MaterialType::EmissiveNeon)};
                 beacon.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
                 beacon.prevAnimParams = beacon.animParams;
                 beacon.castShadow = false;
                 m_dynamicInstances.push_back(beacon);
 
-                // Hovering pulsing locator orb at base of sky-beam directly above the missing animal
-                const float orbH = 3.6f + 0.55f * std::sin(m_simTime * 4.4f + float(idx));
+                // Small gentle pulsing marker orb directly above the missing animal
+                const float orbH = 3.1f + 0.35f * std::sin(m_simTime * 3.6f + float(idx));
                 RenderInstance orb{};
                 orb.mesh = MeshID::TrafficSignalBulb;
-                orb.model = Mat4::trsYaw(ea.pos + Vec3{0.0f, orbH, 0.0f}, 0.0f, Vec3(isNearest ? 3.8f : 2.9f));
-                orb.prevModel = Mat4::trsYaw(ea.prevPos + Vec3{0.0f, orbH, 0.0f}, 0.0f, Vec3(isNearest ? 3.8f : 2.9f));
-                orb.albedoTint = isNearest ? Vec4{0.78f, 1.00f, 0.36f, -1.0f} : Vec4{0.20f, 1.00f, 0.58f, -1.0f};
-                orb.pbrParams = {0.10f, 0.0f, 12.0f * pulse, static_cast<float>(MaterialType::EmissiveNeon)};
+                orb.model = Mat4::trsYaw(ea.pos + Vec3{0.0f, orbH, 0.0f}, 0.0f, Vec3(isNearest ? 1.35f : 1.00f));
+                orb.prevModel = Mat4::trsYaw(ea.prevPos + Vec3{0.0f, orbH, 0.0f}, 0.0f, Vec3(isNearest ? 1.35f : 1.00f));
+                orb.albedoTint = isNearest ? Vec4{0.58f, 0.92f, 0.52f, -1.0f} : Vec4{0.28f, 0.80f, 0.58f, -1.0f};
+                orb.pbrParams = {0.20f, 0.0f, (isNearest ? 2.60f : 1.80f) * pulse, static_cast<float>(MaterialType::EmissiveNeon)};
                 orb.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
                 orb.prevAnimParams = orb.animParams;
                 orb.castShadow = false;
                 m_dynamicInstances.push_back(orb);
 
-                // Shimmering upward-rising locator light particles along the column (when within 240m)
-                if (distToCamSq < 240.0f * 240.0f && m_particleVertices.size() + 5 < kMaxParticles) {
-                    for (int m = 0; m < 4; ++m) {
-                        float phaseH = std::fmod(m_simTime * 6.5f + float(idx) * 2.1f + float(m) * 4.5f, 18.0f);
-                        float ang = m_simTime * 2.6f + float(m) * 1.57f;
+                // Subtle soft rising firefly-like motes along the lower column (when within 180m)
+                if (distToCamSq < 180.0f * 180.0f && m_particleVertices.size() + 3 < kMaxParticles) {
+                    for (int m = 0; m < 2; ++m) {
+                        float phaseH = std::fmod(m_simTime * 4.2f + float(idx) * 2.1f + float(m) * 6.5f, 13.0f);
+                        float ang = m_simTime * 1.8f + float(m) * 3.14f;
                         ParticleVertex pv{};
-                        pv.pos = ea.pos + Vec3{std::cos(ang) * 0.85f, 1.0f + phaseH, std::sin(ang) * 0.85f};
-                        pv.size = (isNearest ? 0.52f : 0.38f) * (1.0f - phaseH / 20.0f);
-                        pv.color = {beamCol.x * 8.0f, beamCol.y * 8.0f, beamCol.z * 8.0f, 0.90f};
+                        pv.pos = ea.pos + Vec3{std::cos(ang) * 0.55f, 1.0f + phaseH, std::sin(ang) * 0.55f};
+                        pv.size = (isNearest ? 0.22f : 0.16f) * (1.0f - phaseH / 15.0f);
+                        pv.color = {beamCol.x * 2.2f, beamCol.y * 2.2f, beamCol.z * 2.2f, 0.45f};
                         pv.type = 2.0f;
                         m_particleVertices.push_back(pv);
                     }
@@ -11454,6 +11936,24 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         bi.animParams     = {b.flapPhase, b.flapAmp, b.airborne ? 0.0f : 1.0f, 3.0f};
         bi.prevAnimParams = {b.prevFlapPhase, b.prevFlapAmp, b.airborne ? 0.0f : 1.0f, 3.0f};
         bi.castShadow = (distToCamSq < 95.0f * 95.0f);
+        m_dynamicInstances.push_back(bi);
+    }
+
+    // ---- 4c2. Live GPU-Flapping Cave Bats (Roosting & Swooping in Sea Caves & Dragon Cave!) ----
+    for (const auto& bat : m_caveBats) {
+        const float distToCamSq = distanceSqXZ(bat.pos, m_camera.position);
+        if (distToCamSq > 140.0f * 140.0f) continue;
+
+        RenderInstance bi{};
+        bi.mesh       = MeshID::CaveBat;
+        bi.model      = Mat4::trs(bat.pos, bat.yaw, bat.pitch, bat.roll, Vec3{bat.scale, bat.scale, bat.scale});
+        bi.prevModel  = Mat4::trs(bat.prevPos, bat.prevYaw, bat.prevPitch, bat.prevRoll, Vec3{bat.scale, bat.scale, bat.scale});
+        bi.albedoTint = {bat.tint.x, bat.tint.y, bat.tint.z, -1.0f};
+        bi.pbrParams  = {0.74f, 0.04f, 0.0f, static_cast<float>(MaterialType::FabricSkin)};
+        // animParams.w = 3.0f drives avian/bat GPU wing flapping (airborne) & folded wings (roosting upside-down)!
+        bi.animParams     = {bat.flapPhase, bat.flapAmp, bat.roosting ? 1.0f : 0.0f, 3.0f};
+        bi.prevAnimParams = {bat.prevFlapPhase, bat.prevFlapAmp, bat.roosting ? 1.0f : 0.0f, 3.0f};
+        bi.castShadow = (distToCamSq < 55.0f * 55.0f);
         m_dynamicInstances.push_back(bi);
     }
 
@@ -11819,14 +12319,14 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         });
     }
     if (m_zooRescueActive) {
-        // Dynamic glowing emerald beacon lights at each uncaptured escaped zoo animal!
+        // Subtle soft emerald glow light at each uncaptured escaped zoo animal!
         for (const auto& ea : m_escapedAnimals) {
             if (ea.captured) continue;
-            if (distanceXZ(ea.pos, m_camera.position) < 185.0f) {
-                const float pulse = 0.82f + 0.18f * std::sin(m_simTime * 5.2f + float(ea.id));
+            if (distanceXZ(ea.pos, m_camera.position) < 120.0f) {
+                const float pulse = 0.85f + 0.15f * std::sin(m_simTime * 4.0f + float(ea.id));
                 pushLight({
-                    {ea.pos.x, ea.pos.y + 4.2f, ea.pos.z, 34.0f},
-                    {0.18f, 1.00f, 0.48f, 28.0f * pulse},
+                    {ea.pos.x, ea.pos.y + 3.0f, ea.pos.z, 14.0f},
+                    {0.22f, 0.85f, 0.55f, 6.5f * pulse},
                     {0.0f, 0.0f, 0.0f, -2.0f}
                 });
             }
