@@ -12048,9 +12048,10 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                         : static_cast<float>(MaterialType::WoodMetal)
                 };
             } else if (glbInfo.loaded && glbInfo.albedoTextureLayer >= 0) {
-                // Imported textured .glb vehicle: preserve full embedded 1024x1024 4-map PBR textures,
-                // and allow per-vehicle metallic paint tinting on clearcoated civilian body panels!
+                // Imported textured .glb vehicle: preserve full embedded PBR textures,
+                // and apply per-vehicle fleet paint tinting only on tintable neutral-white paint templates (not full-color AI-painted integrated models!).
                 const bool useFleetTint = (!v.isPolice && !v.isAmbulance &&
+                                           !glbInfo.hasIntegratedWheels &&
                                            v.bodyMesh != MeshID::SemiBoxTruckBody &&
                                            v.bodyMesh != MeshID::PatrolBoatHull);
                 body.albedoTint = useFleetTint

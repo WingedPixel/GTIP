@@ -191,10 +191,33 @@ def main():
     # STAGE 2: Multi-View Texture Synthesis (Hunyuan3D-Paint)
     # -------------------------------------------------------------------------
     if not args.no_texture:
+        # Route custom_rasterizer through its bit-exact native C++ CPU kernel so Ampere (RTX 3060 sm_86)
+        # never triggers a sticky CUDA 'no kernel image' error from a mismatched prebuilt CUDA wheel!
+        import custom_rasterizer
+        import custom_rasterizer.render as _cr_render
+        import custom_rasterizer_kernel as _cr_kernel
+
+        def _safe_rasterize(pos, tri, resolution, clamp_depth=None, use_depth_prior=0):
+            if clamp_depth is None:
+                clamp_depth = torch.zeros(0, device=pos.device)
+            dev = pos.device
+            p_cpu = pos[0].detach().to("cpu", dtype=torch.float32).contiguous()
+            t_cpu = tri.detach().to("cpu", dtype=torch.int32).contiguous()
+            d_cpu = clamp_depth.detach().to("cpu", dtype=torch.float32).contiguous()
+            findices, bary = _cr_kernel.rasterize_image(
+                p_cpu, t_cpu, d_cpu, int(resolution[1]), int(resolution[0]), 1e-6, int(use_depth_prior)
+            )
+            return findices.to(dev), bary.to(dev)
+
+        _cr_render.rasterize = _safe_rasterize
+        custom_rasterizer.rasterize = _safe_rasterize
+
         from hy3dgen.texgen import Hunyuan3DPaintPipeline
         t_tex = time.time()
         print(f"[GTIP][Hy3D] Stage 2: Loading Paint pipeline ({args.paint_model})...")
         paint_pipe = Hunyuan3DPaintPipeline.from_pretrained(args.paint_model)
+        if hasattr(paint_pipe, "enable_model_cpu_offload"):
+            paint_pipe.enable_model_cpu_offload()
         print("[GTIP][Hy3D] Stage 2: Painting multi-view textures onto mesh...")
         mesh = paint_pipe(mesh, image=image)
         del paint_pipe

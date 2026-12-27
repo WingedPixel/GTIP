@@ -2525,6 +2525,37 @@ Added **rideable Giraffes & Elephants** and a **Prototype Laser Gun armory pedes
 
 ---
 
+### Prompt #73 — Hero Sports Car via Full Concept Image → Hunyuan3D-2 → Blender 5.3.1 → GTIP Pipeline
+- **Timestamp (Start)**: `2026-12-27T15:58:58-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-27T16:36:00-05:00`
+- **Duration**: `~37m` (including first-time ~12 GB Hunyuan3D-2 HuggingFace weight download & caching; subsequent runs take ~4m per model!) — Generated a studio 3/4 reference render of a metallic Ferrari crimson mid-engine exotic supercar via Nano Banana (`image-generator`); routed `custom_rasterizer` in `tools/hunyuan3d/generate_asset.py` through its bit-exact native C++ CPU kernel (`sm_86` RTX 3060 safe) plus `enable_model_cpu_offload()` for 12 GB VRAM; synthesized a 26,000-triangle multi-view textured `.glb` locally on RTX 3060 (`Stage 1: 187.9s`, `Stage 2: 70.8s`); imported into **Blender 5.3.1** via MCP, welded 4,906 split UV-seam vertices into a watertight manifold mesh (`12,921` verts / `25,994` tris), leveled all 4 tires to `Z=0`, scaled to realistic supercar dimensions (`2.10m W × 4.57m L × 1.24m H`), oriented nose strictly to glTF `+Z` forward, applied smooth manifold bodywork normals, synthesized a smooth 2048×2048 PBR ORM (AO/Roughness/Metallic) map + clearcoat (`0.85`), neutralized cyan wheel tint, and exported directly to `assets/vehicles/sports_car.glb`; updated `assets/vehicles/vehicles.cfg` (`keep_wheels = 0`, `y_offset = 0.00`) and `src/game/game_world.cpp` (preserve full-color AI-painted textures without double-tinting); built Release x64 with 0 warnings/0 errors, verified live in GTIP (`glb_hero_spawn.png`) and passed 6/6 headless Vulkan validation at `164.6–253.1 FPS` with `ValErrors=0`/`ValWarnings=0`, logged Prompt #73, committed & pushed
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `22 chars` / `4 words` (`~6 est. input tokens`)
+
+#### Exact Prompt
+```text
+add the hero sports car
+```
+
+#### Assistant Response
+```text
+Generated, polished, and integrated the **Hero Sports Car** (`assets/vehicles/sports_car.glb`) end-to-end through the full **Concept Image → Local Hunyuan3D-2 (RTX 3060) → Blender 5.3.1 → GTIP Vulkan 1.4** pipeline:
+
+1. **Concept Reference (`image-generator`)**:
+   - Generated a clean studio 3/4 reference image of a modern mid-engine exotic supercar (metallic crimson paint, carbon front splitter, side air intakes, tinted cockpit, low-profile rear wing, and forged 5-twin-spoke alloys with red calipers) on a solid white background.
+2. **Local 3D Synthesis (`tools/hunyuan3d/generate_asset.py` on RTX 3060 12 GB)**:
+   - Added `enable_model_cpu_offload()` and routed `custom_rasterizer` through its built-in bit-exact native C++ CPU kernel so Ampere (`RTX 3060 sm_86`) runs Stage 1 + Stage 2 cleanly with zero CUDA arch errors.
+   - Synthesized a **26,000-triangle** supercar mesh with a **2048×2048 multi-view painted texture** locally (`Stage 1: 187.9s`, `Stage 2: 70.8s`; weights are now cached in `tools/hunyuan3d/cache/` for fast ~4-minute future runs).
+3. **Blender 5.3.1 MCP Polish & PBR Export**:
+   - Imported the raw `.glb` into **Blender 5.3.1**, welded **4,906 split UV-seam vertices** into a watertight manifold (`12,921` verts / `25,994` tris), leveled all 4 tires flush to `Z = 0`, scaled to realistic proportions (`2.10m W × 4.57m L × 1.24m H`), oriented nose strictly to glTF `+Z` forward, and applied smooth bodywork shading with zero seam cracks.
+   - Synthesized a smooth **2048×2048 PBR ORM map** (AO, Roughness, Metallic) + automotive Clearcoat (`0.85`) from the painted albedo, neutralized cool cast on the silver alloy rims, visually verified viewport renders in Blender, and exported straight to `assets/vehicles/sports_car.glb`.
+4. **GTIP Engine Integration & Validation** (`assets/vehicles/vehicles.cfg`, `src/game/game_world.cpp`):
+   - Set `sports_car.glb` to `y_offset = 0.00`, `keep_wheels = 0` (using its sculpted integrated supercar wheels) and skipped double-tinting on full-color AI-painted integrated `.glb` vehicles so the baked metallic crimson finish renders authentically.
+   - Rebuilt Release x64 (**0 warnings / 0 errors**), visually verified the Hero Sports Car parked right at Downtown spawn in `glb_hero_spawn.png` (`loaded sports_car.glb: 17822 verts, 25994 tris, embedded 1024x1024 PBR tex layer 0`), and passed **6/6 headless Vulkan validation scenarios** (`city_clear` `198.0 FPS`, `ocean_waves` `253.1 FPS`, `rainy_city` `164.6 FPS`, `wire_overlay` `226.2 FPS`, `rvt_pages` `194.4 FPS`, `debug_dropdown` `192.4 FPS`; `ValErrors=0`, `ValWarnings=0`).
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build
