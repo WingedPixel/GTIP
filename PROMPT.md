@@ -2494,6 +2494,37 @@ What would you like to generate and upgrade first? A few great starting picks:
 
 ---
 
+### Prompt #72 — Rideable Giraffes & Elephants + Underground Base Prototype Laser Gun
+- **Timestamp (Start)**: `2026-12-27T15:46:51-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-27T16:02:00-05:00`
+- **Duration**: `~15m` (Implemented player mounting & riding for all Zoo/City Giraffes and Elephants via `[F]` with `m_activeAnimalIdx`, `findNearestRideableAnimal()`, `tryMountOrDismountAnimal()`, and `updateMountedAnimal()`: Elephant stampede `[Shift]` smashing street props + seismic stomp `[Space]` with radial dust shockwave, Giraffe agile gallop `[Shift]` + high leap `[Space]`, seated rider character rendering + towering 1st/3rd-person POV camera & safe dismount; added a glowing titanium Prototype Laser Gun Armory Pedestal inside the Secret Underground Command Base with hovering rotating `MeshID::WeaponLaserGun`, cyan plasma sparks, pulsing dynamic point light & `[E]` pickup equipping the Laser Gun with overcharged plasma cells; verified 0-warning/0-error Release x64 build & 6/6 headless Vulkan validation PASS at `165.4–271.5 FPS` with `ValErrors=0`/`ValWarnings=0`, updated `PROMPT.md`, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `84 chars` / `15 words` (`~21 est. input tokens`)
+
+#### Exact Prompt
+```text
+allow the player to ride giraffes and elephants.  add a lazer gun to the underground base.
+```
+
+#### Assistant Response
+```text
+Added **rideable Giraffes & Elephants** and a **Prototype Laser Gun armory pedestal** inside the **Secret Underground Command Base**:
+
+- **Rideable Giraffes & Elephants** (`src/game/game_world.h`, `src/game/game_world.cpp`):
+  - Walk up to any **Elephant** or **Giraffe** and press **`[F]`** to mount (and **`[F]`** again anytime to dismount safely beside them — once mounted, they can roam freely out of the Zoo across the entire city!).
+  - **Giant Elephant**: Steadily strides at up to `11.2 m/s`, charges into a **`[Shift]` Stampede** (`17.5 m/s`) that smashes street props and kicks up dust clouds, and unleashes a **`[Space]` Seismic Stomp** shockwave that knocks down nearby props.
+  - **Towering Giraffe**: High panoramic vantage point, fast **`[Shift]` Gallop** (`21.5 m/s`), and an agile **`[Space]` Hop/Leap**.
+  - **Camera & Rider Pose**: Player renders cleanly seated atop the animal's shoulders/back (and can even fire weapons while riding), with tailored **3rd-person pullback** and towering **1st-person (`[V]`)** rider views plus live HUD prompts.
+- **Prototype Laser Gun in the Secret Underground Base** (`src/game/game_world.h`, `src/game/game_world.cpp`):
+  - Placed a glowing titanium **Prototype Laser Gun Armory Pedestal** right inside the Secret Underground Command Base (`baseCenter + (5.5, 0, 0)`, directly visible when stepping out of the Park Elevator), featuring a slowly spinning hovering `WeaponLaserGun`, glowing cyan containment ring, rising plasma energy sparks, and a pulsing cyan dynamic point light.
+  - Press **`[E]`** at the pedestal to equip the **Laser Gun** and top up **overcharged plasma cells (`+250` reserve, full 50-shot mag)** with a cyan plasma burst and sci-fi zap (recharges on the pedestal after 12s).
+- **Build & Validation**:
+  - Release x64 compiled & linked with **0 warnings / 0 errors** (all 47 shaders + C++20).
+  - Passed **6/6 headless Vulkan validation scenarios** (`city_clear` `205.4 FPS`, `ocean_waves` `271.5 FPS`, `rainy_city` `165.4 FPS`, `wire_overlay` `222.7 FPS`, `rvt_pages` `207.1 FPS`, `debug_dropdown` `197.8 FPS`; `ValErrors=0`, `ValWarnings=0`).
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

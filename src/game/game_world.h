@@ -505,6 +505,12 @@ private:
     float m_playerPrevAimPitch = 0.0f;
     bool m_playerGrounded = true;
     int m_activeVehicleIdx = -1; // index into m_vehicles (-1 if on foot)
+    int m_activeAnimalIdx = -1;  // index into m_animals when riding a Giraffe or Elephant (-1 if not riding)
+    float m_animalJumpVel = 0.0f;
+    float m_animalJumpOffset = 0.0f;
+    float m_prevAnimalJumpOffset = 0.0f;
+    float m_animalStompCooldown = 0.0f;
+    float m_baseLaserCooldown = 0.0f; // Recharge timer for Secret Underground Base Prototype Laser Gun pickup
     bool m_debugFlyMode = false;
     float m_debugFlySpeed = 36.0f;
 
@@ -747,6 +753,9 @@ private:
     void updateParticles(float dt);
     void updateCamera(float dt, const InputState& input);
     void tryEnterOrExitVehicle();
+    bool tryMountOrDismountAnimal();
+    void updateMountedAnimal(float dt, const InputState& input);
+    int  findNearestRideableAnimal(float& outDist) const;
     void fireWeapon(bool fromPlayer, const Vec3& origin, const Vec3& dir, WeaponType type);
     void addWantedHeat(float amount, const char* reason);
     void spawnParticle(const Vec3& pos, const Vec3& vel, const Vec4& color, float size, float life, float type);

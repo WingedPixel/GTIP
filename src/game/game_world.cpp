@@ -662,6 +662,12 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
 
     m_simTime = 0.0f;
     m_activeVehicleIdx = -1;
+    m_activeAnimalIdx = -1;
+    m_animalJumpVel = 0.0f;
+    m_animalJumpOffset = 0.0f;
+    m_prevAnimalJumpOffset = 0.0f;
+    m_animalStompCooldown = 0.0f;
+    m_baseLaserCooldown = 0.0f;
     m_debugFlyMode = false;
     m_debugFlySpeed = 36.0f;
     m_playerGrounded = true;
@@ -3027,6 +3033,10 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
                 m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].playerControlled = false;
                 m_activeVehicleIdx = -1;
             }
+            m_activeAnimalIdx = -1;
+            m_animalJumpVel = 0.0f;
+            m_animalJumpOffset = 0.0f;
+            m_prevAnimalJumpOffset = 0.0f;
             // Start seamlessly from exact current camera position so the viewpoint never jumps!
             m_playerPos = m_camera.position - Vec3{0.0f, 1.62f, 0.0f};
             m_playerPrevPos = m_playerPos;
@@ -3053,7 +3063,7 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
         }
     }
 
-    // Enter / Exit nearest vehicle, boat, or fairground ride (disabled while in Debug Fly Mode or seated at a Casino Table)
+    // Enter / Exit nearest vehicle, boat, rideable Giraffe/Elephant, or fairground ride (disabled while in Debug Fly Mode or seated at a Casino Table)
     bool exitedRideThisFrame = false;
     if (m_casinoActiveGame == 0 && !m_debugFlyMode) {
         if (m_activeRideType >= 0) {
@@ -3061,11 +3071,17 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
                 exitFairgroundRide(true);
                 exitedRideThisFrame = true;
             }
+        } else if (m_activeAnimalIdx >= 0) {
+            if (input.wasPressed('F')) {
+                tryMountOrDismountAnimal();
+            }
         } else if (input.wasPressed('F')) {
             const int prevVeh = m_activeVehicleIdx;
             tryEnterOrExitVehicle();
             if (prevVeh < 0 && m_activeVehicleIdx < 0) {
-                tryBoardOrExitFairgroundRide();
+                if (!tryMountOrDismountAnimal()) {
+                    tryBoardOrExitFairgroundRide();
+                }
             }
         }
     }
@@ -3088,6 +3104,8 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
         // Seated safely on an active fairground ride — updateAmusementPark(dt) drives exact seat pose & velocity!
         m_playerStrideAmp = 0.0f;
         g_aux.playerSwimming = false;
+    } else if (m_activeAnimalIdx >= 0 && m_activeAnimalIdx < static_cast<int>(m_animals.size())) {
+        updateMountedAnimal(dt, gfx.debugMenuOpen ? InputState{} : input);
     } else if (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) {
         Vehicle& veh = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
         if (veh.wrecked) {
@@ -3205,6 +3223,10 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
             m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].playerControlled = false;
             m_activeVehicleIdx = -1;
         }
+        m_activeAnimalIdx = -1;
+        m_animalJumpVel = 0.0f;
+        m_animalJumpOffset = 0.0f;
+        m_prevAnimalJumpOffset = 0.0f;
         m_activeRobberyStoreIdx = -1;
         m_robberyProgress = 0.0f;
         Vec2 spawnXZ{0.0f, 12.0f};
@@ -3346,6 +3368,11 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
             }
             m_hud.interactPrompt = std::string("RIDING ") + kRideNames[m_activeRideType % 4] + suffix +
                                    "  |  [V] 1ST/3RD POV  |  [E]/[F] EXIT RIDE";
+        } else if (m_activeAnimalIdx >= 0 && m_activeAnimalIdx < static_cast<int>(m_animals.size())) {
+            const bool isEleph = (m_animals[static_cast<size_t>(m_activeAnimalIdx)].species == AnimalSpecies::Elephant);
+            m_hud.interactPrompt = isEleph
+                ? "RIDING GIANT ELEPHANT  |  [SHIFT] STAMPEDE  |  [SPACE] STOMP  |  [V] POV  |  [F] DISMOUNT"
+                : "RIDING TOWERING GIRAFFE  |  [SHIFT] GALLOP  |  [SPACE] HOP  |  [V] POV  |  [F] DISMOUNT";
         } else if (m_activeVehicleIdx < 0 && !g_aux.storeInteractPrompt.empty()) {
             m_hud.interactPrompt = g_aux.storeInteractPrompt;
         } else if (!g_aux.miniGameInteractPrompt.empty()) {
@@ -3382,6 +3409,15 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
                 } else {
                     const VehicleProfile& prof = getVehicleProfile(v.bodyMesh);
                     m_hud.interactPrompt = std::string("Press [F] to Drive ") + prof.displayName;
+                }
+            } else {
+                float aDist = 0.0f;
+                const int nearAnimal = findNearestRideableAnimal(aDist);
+                if (nearAnimal >= 0) {
+                    const bool isEleph = (m_animals[static_cast<size_t>(nearAnimal)].species == AnimalSpecies::Elephant);
+                    m_hud.interactPrompt = isEleph
+                        ? "Press [F] to Ride Giant Elephant (Stampede)"
+                        : "Press [F] to Ride Towering Giraffe (Gallop)";
                 }
             }
         }
@@ -5839,7 +5875,9 @@ void GameWorld::updateHeliPhysics(Vehicle& h, float dt, const InputState& input)
 // GameWorld::updateAnimals (Live Animated Zoo, Forest & House Pet Dogs/Cats!)
 // ============================================================================
 void GameWorld::updateAnimals(float dt) {
-    for (auto& a : m_animals) {
+    for (int aIdx = 0; aIdx < static_cast<int>(m_animals.size()); ++aIdx) {
+        if (aIdx == m_activeAnimalIdx) continue; // Player is actively riding this Giraffe or Elephant!
+        auto& a = m_animals[static_cast<size_t>(aIdx)];
         float baseSpeed = 2.0f;
         switch (a.species) {
             case AnimalSpecies::Elephant: baseSpeed = 1.55f; break;
@@ -6870,14 +6908,48 @@ void GameWorld::updateParkElevator(float dt, const InputState& input) {
         return;
     }
 
-    // Check if on-foot player is standing at the surface elevator OR underground arrival bay
-    if (m_activeVehicleIdx < 0 && m_activeRideType < 0 && m_casinoActiveGame == 0 && !m_debugFlyMode &&
+    if (m_baseLaserCooldown > 0.0f) {
+        m_baseLaserCooldown = std::max(0.0f, m_baseLaserCooldown - dt);
+    }
+
+    // Check if on-foot player is standing at the surface elevator, underground arrival bay, OR Underground Base Prototype Laser Gun Pedestal!
+    if (m_activeVehicleIdx < 0 && m_activeAnimalIdx < 0 && m_activeRideType < 0 && m_casinoActiveGame == 0 && !m_debugFlyMode &&
         g_aux.storeInteractPrompt.empty() && g_aux.miniGameInteractPrompt.empty() && g_aux.rideInteractPrompt.empty()) {
         const float distXZ = distanceXZ(m_playerPos, ub.elevatorPos);
         const bool atSurface = (distXZ < 4.8f && std::abs(m_playerPos.y - surfY) < 3.5f);
         const bool atBase    = (distXZ < 5.6f && std::abs(m_playerPos.y - baseY) < 3.5f);
 
-        if (atSurface) {
+        const Vec3 laserPadPos{ub.baseCenter.x + 5.5f, ub.baseFloorY + 0.16f, ub.baseCenter.z};
+        const bool atLaserPedestal = (m_baseLaserCooldown <= 0.0f) &&
+                                     (distanceXZ(m_playerPos, laserPadPos) < 3.8f) &&
+                                     (std::abs(m_playerPos.y - laserPadPos.y) < 3.5f);
+
+        if (atLaserPedestal) {
+            g_aux.miniGameInteractPrompt = "[E] EQUIP PROTOTYPE LASER GUN (+OVERCHARGED PLASMA CELLS)";
+            if (input.wasPressed('E')) {
+                m_weapon = WeaponType::LaserGun;
+                m_magAmmo[4] = kWeapons[4].magSize;
+                m_reserveAmmo[4] = std::max(m_reserveAmmo[4] + 250, 750);
+                m_reloadTimer = 0.0f;
+                m_baseLaserCooldown = 12.0f;
+                m_hud.weapon = m_weapon;
+                m_hud.ammoInMag = m_magAmmo[4];
+                m_hud.ammoReserve = m_reserveAmmo[4];
+                m_hud.statusBanner = "PROTOTYPE LASER GUN ACQUIRED! OVERCHARGED PLASMA CELLS (+250)!";
+                m_bannerTimer = 4.5f;
+                if (m_audio) m_audio->playGunshot(7);
+                for (int k = 0; k < 28; ++k) {
+                    spawnParticle(
+                        laserPadPos + Vec3{randRange(-0.4f, 0.4f), randRange(1.0f, 1.8f), randRange(-0.4f, 0.4f)},
+                        {randRange(-4.0f, 4.0f), randRange(1.5f, 5.5f), randRange(-4.0f, 4.0f)},
+                        {0.25f, 7.5f, 10.5f, 1.0f},
+                        randRange(0.14f, 0.30f),
+                        randRange(0.35f, 0.85f),
+                        1.0f
+                    );
+                }
+            }
+        } else if (atSurface) {
             g_aux.miniGameInteractPrompt = "[E] RIDE PARK ELEVATOR TO SECRET UNDERGROUND BASE";
             if (input.wasPressed('E')) {
                 m_parkElevY = surfY;
@@ -10740,6 +10812,202 @@ void GameWorld::fireWeapon(bool fromPlayer, const Vec3& origin, const Vec3& dir,
 }
 
 // ============================================================================
+// Rideable Zoo Giraffes & Elephants: Find, Mount/Dismount & Player Riding Physics!
+// ============================================================================
+int GameWorld::findNearestRideableAnimal(float& outDist) const {
+    int bestIdx = -1;
+    float bestD = 5.6f;
+    for (int i = 0; i < static_cast<int>(m_animals.size()); ++i) {
+        const Animal& a = m_animals[static_cast<size_t>(i)];
+        if (a.species != AnimalSpecies::Elephant && a.species != AnimalSpecies::Giraffe) continue;
+        const float d = distanceXZ(a.pos, m_playerPos);
+        if (d < bestD && std::abs(a.pos.y - m_playerPos.y) < 4.5f) {
+            bestD = d;
+            bestIdx = i;
+        }
+    }
+    outDist = bestD;
+    return bestIdx;
+}
+
+bool GameWorld::tryMountOrDismountAnimal() {
+    if (m_activeAnimalIdx >= 0 && m_activeAnimalIdx < static_cast<int>(m_animals.size())) {
+        Animal& a = m_animals[static_cast<size_t>(m_activeAnimalIdx)];
+        const bool isEleph = (a.species == AnimalSpecies::Elephant);
+        Vec3 side = leftFromYaw(a.yaw) * (isEleph ? 2.6f : 2.1f);
+        Vec2 exXZ{a.pos.x + side.x, a.pos.z + side.z};
+        if (m_city) {
+            m_city->resolveCircleCollision(exXZ, 0.55f, a.pos.y, 1.8f);
+        }
+        const float gy = m_city ? std::max(0.15f, m_city->getGroundHeight(exXZ.x, exXZ.y)) : CityWorld::GROUND_LEVEL;
+        m_playerPos = {exXZ.x, gy, exXZ.y};
+        m_playerPrevPos = m_playerPos;
+        m_playerVel = {0.0f, 0.0f, 0.0f};
+        m_playerGrounded = true;
+        g_aux.playerSwimming = false;
+        a.homePos = a.pos;
+        a.targetXZ = {a.pos.x, a.pos.z};
+        a.stateTimer = 4.0f;
+        m_activeAnimalIdx = -1;
+        m_animalJumpVel = 0.0f;
+        m_animalJumpOffset = 0.0f;
+        m_prevAnimalJumpOffset = 0.0f;
+        m_hud.statusBanner = isEleph ? "DISMOUNTED GIANT ELEPHANT" : "DISMOUNTED TOWERING GIRAFFE";
+        m_bannerTimer = 2.0f;
+        return true;
+    }
+
+    float bestD = 0.0f;
+    const int bestIdx = findNearestRideableAnimal(bestD);
+    if (bestIdx < 0) return false;
+
+    Animal& a = m_animals[static_cast<size_t>(bestIdx)];
+    const bool isEleph = (a.species == AnimalSpecies::Elephant);
+    m_activeAnimalIdx = bestIdx;
+    m_animalJumpVel = 0.0f;
+    m_animalJumpOffset = 0.0f;
+    m_prevAnimalJumpOffset = 0.0f;
+    m_animalStompCooldown = 0.0f;
+    a.panicked = false;
+    a.inZoo = false; // Free to roam anywhere in the city once mounted!
+    const float seatY = isEleph ? (2.28f * a.scale) : (2.52f * a.scale);
+    const float seatFwd = isEleph ? (0.28f * a.scale) : (0.14f * a.scale);
+    m_playerPos = a.pos + Vec3{0.0f, seatY, 0.0f} + forwardFromYaw(a.yaw) * seatFwd;
+    m_playerPrevPos = m_playerPos;
+    m_playerYaw = a.yaw;
+    m_playerPrevYaw = a.yaw;
+    m_playerVel = {0.0f, 0.0f, 0.0f};
+    g_aux.playerSwimming = false;
+    m_hud.statusBanner = isEleph
+        ? "MOUNTED GIANT ELEPHANT!  [WASD] MOVE  [SHIFT] STAMPEDE  [SPACE] STOMP  [F] DISMOUNT"
+        : "MOUNTED TOWERING GIRAFFE!  [WASD] GALLOP  [SHIFT] SPRINT  [SPACE] HOP  [F] DISMOUNT";
+    m_bannerTimer = 4.2f;
+    if (m_audio) m_audio->playImpact(isEleph ? 0.85f : 0.45f);
+    return true;
+}
+
+void GameWorld::updateMountedAnimal(float dt, const InputState& input) {
+    if (m_activeAnimalIdx < 0 || m_activeAnimalIdx >= static_cast<int>(m_animals.size())) return;
+    Animal& a = m_animals[static_cast<size_t>(m_activeAnimalIdx)];
+    const bool isEleph = (a.species == AnimalSpecies::Elephant);
+
+    m_prevAnimalJumpOffset = m_animalJumpOffset;
+    if (m_animalStompCooldown > 0.0f) m_animalStompCooldown = std::max(0.0f, m_animalStompCooldown - dt);
+
+    float throttle = 0.0f;
+    if (input.isDown('W')) throttle += 1.0f;
+    if (input.isDown('S')) throttle -= 0.65f;
+    float steer = 0.0f;
+    if (input.isDown('A')) steer -= 1.0f;
+    if (input.isDown('D')) steer += 1.0f;
+    const bool sprinting = input.isDown(VK_SHIFT) && throttle > 0.1f;
+
+    const float turnRate = isEleph ? (sprinting ? 1.85f : 2.25f) : (sprinting ? 2.35f : 2.85f);
+    if (std::abs(steer) > 0.01f) {
+        const float dirSign = (throttle < -0.1f) ? -1.0f : 1.0f;
+        a.yaw = wrapAngle(a.yaw + steer * dirSign * turnRate * dt);
+    }
+
+    const float maxSpd = isEleph ? (sprinting ? 17.5f : 11.2f) : (sprinting ? 21.5f : 14.2f);
+    const float targetSpd = throttle * maxSpd;
+    const float accelRate = (std::abs(targetSpd) > std::abs(a.speed)) ? (isEleph ? 14.0f : 18.0f) : 22.0f;
+    a.speed = lerpf(a.speed, targetSpd, clampf(dt * accelRate * 0.25f, 0.0f, 1.0f));
+    if (std::abs(throttle) < 0.05f && std::abs(a.speed) < 0.15f) a.speed = 0.0f;
+
+    Vec3 fwd = forwardFromYaw(a.yaw);
+    Vec2 nextXZ{a.pos.x + fwd.x * a.speed * dt, a.pos.z + fwd.z * a.speed * dt};
+    if (m_city) {
+        m_city->resolveCircleCollision(nextXZ, isEleph ? 1.35f : 0.92f, a.pos.y, isEleph ? 3.2f : 4.2f);
+        if (!m_city->isWater(nextXZ.x, nextXZ.y)) {
+            a.pos.x = nextXZ.x;
+            a.pos.z = nextXZ.y;
+            float surfY = CityWorld::GROUND_LEVEL;
+            if (m_city->sampleSupportSurface(a.pos.x, a.pos.z, a.pos.y + 1.8f, surfY)) {
+                a.pos.y = surfY;
+            } else {
+                a.pos.y = std::max(0.15f, m_city->getGroundHeight(a.pos.x, a.pos.z));
+            }
+        } else {
+            a.speed *= 0.4f;
+        }
+    } else {
+        a.pos.x = nextXZ.x;
+        a.pos.z = nextXZ.y;
+    }
+
+    // Spacebar: Elephant Seismic Stomp (smashes props + dust shockwave!) OR Giraffe Leap/Hop!
+    if (input.wasPressed(VK_SPACE) && m_animalJumpOffset <= 0.02f && m_animalStompCooldown <= 0.0f) {
+        if (isEleph) {
+            m_animalJumpVel = 4.6f;
+            m_animalStompCooldown = 1.15f;
+            smashPropsAlongMotion(a.pos, fwd * 18.0f, 4.2f, true, true);
+            if (m_audio) m_audio->playImpact(1.0f);
+            for (int k = 0; k < 22; ++k) {
+                float ang = (static_cast<float>(k) / 22.0f) * TWO_PI;
+                spawnParticle(
+                    a.pos + Vec3{std::cos(ang) * 1.4f, 0.25f, std::sin(ang) * 1.4f},
+                    {std::cos(ang) * randRange(3.5f, 7.5f), randRange(1.2f, 3.2f), std::sin(ang) * randRange(3.5f, 7.5f)},
+                    {0.62f, 0.56f, 0.46f, 0.85f},
+                    randRange(0.28f, 0.62f),
+                    randRange(0.45f, 0.95f),
+                    0.0f
+                );
+            }
+        } else {
+            m_animalJumpVel = 7.4f;
+            m_animalStompCooldown = 0.75f;
+            if (m_audio) m_audio->playImpact(0.45f);
+        }
+    }
+    if (m_animalJumpOffset > 0.0f || m_animalJumpVel > 0.0f) {
+        m_animalJumpVel -= 18.5f * dt;
+        m_animalJumpOffset += m_animalJumpVel * dt;
+        if (m_animalJumpOffset <= 0.0f) {
+            m_animalJumpOffset = 0.0f;
+            m_animalJumpVel = 0.0f;
+            if (isEleph) {
+                smashPropsAlongMotion(a.pos, fwd * 14.0f, 3.6f, true, true);
+                if (m_audio) m_audio->playImpact(0.95f);
+            }
+        }
+    }
+
+    // Elephant charging stampede smashes small street props & kicks up dust!
+    if (isEleph && std::abs(a.speed) > 9.5f) {
+        smashPropsAlongMotion(a.pos + fwd * 1.4f, fwd * a.speed, 2.6f, true, true);
+        if (rand01() < dt * 14.0f) {
+            spawnParticle(
+                a.pos - fwd * 1.1f + Vec3{randRange(-0.9f, 0.9f), 0.18f, randRange(-0.9f, 0.9f)},
+                {-fwd.x * 2.5f + randRange(-1.0f, 1.0f), randRange(0.8f, 2.2f), -fwd.z * 2.5f + randRange(-1.0f, 1.0f)},
+                {0.58f, 0.52f, 0.42f, 0.72f},
+                randRange(0.25f, 0.52f),
+                randRange(0.45f, 0.85f),
+                0.0f
+            );
+        }
+    }
+
+    // Animate gait & sync player rider seat atop the Giraffe or Elephant!
+    const float phaseScale = isEleph ? 1.15f : 1.05f;
+    a.walkPhase += std::abs(a.speed) * dt * phaseScale;
+    if (a.walkPhase > TWO_PI * 100.0f) a.walkPhase -= TWO_PI * 100.0f;
+    const float tgtStride = clampf(std::abs(a.speed) / (isEleph ? 8.0f : 10.0f), 0.0f, 1.45f);
+    a.strideAmp = lerpf(a.strideAmp, tgtStride, clampf(dt * 8.0f, 0.0f, 1.0f));
+    a.grazePitch = lerpf(a.grazePitch, 0.0f, clampf(dt * 5.0f, 0.0f, 1.0f));
+
+    const float seatY = isEleph ? (2.28f * a.scale) : (2.52f * a.scale);
+    const float seatFwd = isEleph ? (0.28f * a.scale) : (0.14f * a.scale);
+    const float bob = std::abs(std::sin(a.walkPhase)) * a.strideAmp * (isEleph ? 0.07f : 0.085f);
+    m_playerPos = a.pos + Vec3{0.0f, seatY + m_animalJumpOffset + bob, 0.0f} + fwd * seatFwd;
+    m_playerVel = fwd * a.speed;
+    m_playerYaw = a.yaw;
+    m_playerStrideAmp = 0.0f;
+    m_playerGrounded = (m_animalJumpOffset <= 0.02f);
+    g_aux.playerSwimming = false;
+    g_aux.playerBoosting = sprinting;
+}
+
+// ============================================================================
 // GameWorld::tryEnterOrExitVehicle
 // ============================================================================
 void GameWorld::tryEnterOrExitVehicle() {
@@ -11164,6 +11432,12 @@ void GameWorld::updateCamera(float dt, const InputState& input) {
             // Gentle carousel forward sweep
             m_camera.yaw = approachAngle(m_camera.yaw, m_playerYaw, dt * 2.8f);
         }
+    } else if (m_activeAnimalIdx >= 0 && m_activeAnimalIdx < static_cast<int>(m_animals.size())) {
+        const Animal& a = m_animals[static_cast<size_t>(m_activeAnimalIdx)];
+        if (g_aux.camManualLookCooldown <= 0.0f && std::abs(a.speed) > 1.5f) {
+            m_camera.yaw = approachAngle(m_camera.yaw, a.yaw, dt * 2.6f);
+            m_camera.pitch = lerpf(m_camera.pitch, -0.16f, clampf(dt * 2.4f, 0.0f, 1.0f));
+        }
     } else if (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) {
         const Vehicle& v = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
         if (v.isJet || v.isHeli || v.isDragon) {
@@ -11214,6 +11488,9 @@ void GameWorld::updateCamera(float dt, const InputState& input) {
         if (m_activeRideType >= 0) {
             // Unobstructed seated on-ride 1st-person POV!
             m_camera.position = m_playerPos + Vec3{0.0f, 1.12f, 0.0f};
+        } else if (m_activeAnimalIdx >= 0 && m_activeAnimalIdx < static_cast<int>(m_animals.size())) {
+            // Towering 1st-person Giraffe / Elephant rider POV!
+            m_camera.position = m_playerPos + Vec3{0.0f, 1.38f, 0.0f};
         } else if (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) {
             const Vehicle& v = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
             if (v.isDragon) {
@@ -11240,6 +11517,11 @@ void GameWorld::updateCamera(float dt, const InputState& input) {
         if (m_activeRideType >= 0) {
             pivot = m_playerPos + Vec3{0.0f, 0.95f, 0.0f};
             desiredDist = (m_activeRideType == 0) ? 7.8f : ((m_activeRideType == 3) ? 8.4f : 5.8f);
+            shoulderOffset = 0.0f;
+        } else if (m_activeAnimalIdx >= 0 && m_activeAnimalIdx < static_cast<int>(m_animals.size())) {
+            const bool isEleph = (m_animals[static_cast<size_t>(m_activeAnimalIdx)].species == AnimalSpecies::Elephant);
+            pivot = m_playerPos + Vec3{0.0f, 0.85f, 0.0f};
+            desiredDist = isEleph ? 7.8f : 7.4f;
             shoulderOffset = 0.0f;
         } else if (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) {
             const Vehicle& v = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
@@ -11459,20 +11741,22 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
     // ---- 1. Player Modular GPU-Skinned Character & Equipped Weapon ----
     if (m_activeVehicleIdx < 0 && !m_debugFlyMode) {
         const bool ridingAttraction = (m_activeRideType >= 0);
+        const bool ridingAnimal = (m_activeAnimalIdx >= 0);
+        const bool seatedPose = ridingAttraction || ridingAnimal;
         const float playerAimPitch = (!ridingAttraction && (m_hud.aiming || m_muzzleFlashTimer > 0.0f))
             ? clampf(m_camera.pitch, -0.75f, 0.75f)
             : (ridingAttraction ? 0.15f : 0.0f);
         if (!m_camera.firstPerson) {
             const bool useDefaultRifle = (!ridingAttraction && !g_aux.playerSwimming && m_weapon == WeaponType::AssaultRifle);
-            const Vec3 renderPos = ridingAttraction ? (m_playerPos + Vec3{0.0f, -0.42f, 0.0f}) : m_playerPos;
-            const Vec3 renderPrevPos = ridingAttraction ? (m_playerPrevPos + Vec3{0.0f, -0.42f, 0.0f}) : m_playerPrevPos;
+            const Vec3 renderPos = seatedPose ? (m_playerPos + Vec3{0.0f, -0.42f, 0.0f}) : m_playerPos;
+            const Vec3 renderPrevPos = seatedPose ? (m_playerPrevPos + Vec3{0.0f, -0.42f, 0.0f}) : m_playerPrevPos;
             const float rideAmp = (m_activeRideType == 2 || (m_activeRideType == 3 && m_dropTowerPhase == 3)) ? 0.48f : 0.16f;
             appendCharacterInstances(
                 renderPos, renderPrevPos, m_playerYaw, m_playerPrevYaw,
                 ridingAttraction ? m_rideCheerPhase : m_playerWalkPhase,
                 ridingAttraction ? m_prevRideCheerPhase : m_playerPrevWalkPhase,
-                ridingAttraction ? rideAmp : m_playerStrideAmp,
-                ridingAttraction ? rideAmp : m_playerPrevStrideAmp,
+                ridingAttraction ? rideAmp : (ridingAnimal ? 0.08f : m_playerStrideAmp),
+                ridingAttraction ? rideAmp : (ridingAnimal ? 0.08f : m_playerPrevStrideAmp),
                 playerAimPitch, m_playerPrevAimPitch, 1.02f,
                 Vec3{0.86f, 0.69f, 0.56f}, // Natural warm skin tone
                 Vec3{0.14f, 0.15f, 0.18f}, // Sleek dark leather jacket
@@ -11653,6 +11937,59 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                 cab.prevAnimParams = cab.animParams;
                 cab.castShadow = false;
                 m_dynamicInstances.push_back(cab);
+            }
+            // Render Glowing Prototype Laser Gun Armory Pedestal inside the Secret Underground Base!
+            if (m_city->isInsideUndergroundBase(m_camera.position) || m_playerInParkElevator) {
+                const Vec3 laserPadPos{ub.baseCenter.x + 5.5f, ub.baseFloorY + 0.16f, ub.baseCenter.z};
+                // Titanium containment pedestal base
+                RenderInstance ped{};
+                ped.mesh = MeshID::CrateProp;
+                ped.model = Mat4::trsYaw(laserPadPos + Vec3{0.0f, 0.46f, 0.0f}, 0.0f, {1.15f, 0.92f, 1.15f});
+                ped.prevModel = ped.model;
+                ped.albedoTint = {0.18f, 0.24f, 0.30f, -1.0f};
+                ped.pbrParams = {0.28f, 0.80f, 0.25f, static_cast<float>(MaterialType::ChromeMetal)};
+                ped.prevAnimParams = ped.animParams;
+                ped.castShadow = true;
+                m_dynamicInstances.push_back(ped);
+
+                // Glowing cyan top containment ring
+                RenderInstance ring{};
+                ring.mesh = MeshID::SidewalkBlock;
+                ring.model = Mat4::trsYaw(laserPadPos + Vec3{0.0f, 0.94f, 0.0f}, m_simTime * 0.6f, {0.95f, 0.05f, 0.95f});
+                ring.prevModel = Mat4::trsYaw(laserPadPos + Vec3{0.0f, 0.94f, 0.0f}, (m_simTime - 0.016f) * 0.6f, {0.95f, 0.05f, 0.95f});
+                ring.albedoTint = {0.18f, 0.92f, 1.00f, -1.0f};
+                ring.pbrParams = {0.15f, 0.0f, (m_baseLaserCooldown <= 0.0f) ? 3.2f : 0.8f, static_cast<float>(MaterialType::EmissiveNeon)};
+                ring.prevAnimParams = ring.animParams;
+                ring.castShadow = false;
+                m_dynamicInstances.push_back(ring);
+
+                // Hovering, rotating Prototype Sci-Fi Laser Gun when charged & ready!
+                if (m_baseLaserCooldown <= 0.0f) {
+                    const float spin = m_simTime * 1.45f;
+                    const float prevSpin = spin - 0.024f;
+                    const float hov = 1.42f + 0.11f * std::sin(m_simTime * 2.6f);
+                    const float prevHov = 1.42f + 0.11f * std::sin((m_simTime - 0.016f) * 2.6f);
+                    RenderInstance lg{};
+                    lg.mesh = MeshID::WeaponLaserGun;
+                    lg.model     = Mat4::trs(laserPadPos + Vec3{0.0f, hov, 0.0f}, spin, 0.08f, 0.0f, {1.75f, 1.75f, 1.75f});
+                    lg.prevModel = Mat4::trs(laserPadPos + Vec3{0.0f, prevHov, 0.0f}, prevSpin, 0.08f, 0.0f, {1.75f, 1.75f, 1.75f});
+                    lg.albedoTint = {0.95f, 0.99f, 1.00f, -1.0f};
+                    lg.pbrParams = {0.18f, 0.72f, 2.4f, static_cast<float>(MaterialType::WoodMetal)};
+                    lg.prevAnimParams = lg.animParams;
+                    lg.castShadow = false;
+                    m_dynamicInstances.push_back(lg);
+
+                    if (m_particleVertices.size() + 2 < kMaxParticles) {
+                        const float ang = m_simTime * 2.8f;
+                        const float h = std::fmod(m_simTime * 1.1f, 1.2f);
+                        ParticleVertex pv{};
+                        pv.pos = laserPadPos + Vec3{std::cos(ang) * 0.55f, 1.0f + h, std::sin(ang) * 0.55f};
+                        pv.size = 0.14f * (1.0f - h / 1.3f);
+                        pv.color = {0.25f, 4.5f, 6.0f, 0.65f};
+                        pv.type = 2.0f;
+                        m_particleVertices.push_back(pv);
+                    }
+                }
             }
         }
         if (m_city->school().valid) {
@@ -12053,7 +12390,8 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
     }
 
     // ---- 4b. Live GPU-Articulated Zoo, Forest Wildlife & House Pet Dogs/Cats! ----
-    for (const auto& a : m_animals) {
+    for (int aIdx = 0; aIdx < static_cast<int>(m_animals.size()); ++aIdx) {
+        const auto& a = m_animals[static_cast<size_t>(aIdx)];
         const float distToCamSq = distanceSqXZ(a.pos, m_camera.position);
         const float maxD = a.isPet ? 185.0f : 270.0f;
         if (distToCamSq > maxD * maxD) continue;
@@ -12075,9 +12413,11 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         }
         const float bobScale = (a.species == AnimalSpecies::Penguin) ? 0.045f : (a.isPet ? 0.035f : 0.055f);
         const float waddleScale = (a.species == AnimalSpecies::Penguin) ? 0.14f : (a.species == AnimalSpecies::Dog ? 0.045f : 0.032f);
-        float bob = std::abs(std::sin(a.walkPhase)) * a.strideAmp * bobScale;
+        const float jumpY = (aIdx == m_activeAnimalIdx) ? m_animalJumpOffset : 0.0f;
+        const float prevJumpY = (aIdx == m_activeAnimalIdx) ? m_prevAnimalJumpOffset : 0.0f;
+        float bob = std::abs(std::sin(a.walkPhase)) * a.strideAmp * bobScale + jumpY;
         float waddle = std::sin(a.walkPhase) * a.strideAmp * waddleScale;
-        float prevBob = std::abs(std::sin(a.prevWalkPhase)) * a.prevStrideAmp * bobScale;
+        float prevBob = std::abs(std::sin(a.prevWalkPhase)) * a.prevStrideAmp * bobScale + prevJumpY;
         float prevWaddle = std::sin(a.prevWalkPhase) * a.prevStrideAmp * waddleScale;
         RenderInstance ai{};
         ai.mesh = mesh;
@@ -12798,6 +13138,13 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
             pushLight({
                 {ub.baseCenter.x - 14.0f, ub.baseFloorY + 7.8f, ub.baseCenter.z + 11.0f, 34.0f},
                 {0.92f, 0.96f, 1.00f, 24.0f},
+                {0.0f, 0.0f, 0.0f, -2.0f}
+            });
+            // Pulsing electric-cyan glow above the Prototype Laser Gun Armory Pedestal!
+            const float lgPulse = 0.85f + 0.15f * std::sin(m_simTime * 4.5f);
+            pushLight({
+                {ub.baseCenter.x + 5.5f, ub.baseFloorY + 1.85f, ub.baseCenter.z, 18.0f},
+                {0.12f, 0.92f, 1.00f, ((m_baseLaserCooldown <= 0.0f) ? 20.0f : 6.0f) * lgPulse},
                 {0.0f, 0.0f, 0.0f, -2.0f}
             });
         }
