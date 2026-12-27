@@ -2341,6 +2341,41 @@ Both **Tencent Hunyuan3D-2 (2.0 / 2.1)** and **Microsoft TRELLIS (v1 / TRELLIS.2
 
 ---
 
+### Prompt #67 — Local Hunyuan3D-2 Setup (RTX 3060 12 GB) & Blender MCP Readiness
+- **Timestamp (Start)**: `2026-12-26T23:12:18-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-27T15:23:00-05:00`
+- **Duration**: `~11m active setup` (Installed Python 3.11.9, created `tools/hunyuan3d/.venv`, cloned `Tencent-Hunyuan/Hunyuan3D-2`, installed PyTorch `2.5.1+cu124` + `torchvision 0.20.1+cu124` + `torchaudio 2.5.1+cu124` + `hy3dgen 2.0.2` + `diffusers 0.32.2` + `transformers 4.49.0` + `accelerate 1.3.0` + prebuilt Windows `custom_rasterizer-0.1.0+torch251.cuda124-cp311`, compiled `differentiable_renderer/mesh_processor.cp311-win_amd64.pyd` with Visual Studio 2026 C++ with 0 warnings/errors, verified full CUDA RTX 3060 + Shape + Paint + Rasterizer + Mesh Processor stack, added `tools/hunyuan3d/generate_asset.py`, `tools/hunyuan3d/setup_hunyuan3d.ps1`, `tools/hunyuan3d/README.md` & `.gitignore` entries, and provided official Blender Lab MCP connection instructions)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `46 chars` / `8 words` (`~12 est. input tokens`)
+
+#### Exact Prompt
+```text
+lets go with a Hunyuan3D-2 setup, and blender mcp
+```
+
+#### Assistant Response
+```text
+### 1. Local Hunyuan3D-2 Setup (Complete & Verified on RTX 3060 12 GB)
+Installed and verified the full local **Tencent Hunyuan3D-2** Image-to-3D pipeline inside `tools/hunyuan3d/`:
+
+- **Runtime & CUDA Stack Verified**:
+  - **Python 3.11.9** isolated virtual environment (`tools/hunyuan3d/.venv`) with **PyTorch `2.5.1+cu124`**, `diffusers 0.32.2`, `transformers 4.49.0`, `accelerate 1.3.0`, `trimesh`, `pymeshlab`, `xatlas`, `rembg`, and `hy3dgen 2.0.2`.
+  - Installed the prebuilt Windows `custom_rasterizer-0.1.0+torch251.cuda124-cp311` wheel and compiled the C++ `mesh_processor.cp311-win_amd64.pyd` extension directly with Visual Studio 2026 (`0` warnings, `0` errors).
+  - End-to-end CUDA & import check passed cleanly: `PyTorch: 2.5.1+cu124 | CUDA: True | GPU: NVIDIA GeForce RTX 3060 | diffusers torch: True | transformers torch: True | CUDA tensor test: True`.
+- **GTIP Pipeline Scripts Added** (all heavy `.venv/`, cloned repo, `.whl`, and downloaded HuggingFace caches excluded via `.gitignore`):
+  - `tools/hunyuan3d/generate_asset.py` — Sequential **12 GB Low-VRAM** CLI (`BackgroundRemover` → Stage 1 Shape DiT → VRAM flush → `FloaterRemover`/`DegenerateFaceRemover`/`FaceReducer` → Stage 2 multi-view Paint → GTIP orientation/scale normalization → `.glb`). Also supports `--no-texture` fast previews and `--paint-mesh` to AI-texture an existing mesh.
+  - `tools/hunyuan3d/setup_hunyuan3d.ps1` — Repeatable setup script for recreating the exact environment.
+  - `tools/hunyuan3d/README.md` — Quick-start commands for generating vehicles, props, creatures, or repainting meshes.
+
+### 2. Blender MCP Connection
+Blender is not currently connected. To finish connecting it:
+1. Open **Blender** (or install/update it from https://www.blender.org/download/).
+2. Make sure the official **Blender Lab MCP** add-on (https://www.blender.org/lab/mcp-server/) is enabled and started.
+3. Let me know once it's running (Antigravity handles the client configuration automatically) — then we can generate our first Hero Asset concept image, synthesize the 3D `.glb` locally with Hunyuan3D-2 on your RTX 3060, and refine/export it straight into GTIP through Blender!
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

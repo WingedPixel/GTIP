@@ -24,3 +24,13 @@ Release/
 gtip_runtime.log
 *.log
 bug_reports/
+
+# Local Hunyuan3D-2 runtime, venv, cloned repo & downloaded model caches
+tools/hunyuan3d/.venv/
+tools/hunyuan3d/Hunyuan3D-2/
+tools/hunyuan3d/cache/
+tools/hunyuan3d/output/
+tools/hunyuan3d/concepts/
+tools/hunyuan3d/*.whl
+__pycache__/
+*.pyc
