@@ -2556,6 +2556,34 @@ Generated, polished, and integrated the **Hero Sports Car** (`assets/vehicles/sp
 
 ---
 
+### Prompt #74 — Fix Hero Sports Car Proportions (Uniform Scale) & Forward (+Z) Orientation in Blender 5.3.1
+- **Timestamp (Start)**: `2026-12-27T17:24:40-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-27T17:28:30-05:00`
+- **Duration**: `~3m 50s` (Diagnosed root cause in Blender 5.3.1: `import_scene.gltf` parent transform left the car's long axis along X before non-uniform X/Y scaling, squishing length into width and leaving it rotated 90°/skewed; fixed by baking world matrix directly into mesh vertices & unparenting cleanly, running exact 2D PCA alignment onto Blender Y [`+269.45°`], verifying the lower aerodynamic front nose points strictly to Blender `-Y` [= glTF `+Z` forward, `0.437m` nose mean Z vs `0.554m` tail mean Z], applying 100% uniform scaling to `4.60m` length [`2.566m × 4.596m × 1.261m`], leveling all 4 tires flat to `Z=0`, and re-exporting `assets/vehicles/sports_car.glb`; visually verified both the Front 3/4 Blender render `blender_sports_car_verified.png` and live GTIP street screenshot `glb_hero_spawn.png`, passed 6/6 headless Vulkan validation with `ValErrors=0`/`ValWarnings=0`, updated `PROMPT.md`, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `47 chars` / `8 words` (`~12 est. input tokens`)
+
+#### Exact Prompt
+```text
+the car is squished and pointing the wrong direction
+```
+
+#### Assistant Response
+```text
+Fixed both the squished proportions and orientation on [sports_car.glb](file:///c:/Projects/GTIP/assets/vehicles/sports_car.glb) in **Blender 5.3.1**:
+
+- **Root Cause**: The glTF importer placed a rotation on the imported root node so our earlier non-uniform X/Y scaling squished the car's 4.6m length into its width and left it facing the wrong axis.
+- **Exact Fix in Blender 5.3.1**:
+  - Re-imported `hero_sports_car_raw.glb`, baked the world transform directly into mesh vertices (`car.data.transform(mw)`), unparented cleanly, and welded the 4,906 UV-seam vertices.
+  - Ran **2D PCA alignment** on horizontal vertices to align the car's true centerline strictly along Blender's Y axis (`269.45°`), then verified and flipped so the lower aerodynamic front nose (`mean Z = 0.437m` vs rear deck `0.554m`) points strictly along **Blender `-Y` (= glTF `+Z` forward in GTIP)**.
+  - Applied **100% uniform scaling** (`4.60m` length — zero squishing or shearing), leveled all 4 tires flat to `Z = 0.00`, preserved the smooth manifold normals & 2048×2048 PBR ORM + Clearcoat material, and re-exported `assets/vehicles/sports_car.glb`.
+- **Visual & Vulkan Verification**:
+  - Visually confirmed the Front 3/4 nose/headlights in Blender (`blender_sports_car_verified.png`) and confirmed live in GTIP (`glb_hero_spawn.png`) that the un-squished supercar sits flat on all 4 tires facing forward straight down the Downtown avenue.
+  - Passed **6/6 headless Vulkan validation scenarios** (`ValErrors=0`, `ValWarnings=0`).
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build
