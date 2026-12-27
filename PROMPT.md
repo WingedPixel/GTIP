@@ -2310,6 +2310,37 @@ If you'd like to try either of the integrated workflows directly inside Antigrav
 
 ---
 
+### Prompt #66 — Comparison: Tencent Hunyuan3D-2 vs Microsoft TRELLIS
+- **Timestamp (Start)**: `2026-12-26T23:09:46-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-26T23:10:45-05:00`
+- **Duration**: `~59s` (advisory technical comparison tailored to RTX 3060 12 GB + Apache-2.0 GTIP repo)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `56 chars` / `8 words` (`~14 est. input tokens`)
+
+#### Exact Prompt
+```text
+whats the difference between Hunyuan3D-2 and Microsoft TRELLIS
+```
+
+#### Assistant Response
+```text
+Both **Tencent Hunyuan3D-2 (2.0 / 2.1)** and **Microsoft TRELLIS (v1 / TRELLIS.2)** are leading open-weights **Image-to-3D → `.glb`** generators, but they take very different architectural approaches — and have important trade-offs for your **RTX 3060 (12 GB VRAM)** and **Apache-2.0 GTIP repo**:
+
+| Dimension | Tencent Hunyuan3D-2 / 2.1 | Microsoft TRELLIS / TRELLIS.2 |
+| --- | --- | --- |
+| **Architecture** | **Decoupled 2-stage**: Stage 1 generates clean untextured geometry (`DiT`), Stage 2 paints multi-view textures (`Paint`). | **Unified Structured Latent** (`SLAT` in v1, `O-Voxel` in TRELLIS.2): encodes geometry + materials together, decoding to `.glb` mesh, 3D Gaussians, or NeRF. |
+| **Geometry & Detail** | Very smooth, clean watertight meshes — great for **organic assets** (characters, animals, dragons) and clean silhouettes. | Excels at **sharp hard-surface details, thin/open geometry, and glass/cutouts** (great for cars, windshields, grilles, spoilers, props). |
+| **PBR Texturing** | High-res textures (2.1 adds PBR metallic/roughness); **unique bonus**: because Stage 2 is decoupled, you can feed *your own* clean mesh (e.g. from Blender) just to AI-texture it! | **Native full PBR** straight into `.glb` (BaseColor, Roughness, Metallic, Opacity in TRELLIS.2) baked directly from the 3D latent. |
+| **VRAM (Your RTX 3060 12 GB)** | **12 GB friendly**: Shape uses ~6 GB; full Shape + Texture fits in **12 GB** (especially with sequential offload or Turbo/mini variants). | **Tighter on 12 GB**: TRELLIS v1 runs on 12–16 GB with low-VRAM offload; **TRELLIS.2 (4B)** officially targets **24 GB** and needs quantized/offloaded wrappers on 12 GB (slower). |
+| **License (Repo Compatibility)** | **Tencent Community License** (open-weight, free for research & most commercial use, but has custom clauses/regional & scale terms). | **MIT License** (code & weights) — 100% compatible with GTIP's Apache-2.0 open-source repo with zero strings attached. |
+
+### Bottom Line for GTIP
+- **Pick Hunyuan3D-2 / 2.1** if you want the **smoothest out-of-the-box speed on your RTX 3060 (12 GB)**, cleaner organic shapes (humans, animals, dragon), or the ability to **AI-paint existing meshes** we already sculpted.
+- **Pick Microsoft TRELLIS / TRELLIS.2** if you want **strictly permissive MIT licensing** for your public GitHub repo and **crisp hard-surface + native PBR `.glb` output** (especially vehicles, weapons, and props — using TRELLIS v1 or a low-VRAM TRELLIS.2 build on 12 GB).
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build
