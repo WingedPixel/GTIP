@@ -2222,7 +2222,7 @@ void GameWorld::spawnInitialWorldEntities() {
             {  44.0f,  -40.0f}, // Midtown East Plaza
             {-136.0f,  -62.0f}, // Emerald Central Park
             {-152.0f,  -84.0f}, // Emerald Central Park West Lawn
-            {-108.0f, -158.0f}, // Academy School Courtyard
+            { 384.0f,  488.0f}, // Suburban Island Academy School Courtyard
             { -36.0f, -152.0f}, // Grand Royal Hotel Plaza
             {  36.0f, -152.0f}, // General Hospital Plaza
             { 228.0f,  -92.0f}, // Zoo South Entrance

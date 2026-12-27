@@ -2141,6 +2141,29 @@ Added a **Sci-Fi Pulse Laser Gun** on weapon slot **`[5]`** (also selectable via
 
 ---
 
+### Prompt #61 — Relocate Academy School to the Suburban Island
+- **Timestamp (Start)**: `2026-12-26T20:57:00-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-26T21:00:30-05:00`
+- **Duration**: `~3m 30s` (Relocated Grand Theft City Academy School, its playground swing-set, flagpole, yellow school bus, framing blossom/oak trees, ~20 school kids & schoolyard sloth from Downtown North Ave `bx=-2, bz=-3` to the heart of the South Beach suburban island at `(384, 466)` nestled cleanly inside the winding island loop road across the Twin Coastal Arch Bridges; restored the Downtown North Ave block to regular skyline buildings; verified 0-warning/0-error Release x64 build, 6/6 headless Vulkan validation PASS with `ValErrors=0`/`ValWarnings=0`, visually verified `island_school.png`, updated `PROMPT.md`, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `43 chars` / `9 words` (`~11 est. input tokens`)
+
+#### Exact Prompt
+```text
+put the school in the suburbs on the island
+```
+
+#### Assistant Response
+```text
+Moved **Grand Theft City Academy School** out of Downtown and into the heart of the **suburban island** (`(384, 466)`, across the Twin Coastal Arch Bridges inside the winding South Beach island loop road) in `src/world/city.cpp` and `src/game/game_world.cpp`:
+
+- **Island Suburbs Campus (`(384, 466)`, bright school-bus yellow `S` minimap square)**: Carved a flat campus terrace blended smoothly into the rolling suburban island hills before outskirt villa placement (so suburban homes ring the winding loop road around the school with zero overlap), complete with the walk-in red-brick schoolhouse, furnished classrooms, playground swing-set, flagpole, pink blossom & oak trees, parked yellow School Bus, ~20 school kids, and schoolyard sloth.
+- **Restored Downtown Block**: Freed Downtown North Ave (`bx = -2, bz = -3`) back to standard Downtown skyline buildings.
+- **Build & Validation**: Compiled cleanly (`0` warnings, `0` errors), passed **6/6 headless Vulkan validation scenarios** (`city_clear` `189.7 FPS`, `ocean_waves` `252.4 FPS`, `rainy_city` `153.6 FPS`, `wire_overlay` `206.1 FPS`, `rvt_pages` `190.2 FPS`, `debug_dropdown` `194.3 FPS`; `ValErrors=0`, `ValWarnings=0`), and visually verified `island_school.png`.
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

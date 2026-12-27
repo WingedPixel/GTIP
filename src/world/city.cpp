@@ -3020,68 +3020,6 @@ void CityWorld::generate(uint32_t seed) {
             }
 
             // =================================================================
-            // GRAND THEFT CITY ACADEMY SCHOOL (Downtown North Ave: bx=-2, bz=-3!)
-            //   Walk-in red-brick & limestone schoolhouse with rooftop bell tower,
-            //   furnished classrooms (desks & chalkboards), playground & kids!
-            // =================================================================
-            if (bx == -2 && bz == -3) {
-                float sW = 38.0f, sH = 16.0f, sD = 24.0f;
-                float sCx = cx, sCz = cz - 3.0f; // (-108.0, -183.0)
-                float hS = sampleHeightGridBilinear(m_heightmap, cx, cz + 28.0f);
-                float hN = sampleHeightGridBilinear(m_heightmap, cx, cz - 28.0f);
-                float hW_road = sampleHeightGridBilinear(m_heightmap, cx - 28.0f, cz);
-                float hE_road = sampleHeightGridBilinear(m_heightmap, cx + 28.0f, cz);
-                float sPadY = std::max(GROUND_LEVEL + 0.15f, 0.45f * hS + 0.20f * hW_road + 0.20f * hE_road + 0.15f * hN);
-
-                m_carvedPads.push_back(BuildingPad{cx, cz, 23.5f, 23.5f, 0.0f, sPadY, 3.5f, kBiomeUrban});
-
-                PendingBuilding scb;
-                scb.mesh = MeshID::SchoolBuilding;
-                scb.cx = sCx; scb.cz = sCz; scb.padY = sPadY;
-                scb.yaw = 0.0f; // Faces South (+Z) toward Emerald Central Park!
-                scb.w = sW; scb.h = sH; scb.d = sD;
-                scb.tint = {0.98f, 0.95f, 0.90f};
-                scb.mat = MaterialType::BrickFacade;
-                scb.rough = 0.62f; scb.metal = 0.05f; scb.emissive = 0.35f;
-                scb.dist = DistrictType::Downtown;
-                scb.colliderScale = 0.485f;
-                pendingBuildings.push_back(scb);
-
-                m_school.valid = true;
-                m_school.center = {sCx, sPadY, sCz};
-                m_school.doorPos = {sCx, sPadY, sCz + sD * 0.5f + 2.5f};
-                m_school.courtyardPos = {sCx, sPadY, sCz + sD * 0.5f + 8.0f};
-                m_school.padY = sPadY;
-                m_school.halfW = sW * 0.5f;
-                m_school.halfD = sD * 0.5f;
-                m_school.kidSpawns = {
-                    // Inside left & right furnished school classrooms
-                    {sCx - 10.0f, sPadY, sCz + 1.5f},
-                    {sCx - 6.0f,  sPadY, sCz - 1.5f},
-                    {sCx + 6.0f,  sPadY, sCz + 1.5f},
-                    {sCx + 10.0f, sPadY, sCz - 1.5f},
-                    {sCx,         sPadY, sCz + 3.5f},
-                    // Sunny front schoolyard & playground!
-                    {sCx - 12.0f, sPadY, sCz + 15.5f},
-                    {sCx - 7.5f,  sPadY, sCz + 17.5f},
-                    {sCx - 2.5f,  sPadY, sCz + 16.5f},
-                    {sCx + 3.0f,  sPadY, sCz + 16.5f},
-                    {sCx + 8.5f,  sPadY, sCz + 17.5f},
-                    {sCx + 13.0f, sPadY, sCz + 15.5f},
-                    {sCx - 9.0f,  sPadY, sCz + 20.0f},
-                    {sCx + 9.0f,  sPadY, sCz + 20.0f}
-                };
-
-                queueTree(sCx - 19.5f, sCz + 16.5f, 1.05f);
-                queueTree(sCx + 19.5f, sCz + 16.5f, 1.05f);
-                queueBush(sCx - 16.0f, sCz + 13.5f, 0.90f);
-                queueBush(sCx + 16.0f, sCz + 13.5f, 0.90f);
-                queueBench(sCx - 13.5f, sCz + 20.0f, 0.0f);
-                queueBench(sCx + 13.5f, sCz + 20.0f, 0.0f);
-                continue;
-            }
-
-            // =================================================================
             // 4 WALK-IN ENTERABLE GUARDED BUILDINGS (Open Front Door + Interior Vault + Armed Guards!)
             // =================================================================
             const char* enterableName = nullptr;
@@ -3529,6 +3467,67 @@ void CityWorld::generate(uint32_t seed) {
             sc.halfD    = 13.0f;
             m_seaCaves.push_back(sc);
         }
+    }
+
+    {
+        // 4. Grand Theft City Island Academy School in the Heart of the Suburban Island (384, 466)!
+        //    Nestled cleanly inside the winding South Beach suburban island loop road across the Twin Arch Bridges!
+        const float sW = 38.0f, sH = 16.0f, sD = 24.0f;
+        const float sCx = 384.0f, sCz = 466.0f;
+        const float natH = sampleHeightGridBilinear(m_heightmap, sCx, sCz);
+        const float hRoadS = sampleHeightGridBilinear(m_heightmap, 384.0f, 526.0f);
+        const float hRoadN = sampleHeightGridBilinear(m_heightmap, 360.0f, 412.0f);
+        const float sPadY = std::max(GROUND_LEVEL + 1.2f, 0.55f * natH + 0.25f * hRoadS + 0.20f * hRoadN);
+
+        // Wide green suburban school campus & paved front courtyard (carved BEFORE Phase 3B outskirt houses!)
+        m_carvedPads.push_back(BuildingPad{sCx, sCz + 6.0f, 28.0f, 26.0f, 0.0f, sPadY, 12.0f, kBiomeUrban});
+
+        PendingBuilding scb;
+        scb.mesh = MeshID::SchoolBuilding;
+        scb.cx = sCx; scb.cz = sCz; scb.padY = sPadY;
+        scb.yaw = 0.0f; // Faces South (+Z) toward the suburban island boulevard & ocean!
+        scb.w = sW; scb.h = sH; scb.d = sD;
+        scb.tint = {0.98f, 0.95f, 0.90f};
+        scb.mat = MaterialType::BrickFacade;
+        scb.rough = 0.62f; scb.metal = 0.05f; scb.emissive = 0.35f;
+        scb.dist = DistrictType::ResidentialHills;
+        scb.colliderScale = 0.485f;
+        pendingBuildings.push_back(scb);
+
+        m_school.valid = true;
+        m_school.center = {sCx, sPadY, sCz};
+        m_school.doorPos = {sCx, sPadY, sCz + sD * 0.5f + 2.5f};
+        m_school.courtyardPos = {sCx, sPadY, sCz + sD * 0.5f + 8.5f};
+        m_school.padY = sPadY;
+        m_school.halfW = sW * 0.5f;
+        m_school.halfD = sD * 0.5f;
+        m_school.kidSpawns = {
+            // Inside left & right furnished school classrooms
+            {sCx - 10.0f, sPadY, sCz + 1.5f},
+            {sCx - 6.0f,  sPadY, sCz - 1.5f},
+            {sCx + 6.0f,  sPadY, sCz + 1.5f},
+            {sCx + 10.0f, sPadY, sCz - 1.5f},
+            {sCx,         sPadY, sCz + 3.5f},
+            // Sunny front suburban schoolyard & playground!
+            {sCx - 12.0f, sPadY, sCz + 15.5f},
+            {sCx - 7.5f,  sPadY, sCz + 17.5f},
+            {sCx - 2.5f,  sPadY, sCz + 16.5f},
+            {sCx + 3.0f,  sPadY, sCz + 16.5f},
+            {sCx + 8.5f,  sPadY, sCz + 17.5f},
+            {sCx + 13.0f, sPadY, sCz + 15.5f},
+            {sCx - 9.0f,  sPadY, sCz + 20.0f},
+            {sCx + 9.0f,  sPadY, sCz + 20.0f}
+        };
+
+        // Framing suburban trees, hedges & campus benches around the island schoolyard
+        queueTree(sCx - 21.0f, sCz + 17.0f, 1.08f);
+        queueTree(sCx + 21.0f, sCz + 17.0f, 1.08f);
+        queueTreeKind(PendingProp::Kind::Blossom, sCx - 23.0f, sCz - 10.0f, 1.02f, 0);
+        queueTreeKind(PendingProp::Kind::Blossom, sCx + 23.0f, sCz - 10.0f, 1.02f, 0);
+        queueBush(sCx - 16.0f, sCz + 13.5f, 0.90f);
+        queueBush(sCx + 16.0f, sCz + 13.5f, 0.90f);
+        queueBench(sCx - 13.5f, sCz + 20.5f, 0.0f);
+        queueBench(sCx + 13.5f, sCz + 20.5f, 0.0f);
     }
 
     // ------------------------------------------------------------------------
