@@ -139,6 +139,7 @@ enum class MeshID : uint32_t {
     Fireball,
     CaveBat,
     GraveyardGhost,
+    SlidingDoorPanel,
     WaterGrid,
     TerrainPatch,
     DecalCube,

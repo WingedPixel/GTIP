@@ -271,6 +271,18 @@ struct StoreLocation {
     int wantedStarsOnRob = 3;
 };
 
+struct AutomaticDoorInfo {
+    Vec3 center{};                  // World center of doorway bottom threshold at door centerline Z
+    float yaw = 0.0f;               // Building facingYaw (+Z outward normal, +X slide axis)
+    float halfWidth = 2.0f;         // Half of doorway clear opening width (each leaf width = halfWidth)
+    float height = 3.2f;            // Exact doorway opening height (floorTopY -> doorTopY)
+    float thickness = 0.11f;        // Sliding glass leaf thickness
+    float sensorOffsetZ = 0.35f;    // Distance from door centerline to exterior facade lintel
+    Vec3 frameColor{0.82f, 0.85f, 0.88f};
+    int32_t destructibleIdx = -1;   // Linked DestructibleBuilding index (-1 if indestructible)
+    uint8_t style = 0;              // 0=Store, 1=Bank/Vault, 2=Hotel, 3=Hospital, 4=Police/School
+};
+
 struct TrafficSignalMount {
     int nodeIndex = 0;
     Vec3 redBulbPos;
@@ -470,6 +482,7 @@ public:
     const std::vector<Vec3>& parkedCarSpawns() const { return m_parkedCarSpawns; }
     const std::vector<Vec3>& pedSpawnPoints() const { return m_pedSpawnPoints; }
     const std::vector<StoreLocation>& stores() const { return m_stores; }
+    const std::vector<AutomaticDoorInfo>& automaticDoors() const { return m_automaticDoors; }
     const std::vector<EnterableBuildingInfo>& enterableBuildings() const { return m_enterableBuildings; }
     const std::vector<AnimalSpawn>& animalSpawns() const { return m_animalSpawns; }
     const std::vector<SquirrelSpawn>& squirrelSpawns() const { return m_squirrelSpawns; }
@@ -508,6 +521,7 @@ private:
     std::vector<Vec3> m_parkedCarSpawns;
     std::vector<Vec3> m_pedSpawnPoints;
     std::vector<StoreLocation> m_stores;
+    std::vector<AutomaticDoorInfo> m_automaticDoors;
     std::vector<EnterableBuildingInfo> m_enterableBuildings;
     std::vector<AnimalSpawn> m_animalSpawns;
     std::vector<SquirrelSpawn> m_squirrelSpawns;

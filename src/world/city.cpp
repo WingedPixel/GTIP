@@ -2494,6 +2494,7 @@ void CityWorld::generate(uint32_t seed) {
     m_parkedCarSpawns.clear();
     m_pedSpawnPoints.clear();
     m_stores.clear();
+    m_automaticDoors.clear();
     m_trafficSignals.clear();
     m_trafficSignalDisabled.clear();
     m_destructibleBuildings.clear();
@@ -4917,6 +4918,19 @@ void CityWorld::generate(uint32_t seed) {
         vaultLoc.maxLoot          = 40000;
         vaultLoc.wantedStarsOnRob = 4;
         m_stores.push_back(vaultLoc);
+
+        // Register Grand Automatic Bi-Parting Glass Sliding Doors at the Vault Hall front entrance!
+        AutomaticDoorInfo hallDoor{};
+        hallDoor.center          = {eh.cx, hallFloorTopY, eh.cz + hd - wallT * 0.5f};
+        hallDoor.yaw             = 0.0f;
+        hallDoor.halfWidth       = doorHalfW;
+        hallDoor.height          = std::max(2.6f, eh.h * 0.48f - (hallFloorTopY - eh.padY));
+        hallDoor.thickness       = 0.13f;
+        hallDoor.sensorOffsetZ   = wallT * 0.5f + 0.05f;
+        hallDoor.frameColor      = {0.88f, 0.74f, 0.34f}; // Brushed bank gold-bronze frame
+        hallDoor.destructibleIdx = -1;
+        hallDoor.style           = 1;
+        m_automaticDoors.push_back(hallDoor);
     }
 
     for (const auto& b : pendingBuildings) {
@@ -4998,7 +5012,95 @@ void CityWorld::generate(uint32_t seed) {
             db.pointValue = 1000;
         }
         db.health = db.maxHealth;
+        const int32_t thisDestructibleIdx = static_cast<int32_t>(m_destructibleBuildings.size());
         m_destructibleBuildings.push_back(db);
+
+        // Register Automatic Bi-Parting Sliding Glass Doors for Stores, Banks, Hotel & Casino, Hospital, Police HQ & School!
+        {
+            bool hasAutoDoor = false;
+            float extMaxZ = 0.0f, inMaxZ = 0.0f, doorHW = 0.16f, floorTopNorm = 0.0028f, doorTopNorm = 0.32f;
+            Vec3 frameCol{0.82f, 0.85f, 0.88f};
+            uint8_t doorStyle = 0;
+
+            auto fillGroundDoor = [&](float ez, float gz, float gx0, float gx1, float gz0, float ceilY, float dhw) {
+                const float wt = std::min(0.022f, std::min(gx1 - gx0, gz - gz0) * 0.045f);
+                const float lintelH = std::min(0.016f, ceilY * 0.12f);
+                extMaxZ      = ez;
+                inMaxZ       = gz - wt;
+                doorHW       = dhw;
+                floorTopNorm = std::min(0.0028f, ceilY * 0.020f);
+                doorTopNorm  = ceilY - lintelH;
+            };
+
+            switch (b.mesh) {
+                case MeshID::BankBuilding:
+                    fillGroundDoor(0.26f, 0.24f, -0.440f, 0.440f, -0.430f, 0.340f, 0.16f);
+                    frameCol = {0.88f, 0.74f, 0.34f}; // Classic bank bronze-gold
+                    doorStyle = 1;
+                    hasAutoDoor = true;
+                    break;
+                case MeshID::JewelryStore:
+                    fillGroundDoor(0.42f, 0.40f, -0.460f, 0.460f, -0.440f, 0.340f, 0.16f);
+                    frameCol = {0.93f, 0.86f, 0.66f}; // Champagne gold luxury boutique
+                    doorStyle = 0;
+                    hasAutoDoor = true;
+                    break;
+                case MeshID::CornerStore:
+                    fillGroundDoor(0.44f, 0.42f, -0.460f, 0.460f, -0.440f, 0.340f, 0.16f);
+                    frameCol = {0.82f, 0.86f, 0.90f}; // Brushed commercial aluminum
+                    doorStyle = 0;
+                    hasAutoDoor = true;
+                    break;
+                case MeshID::HotelCasino:
+                    extMaxZ = 0.48f; inMaxZ = 0.456f; doorHW = 0.17f;
+                    floorTopNorm = 0.0025f; doorTopNorm = 0.111f;
+                    frameCol = {0.96f, 0.80f, 0.32f}; // Opulent Art-Deco Hotel gold
+                    doorStyle = 2;
+                    hasAutoDoor = true;
+                    break;
+                case MeshID::Hospital:
+                    fillGroundDoor(0.36f, 0.34f, -0.460f, 0.460f, -0.440f, 0.300f, 0.16f);
+                    frameCol = {0.68f, 0.88f, 0.92f}; // Clinical ER teal-chrome
+                    doorStyle = 3;
+                    hasAutoDoor = true;
+                    break;
+                case MeshID::PoliceStation:
+                    fillGroundDoor(0.42f, 0.40f, -0.460f, 0.460f, -0.440f, 0.300f, 0.15f);
+                    frameCol = {0.42f, 0.48f, 0.56f}; // Dark brushed precinct steel
+                    doorStyle = 4;
+                    hasAutoDoor = true;
+                    break;
+                case MeshID::SchoolBuilding:
+                    extMaxZ = 0.48f; inMaxZ = 0.454f; doorHW = 0.16f;
+                    floorTopNorm = 0.0075f; doorTopNorm = 0.404f;
+                    frameCol = {0.78f, 0.82f, 0.86f}; // Architectural aluminum
+                    doorStyle = 4;
+                    hasAutoDoor = true;
+                    break;
+                default:
+                    break;
+            }
+
+            if (hasAutoDoor) {
+                const float localDoorZ = 0.5f * (inMaxZ + extMaxZ) * b.d;
+                const float c = std::cos(b.yaw);
+                const float s = std::sin(b.yaw);
+                const float doorFloorY = b.padY + floorTopNorm * b.h;
+                const float doorTopY   = b.padY + doorTopNorm * b.h;
+
+                AutomaticDoorInfo ad{};
+                ad.center          = {b.cx + s * localDoorZ, doorFloorY, b.cz + c * localDoorZ};
+                ad.yaw             = b.yaw;
+                ad.halfWidth       = doorHW * b.w;
+                ad.height          = std::max(2.3f, doorTopY - doorFloorY);
+                ad.thickness       = 0.11f;
+                ad.sensorOffsetZ   = (extMaxZ * b.d - localDoorZ) + 0.05f;
+                ad.frameColor      = frameCol;
+                ad.destructibleIdx = thisDestructibleIdx;
+                ad.style           = doorStyle;
+                m_automaticDoors.push_back(ad);
+            }
+        }
 
         // Helper: attach all lighted neon signs, beacons, lamps & interior props to this DestructibleBuilding
         // so destroying the building cleanly collapses & extinguishes every sign (zero floating lighted signs!)

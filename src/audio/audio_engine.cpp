@@ -44,7 +44,9 @@ enum class SoundKind : uint8_t {
     MissileLaunch = 8,
     BuildingCollapse = 9,
     BombDrop = 10,
-    LaserZap = 11
+    LaserZap = 11,
+    SlidingDoorOpen = 12,
+    SlidingDoorClose = 13
 };
 
 struct SoundEvent {
@@ -259,6 +261,12 @@ struct AudioEngine::Impl {
             case SoundKind::LaserZap:
                 v.duration = 0.24f;
                 break;
+            case SoundKind::SlidingDoorOpen:
+                v.duration = 0.42f;
+                break;
+            case SoundKind::SlidingDoorClose:
+                v.duration = 0.34f;
+                break;
         }
     }
 
@@ -442,6 +450,35 @@ struct AudioEngine::Impl {
                 const float core = std::sin(v.phaseA * kTwoPi) * 0.72f + std::sin(v.phaseB * kTwoPi) * 0.34f;
                 const float crack = n * std::exp(-t * 95.0f) * 0.42f;
                 s = softClip((core * env + crack) * 1.35f) * 0.54f;
+                break;
+            }
+            case SoundKind::SlidingDoorOpen: {
+                // Smooth commercial automatic glass door pneumatic rail glide + gentle subtle chime
+                const float env = clampfAudio(t * 16.0f, 0.0f, 1.0f) * std::exp(-std::max(0.0f, t - 0.14f) * 8.5f);
+                const float fc = 0.055f + 0.045f * clampfAudio(t / 0.35f, 0.0f, 1.0f);
+                v.bpLow  += fc * v.bpBand;
+                const float hp = n - v.bpLow - 0.42f * v.bpBand;
+                v.bpBand += fc * hp;
+                // Gentle electric track hum + soft retail chime ping
+                v.phaseA += 145.0f * kInvSampleRate;
+                if (v.phaseA >= 1.0f) v.phaseA -= 1.0f;
+                v.phaseB += ((t < 0.09f) ? 880.0f : 1174.66f) * kInvSampleRate;
+                if (v.phaseB >= 1.0f) v.phaseB -= 1.0f;
+                const float chimeEnv = std::exp(-t * 14.0f) * 0.11f;
+                const float glide = (v.bpBand * 0.48f + std::sin(v.phaseA * kTwoPi) * 0.09f) * env;
+                s = (glide + std::sin(v.phaseB * kTwoPi) * chimeEnv) * 0.42f;
+                break;
+            }
+            case SoundKind::SlidingDoorClose: {
+                // Quiet damped pneumatic rail closing glide (no chime)
+                const float env = clampfAudio(t * 14.0f, 0.0f, 1.0f) * std::exp(-std::max(0.0f, t - 0.10f) * 9.5f);
+                const float fc = 0.080f - 0.035f * clampfAudio(t / 0.32f, 0.0f, 1.0f);
+                v.bpLow  += fc * v.bpBand;
+                const float hp = n - v.bpLow - 0.45f * v.bpBand;
+                v.bpBand += fc * hp;
+                v.phaseA += 120.0f * kInvSampleRate;
+                if (v.phaseA >= 1.0f) v.phaseA -= 1.0f;
+                s = (v.bpBand * 0.42f + std::sin(v.phaseA * kTwoPi) * 0.07f) * env * 0.36f;
                 break;
             }
         }
@@ -926,6 +963,11 @@ void AudioEngine::playTireScreech(float intensity) {
 void AudioEngine::playThunder(float intensity) {
     if (!m_impl || !m_impl->deviceOpen) return;
     m_impl->pushEvent(SoundKind::Thunder, intensity);
+}
+
+void AudioEngine::playSlidingDoor(bool opening) {
+    if (!m_impl || !m_impl->deviceOpen) return;
+    m_impl->pushEvent(opening ? SoundKind::SlidingDoorOpen : SoundKind::SlidingDoorClose, opening ? 0.85f : 0.72f);
 }
 
 } // namespace gtip

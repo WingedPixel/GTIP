@@ -33,6 +33,7 @@ public:
     void playBuildingCollapse();
     void playTireScreech(float intensity);
     void playThunder(float intensity = 1.0f);
+    void playSlidingDoor(bool opening);
 
 private:
     struct Impl;

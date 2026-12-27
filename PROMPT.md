@@ -2622,6 +2622,40 @@ Rebuilt the **Hero Sports Car** ([sports_car.glb](file:///c:/Projects/GTIP/asset
 
 ---
 
+### Prompt #76 — Automatic Motion-Sensor Bi-Parting Sliding Glass Doors for Stores, Hotel & Casino, Banks & Civic Entrances
+- **Timestamp (Start)**: `2026-12-27T18:05:13-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-27T18:15:30-05:00`
+- **Duration**: `~10m 17s` (Added `MeshID::SlidingDoorPanel` commercial bi-parting architectural glass door leaf in `src/world/mesh_generator.cpp` with 4 per-part PBR materials via `MaterialType::CarPaint` — anodized metallic frame tinted per venue, mirror-gloss reflective tinted safety glass, matte black neoprene weather-strip edge gaskets, and brushed chrome push-bars/handles/roller rail; added `AutomaticDoorInfo` in `src/world/city.h` & `src/world/city.cpp` registering millimeter-accurate pocket sliding doors across all 12 stores [Banks, Jewelry Stores, Corner Stores], Grand Royal Hotel & Casino, Enterable Bank Vault Halls, Hospital ER, Police HQ, and School; implemented oriented proximity motion-sensor detection for the player, pedestrians, guards, casino guests, and police officers, smooth S-curve bi-parting wall-pocket retraction with TAA `prevModel` motion vectors, overhead infrared sensor housing with live amber-to-green LED status indicator, closed-door OBB collision, and building-collapse linkage in `src/game/game_world.h` & `src/game/game_world.cpp`; synthesized pneumatic rail glide + soft retail chime audio in `src/audio/audio_engine.h` & `src/audio/audio_engine.cpp`; built Release x64 with 0 warnings/0 errors, visually verified close-ups of both Federal IP Reserve Bank and Grand Royal Hotel & Casino entrances, passed 6/6 headless Vulkan validation at `169.3–252.3 FPS` with `ValErrors=0` / `ValWarnings=0`, updated `PROMPT.md`, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `72 chars` / `12 words` (`~18 est. input tokens`)
+
+#### Exact Prompt
+```text
+the stores like the hotel and banks should have automatic sliding doors.
+```
+
+#### Assistant Response
+```text
+Added physical, motion-sensor **automatic bi-parting sliding glass doors** across GTIP's stores, banks, hotel & casino, and civic entrances:
+
+1. **Multi-Material Commercial Sliding Glass Door Mesh** ([types.h](file:///c:/Projects/GTIP/src/core/types.h), [mesh_generator.cpp](file:///c:/Projects/GTIP/src/world/mesh_generator.cpp)):
+   - Built `MeshID::SlidingDoorPanel` (`buildSlidingDoorPanel()`) with four distinct PBR sub-materials via `MaterialType::CarPaint`: anodized metallic perimeter frames/kickplates (venue-tinted), mirror-gloss reflective dark-tinted safety glass panes, matte-black neoprene center weather-strip gaskets & floor sweeps, and brushed-chrome push-bars, eye-level safety stripe, and top hanger carriage.
+2. **Exact Architectural Placement Across All Commercial & Civic Entrances** ([city.h](file:///c:/Projects/GTIP/src/world/city.h), [city.cpp](file:///c:/Projects/GTIP/src/world/city.cpp)):
+   - Registered `AutomaticDoorInfo` fitted to the exact doorway dimensions (`doorHalfW`, `floorTopY -> doorTopY`) and wall-pocket centerlines of all **3 Banks**, **3 Jewelry Stores**, **6 Corner Stores/Markets**, the **Grand Royal Hotel & Casino** (Art-Deco gold frames over the crimson carpet), **Enterable Bank Vault Halls**, **General Hospital ER** (clinical teal-chrome), **Police HQ** (dark brushed steel), and **School**.
+   - Linked every door to its parent `DestructibleBuilding` so destroying a building removes/collapses its doors cleanly.
+3. **Motion Sensors, Smooth Pocket Sliding, Dynamic Collision & Audio** ([game_world.h](file:///c:/Projects/GTIP/src/game/game_world.h), [game_world.cpp](file:///c:/Projects/GTIP/src/game/game_world.cpp), [audio_engine.h](file:///c:/Projects/GTIP/src/audio/audio_engine.h), [audio_engine.cpp](file:///c:/Projects/GTIP/src/audio/audio_engine.cpp)):
+   - **Oriented Motion-Sensor Trigger**: Automatically detects the player on foot/mount (with wider lead-in distance when sprinting so you never snag) as well as approaching pedestrians, guards, casino guests, and police officers; smoothly parts both glass leaves into the flanking wall pockets with cubic S-curve easing, exact `prevModel` TAA motion vectors, a `1.35 s` hold timer, and damped auto-close.
+   - **Overhead Sensor Pod & Live LED**: Mounted a dark anodized infrared sensor housing on every doorway lintel with a live status LED switching from standby amber to bright green while triggered/open.
+   - **Dynamic Door Barrier Collision**: Blocks closed doorways (`openAmount < 0.32`) against vehicles and collisions, then clears seamlessly as the doors part.
+   - **Pneumatic Rail Audio**: Added `AudioEngine::playSlidingDoor(bool opening)` for a subtle pneumatic sliding whoosh + gentle retail sensor chime when nearby doors open/close.
+4. **Build, Visual & Vulkan 1.4 Verification**:
+   - Compiled Release x64 with **0 warnings / 0 errors**.
+   - Visually verified close-up renders of both the **Federal IP Reserve Bank** ([bank_doors_check.png](file:///c:/Projects/GTIP/build/validation/bank_doors_check.png)) and **Grand Royal Hotel & Casino** ([hotel_doors_check2.png](file:///c:/Projects/GTIP/build/validation/hotel_doors_check2.png)) automatic sliding glass doors.
+   - Passed **6/6 headless offscreen Vulkan validation scenarios** (`city_clear` `201.2 FPS`, `ocean_waves` `252.3 FPS`, `rainy_city` `169.3 FPS`, `wire_overlay` `217.3 FPS`, `rvt_pages` `197.9 FPS`, `debug_dropdown` `195.0 FPS`; `ValErrors=0`, `ValWarnings=0`).
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

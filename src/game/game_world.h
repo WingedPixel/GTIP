@@ -591,6 +591,16 @@ private:
     float   m_parkElevT = 0.0f;
     bool    m_playerInParkElevator = false;
 
+    // Automatic Bi-Parting Sliding Glass Doors (Hotel, Banks, Jewelry Stores, Corner Stores, Hospital, Police, School)
+    struct AutomaticDoorState {
+        float openAmount = 0.0f;
+        float prevOpenAmount = 0.0f;
+        float holdTimer = 0.0f;
+        float soundCooldown = 0.0f;
+        bool  sensorActive = false;
+    };
+    std::vector<AutomaticDoorState> m_doorStates;
+
     // Opt-In Express Delivery Mini-Game State (starts ONLY when player presses [E] at Delivery Depot!)
     bool m_deliveryActive = false;
     int m_deliveryDropIdx = 0;
@@ -726,6 +736,8 @@ private:
     void updateBeeHives(float dt);
     void updateFish(float dt);
     void updateParkElevator(float dt, const InputState& input);
+    void updateAutomaticDoors(float dt);
+    bool resolveAutomaticDoorCollision(Vec2& posXZ, float radius, float entityY, Vec2* outNormal = nullptr) const;
     void updateAmusementPark(float dt);
     int  findNearestFairgroundRide(Vec3& outBoardPos, float& outDist) const;
     bool tryBoardOrExitFairgroundRide();

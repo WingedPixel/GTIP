@@ -758,6 +758,7 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
     m_parkElevState = 0;
     m_parkElevT = 0.0f;
     m_playerInParkElevator = false;
+    m_doorStates.assign(m_city ? m_city->automaticDoors().size() : 0u, AutomaticDoorState{});
     m_slotReels[0] = 5; m_slotReels[1] = 5; m_slotReels[2] = 5;
     m_slotFinalReels[0] = 5; m_slotFinalReels[1] = 5; m_slotFinalReels[2] = 5;
     m_slotSpinTimer = 0.0f;
@@ -3196,6 +3197,7 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
     updateBeeHives(dt);
     updateFish(dt);
     updateParkElevator(dt, (casinoSessionActive || m_debugFlyMode || gfx.debugMenuOpen) ? InputState{} : input);
+    updateAutomaticDoors(dt);
     updateAmusementPark(dt);
     updatePoliceSystem(dt);
     rebuildDynamicSpatialGrids();
@@ -4543,10 +4545,11 @@ void GameWorld::updatePlayerOnFoot(float dt, const InputState& input) {
 
     m_playerPos += m_playerVel * dt;
 
-    // Building collision
+    // Building & closed automatic sliding door collision
     Vec2 pxz{m_playerPos.x, m_playerPos.z};
     if (m_city) {
         m_city->resolveCircleCollision(pxz, 0.48f, m_playerPos.y, 1.8f);
+        resolveAutomaticDoorCollision(pxz, 0.48f, m_playerPos.y);
     }
 
     // Soft separation from vehicles on foot
@@ -4785,11 +4788,13 @@ void GameWorld::updateVehiclePhysics(Vehicle& v, float dt, float throttle, float
     // Integrate position
     v.pos += v.vel * dt;
 
-    // Building collision (bounce + slide)
+    // Building & closed automatic sliding door collision (bounce + slide)
     Vec2 posXZ{v.pos.x, v.pos.z};
     if (m_city) {
         Vec2 hitNormal{0.0f, 0.0f};
-        if (m_city->resolveCircleCollision(posXZ, prof.collisionRadius, v.pos.y, prof.bodyHeight, &hitNormal)) {
+        bool hitSolid = m_city->resolveCircleCollision(posXZ, prof.collisionRadius, v.pos.y, prof.bodyHeight, &hitNormal);
+        if (resolveAutomaticDoorCollision(posXZ, prof.collisionRadius, v.pos.y, &hitNormal)) hitSolid = true;
+        if (hitSolid) {
             Vec3 n3{hitNormal.x, 0.0f, hitNormal.y};
             float vn = dot(v.vel, n3);
             if (vn < 0.0f) {
@@ -6979,6 +6984,154 @@ void GameWorld::updateParkElevator(float dt, const InputState& input) {
             }
         }
     }
+}
+
+// ============================================================================
+// GameWorld::updateAutomaticDoors (Motion-Sensor Bi-Parting Glass Sliding Doors!)
+// ============================================================================
+void GameWorld::updateAutomaticDoors(float dt) {
+    if (!m_city) return;
+    const auto& doors = m_city->automaticDoors();
+    if (m_doorStates.size() != doors.size()) {
+        m_doorStates.assign(doors.size(), AutomaticDoorState{});
+    }
+    const auto& destr = m_city->destructibleBuildings();
+
+    const bool playerOnFootOrMount = (m_activeVehicleIdx < 0);
+    const float playerSpeedXZ = std::sqrt(m_playerVel.x * m_playerVel.x + m_playerVel.z * m_playerVel.z);
+    const float playerTriggerZ = (playerSpeedXZ > 5.0f) ? 6.0f : 4.8f;
+
+    for (size_t i = 0; i < doors.size(); ++i) {
+        const auto& door = doors[i];
+        auto& st = m_doorStates[i];
+        st.prevOpenAmount = st.openAmount;
+        st.soundCooldown = std::max(0.0f, st.soundCooldown - dt);
+
+        if (door.destructibleIdx >= 0 &&
+            static_cast<size_t>(door.destructibleIdx) < destr.size() &&
+            destr[static_cast<size_t>(door.destructibleIdx)].state != 0) {
+            st.openAmount = 1.0f;
+            st.sensorActive = false;
+            continue;
+        }
+
+        const float cy = std::cos(door.yaw);
+        const float sy = std::sin(door.yaw);
+
+        auto inSensorZone = [&](const Vec3& p, float padX, float maxZ, float maxY) -> bool {
+            const float dx = p.x - door.center.x;
+            const float dz = p.z - door.center.z;
+            const float maxR = door.halfWidth + padX + maxZ;
+            if (dx * dx + dz * dz > maxR * maxR) return false;
+            if (p.y < door.center.y - 1.4f || p.y > door.center.y + maxY) return false;
+            // Inverse of Mat4::trsYaw: localX = c*dx - s*dz, localZ = s*dx + c*dz
+            const float lx =  cy * dx - sy * dz;
+            const float lz =  sy * dx + cy * dz;
+            return (std::abs(lx) <= door.halfWidth + padX) && (std::abs(lz) <= maxZ);
+        };
+
+        bool triggered = false;
+        if (playerOnFootOrMount && inSensorZone(m_playerPos, 2.1f, playerTriggerZ, door.height + 1.2f)) {
+            triggered = true;
+        }
+
+        if (!triggered) {
+            // m_peds contains all civilians, guards, casino guests, school kids & police officers!
+            for (const auto& p : m_peds) {
+                if (!p.alive || p.inAmbulance) continue;
+                if (inSensorZone(p.pos, 1.15f, 3.4f, door.height + 0.8f)) {
+                    triggered = true;
+                    break;
+                }
+            }
+        }
+
+        const float playerDistSq = distanceSqXZ(m_playerPos, door.center);
+        if (triggered) {
+            if (!st.sensorActive && st.openAmount < 0.20f && st.soundCooldown <= 0.0f && playerDistSq < 18.0f * 18.0f) {
+                if (m_audio) m_audio->playSlidingDoor(true);
+                st.soundCooldown = 0.75f;
+            }
+            st.sensorActive = true;
+            st.holdTimer = 1.35f;
+            st.openAmount = std::min(1.0f, st.openAmount + dt * 2.65f);
+        } else {
+            st.sensorActive = false;
+            if (st.holdTimer > 0.0f) {
+                st.holdTimer = std::max(0.0f, st.holdTimer - dt);
+                if (st.openAmount > 0.05f && st.openAmount < 1.0f) {
+                    st.openAmount = std::min(1.0f, st.openAmount + dt * 2.65f);
+                }
+            } else {
+                if (st.openAmount > 0.88f && st.soundCooldown <= 0.0f && playerDistSq < 16.0f * 16.0f) {
+                    if (m_audio) m_audio->playSlidingDoor(false);
+                    st.soundCooldown = 0.75f;
+                }
+                st.openAmount = std::max(0.0f, st.openAmount - dt * 1.45f);
+            }
+        }
+    }
+}
+
+bool GameWorld::resolveAutomaticDoorCollision(Vec2& posXZ, float radius, float entityY, Vec2* outNormal) const {
+    if (!m_city) return false;
+    const auto& doors = m_city->automaticDoors();
+    const auto& destr = m_city->destructibleBuildings();
+    bool hitAny = false;
+
+    for (size_t i = 0; i < doors.size() && i < m_doorStates.size(); ++i) {
+        if (m_doorStates[i].openAmount >= 0.32f) continue; // Open wide enough to pass cleanly
+        const auto& door = doors[i];
+        if (door.destructibleIdx >= 0 &&
+            static_cast<size_t>(door.destructibleIdx) < destr.size() &&
+            destr[static_cast<size_t>(door.destructibleIdx)].state != 0) {
+            continue;
+        }
+        if (entityY >= door.center.y + door.height || entityY + 1.8f <= door.center.y) continue;
+
+        const float dx = posXZ.x - door.center.x;
+        const float dz = posXZ.y - door.center.z;
+        const float maxR = door.halfWidth + radius + 0.5f;
+        if (dx * dx + dz * dz > maxR * maxR) continue;
+
+        const float cy = std::cos(door.yaw);
+        const float sy = std::sin(door.yaw);
+        const float lx =  cy * dx - sy * dz;
+        const float lz =  sy * dx + cy * dz;
+
+        const float hx = door.halfWidth;
+        const float hz = door.thickness * 0.5f + 0.04f;
+        const float cx = clampf(lx, -hx, hx);
+        const float cz = clampf(lz, -hz, hz);
+        const float rx = lx - cx;
+        const float rz = lz - cz;
+        const float dSq = rx * rx + rz * rz;
+        if (dSq >= radius * radius) continue;
+
+        Vec2 localN{0.0f, (lz >= 0.0f) ? 1.0f : -1.0f};
+        float push = radius;
+        if (dSq > 1e-6f) {
+            const float d = std::sqrt(dSq);
+            localN = {rx / d, rz / d};
+            push = radius - d;
+        } else {
+            const float penX = hx - std::abs(lx);
+            const float penZ = hz - std::abs(lz);
+            if (penX < penZ) {
+                localN = {(lx >= 0.0f) ? 1.0f : -1.0f, 0.0f};
+                push = penX + radius;
+            } else {
+                localN = {0.0f, (lz >= 0.0f) ? 1.0f : -1.0f};
+                push = penZ + radius;
+            }
+        }
+        const Vec2 worldN{cy * localN.x + sy * localN.y, -sy * localN.x + cy * localN.y};
+        posXZ.x += worldN.x * push;
+        posXZ.y += worldN.y * push;
+        if (outNormal) *outNormal = worldN;
+        hitAny = true;
+    }
+    return hitAny;
 }
 
 // ============================================================================
@@ -11938,6 +12091,73 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                 cab.castShadow = false;
                 m_dynamicInstances.push_back(cab);
             }
+        }
+        // Render Automatic Bi-Parting Sliding Glass Doors + Overhead Infrared Motion Sensors (Stores, Banks, Hotel, Hospital, Police, School!)
+        {
+            const auto& doors = m_city->automaticDoors();
+            const auto& destr = m_city->destructibleBuildings();
+            for (size_t di = 0; di < doors.size() && di < m_doorStates.size(); ++di) {
+                const auto& door = doors[di];
+                if (door.destructibleIdx >= 0 &&
+                    static_cast<size_t>(door.destructibleIdx) < destr.size() &&
+                    destr[static_cast<size_t>(door.destructibleIdx)].state != 0) {
+                    continue;
+                }
+                if (distanceSqXZ(door.center, m_camera.position) > 190.0f * 190.0f) continue;
+
+                const auto& st = m_doorStates[di];
+                const float e     = st.openAmount * st.openAmount * (3.0f - 2.0f * st.openAmount);
+                const float prevE = st.prevOpenAmount * st.prevOpenAmount * (3.0f - 2.0f * st.prevOpenAmount);
+
+                const float cy = std::cos(door.yaw);
+                const float sy = std::sin(door.yaw);
+                const Vec3 rightDir{cy, 0.0f, -sy};
+                const Vec3 outDir  {sy, 0.0f,  cy};
+
+                const float slideOff     = door.halfWidth * (0.50f + 0.86f * e);
+                const float prevSlideOff = door.halfWidth * (0.50f + 0.86f * prevE);
+                const Vec3 leafScale{door.halfWidth + 0.02f, door.height, door.thickness};
+
+                // Left & Right bi-parting tempered-glass sliding leaves retracting smoothly into flanking wall pockets
+                for (float side : {-1.0f, 1.0f}) {
+                    RenderInstance leaf{};
+                    leaf.mesh       = MeshID::SlidingDoorPanel;
+                    leaf.model      = Mat4::trsYaw(door.center + rightDir * (side * slideOff),     door.yaw, leafScale);
+                    leaf.prevModel  = Mat4::trsYaw(door.center + rightDir * (side * prevSlideOff), door.yaw, leafScale);
+                    leaf.albedoTint = {door.frameColor.x, door.frameColor.y, door.frameColor.z, -1.0f};
+                    leaf.pbrParams  = {0.16f, 0.78f, 0.0f, static_cast<float>(MaterialType::CarPaint)};
+                    leaf.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
+                    leaf.prevAnimParams = leaf.animParams;
+                    leaf.castShadow = true;
+                    m_dynamicInstances.push_back(leaf);
+                }
+
+                // Overhead commercial infrared motion-sensor pod & live status LED mounted on the exterior lintel
+                const Vec3 sensorPos = door.center + outDir * door.sensorOffsetZ + Vec3{0.0f, door.height + 0.02f, 0.0f};
+                RenderInstance pod{};
+                pod.mesh       = MeshID::CrateProp;
+                pod.model      = Mat4::trsYaw(sensorPos, door.yaw, {0.62f, 0.13f, 0.12f});
+                pod.prevModel  = pod.model;
+                pod.albedoTint = {0.10f, 0.11f, 0.13f, -1.0f};
+                pod.pbrParams  = {0.36f, 0.55f, 0.0f, static_cast<float>(MaterialType::WoodMetal)};
+                pod.prevAnimParams = pod.animParams;
+                pod.castShadow = false;
+                m_dynamicInstances.push_back(pod);
+
+                const bool activeLed = (st.sensorActive || st.openAmount > 0.15f);
+                RenderInstance led{};
+                led.mesh       = MeshID::SidewalkBlock;
+                led.model      = Mat4::trsYaw(sensorPos + Vec3{0.0f, 0.048f, 0.0f} + outDir * 0.065f, door.yaw, {0.11f, 0.036f, 0.025f});
+                led.prevModel  = led.model;
+                led.albedoTint = activeLed ? Vec4{0.14f, 1.00f, 0.38f, -1.0f} : Vec4{1.00f, 0.56f, 0.14f, -1.0f};
+                led.pbrParams  = {0.15f, 0.0f, activeLed ? 4.2f : 1.6f, static_cast<float>(MaterialType::EmissiveNeon)};
+                led.prevAnimParams = led.animParams;
+                led.castShadow = false;
+                m_dynamicInstances.push_back(led);
+            }
+        }
+        if (m_city->undergroundBase().valid) {
+            const auto& ub = m_city->undergroundBase();
             // Render Glowing Prototype Laser Gun Armory Pedestal inside the Secret Underground Base!
             if (m_city->isInsideUndergroundBase(m_camera.position) || m_playerInParkElevator) {
                 const Vec3 laserPadPos{ub.baseCenter.x + 5.5f, ub.baseFloorY + 0.16f, ub.baseCenter.z};
