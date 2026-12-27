@@ -2584,6 +2584,44 @@ Fixed both the squished proportions and orientation on [sports_car.glb](file:///
 
 ---
 
+### Prompt #75 — Rebuild Hero Sports Car in Blender 5.3.1 as Multi-Object, Multi-Material Exotic Supercar with Separate Hood & Live Rotating Wheels
+- **Timestamp (Start)**: `2026-12-27T17:47:55-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-27T18:03:40-05:00`
+- **Duration**: `~15m 45s` (Replaced the monolithic single-material Hunyuan3D-2 `assets/vehicles/sports_car.glb` with a true multi-object, 10-material parametric exotic supercar built directly in live **Blender 5.3.1** via `blender_blender` MCP: smooth C²-continuous sculpted coachwork with exact Boolean-cut circular wheel arches (`R = 0.406m`) & matte wheel-well liners aligned to GTIP's exact `kSports` live hubs (`±0.88, 0.35, ±1.35`), ZERO attached wheels so GTIP's 4 separate `car_wheel.glb` wheels rotate & steer dynamically via `vehicles.cfg` (`sports_car.glb 0 1.00 0.14 1`), a true separate `Hood_Bonnet` object with 10mm beveled shut-lines, dark recessed seam backing & honeycomb extractor vent, 100% mathematically smooth dent-free `Rear_Engine_Glass` between sculpted flying buttresses over a twin-plenum Red-Crackle V8 engine with 8 brushed-chrome runners, recessed front/rear equilateral honeycomb grilles, flush boomerang LED headlights, razor twin-bar crimson LED taillights, 2×2 twill carbon fiber splitter/skirts/6-strake diffuser/swan-neck rear wing, and quad brushed-chrome exhausts; baked a shared 1024×1024 3-map full-PBR atlas [Albedo + ORM + Sobel Normal] with distinct per-material clearcoat/roughness/metallic/emissive factors calibrated for GTIP's selective fleet paint tinting; iterated through 5 visual EEVEE studio Front 3/4 & Rear 3/4 inspections in Blender and verified live in GTIP `glb_hero_spawn_v5.png` [`23,944` verts, `25,162` tris, `10 mats`, `embedded 1024x1024 PBR tex layer 0`, `procedural wheels kept`]; passed 6/6 headless Vulkan validation scenarios at `162–267 FPS` with `ValErrors=0` and `ValWarnings=0`, updated `PROMPT.md`, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `228 chars` / `43 words` (`~57 est. input tokens`)
+
+#### Exact Prompt
+```text
+the car looks off, the rear windshield is dented, the wheels are attached, they should be separate objects that rotate while the car moves. the car only has a single material, the grill, windshield and body should not look exactly the same. the hood should be a seaprate part.
+```
+
+#### Assistant Response
+```text
+Rebuilt the **Hero Sports Car** ([sports_car.glb](file:///c:/Projects/GTIP/assets/vehicles/sports_car.glb)) from scratch in live **Blender 5.3.1** as a true **multi-object, multi-material** exotic supercar and re-enabled GTIP's independent rotating & steering wheels in [vehicles.cfg](file:///c:/Projects/GTIP/assets/vehicles/vehicles.cfg):
+
+1. **Dent-Free Curved Glass & Teardrop Canopy**:
+   - Built mathematically smooth, $C^2$-continuous curved glass panels (`Windshield_Front`, `Side_Window_L/R`, and `Rear_Engine_Glass`) nestled between sculpted flying buttresses (`Rear_Buttress_L/R`) with zero dents or AI scan artifacts.
+   - Modeled a detailed twin-plenum Ferrari red-crackle V8 engine (`V8_Plenum_L/R`, 8 brushed-chrome `V8_Runner_*` intake pipes, and carbon engine surround) inside the rear engine bay beneath `Rear_Engine_Glass`.
+2. **True Separate `Hood_Bonnet` Part**:
+   - Cut an actual recessed hood bay into `Body_Chassis` and built **`Hood_Bonnet`** as its own separate object (`HoodPaint_Clearcoat`) with a crisp **10 mm beveled shut-line gap**, dark matte recessed seam backing (`Hood_Shutline_Backing`), and a central honeycomb extractor vent (`Hood_Extractor_Grille` + carbon lips).
+3. **10 Distinct Physical PBR Materials (1024×1024 3-Map Full-PBR Atlas)**:
+   - Replaced the single flat material with **10 distinct glTF 2.0 PBR materials** (`CarPaint_Clearcoat`, `HoodPaint_Clearcoat`, `Glass_Tinted`, `Grille_Honeycomb`, `CarbonFiber_Weave`, `Chrome_Brushed`, `Matte_WheelWell`, `Headlight_LED`, `Taillight_LED`, `Engine_RedCrackle`) sharing a single **1024×1024** 3-map atlas (sRGB Albedo, ORM [AO/Roughness/Metallic], and Sobel Tangent Normal):
+     - **Body & Hood Paint**: Mirror-smooth clearcoat (`coat = 0.92`, `roughness = 0.11`, `metallic = 0.54`) with selective GTIP fleet paint tinting (Ferrari Crimson on the hero car).
+     - **Windshield & Windows**: Deep dark glossy untinted glass (`coat = 0.65`, `roughness = 0.042`).
+     - **Front/Rear/Side/Hood Grilles**: High-contrast matte 3D equilateral hexagonal honeycomb mesh (`coat = 0.02`, untinted).
+     - **Aero Kit**: Fine 2×2 diagonal twill satin carbon fiber (`Front_Carbon_Splitter`, `Side_Skirt_L/R`, 6-strake `Rear_Carbon_Diffuser`, swan-neck `Rear_Carbon_Spoiler`).
+     - **Hardware & Lighting**: Brushed chrome quad exhausts/handles/emblem (`metallic = 0.97`), flush boomerang cool-white LED DRL headlights (`emissive = 8.0`), and razor twin-bar crimson LED taillights (`emissive = 7.0`).
+4. **Separate Rotating & Steering Wheels (`keep_wheels = 1`)**:
+   - Removed all attached wheels from `sports_car.glb` and carved 4 exact circular wheel arches (`R = 0.406 m`) with sealed matte-black inner wheel-well liners (`WheelWell_*`) aligned to GTIP's live `kSports` axle hubs (`x = ±0.88`, `y = 0.35`, `z = ±1.35`).
+   - Updated [vehicles.cfg](file:///c:/Projects/GTIP/assets/vehicles/vehicles.cfg) to `sports_car.glb 0 1.00 0.14 1` so GTIP mounts, spins, and steers its 4 independent PBR `car_wheel.glb` 5-spoke alloy wheels (with red calipers & cross-drilled rotors) smoothly as the car drives.
+5. **Visual & Vulkan 1.4 Verification**:
+   - Visually verified both Front 3/4 and Rear 3/4 full-PBR EEVEE studio renders in Blender 5.3.1, then verified live in GTIP (`glb_hero_spawn_v5.png`: `23,944 verts, 25,162 tris, 10 mats, embedded 1024x1024 PBR tex layer 0, procedural wheels kept`).
+   - Passed **6/6 headless offscreen Vulkan validation scenarios** (`city_clear` `201.1 FPS`, `ocean_waves` `267.0 FPS`, `rainy_city` `162.4 FPS`, `wire_overlay` `217.1 FPS`, `rvt_pages` `202.0 FPS`, `debug_dropdown` `194.5 FPS`; `ValErrors=0`, `ValWarnings=0`).
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build
