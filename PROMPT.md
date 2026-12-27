@@ -2266,6 +2266,50 @@ Upgraded GTIP's `.glb` pipeline to **full 4-map PBR** and built a complete **12-
 
 ---
 
+### Prompt #65 — Discussion: Best Modern Pipelines for Generating AAA GLB Assets
+- **Timestamp (Start)**: `2026-12-26T23:05:17-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-26T23:06:30-05:00`
+- **Duration**: `~1m 13s` (advisory / asset-generation pipeline recommendations)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `63 chars` / `12 words` (`~16 est. input tokens`)
+
+#### Exact Prompt
+```text
+now that we have gdb models, is there a better way to generate assets?
+```
+
+#### Assistant Response
+```text
+Yes — writing raw vertex math in C++ (`tools/generate_glb_vehicles.cpp`) hits a hard geometric ceiling (~1.5k tris and procedural 2D texture patterns). Now that GTIP has a full **4-map PBR glTF 2.0 (`.glb`) pipeline** (BaseColor, Roughness, Tangent-Space Normal, Metallic, AO, Clearcoat, and Emissive), there are **4 much stronger ways** to generate AAA-grade `.glb` assets:
+
+### 1. Concept Image → AI Image-to-3D (Biggest Visual Leap for "100% AI-Generated")
+- **Pipeline**: Generate a clean, consistent studio 3/4 reference image first (e.g., with our built-in Nano Banana `image-generator` on a neutral studio background), then pass it into an **Image-to-3D** generator to emit a 15k–50k tri textured `.glb` with real sculpted curves, recessed housings, organic anatomy, and baked PBR Albedo/Normal/ORM maps.
+- **Why Image-to-3D beats Text-to-3D**: You get full art-direction control over style, proportions, and silhouette before paying for 3D synthesis — works great not only for **cars/trucks/boats/helicopters/jets**, but also **characters, animals, the dragon, trees, and weapons**.
+- **Options**:
+  - **Cloud API plugins**: **Tripo 3D** (supports text/image-to-3D, PBR texturing, part segmentation, and auto-rigging to `.glb`) or **Meshy** (text/image-to-3D + PBR `.glb` export).
+  - **100% Free & Local on your RTX 3060 (12 GB VRAM)**: Open-weights Image-to-3D models like **Hunyuan3D-2** or **Microsoft TRELLIS** run locally in Python/PyTorch and output full PBR `.glb` files at zero per-asset cost (just ~15 GB model weights + ~1–2 min per asset).
+
+### 2. Blender + Blender MCP (Best for Precision, Clean Topology & Rigging)
+- **Pipeline**: Instead of emitting triangles from scratch in C++, drive **Blender** directly via Python (`bpy`) / Blender MCP using real modeling tools (`Subdivision Surface`, `Bevel`, `Mirror`, `Boolean` wheel wells/doorways, weighted normals, Cycles high-to-low normal/AO baking, and glTF 2.0 `.glb` export).
+- **Best for**: Hard-surface precision where exact dimensions and collision alignment matter (vehicles with detached spinning wheels, modular enterable buildings, bridges, carnival rides, weapons), plus cleaning up, decimating, or rigging AI-generated meshes.
+
+### 3. Curated CC0 / Photogrammetry PBR Libraries (Fastest Photorealism)
+- **Sources**: **Poly Haven** (CC0 4K scanned PBR textures, trees, street props), **AmbientCG** (CC0 real-world asphalt/brick/concrete/bark PBR sets), **Quaternius / Kenney / Sketchfab CC0** (clean `.glb` props & vehicles).
+- **Trade-off**: Instant photorealism and Apache-2.0/CC0 safe, though less "pure AI vibe-coded" if measuring AI-only generation is a key part of the GTIP experiment.
+
+### 4. The Best Overall ("Studio AI") Hybrid Pipeline
+If you want the highest visual quality while keeping GTIP genuinely AI-generated:
+1. **Expand `GlbLoader`** beyond `assets/vehicles/` into a general `assets/` override system (`vehicles/`, `characters/`, `animals/`, `props/`, `weapons/`, `foliage/`) plus optional glTF `SKIN` bone support for rigged characters/animals.
+2. **Generate hero organic & sculpted models** via **Concept Image → Image-to-3D** (Tripo 3D, Meshy, or local Hunyuan3D-2).
+3. **Auto-clean & optimize** via **Blender MCP** (center pivots, snap wheels to exact axles, unify texel density/PBR maps, decimate to clean game-ready poly budgets ~10k–25k tris, export `.glb`).
+
+If you'd like to try either of the integrated workflows directly inside Antigravity, you can add these plugins from the Marketplace cards below (and if you'd rather stay 100% local/free, we can also set up a local Blender or Hunyuan3D-2 pipeline instead):
+- Tripo 3D (`antigravity-plugins-partners/plugin/tripo-3d`)
+- Blender (`antigravity-plugins-official/plugin/blender`)
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build
