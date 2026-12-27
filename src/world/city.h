@@ -114,6 +114,7 @@ struct GraveyardInfo {
     float halfD = 38.0f;
     float padY = 4.0f;
     std::vector<Vec3> visitorSpawns;
+    std::vector<Vec3> tombstonePositions;
 };
 
 struct BeachBarInfo {

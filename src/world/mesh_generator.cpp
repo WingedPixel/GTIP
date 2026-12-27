@@ -7737,6 +7737,74 @@ MeshData buildCaveBat() {
     return std::move(mb.data);
 }
 
+// ============================================================================
+// Ethereal Graveyard Ghost (Billowing Tattered Spectral Shroud & Hooded Phantom)
+// ============================================================================
+MeshData buildGraveyardGhost() {
+    MeshBuilder mb;
+    const Vec3 ectoTop{0.78f, 0.96f, 1.00f};
+    const Vec3 ectoMid{0.52f, 0.88f, 0.96f};
+    const Vec3 ectoHem{0.28f, 0.72f, 0.86f};
+    const Vec3 eyeHollow{0.03f, 0.06f, 0.10f};
+
+    // Sculpted billowing draped ghostly cloak (wavy scalloped tattered skirt tapering to shoulders)
+    constexpr int kSegs = 20;
+    constexpr int kRings = 7;
+    const float ringY[kRings] = {0.00f, 0.28f, 0.62f, 0.98f, 1.32f, 1.58f, 1.78f};
+    const float ringR[kRings] = {0.58f, 0.48f, 0.39f, 0.33f, 0.28f, 0.23f, 0.14f};
+    std::vector<std::vector<Vec3>> rings(kRings);
+    for (int r = 0; r < kRings; ++r) {
+        rings[r].reserve(kSegs);
+        const float hemWaveAmp = (r == 0) ? 0.13f : ((r == 1) ? 0.06f : 0.02f);
+        const float rWaveAmp   = (r <= 1) ? 0.07f : 0.025f;
+        for (int s = 0; s < kSegs; ++s) {
+            const float a = (float(s) / float(kSegs)) * TWO_PI;
+            const float ripple = std::sin(a * 5.0f + float(r) * 0.4f);
+            const float rad = ringR[r] + ripple * rWaveAmp;
+            const float y   = ringY[r] + std::abs(std::sin(a * 3.0f)) * hemWaveAmp;
+            // Subtle backward sweep on the trailing lower hem as if floating forward (+Z)
+            const float sweepZ = (1.0f - float(r) / float(kRings - 1)) * -0.18f;
+            rings[r].push_back({std::cos(a) * rad, y, std::sin(a) * rad + sweepZ});
+        }
+    }
+    for (int r = 0; r + 1 < kRings; ++r) {
+        const float t0 = float(r) / float(kRings - 1);
+        const float t1 = float(r + 1) / float(kRings - 1);
+        const Vec3 cCol = lerp(ectoHem, ectoTop, 0.5f * (t0 + t1));
+        for (int s = 0; s < kSegs; ++s) {
+            const int sn = (s + 1) % kSegs;
+            const Vec3& p0 = rings[r][s];
+            const Vec3& p1 = rings[r][sn];
+            const Vec3& p2 = rings[r + 1][sn];
+            const Vec3& p3 = rings[r + 1][s];
+            const Vec3 nOut = normalize(cross(p1 - p0, p2 - p0));
+            mb.addQuad(p0, p1, p2, p3, {0, 0}, {1, 0}, {1, 1}, {0, 1}, cCol, 0.90f, 0.90f, 0.98f, 0.98f, nOut);
+            // Inner shroud face so billowing bottom hem looks ethereal from below too
+            mb.addQuad(p3, p2, p1, p0, {0, 0}, {1, 0}, {1, 1}, {0, 1}, ectoMid * 0.82f, 0.78f, 0.78f, 0.85f, 0.85f, -nOut);
+        }
+    }
+
+    // Draped spectral hooded head + haunting hollow dark eye sockets & wailing mouth
+    mb.addEllipsoid({0.0f, 1.82f, 0.02f}, {0.21f, 0.25f, 0.23f}, 10, 12, ectoTop, 0.01f, 951u, 0.92f, 1.0f);
+    for (float sx : {-1.0f, 1.0f}) {
+        mb.addEllipsoid({sx * 0.072f, 1.84f, 0.215f}, {0.036f, 0.048f, 0.025f}, 6, 8, eyeHollow, 0.0f, 1u, 1.0f, 1.0f);
+        // Floating outstretched haunting spectral arms & draped sleeves reaching forward (+Z)
+        Vec3 sh{sx * 0.24f, 1.46f, 0.02f};
+        Vec3 el{sx * 0.34f, 1.38f, 0.28f};
+        Vec3 hd{sx * 0.26f, 1.44f, 0.54f};
+        mb.addCylinder(sh, el, 0.088f, 0.068f, 8, ectoTop, false, true, 0.92f, 1.0f);
+        mb.addCylinder(el, hd, 0.068f, 0.036f, 8, ectoMid, false, true, 0.90f, 1.0f);
+        // Hanging sleeve drape beneath each forearm
+        mb.addQuad(sh, el, {el.x, el.y - 0.28f, el.z - 0.04f}, {sh.x, sh.y - 0.30f, sh.z - 0.04f},
+                   {0,0}, {1,0}, {1,1}, {0,1}, ectoHem, 0.85f, 0.85f, 0.75f, 0.75f, {sx, 0, 0});
+        mb.addQuad({sh.x, sh.y - 0.30f, sh.z - 0.04f}, {el.x, el.y - 0.28f, el.z - 0.04f}, el, sh,
+                   {0,0}, {1,0}, {1,1}, {0,1}, ectoHem, 0.85f, 0.85f, 0.75f, 0.75f, {-sx, 0, 0});
+    }
+    mb.addEllipsoid({0.0f, 1.72f, 0.215f}, {0.042f, 0.062f, 0.025f}, 6, 8, eyeHollow, 0.0f, 1u, 1.0f, 1.0f);
+
+    return std::move(mb.data);
+}
+
 std::vector<MeshData> MeshGenerator::generateAllMeshes() {
     std::vector<MeshData> meshes(static_cast<size_t>(MeshID::Count));
 
@@ -7859,6 +7927,7 @@ std::vector<MeshData> MeshGenerator::generateAllMeshes() {
     meshes[size_t(MeshID::DragonWingR)]          = buildDragonWing(true);
     meshes[size_t(MeshID::Fireball)]             = buildFireball();
     meshes[size_t(MeshID::CaveBat)]              = buildCaveBat();
+    meshes[size_t(MeshID::GraveyardGhost)]       = buildGraveyardGhost();
     meshes[size_t(MeshID::WaterGrid)]            = buildWaterGrid();
     meshes[size_t(MeshID::TerrainPatch)]      = buildTerrainPatch();
     meshes[size_t(MeshID::DecalCube)]         = buildDecalCube();

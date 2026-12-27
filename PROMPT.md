@@ -2434,6 +2434,39 @@ Extended the **Zoo Animal Rescue** timer and toned down the locator light column
 
 ---
 
+### Prompt #70 — Nocturnal Graveyard Zombies & Floating Ghosts (+ Zoo Capture Base Timer Restore)
+- **Timestamp (Start)**: `2026-12-27T15:41:39-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-27T15:47:30-05:00`
+- **Duration**: `~5m 51s` (Recorded all 40 carved tombstone positions in `CityWorld::GraveyardInfo::tombstonePositions`; sculpted `MeshID::GraveyardGhost` [`buildGraveyardGhost()`] with billowing double-sided scalloped spectral shroud, hooded head, hollow dark eyes & outstretched floating arms; added 20 nocturnal `GraveyardZombie` entities anchored directly to real tombstones that stagger-crawl up out of the dirt at night [`timeOfDay < 6.0 || >= 19.0`] with soil bursts, shamble/pursue the player, can be shot/banished for `+$150`, and ignite in roaring HDR flames/ash smoke + dynamic fire lights to burn away in daylight; added 12 floating `GraveyardGhost` phantoms that smoothly materialize at night with pale-cyan ectoplasmic glow, trailing wisps & soft cyan point lights and gently rise/fade away at dawn; restored Zoo Animal Rescue base timer to `180s` while retaining the `+45s` bonus per captured animal; built Release x64 with 0 warnings/0 errors, passed 6/6 headless Vulkan validation at `168.4–268.8 FPS` with `ValErrors=0`/`ValWarnings=0`, visually verified `graveyard_night.png`, updated `PROMPT.md`, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `196 chars` / `35 words` (`~49 est. input tokens`)
+
+#### Exact Prompt
+```text
+at night zombies shoudl crawl out of gravestones and ghosts should float around the graveyard, at day the zombies burn away and ghosts fade.  for the zoo capture adding time after each capture is enough
+```
+
+#### Assistant Response
+```text
+Added **nocturnal Graveyard Zombies** (crawling out of gravestones at night & burning away at day), **floating Graveyard Ghosts** (materializing at night & fading away at dawn), and restored the **Zoo Animal Rescue** base timer to `180s` while keeping the `+45s` per-capture bonus:
+
+- **Graveyard Zombies Crawling from Gravestones & Burning in Daylight** (`src/world/city.h`, `src/world/city.cpp`, `src/game/game_world.h`, `src/game/game_world.cpp`):
+  - Recorded all 40 carved tombstone locations in `GraveyardInfo::tombstonePositions`.
+  - Anchored **20 modular GPU-skinned Zombies** (mossy/ashen undead skin, tattered dark grave clothes, hunched/outstretched arms) directly beneath tombstones:
+    - **At Night (`19:00–06:00`)**: Stagger-emerge directly up out of the earth in front of their gravestones (`y - 1.55m -> y`) pitching forward with flying dirt-clod particles, then shamble across the cemetery (and pursue nearby players, swiping on foot; shooting them banishes them into flames for `+$150` / `+200` score).
+    - **At Day (`06:00–19:00`)**: Active zombies ignite in sunlight (`state = Burning`), bursting into orange-yellow HDR flames, dark ash smoke plumes, and flickering fire point lights as they char black and crumble away to ash until night returns.
+- **Floating Ethereal Graveyard Ghosts** (`src/core/types.h`, `src/world/mesh_generator.cpp`, `src/game/game_world.h`, `src/game/game_world.cpp`, `src/main.cpp`):
+  - Sculpted `MeshID::GraveyardGhost` (`buildGraveyardGhost()`) with a billowing scalloped double-sided shroud, hooded head, hollow eyes/mouth, and floating outstretched draped arms.
+  - Spawned **12 spectral Ghosts** gliding smoothly above the tombstones, mausoleums, and gravel cross walkways at night with pale-cyan ectoplasmic glow, trailing mist wisps, and soft cyan point lights; at dawn they gently drift upward while fading smoothly out to invisible (`alpha: 1 -> 0`).
+- **Zoo Capture Timer Adjustment** (`src/game/game_world.cpp`):
+  - Reverted `startZooRescueMiniGame()` starting time back to **`180s` (3 minutes)** while keeping the **`+45s` bonus time** added after every captured animal.
+- **Build, Visual Verification & Validation**:
+  - Release x64 compiled & linked with **0 warnings / 0 errors** (all 47 shaders + C++20).
+  - Passed **6/6 headless Vulkan validation scenarios** (`city_clear` `204.7 FPS`, `ocean_waves` `268.8 FPS`, `rainy_city` `168.4 FPS`, `wire_overlay` `219.3 FPS`, `rvt_pages` `204.3 FPS`, `debug_dropdown` `196.1 FPS`; `ValErrors=0`, `ValWarnings=0`) and visually verified the midnight cemetery with glowing floating ghosts and rising zombies in `graveyard_night.png`.
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

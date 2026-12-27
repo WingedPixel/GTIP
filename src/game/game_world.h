@@ -271,6 +271,53 @@ struct CaveBat {
     Vec3 tint{1.0f, 1.0f, 1.0f};
 };
 
+struct GraveyardZombie {
+    uint32_t id = 0;
+    Vec3 gravePos{};      // Exact tombstone ground anchor where this zombie crawls out!
+    Vec3 pos{};
+    Vec3 prevPos{};
+    Vec3 vel{};
+    Vec2 targetXZ{};
+    float yaw = 0.0f;
+    float prevYaw = 0.0f;
+    float walkPhase = 0.0f;
+    float prevWalkPhase = 0.0f;
+    float strideAmp = 0.0f;
+    float prevStrideAmp = 0.0f;
+    float emergeProgress = 0.0f; // 0 = buried beneath gravestone, 1 = fully crawled out!
+    float burnProgress = 0.0f;   // 0 = intact undead, 1 = burned away to ash in sunlight!
+    float emergeDelay = 0.0f;    // Staggered night emergence delay so they crawl out organically
+    float stateTimer = 0.0f;
+    float attackCooldown = 0.0f;
+    float health = 65.0f;
+    float heightScale = 1.0f;
+    uint8_t state = 0; // 0=Dormant(buried), 1=Emerging(crawling out!), 2=Shambling, 3=Burning(daylight!), 4=Dead(shot)
+    Vec3 skinColor{0.44f, 0.56f, 0.38f};
+    Vec3 shirtColor{0.20f, 0.22f, 0.19f};
+    Vec3 pantsColor{0.15f, 0.16f, 0.15f};
+    Vec3 hairColor{0.16f, 0.16f, 0.14f};
+    uint8_t hairStyle = 0;
+    uint8_t torsoStyle = 0;
+};
+
+struct GraveyardGhost {
+    uint32_t id = 0;
+    Vec3 homePos{};
+    Vec3 pos{};
+    Vec3 prevPos{};
+    float yaw = 0.0f;
+    float prevYaw = 0.0f;
+    float orbitAngle = 0.0f;
+    float orbitSpeed = 0.35f;
+    float orbitRadius = 8.0f;
+    float hoverBaseY = 2.0f;
+    float bobPhase = 0.0f;
+    float alpha = 0.0f;     // 0 = faded/invisible in daytime, 1 = glowing spectral presence at night!
+    float prevAlpha = 0.0f;
+    float scale = 1.0f;
+    Vec3 tint{0.72f, 0.94f, 1.00f};
+};
+
 struct Squirrel {
     uint32_t id = 0;
     Vec3 treePos;
@@ -577,6 +624,8 @@ private:
     std::vector<Animal> m_animals;
     std::vector<Bird> m_birds;
     std::vector<CaveBat> m_caveBats;
+    std::vector<GraveyardZombie> m_zombies;
+    std::vector<GraveyardGhost> m_ghosts;
     std::vector<Squirrel> m_squirrels;
     std::vector<BeeHiveEntity> m_beeHives;
     std::vector<FishEntity> m_fish;
@@ -666,6 +715,7 @@ private:
     void updateAnimals(float dt);
     void updateBirds(float dt);
     void updateCaveBats(float dt);
+    void updateGraveyardSupernatural(float dt, float timeOfDay);
     void updateSquirrels(float dt);
     void updateBeeHives(float dt);
     void updateFish(float dt);

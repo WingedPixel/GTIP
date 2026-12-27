@@ -781,6 +781,8 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
     m_animals.clear();
     m_birds.clear();
     m_caveBats.clear();
+    m_zombies.clear();
+    m_ghosts.clear();
     m_projectiles.clear();
     m_particles.clear();
     m_fallingProps.clear();
@@ -796,6 +798,8 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
     m_animals.reserve(440);
     m_birds.reserve(200);
     m_caveBats.reserve(128);
+    m_zombies.reserve(24);
+    m_ghosts.reserve(16);
     m_projectiles.reserve(160);
     m_particles.reserve(kMaxParticles);
     m_dynamicInstances.reserve(8200);
@@ -2431,6 +2435,76 @@ void GameWorld::spawnInitialWorldEntities() {
         }
     }
 
+    // ---- 20. Nocturnal Graveyard Zombies (Crawl Out of Tombstones at Night, Burn Away in Daylight!) & Floating Ghosts ----
+    if (m_city && m_city->graveyard().valid) {
+        const auto& gy = m_city->graveyard();
+        const auto& tombs = gy.tombstonePositions;
+        const int zombieCount = std::min<int>(20, static_cast<int>(tombs.size()));
+        const std::array<Vec3, 4> zombieSkins = {{
+            {0.42f, 0.54f, 0.36f}, // Mossy undead olive-green
+            {0.48f, 0.52f, 0.44f}, // Pale grave-ashen grey-green
+            {0.38f, 0.48f, 0.34f}, // Deep decayed sage
+            {0.50f, 0.56f, 0.40f}  // Sickly chartreuse pallor
+        }};
+        const std::array<Vec3, 4> graveClothes = {{
+            {0.18f, 0.20f, 0.19f}, {0.22f, 0.19f, 0.16f}, {0.16f, 0.18f, 0.22f}, {0.24f, 0.22f, 0.20f}
+        }};
+        for (int zi = 0; zi < zombieCount; ++zi) {
+            const size_t tIdx = (static_cast<size_t>(zi) * 2u) % tombs.size();
+            const Vec3& tomb = tombs[tIdx];
+            // Emerge right in front of each gravestone (+Z South side)
+            const Vec3 graveSpot{tomb.x, tomb.y, tomb.z + 0.72f};
+            GraveyardZombie z{};
+            z.id = g_aux.nextEntityId++;
+            z.gravePos = graveSpot;
+            z.pos = {graveSpot.x, graveSpot.y - 1.55f, graveSpot.z};
+            z.prevPos = z.pos;
+            z.targetXZ = {graveSpot.x, graveSpot.z + 2.5f};
+            z.yaw = randRange(-0.4f, 0.4f);
+            z.prevYaw = z.yaw;
+            z.walkPhase = randRange(0.0f, TWO_PI);
+            z.prevWalkPhase = z.walkPhase;
+            z.emergeDelay = 0.25f + static_cast<float>(zi) * 0.28f;
+            z.heightScale = randRange(0.92f, 1.08f);
+            z.health = 65.0f;
+            z.state = 0; // Dormant underground during day; crawls out at night!
+            z.skinColor = zombieSkins[static_cast<size_t>(zi) % zombieSkins.size()];
+            z.shirtColor = graveClothes[static_cast<size_t>(zi) % graveClothes.size()];
+            z.pantsColor = graveClothes[static_cast<size_t>(zi + 1) % graveClothes.size()] * 0.85f;
+            z.hairColor = {0.14f, 0.15f, 0.13f};
+            z.hairStyle = static_cast<uint8_t>(zi % 2);
+            z.torsoStyle = static_cast<uint8_t>(zi % 2);
+            m_zombies.push_back(z);
+        }
+
+        // 12 Ethereal Graveyard Ghosts gliding above the tombstones, mausoleums & iron walkways at night!
+        for (int gi = 0; gi < 12; ++gi) {
+            GraveyardGhost g{};
+            g.id = g_aux.nextEntityId++;
+            const float ang = (static_cast<float>(gi) / 12.0f) * TWO_PI;
+            const float rHome = randRange(4.0f, 26.0f);
+            const float hx = gy.center.x + std::cos(ang) * rHome;
+            const float hz = gy.center.z + std::sin(ang) * (rHome * 0.82f);
+            const float hy = m_city->getGroundHeight(hx, hz);
+            g.homePos = {hx, hy, hz};
+            g.orbitAngle = randRange(0.0f, TWO_PI);
+            g.orbitSpeed = (gi % 2 == 0 ? 1.0f : -1.0f) * randRange(0.24f, 0.48f);
+            g.orbitRadius = randRange(5.5f, 14.5f);
+            g.hoverBaseY = randRange(1.25f, 3.65f);
+            g.bobPhase = randRange(0.0f, TWO_PI);
+            g.pos = {hx + std::cos(g.orbitAngle) * g.orbitRadius, hy + g.hoverBaseY, hz + std::sin(g.orbitAngle) * g.orbitRadius};
+            g.prevPos = g.pos;
+            g.yaw = g.orbitAngle + (g.orbitSpeed > 0.0f ? HALF_PI : -HALF_PI);
+            g.prevYaw = g.yaw;
+            g.alpha = 0.0f;
+            g.prevAlpha = 0.0f;
+            g.scale = randRange(0.92f, 1.24f);
+            g.tint = (gi % 3 == 0) ? Vec3{0.70f, 0.96f, 1.00f}
+                   : ((gi % 3 == 1) ? Vec3{0.62f, 1.00f, 0.88f} : Vec3{0.82f, 0.88f, 1.00f});
+            m_ghosts.push_back(g);
+        }
+    }
+
     // ---- 16. Opt-In Mini-Game Service Vehicles & Grand Royal Hotel/Casino Staff + Guests ----
     if (m_city && m_city->deliveryDepot().valid) {
         const auto& depot = m_city->deliveryDepot();
@@ -2631,6 +2705,17 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
         bat.prevRoll = bat.roll;
         bat.prevFlapPhase = bat.flapPhase;
         bat.prevFlapAmp = bat.flapAmp;
+    }
+    for (auto& z : m_zombies) {
+        z.prevPos = z.pos;
+        z.prevYaw = z.yaw;
+        z.prevWalkPhase = z.walkPhase;
+        z.prevStrideAmp = z.strideAmp;
+    }
+    for (auto& g : m_ghosts) {
+        g.prevPos = g.pos;
+        g.prevYaw = g.yaw;
+        g.prevAlpha = g.alpha;
     }
 
     // Decay HUD timers & threat timer
@@ -3088,6 +3173,7 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
     updateAnimals(dt);
     updateBirds(dt);
     updateCaveBats(dt);
+    updateGraveyardSupernatural(dt, gfx.timeOfDay);
     updateSquirrels(dt);
     updateBeeHives(dt);
     updateFish(dt);
@@ -3668,7 +3754,7 @@ void GameWorld::startZooRescueMiniGame() {
     }
 
     m_zooRescueActive = true;
-    m_zooRescueTimer = 360.0f; // Generous 6-minute base timer (+45s bonus per capture!)
+    m_zooRescueTimer = 180.0f; // 3-minute base timer (+45s bonus added after each capture!)
     m_zooRescueCaptured = 0;
     m_zooRescueEarnings = 0;
     m_hud.statusBanner = "ZOO ANIMAL RESCUE! CAPTURE 6 ESCAPED ANIMALS ([E] NET OR TRANQ SHOT)  |  [X] CANCEL";
@@ -6322,6 +6408,216 @@ void GameWorld::updateCaveBats(float dt) {
         bat.flapAmp = lerpf(bat.flapAmp, 0.94f, clampf(dt * 7.0f, 0.0f, 1.0f));
         bat.flapPhase += dt * flapRate;
         if (bat.flapPhase > TWO_PI * 100.0f) bat.flapPhase -= TWO_PI * 100.0f;
+    }
+}
+
+// ============================================================================
+// GameWorld::updateGraveyardSupernatural
+//   At night: Zombies crawl out of gravestones & Ghosts float around the graveyard.
+//   At day:   Zombies burst into sunlight flames & burn away; Ghosts fade out!
+// ============================================================================
+void GameWorld::updateGraveyardSupernatural(float dt, float timeOfDay) {
+    if (!m_city || !m_city->graveyard().valid) return;
+    const auto& gy = m_city->graveyard();
+    const bool isNight = (timeOfDay < 6.0f || timeOfDay >= 19.0f);
+
+    // ---- 1. Graveyard Zombies ----
+    for (auto& z : m_zombies) {
+        if (z.attackCooldown > 0.0f) z.attackCooldown = std::max(0.0f, z.attackCooldown - dt);
+
+        if (!isNight) {
+            // Daylight! Active zombies ignite in sunlight and burn away to ash!
+            if (z.state == 1 || z.state == 2) {
+                z.state = 3;
+                z.burnProgress = 0.0f;
+            } else if (z.state == 4) {
+                // Killed overnight -> reset dormant underground for next night
+                z.state = 0;
+                z.health = 65.0f;
+                z.emergeProgress = 0.0f;
+                z.burnProgress = 0.0f;
+                z.pos = {z.gravePos.x, z.gravePos.y - 1.55f, z.gravePos.z};
+                z.prevPos = z.pos;
+            }
+        } else {
+            // Nighttime! Dormant buried zombies wait their staggered delay then crawl up out of their gravestones!
+            if (z.state == 0) {
+                z.emergeDelay -= dt;
+                if (z.emergeDelay <= 0.0f) {
+                    z.state = 1; // Emerging from grave!
+                    z.emergeProgress = 0.0f;
+                    z.burnProgress = 0.0f;
+                    z.health = 65.0f;
+                    z.pos = {z.gravePos.x, z.gravePos.y - 1.55f, z.gravePos.z};
+                    z.prevPos = z.pos;
+                    z.yaw = randRange(-0.45f, 0.45f);
+                    z.prevYaw = z.yaw;
+                    z.strideAmp = 0.85f;
+                    z.prevStrideAmp = 0.85f;
+                    // Burst of disturbed grave soil particles as zombie claws up out of the dirt!
+                    if (distanceXZ(z.gravePos, m_camera.position) < 130.0f) {
+                        for (int k = 0; k < 8; ++k) {
+                            spawnParticle(
+                                z.gravePos + Vec3{randRange(-0.35f, 0.35f), 0.12f, randRange(-0.35f, 0.35f)},
+                                {randRange(-1.4f, 1.4f), randRange(1.2f, 3.2f), randRange(-1.4f, 1.4f)},
+                                {0.22f, 0.18f, 0.13f, 0.92f},
+                                randRange(0.14f, 0.28f),
+                                randRange(0.55f, 1.15f),
+                                0.0f
+                            );
+                        }
+                    }
+                }
+                continue;
+            }
+        }
+
+        if (z.state == 1) {
+            // Crawling slowly up out of the gravestone earth!
+            z.emergeProgress = std::min(1.0f, z.emergeProgress + dt * 0.38f);
+            const float smoothE = z.emergeProgress * z.emergeProgress * (3.0f - 2.0f * z.emergeProgress);
+            z.pos = {z.gravePos.x, lerpf(z.gravePos.y - 1.55f, z.gravePos.y, smoothE), z.gravePos.z};
+            z.walkPhase += dt * 4.2f;
+            if (z.walkPhase > TWO_PI * 100.0f) z.walkPhase -= TWO_PI * 100.0f;
+            z.strideAmp = 0.85f;
+            if (distanceXZ(z.pos, m_camera.position) < 110.0f && rand01() < dt * 7.5f) {
+                spawnParticle(
+                    z.gravePos + Vec3{randRange(-0.30f, 0.30f), 0.08f, randRange(-0.30f, 0.30f)},
+                    {randRange(-1.0f, 1.0f), randRange(0.8f, 2.2f), randRange(-1.0f, 1.0f)},
+                    {0.24f, 0.19f, 0.14f, 0.85f},
+                    randRange(0.12f, 0.24f),
+                    randRange(0.45f, 0.95f),
+                    0.0f
+                );
+            }
+            if (z.emergeProgress >= 1.0f) {
+                z.state = 2; // Fully risen -> shambling!
+                z.stateTimer = randRange(3.0f, 8.0f);
+                z.targetXZ = {gy.center.x + randRange(-gy.halfW * 0.78f, gy.halfW * 0.78f),
+                              gy.center.z + randRange(-gy.halfD * 0.75f, gy.halfD * 0.75f)};
+            }
+        } else if (z.state == 2) {
+            // Shambling undead wandering cemetery & pursuing nearby player!
+            const float distPlayer = distanceXZ(z.pos, m_playerPos);
+            const bool chasePlayer = (distPlayer < 36.0f && distanceXZ(m_playerPos, gy.center) < 62.0f && !m_debugFlyMode);
+            if (chasePlayer) {
+                z.targetXZ = {m_playerPos.x, m_playerPos.z};
+            } else {
+                z.stateTimer -= dt;
+                if (z.stateTimer <= 0.0f || distanceXZ(z.pos, {z.targetXZ.x, z.pos.y, z.targetXZ.y}) < 1.8f) {
+                    z.targetXZ = {gy.center.x + randRange(-gy.halfW * 0.80f, gy.halfW * 0.80f),
+                                  gy.center.z + randRange(-gy.halfD * 0.78f, gy.halfD * 0.78f)};
+                    z.stateTimer = randRange(4.0f, 9.5f);
+                }
+            }
+
+            Vec2 toTgt{z.targetXZ.x - z.pos.x, z.targetXZ.y - z.pos.z};
+            const float dTgt = toTgt.length();
+            if (dTgt > 0.65f) {
+                Vec2 dir = toTgt / dTgt;
+                const float spd = chasePlayer ? 2.25f : 1.35f;
+                z.yaw = approachAngle(z.yaw, yawFromDirXZ(dir.x, dir.y), 3.6f * dt);
+                Vec2 nextXZ{z.pos.x + std::sin(z.yaw) * spd * dt, z.pos.z + std::cos(z.yaw) * spd * dt};
+                // Keep zombies naturally inside the cemetery perimeter!
+                nextXZ.x = clampf(nextXZ.x, gy.center.x - gy.halfW + 2.5f, gy.center.x + gy.halfW - 2.5f);
+                nextXZ.y = clampf(nextXZ.y, gy.center.z - gy.halfD + 2.5f, gy.center.z + gy.halfD - 2.5f);
+                m_city->resolveCircleCollision(nextXZ, 0.42f, z.pos.y, 1.75f);
+                z.pos.x = nextXZ.x;
+                z.pos.z = nextXZ.y;
+                z.pos.y = std::max(0.15f, m_city->getGroundHeight(z.pos.x, z.pos.z));
+                z.walkPhase += spd * dt * 2.55f;
+                if (z.walkPhase > TWO_PI * 100.0f) z.walkPhase -= TWO_PI * 100.0f;
+                z.strideAmp = lerpf(z.strideAmp, chasePlayer ? 0.95f : 0.65f, clampf(dt * 5.0f, 0.0f, 1.0f));
+            } else {
+                z.strideAmp = lerpf(z.strideAmp, 0.12f, clampf(dt * 4.0f, 0.0f, 1.0f));
+            }
+
+            // Close-range zombie swipe against on-foot player
+            if (chasePlayer && m_activeVehicleIdx < 0 && distPlayer < 1.45f && z.attackCooldown <= 0.0f) {
+                z.attackCooldown = 1.45f;
+                if (m_hud.armor > 0.0f) m_hud.armor = std::max(0.0f, m_hud.armor - 8.0f);
+                else m_hud.health = std::max(0.0f, m_hud.health - 8.0f);
+                m_hud.damageFlashTimer = 0.25f;
+                if (m_audio) m_audio->playImpact(0.65f);
+            }
+        } else if (z.state == 3) {
+            // Burning away in daylight (or destroyed by gunfire/explosions)!
+            z.burnProgress += dt * 0.38f;
+            z.walkPhase += dt * 5.5f;
+            z.strideAmp = 0.45f * (1.0f - z.burnProgress);
+            if (distanceXZ(z.pos, m_camera.position) < 155.0f) {
+                if (rand01() < dt * 26.0f) {
+                    // Roaring orange-yellow sunlight flame particles!
+                    spawnParticle(
+                        z.pos + Vec3{randRange(-0.28f, 0.28f), randRange(0.25f, 1.55f) * (1.0f - 0.55f * z.burnProgress), randRange(-0.28f, 0.28f)},
+                        {randRange(-0.6f, 0.6f), randRange(1.8f, 4.2f), randRange(-0.6f, 0.6f)},
+                        {10.5f, randRange(3.2f, 6.2f), 0.7f, 1.0f},
+                        randRange(0.18f, 0.40f),
+                        randRange(0.30f, 0.65f),
+                        1.0f
+                    );
+                }
+                if (rand01() < dt * 16.0f) {
+                    // Rising dark charcoal ash & smoke plume!
+                    spawnParticle(
+                        z.pos + Vec3{randRange(-0.25f, 0.25f), randRange(0.5f, 1.6f) * (1.0f - 0.45f * z.burnProgress), randRange(-0.25f, 0.25f)},
+                        {randRange(-0.8f, 0.8f), randRange(1.4f, 3.0f), randRange(-0.8f, 0.8f)},
+                        {0.08f, 0.08f, 0.09f, 0.78f},
+                        randRange(0.22f, 0.50f),
+                        randRange(0.65f, 1.35f),
+                        0.0f
+                    );
+                }
+            }
+            if (z.burnProgress >= 1.0f) {
+                z.state = isNight ? 4 : 0; // Stays dead until next night if killed at night; dormant if burned by sun!
+                z.emergeProgress = 0.0f;
+                z.burnProgress = 0.0f;
+                z.emergeDelay = randRange(0.4f, 5.5f);
+                z.pos = {z.gravePos.x, z.gravePos.y - 1.55f, z.gravePos.z};
+                z.prevPos = z.pos;
+            }
+        }
+    }
+
+    // ---- 2. Floating Graveyard Ghosts (Materialize at Night, Fade Away at Day!) ----
+    for (auto& g : m_ghosts) {
+        const float targetAlpha = isNight ? 1.0f : 0.0f;
+        const float fadeRate = isNight ? 0.52f : 0.42f;
+        if (g.alpha < targetAlpha) g.alpha = std::min(targetAlpha, g.alpha + fadeRate * dt);
+        else if (g.alpha > targetAlpha) g.alpha = std::max(targetAlpha, g.alpha - fadeRate * dt);
+
+        if (g.alpha <= 0.005f) continue;
+
+        g.orbitAngle = wrapAngle(g.orbitAngle + g.orbitSpeed * dt);
+        const float seed = static_cast<float>(g.id) * 1.13f;
+        const float radMod = g.orbitRadius * (0.78f + 0.22f * std::sin(m_simTime * 0.45f + seed));
+        float gx = g.homePos.x + std::cos(g.orbitAngle) * radMod;
+        float gz = g.homePos.z + std::sin(g.orbitAngle) * (radMod * 0.85f);
+        gx = clampf(gx, gy.center.x - gy.halfW + 3.0f, gy.center.x + gy.halfW - 3.0f);
+        gz = clampf(gz, gy.center.z - gy.halfD + 3.0f, gy.center.z + gy.halfD - 3.0f);
+        const float groundY = std::max(0.2f, m_city->getGroundHeight(gx, gz));
+        // As dawn fades ghosts out, they gently drift upward dissolving into morning mist!
+        const float dawnLift = (1.0f - g.alpha) * 2.4f;
+        const float bobY = 0.55f * std::sin(m_simTime * 1.55f + g.bobPhase);
+        const Vec3 nextPos{gx, groundY + g.hoverBaseY + bobY + dawnLift, gz};
+        const Vec3 delta = nextPos - g.pos;
+        g.pos = nextPos;
+        if (std::hypot(delta.x, delta.z) > 1e-4f) {
+            g.yaw = approachAngle(g.yaw, std::atan2(delta.x, delta.z), 3.2f * dt);
+        }
+
+        // Ethereal pale-cyan trailing spectral wisp particles
+        if (distanceXZ(g.pos, m_camera.position) < 145.0f && rand01() < dt * (4.5f * g.alpha + (isNight ? 0.0f : 5.0f))) {
+            spawnParticle(
+                g.pos + Vec3{randRange(-0.35f, 0.35f), randRange(0.2f, 1.4f), randRange(-0.35f, 0.35f)},
+                {randRange(-0.4f, 0.4f), randRange(0.45f, 1.25f), randRange(-0.4f, 0.4f)},
+                {g.tint.x * 2.8f * g.alpha, g.tint.y * 2.8f * g.alpha, g.tint.z * 2.8f * g.alpha, 0.55f * g.alpha},
+                randRange(0.18f, 0.38f),
+                randRange(0.55f, 1.25f),
+                2.0f
+            );
+        }
     }
 }
 
@@ -9860,9 +10156,48 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
             }
         }
 
+        // Combat hit detection against risen Graveyard Zombies!
+        if (proj.fromPlayer && !m_zombies.empty()) {
+            for (int zi = 0; zi < static_cast<int>(m_zombies.size()); ++zi) {
+                const GraveyardZombie& z = m_zombies[static_cast<size_t>(zi)];
+                if (z.state != 1 && z.state != 2) continue;
+                float zt = 0.0f;
+                if (rayCylinderHit(proj.prevPos, stepDir, z.pos, 0.65f, 1.85f * z.heightScale, bestT, zt)) {
+                    bestT = zt;
+                    hitKind = 6;
+                    hitIdx = zi;
+                    hitNormal = -stepDir;
+                }
+            }
+        }
+
         if (hitKind != 0) {
             Vec3 hitPos = proj.prevPos + stepDir * bestT;
-            if (hitKind == 5 && hitIdx >= 0 && hitIdx < static_cast<int>(m_escapedAnimals.size())) {
+            if (hitKind == 6 && hitIdx >= 0 && hitIdx < static_cast<int>(m_zombies.size())) {
+                GraveyardZombie& z = m_zombies[static_cast<size_t>(hitIdx)];
+                if (z.state == 1 || z.state == 2) {
+                    m_hud.hitMarkerTimer = 0.18f;
+                    z.health -= proj.damage;
+                    for (int k = 0; k < 10; ++k) {
+                        spawnParticle(
+                            hitPos,
+                            {randRange(-3.2f, 3.2f), randRange(1.0f, 4.0f), randRange(-3.2f, 3.2f)},
+                            {0.25f, 0.72f, 0.28f, 0.95f},
+                            randRange(0.10f, 0.22f),
+                            randRange(0.30f, 0.65f),
+                            0.0f
+                        );
+                    }
+                    if (z.health <= 0.0f) {
+                        z.state = 3; // Ignites & burns away into ash!
+                        z.burnProgress = 0.0f;
+                        m_playerCash += 150;
+                        m_hud.score += 200;
+                        m_hud.statusBanner = "UNDEAD BANISHED! +$150";
+                        m_bannerTimer = 2.0f;
+                    }
+                }
+            } else if (hitKind == 5 && hitIdx >= 0 && hitIdx < static_cast<int>(m_escapedAnimals.size())) {
                 EscapedZooAnimal& ea = m_escapedAnimals[static_cast<size_t>(hitIdx)];
                 if (!ea.captured) {
                     m_hud.hitMarkerTimer = 0.18f;
@@ -11957,6 +12292,62 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         m_dynamicInstances.push_back(bi);
     }
 
+    // ---- 4c3. Nocturnal Graveyard Zombies (Crawling Out of Graves at Night, Burning Away at Day!) ----
+    for (const auto& z : m_zombies) {
+        if (z.state != 1 && z.state != 2 && z.state != 3) continue;
+        const float distToCamSq = distanceSqXZ(z.pos, m_camera.position);
+        if (distToCamSq > 190.0f * 190.0f) continue;
+
+        const float charAmt = (z.state == 3) ? clampf(z.burnProgress * 1.45f, 0.0f, 1.0f) : 0.0f;
+        const Vec3 ashCol{0.07f, 0.05f, 0.04f};
+        const Vec3 zSkin  = lerp(z.skinColor, ashCol, charAmt);
+        const Vec3 zShirt = lerp(z.shirtColor, ashCol, charAmt);
+        const Vec3 zPants = lerp(z.pantsColor, ashCol, charAmt);
+        const float zScale = z.heightScale * ((z.state == 3) ? lerpf(1.0f, 0.22f, z.burnProgress * z.burnProgress) : 1.0f);
+
+        const bool isEmerging = (z.state == 1);
+        const float crawlPitch = isEmerging ? ((1.0f - z.emergeProgress) * 0.72f) : 0.0f;
+        const float crawlBlend = isEmerging ? ((1.0f - z.emergeProgress) * 0.45f) : 0.0f;
+        const float zombieArmPitch = isEmerging ? 0.65f : (0.34f + 0.08f * std::sin(m_simTime * 2.4f + static_cast<float>(z.id)));
+
+        appendCharacterInstances(
+            z.pos, z.prevPos, z.yaw, z.prevYaw,
+            z.walkPhase, z.prevWalkPhase, z.strideAmp, z.prevStrideAmp,
+            zombieArmPitch, zombieArmPitch, zScale,
+            zSkin, zShirt, zPants, z.hairColor,
+            z.hairStyle, z.torsoStyle, false,
+            isEmerging, crawlPitch, 0.0f, crawlPitch, 0.0f,
+            crawlBlend, crawlBlend, z.walkPhase, z.prevWalkPhase,
+            isEmerging ? 0.6f : 0.0f, isEmerging ? 0.6f : 0.0f,
+            static_cast<float>(z.id)
+        );
+    }
+
+    // ---- 4c4. Floating Ethereal Graveyard Ghosts (Glow & Glide at Night, Fade Out at Dawn!) ----
+    for (const auto& g : m_ghosts) {
+        if (g.alpha <= 0.02f) continue;
+        const float distToCamSq = distanceSqXZ(g.pos, m_camera.position);
+        if (distToCamSq > 220.0f * 220.0f) continue;
+
+        const float pulse = 0.82f + 0.18f * std::sin(m_simTime * 2.8f + g.bobPhase);
+        const float swayRoll = 0.08f * std::sin(m_simTime * 1.9f + g.bobPhase);
+        const float leanPitch = 0.10f * g.alpha;
+        const float fadeScale = g.scale * (0.35f + 0.65f * g.alpha);
+        const float prevFadeScale = g.scale * (0.35f + 0.65f * g.prevAlpha);
+        const Vec3 col = g.tint * (0.25f + 0.75f * g.alpha);
+
+        RenderInstance gi{};
+        gi.mesh       = MeshID::GraveyardGhost;
+        gi.model      = Mat4::trs(g.pos, g.yaw, leanPitch, swayRoll, Vec3{fadeScale, fadeScale * (0.85f + 0.25f * g.alpha), fadeScale});
+        gi.prevModel  = Mat4::trs(g.prevPos, g.prevYaw, leanPitch, swayRoll, Vec3{prevFadeScale, prevFadeScale * (0.85f + 0.25f * g.prevAlpha), prevFadeScale});
+        gi.albedoTint = {col.x, col.y, col.z, -1.0f};
+        gi.pbrParams  = {0.15f, 0.0f, (2.6f * pulse) * g.alpha, static_cast<float>(MaterialType::EmissiveNeon)};
+        gi.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
+        gi.prevAnimParams = gi.animParams;
+        gi.castShadow = false;
+        m_dynamicInstances.push_back(gi);
+    }
+
     // ---- 4d. Live Beachfront Amusement Park Animated Rides + 54 Seated Passengers! ----
     if (m_city && m_city->amusementPark().valid) {
         const auto& ap = m_city->amusementPark();
@@ -12290,6 +12681,35 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
             {1.00f, 0.78f, 0.44f, 19.0f * nightFactor},
             {0.0f, 0.0f, 0.0f, -2.0f}
         });
+    }
+    // Ethereal cyan ghost lights & burning zombie fire lights in the Graveyard!
+    if (m_city && m_city->graveyard().valid && distanceXZ(m_city->graveyard().center, m_camera.position) < 185.0f) {
+        int ghostLights = 0;
+        for (const auto& g : m_ghosts) {
+            if (g.alpha < 0.08f || ghostLights >= 4) continue;
+            if (distanceXZ(g.pos, m_camera.position) < 120.0f) {
+                const float pulse = 0.85f + 0.15f * std::sin(m_simTime * 3.1f + g.bobPhase);
+                pushLight({
+                    {g.pos.x, g.pos.y + 1.2f, g.pos.z, 16.0f},
+                    {g.tint.x, g.tint.y, g.tint.z, 11.5f * g.alpha * pulse},
+                    {0.0f, 0.0f, 0.0f, -2.0f}
+                });
+                ++ghostLights;
+            }
+        }
+        int fireLights = 0;
+        for (const auto& z : m_zombies) {
+            if (z.state != 3 || fireLights >= 4) continue;
+            if (distanceXZ(z.pos, m_camera.position) < 120.0f) {
+                const float flk = 0.80f + 0.25f * std::sin(m_simTime * 19.0f + static_cast<float>(z.id));
+                pushLight({
+                    {z.pos.x, z.pos.y + 1.0f, z.pos.z, 14.0f},
+                    {1.00f, 0.46f, 0.10f, 18.0f * (1.0f - z.burnProgress) * flk},
+                    {0.0f, 0.0f, 0.0f, -2.0f}
+                });
+                ++fireLights;
+            }
+        }
     }
     if (m_city && m_city->hotelCasino().valid && distanceXZ(m_city->hotelCasino().center, m_camera.position) < 135.0f) {
         const auto& hc = m_city->hotelCasino();

@@ -5680,6 +5680,7 @@ void CityWorld::generate(uint32_t seed) {
                         Mat4::trs({tx, ty, tz}, yawT, pitchT, rollT, sc),
                         tint, MaterialType::Concrete, 0.88f, 0.02f, 0.0f, true
                     ));
+                    m_graveyard.tombstonePositions.push_back({tx, ty, tz});
                 }
             }
         };
