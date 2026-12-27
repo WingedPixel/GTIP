@@ -2467,6 +2467,33 @@ Added **nocturnal Graveyard Zombies** (crawling out of gravestones at night & bu
 
 ---
 
+### Prompt #71 — Verify Live Blender 5.3.1 MCP Connection
+- **Timestamp (Start)**: `2026-12-27T15:44:58-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-27T15:49:10-05:00`
+- **Duration**: `~45s active verification` (Verified live Blender Lab MCP connection via `get_objects_summary` and `execute_blender_code`: Blender `5.3.1`, `BLENDER_EEVEE`, glTF 2.0 `.glb` import & export active, paired with verified local Hunyuan3D-2 on NVIDIA GeForce RTX 3060 12 GB)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `37 chars` / `7 words` (`~9 est. input tokens`)
+
+#### Exact Prompt
+```text
+blender mcp has started and is running
+```
+
+#### Assistant Response
+```text
+Verified live connection to **Blender 5.3.1** (`BLENDER_EEVEE`, glTF 2.0 `.glb` import & export both active)! Both halves of your local AI 3D asset pipeline are now ready:
+
+1. **Concept Image (`image-generator`)** → **Local Hunyuan3D-2 (`tools/hunyuan3d/generate_asset.py` on RTX 3060 12 GB)** for high-detail 3D shape & multi-view texture synthesis.
+2. **Live Blender 5.3.1** for cleanup, orientation/scale alignment, wheel/part detachment, smooth/bevel polish, PBR material baking, viewport preview renders, and direct `.glb` export into GTIP.
+
+What would you like to generate and upgrade first? A few great starting picks:
+1. **Hero Sports Car (`assets/vehicles/sports_car.glb`)** — end-to-end test of Concept Image → Hunyuan3D-2 → Blender cleanup/wheel alignment → live in GTIP right at spawn.
+2. **Full Vehicle Fleet Upgrade** — roll the pipeline across the cars, police cruiser, ambulance, trucks, and boats.
+3. **Hero Creatures / Props (Dragon, Sloth, Ghost, Weapons, etc.)** — expand `GlbLoader` beyond vehicles so any `MeshID` in GTIP can load high-res `.glb` overrides.
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build
