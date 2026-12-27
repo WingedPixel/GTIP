@@ -552,15 +552,15 @@ bool CityWorld::sampleSupportSurface(float x, float z, float currentY, float& ou
         }
     }
 
-    // Walkable Grand Royal Hotel & Casino Staircase + 2nd-Floor Luxury Hotel Suite Deck!
+    // Walkable Grand Royal Hotel & Casino Ground Floor, Staircase & 2nd-Floor Luxury Hotel Suite Deck!
     if (m_hotelCasino.valid) {
         const float lx = x - m_hotelCasino.center.x;
         const float lz = z - m_hotelCasino.center.z;
-        if (std::abs(lx) <= m_hotelCasino.halfW - 0.8f && std::abs(lz) <= m_hotelCasino.halfD - 0.8f) {
-            const float floor1Y = m_hotelCasino.padY + 0.43f;
-            const float floor2Y = m_hotelCasino.padY + 5.66f;
+        if (lx >= -18.70f && lx <= 18.70f && lz >= -13.10f && lz <= 12.85f) {
+            const float floor1Y = m_hotelCasino.padY + 0.12f;
+            const float floor2Y = m_hotelCasino.padY + 5.664f;
             // East Grand Staircase (x_norm in [+0.354..+0.460] -> lx in [+14.16..+18.40], z_norm in [-0.260..+0.340] -> lz in [-7.28..+9.52])
-            if (lx >= 13.7f && lx <= 18.8f && lz >= -7.8f && lz <= 10.2f) {
+            if (lx >= 13.7f && lx <= 18.7f && lz >= -7.8f && lz <= 10.2f) {
                 const float t = clampf((9.52f - lz) / 16.80f, 0.0f, 1.0f);
                 const float stairY = lerpf(floor1Y, floor2Y, t);
                 if (currentY >= stairY - 2.2f && currentY <= stairY + 2.6f) {
@@ -568,9 +568,15 @@ bool CityWorld::sampleSupportSurface(float x, float z, float currentY, float& ou
                     if (outNormal) *outNormal = normalize(Vec3{0.0f, 1.0f, 0.31f});
                     return true;
                 }
-            } else if (currentY >= m_hotelCasino.padY + 3.6f) {
+            }
+            if (currentY >= m_hotelCasino.padY + 3.6f) {
                 // 2nd-floor suite deck & top landing (player stays cleanly on Floor 2 while casino ground floor below stays unobstructed!)
                 outY = floor2Y;
+                if (outNormal) *outNormal = Vec3{0.0f, 1.0f, 0.0f};
+                return true;
+            }
+            if (currentY >= m_hotelCasino.padY - 1.5f) {
+                outY = floor1Y;
                 if (outNormal) *outNormal = Vec3{0.0f, 1.0f, 0.0f};
                 return true;
             }
@@ -619,19 +625,42 @@ bool CityWorld::sampleSupportSurface(float x, float z, float currentY, float& ou
     }
 
     outY = std::max(0.05f, h);
+
+    // Elevate smoothly onto exact visual walk-in interior floor slabs (houses, towers, stores, school, caves, beach bar, halls!)
+    bool onInteriorFloor = false;
+    for (const auto& ib : m_allBuildingInteriors) {
+        if (std::abs(x - ib.center.x) > ib.maxRadius || std::abs(z - ib.center.z) > ib.maxRadius) continue;
+        if (currentY < ib.floorY - 1.5f || currentY > ib.floorTopY + 1.8f) continue;
+        const float dx = x - ib.center.x;
+        const float dz = z - ib.center.z;
+        const float lx =  ib.cosYaw * dx - ib.sinYaw * dz;
+        const float lz =  ib.sinYaw * dx + ib.cosYaw * dz;
+        if (std::abs(lx) <= ib.halfW && std::abs(lz) <= ib.halfD) {
+            if (ib.floorTopY > outY) {
+                outY = ib.floorTopY;
+                onInteriorFloor = true;
+            }
+            break;
+        }
+    }
+
     if (outNormal) {
-        // Compute normal directly from surrounding heightmap texels without calling pointOnPier again
-        int xm = std::max(x0 - 2, 0);
-        int xp = std::min(x1 + 2, HEIGHTMAP_RES - 1);
-        int zm = std::max(z0 - 2, 0);
-        int zp = std::min(z1 + 2, HEIGHTMAP_RES - 1);
-        float dxSpan = std::max(float(xp - xm) * kCellSize, kCellSize);
-        float dzSpan = std::max(float(zp - zm) * kCellSize, kCellSize);
-        float hL = grid[row0 + size_t(xm)];
-        float hR = grid[row0 + size_t(xp)];
-        float hD = grid[size_t(zm) * HEIGHTMAP_RES + size_t(x0)];
-        float hU = grid[size_t(zp) * HEIGHTMAP_RES + size_t(x0)];
-        *outNormal = normalize(Vec3{-(hR - hL) / dxSpan, 1.0f, -(hU - hD) / dzSpan});
+        if (onInteriorFloor) {
+            *outNormal = Vec3{0.0f, 1.0f, 0.0f};
+        } else {
+            // Compute normal directly from surrounding heightmap texels without calling pointOnPier again
+            int xm = std::max(x0 - 2, 0);
+            int xp = std::min(x1 + 2, HEIGHTMAP_RES - 1);
+            int zm = std::max(z0 - 2, 0);
+            int zp = std::min(z1 + 2, HEIGHTMAP_RES - 1);
+            float dxSpan = std::max(float(xp - xm) * kCellSize, kCellSize);
+            float dzSpan = std::max(float(zp - zm) * kCellSize, kCellSize);
+            float hL = grid[row0 + size_t(xm)];
+            float hR = grid[row0 + size_t(xp)];
+            float hD = grid[size_t(zm) * HEIGHTMAP_RES + size_t(x0)];
+            float hU = grid[size_t(zp) * HEIGHTMAP_RES + size_t(x0)];
+            *outNormal = normalize(Vec3{-(hR - hL) / dxSpan, 1.0f, -(hU - hD) / dzSpan});
+        }
     }
     return true;
 }
@@ -1845,172 +1874,406 @@ int32_t CityWorld::addOrientedCollider(const Vec2& centerXZ, const Vec2& halfXZ,
 
 void CityWorld::addWalkInBuildingColliders(
     float cx, float cz, float padY, float w, float h, float d, float yaw,
-    DistrictType dist, float doorHalfWidthFrac, int32_t& outFirstIdx, int32_t& outCount)
+    DistrictType dist, MeshID mesh, int32_t& outFirstIdx, int32_t& outCount)
 {
-    const float halfW = w * 0.5f;
-    const float halfD = d * 0.5f;
-    const float t = clampf(std::min(w, d) * 0.055f, 0.55f, 1.35f);
-    const float maxDoorHW = std::max(0.6f, halfW - t - 0.5f);
-    const float doorHW = clampf(w * doorHalfWidthFrac, 0.6f, maxDoorHW);
-    const float minY = padY - 8.0f;
-    const float maxY = padY + h;
+    // Exact normalized exterior outer face & interior room inner face specs matching mesh_generator.cpp 1:1!
+    struct BuildingCollisionSpec {
+        float extMinX, extMaxX, extMinZ, extMaxZ;
+        float inMinX,  inMaxX,  inMinZ,  inMaxZ;
+        float doorHalfW;
+        float ceilY;
+        float doorTopY;
+        float floorTopY; // Normalized Y top of interior floor slab
+        int   theme;     // 0..5 = addWalkInGroundFloor themes, -1 = custom landmark/cave
+    };
+
+    auto makeGroundFloorSpec = [](float ex0, float ex1, float ez0, float ez1,
+                                  float gx0, float gx1, float gz0, float gz1,
+                                  float ceilY, float doorHW, int theme) -> BuildingCollisionSpec {
+        const float gw = gx1 - gx0;
+        const float gd = gz1 - gz0;
+        const float wt = std::min(0.022f, std::min(gw, gd) * 0.045f);
+        const float lintelH = std::min(0.016f, ceilY * 0.12f);
+        const float slabT   = std::min(0.0028f, ceilY * 0.020f);
+        return BuildingCollisionSpec{
+            ex0, ex1, ez0, ez1,
+            gx0 + wt, gx1 - wt, gz0 + wt, gz1 - wt,
+            doorHW, ceilY, ceilY - lintelH, slabT, theme
+        };
+    };
+
+    BuildingCollisionSpec sp = makeGroundFloorSpec(-0.50f, 0.50f, -0.50f, 0.50f,
+                                                   -0.478f, 0.478f, -0.478f, 0.478f,
+                                                   0.085f, 0.15f, 1);
+    switch (mesh) {
+        case MeshID::SkyscraperTower:
+            sp = makeGroundFloorSpec(-0.50f, 0.50f, -0.50f, 0.50f,
+                                     -0.478f, 0.478f, -0.478f, 0.478f, 0.085f, 0.15f, 1);
+            break;
+        case MeshID::SkyscraperGlass:
+            sp = makeGroundFloorSpec(-0.50f, 0.50f, -0.50f, 0.50f,
+                                     -0.365f, 0.365f, -0.440f, 0.455f, 0.085f, 0.15f, 1);
+            sp.doorTopY = 0.076f;
+            break;
+        case MeshID::MidriseBuilding:
+            sp = makeGroundFloorSpec(-0.49f, 0.49f, -0.49f, 0.49f,
+                                     -0.468f, 0.468f, -0.468f, 0.468f, 0.160f, 0.15f, 1);
+            break;
+        case MeshID::VillaBuilding:
+            sp = makeGroundFloorSpec(-0.44f, 0.44f, -0.44f, 0.30f,
+                                     -0.420f, 0.420f, -0.420f, 0.280f, 0.380f, 0.17f, 0);
+            break;
+        case MeshID::WarehouseBuilding:
+            sp = makeGroundFloorSpec(-0.48f, 0.48f, -0.46f, 0.46f,
+                                     -0.460f, 0.460f, -0.440f, 0.440f, 0.420f, 0.24f, 3);
+            break;
+        case MeshID::BankBuilding:
+            sp = makeGroundFloorSpec(-0.46f, 0.46f, -0.45f, 0.26f,
+                                     -0.440f, 0.440f, -0.430f, 0.240f, 0.340f, 0.16f, 2);
+            break;
+        case MeshID::JewelryStore:
+            sp = makeGroundFloorSpec(-0.48f, 0.48f, -0.46f, 0.42f,
+                                     -0.460f, 0.460f, -0.440f, 0.400f, 0.340f, 0.16f, 2);
+            break;
+        case MeshID::CornerStore:
+            sp = makeGroundFloorSpec(-0.48f, 0.48f, -0.46f, 0.44f,
+                                     -0.460f, 0.460f, -0.440f, 0.420f, 0.340f, 0.16f, 2);
+            break;
+        case MeshID::PoliceStation:
+            sp = makeGroundFloorSpec(-0.48f, 0.48f, -0.46f, 0.42f,
+                                     -0.460f, 0.460f, -0.440f, 0.400f, 0.300f, 0.15f, 4);
+            break;
+        case MeshID::Hospital:
+            sp = makeGroundFloorSpec(-0.48f, 0.48f, -0.46f, 0.36f,
+                                     -0.460f, 0.460f, -0.440f, 0.340f, 0.300f, 0.16f, 5);
+            break;
+        case MeshID::GraveMausoleum:
+            sp = BuildingCollisionSpec{
+                -0.46f, 0.46f, -0.46f, 0.42f,
+                -0.410f, 0.410f, -0.410f, 0.370f,
+                0.22f, 0.580f, 0.564f, 0.012f, -1
+            };
+            break;
+        case MeshID::HotelCasino:
+            sp = BuildingCollisionSpec{
+                -0.49f, 0.49f, -0.49f, 0.48f,
+                -0.466f, 0.466f, -0.466f, 0.456f,
+                0.17f, 0.236f, 0.111f, 0.0025f, -1
+            };
+            break;
+        case MeshID::SchoolBuilding:
+            sp = BuildingCollisionSpec{
+                -0.49f, 0.49f, -0.49f, 0.48f,
+                -0.462f, 0.462f, -0.462f, 0.454f,
+                0.16f, 0.420f, 0.404f, 0.0075f, -1
+            };
+            break;
+        case MeshID::SeaCave:
+            sp = BuildingCollisionSpec{
+                -0.54f, 0.54f, -0.54f, 0.50f,
+                -0.310f, 0.310f, -0.440f, 0.480f,
+                0.310f, 0.620f, 0.580f, 0.009f, -1
+            };
+            break;
+        default:
+            break;
+    }
+
     const float c = std::cos(yaw);
     const float s = std::sin(yaw);
     const bool axisAligned = (std::abs(yaw) < 1e-4f);
 
-    auto emitWall = [&](float localCx, float localCz, float wallW, float wallD) -> int32_t {
+    int32_t firstIdx = -1;
+    int32_t count = 0;
+
+    // Emit an exact collider from normalized building-space bounds [nx0..nx1], [nz0..nz1] and world Y [yMin..yMax]
+    auto emitLocalWorldY = [&](float nx0, float nx1, float nz0, float nz1, float yMin, float yMax) {
+        if (nx1 <= nx0 + 1e-4f || nz1 <= nz0 + 1e-4f || yMax <= yMin + 1e-4f) return;
+        const float localCx = 0.5f * (nx0 + nx1) * w;
+        const float localCz = 0.5f * (nz0 + nz1) * d;
+        const float boxW    = (nx1 - nx0) * w;
+        const float boxD    = (nz1 - nz0) * d;
         // Forward local->world rotation matching Mat4::trsYaw: wx = c*lx + s*lz, wz = -s*lx + c*lz
-        float wx = cx + c * localCx + s * localCz;
-        float wz = cz - s * localCx + c * localCz;
-        if (axisAligned) {
-            return addCollider(AABB{{wx - wallW * 0.5f, minY, wz - wallD * 0.5f},
-                                    {wx + wallW * 0.5f, maxY, wz + wallD * 0.5f}}, dist, false);
-        }
-        return addOrientedCollider({wx, wz}, {wallW * 0.5f, wallD * 0.5f}, minY, maxY, yaw, dist);
+        const float wx = cx + c * localCx + s * localCz;
+        const float wz = cz - s * localCx + c * localCz;
+        int32_t idx = axisAligned
+            ? addCollider(AABB{{wx - boxW * 0.5f, yMin, wz - boxD * 0.5f},
+                               {wx + boxW * 0.5f, yMax, wz + boxD * 0.5f}}, dist, false)
+            : addOrientedCollider({wx, wz}, {boxW * 0.5f, boxD * 0.5f}, yMin, yMax, yaw, dist);
+        if (firstIdx < 0) firstIdx = idx;
+        ++count;
     };
 
-    // 1. Back Wall (lz = -halfD + t*0.5, width w, depth t)
-    int32_t firstIdx = emitWall(0.0f, -halfD + t * 0.5f, w, t);
-    // 2. Left Wall (lx = -halfW + t*0.5, width t, depth d)
-    emitWall(-halfW + t * 0.5f, 0.0f, t, d);
-    // 3. Right Wall (lx = +halfW - t*0.5, width t, depth d)
-    emitWall( halfW - t * 0.5f, 0.0f, t, d);
-    // 4. Front-Left Wall (lx in [-halfW, -doorHW], lz = +halfD - t*0.5, depth t)
-    const float frontSegW  = std::max(0.4f, halfW - doorHW);
-    const float frontSegCx = 0.5f * (halfW + doorHW);
-    emitWall(-frontSegCx, halfD - t * 0.5f, frontSegW, t);
-    // 5. Front-Right Wall (lx in [+doorHW, +halfW], lz = +halfD - t*0.5, depth t)
-    emitWall( frontSegCx, halfD - t * 0.5f, frontSegW, t);
+    auto emitLocalNorm = [&](float nx0, float nx1, float nz0, float nz1, float ny0, float ny1) {
+        emitLocalWorldY(nx0, nx1, nz0, nz1, padY + ny0 * h, padY + ny1 * h);
+    };
+
+    const float wallMinY = padY - 8.0f;
+    const float wallMaxY = padY + h;
+    const float dhw = std::min(sp.doorHalfW, std::min(-sp.inMinX, sp.inMaxX));
+
+    // 1. Back Wall (-Z)
+    emitLocalWorldY(sp.extMinX, sp.extMaxX, sp.extMinZ, sp.inMinZ, wallMinY, wallMaxY);
+    // 2. Left Wall (-X)
+    emitLocalWorldY(sp.extMinX, sp.inMinX, sp.inMinZ, sp.inMaxZ, wallMinY, wallMaxY);
+    // 3. Right Wall (+X)
+    emitLocalWorldY(sp.inMaxX, sp.extMaxX, sp.inMinZ, sp.inMaxZ, wallMinY, wallMaxY);
+    // 4. Front-Left Wall (+Z, left of doorway)
+    if (-dhw > sp.extMinX + 0.005f) {
+        emitLocalWorldY(sp.extMinX, -dhw, sp.inMaxZ, sp.extMaxZ, wallMinY, wallMaxY);
+    }
+    // 5. Front-Right Wall (+Z, right of doorway)
+    if (dhw < sp.extMaxX - 0.005f) {
+        emitLocalWorldY(dhw, sp.extMaxX, sp.inMaxZ, sp.extMaxZ, wallMinY, wallMaxY);
+    }
+    // 6. Front Doorway Lintel / Upper Stories Seal (prevents walking out 2nd-floor front walls or flying through upper stories!)
+    emitLocalWorldY(-dhw, dhw, sp.inMaxZ, sp.extMaxZ, padY + sp.doorTopY * h, wallMaxY);
+
+    // 7. Exact Interior Furniture, Counters, Partitions & Exterior Portico Columns!
+    const float fy   = sp.floorTopY;
+    const float cy   = sp.ceilY - sp.floorTopY;
+    const float rW   = sp.inMaxX - sp.inMinX;
+    const float rD   = sp.inMaxZ - sp.inMinZ;
+    const float rH   = std::max(0.01f, cy - fy);
+    const float rCx  = 0.5f * (sp.inMinX + sp.inMaxX);
+    const float rCz  = 0.5f * (sp.inMinZ + sp.inMaxZ);
+
+    if (sp.theme == 0) {
+        // Villa / House Living Room & Kitchen (matches addWalkInGroundFloor theme 0)
+        emitLocalNorm(sp.inMinX + rW * 0.03f, sp.inMaxX - rW * 0.03f, sp.inMinZ + 0.004f, sp.inMinZ + rD * 0.175f, fy, fy + rH * 0.32f); // Kitchen counter
+        emitLocalNorm(sp.inMinX + rW * 0.03f, sp.inMinX + rW * 0.18f, rCz - rD * 0.10f, sp.inMaxZ - rD * 0.16f, fy, fy + rH * 0.30f);    // Sofa left arm
+        emitLocalNorm(sp.inMinX + rW * 0.18f, sp.inMinX + rW * 0.34f, rCz - rD * 0.10f, rCz + rD * 0.06f, fy, fy + rH * 0.30f);          // Sofa chaise wing
+        emitLocalNorm(sp.inMinX + rW * 0.23f, sp.inMinX + rW * 0.36f, rCz + rD * 0.08f, rCz + rD * 0.26f, fy, fy + rH * 0.16f);          // Coffee table
+        emitLocalNorm(sp.inMaxX - rW * 0.14f, sp.inMaxX - rW * 0.02f, rCz + rD * 0.04f, sp.inMaxZ - rD * 0.16f, fy, fy + rH * 0.42f);    // TV credenza
+        emitLocalNorm(rCx + rW * 0.10f, sp.inMaxX - rW * 0.08f, sp.inMinZ + rD * 0.24f, rCz - rD * 0.02f, fy, fy + rH * 0.27f);          // Dining table
+        // Front porch columns
+        emitLocalNorm(-0.382f, -0.318f, 0.418f, 0.482f, 0.0f, 0.44f);
+        emitLocalNorm( 0.318f,  0.382f, 0.418f, 0.482f, 0.0f, 0.44f);
+    } else if (sp.theme == 1) {
+        // Skyscraper / Midrise Marble Lobby (matches theme 1)
+        const float rz = rCz - rD * 0.08f;
+        emitLocalNorm(rCx - rW * 0.22f, rCx + rW * 0.22f, rz - rD * 0.075f, rz + rD * 0.075f, fy, fy + rH * 0.34f); // Reception desk
+        emitLocalNorm(sp.inMinX + rW * 0.035f, sp.inMinX + rW * 0.145f, rCz - rD * 0.12f, rCz + rD * 0.20f, fy, fy + rH * 0.20f); // Left bench
+        emitLocalNorm(sp.inMaxX - rW * 0.145f, sp.inMaxX - rW * 0.035f, rCz - rD * 0.12f, rCz + rD * 0.20f, fy, fy + rH * 0.20f); // Right bench
+    } else if (sp.theme == 2) {
+        // Bank / Jewelry / Corner Store (matches theme 2)
+        const float czC = rCz - rD * 0.14f;
+        emitLocalNorm(rCx - rW * 0.315f, rCx + rW * 0.315f, czC - rD * 0.07f, czC + rD * 0.07f, fy, fy + rH * 0.35f);            // Teller/service counter
+        emitLocalNorm(sp.inMinX + 0.004f, sp.inMinX + rW * 0.13f, sp.inMinZ + rD * 0.05f, sp.inMaxZ - rD * 0.14f, fy, fy + rH * 0.72f); // Left display/shelves
+        emitLocalNorm(sp.inMaxX - rW * 0.13f, sp.inMaxX - 0.004f, sp.inMinZ + rD * 0.05f, sp.inMaxZ - rD * 0.14f, fy, fy + rH * 0.72f); // Right display/shelves
+        if (mesh == MeshID::BankBuilding) {
+            // 6 Classical Front Portico Columns
+            for (float colX : {-0.42f, -0.31f, -0.205f, 0.205f, 0.31f, 0.42f}) {
+                emitLocalNorm(colX - 0.044f, colX + 0.044f, 0.326f, 0.414f, 0.0f, 0.76f);
+            }
+        } else if (mesh == MeshID::JewelryStore) {
+            // Twin protruding showcase bay windows flanking front entrance
+            emitLocalNorm(-0.455f, -0.195f, 0.42f, 0.495f, 0.0f, 0.62f);
+            emitLocalNorm( 0.195f,  0.455f, 0.42f, 0.495f, 0.0f, 0.62f);
+        }
+    } else if (sp.theme == 3) {
+        // Warehouse Freight Bay (matches theme 3)
+        emitLocalNorm(sp.inMinX + 0.008f, sp.inMinX + rW * 0.19f, sp.inMinZ + rD * 0.08f, sp.inMinZ + rD * 0.76f, fy, fy + rH * 0.82f); // Left racks
+        emitLocalNorm(sp.inMaxX - rW * 0.19f, sp.inMaxX - 0.008f, sp.inMinZ + rD * 0.08f, sp.inMinZ + rD * 0.76f, fy, fy + rH * 0.82f); // Right racks
+        emitLocalNorm(rCx - rW * 0.305f, rCx + rW * 0.305f, sp.inMinZ + rD * 0.04f, sp.inMinZ + rD * 0.22f, fy, fy + rH * 0.48f);       // Back pallets
+    } else if (sp.theme == 4) {
+        // Police HQ Precinct Lobby (matches theme 4)
+        const float dz = rCz - rD * 0.10f;
+        emitLocalNorm(rCx - rW * 0.295f, rCx + rW * 0.295f, dz - rD * 0.075f, dz + rD * 0.075f, fy, fy + rH * 0.40f);             // Booking desk
+        emitLocalNorm(sp.inMinX + rW * 0.035f, sp.inMinX + rW * 0.145f, rCz - rD * 0.08f, rCz + rD * 0.22f, fy, fy + rH * 0.20f); // Left bench
+        emitLocalNorm(sp.inMaxX - rW * 0.145f, sp.inMaxX - rW * 0.035f, rCz - rD * 0.08f, rCz + rD * 0.22f, fy, fy + rH * 0.20f); // Right bench
+        for (float colX : {-0.26f, -0.175f, 0.175f, 0.26f}) {
+            emitLocalNorm(colX - 0.024f, colX + 0.024f, 0.451f, 0.499f, 0.0f, 0.54f);
+        }
+    } else if (sp.theme == 5) {
+        // Hospital ER Clinical Lobby (matches theme 5)
+        const float nz = sp.inMinZ + rD * 0.24f;
+        emitLocalNorm(rCx - rW * 0.24f, rCx + rW * 0.24f, nz - rD * 0.07f, nz + rD * 0.07f, fy, fy + rH * 0.34f);                 // Nurse triage desk
+        emitLocalNorm(sp.inMinX + rW * 0.05f, sp.inMinX + rW * 0.24f, rCz - rD * 0.08f, rCz + rD * 0.25f, fy, fy + rH * 0.55f);   // Left gurney bay
+        emitLocalNorm(sp.inMaxX - rW * 0.24f, sp.inMaxX - rW * 0.05f, rCz - rD * 0.08f, rCz + rD * 0.25f, fy, fy + rH * 0.55f);   // Right gurney bay
+        for (float colX : {-0.315f, 0.315f}) {
+            emitLocalNorm(colX - 0.024f, colX + 0.024f, 0.481f, 0.529f, 0.0f, 0.30f);
+        }
+    } else if (mesh == MeshID::GraveMausoleum) {
+        // Central Marble Sarcophagus Bier
+        emitLocalNorm(-0.19f, 0.19f, -0.32f, 0.08f, fy, fy + 0.265f);
+    } else if (mesh == MeshID::HotelCasino) {
+        // Ground-floor Curved Concierge Desk along North wall
+        emitLocalNorm(-0.22f, 0.22f, -0.445f, -0.310f, fy, fy + 0.055f);
+        // Staircase Inner Balustrade + 2nd-Floor Stairwell Safety Guardrail (blocks clipping sideways through stairs & falling off Floor 2!)
+        emitLocalNorm(0.346f, 0.362f, -0.260f, 0.345f, fy, 0.228f);
+        // 3 2nd-Floor Suite Partition Walls (strictly on Floor 2: y in [0.118 .. 0.228])
+        emitLocalNorm(-0.108f, -0.092f, -0.466f, -0.150f, 0.118f, 0.228f);
+        emitLocalNorm(-0.460f, -0.260f, -0.042f, -0.026f, 0.118f, 0.228f);
+        emitLocalNorm(-0.088f, -0.072f,  0.140f,  0.456f, 0.118f, 0.228f);
+        // 4 2nd-Floor King-Size Hotel Beds (strictly on Floor 2: y in [0.118 .. 0.155])
+        emitLocalNorm(-0.316f, -0.244f, -0.404f, -0.276f, 0.118f, 0.155f); // Suite 201
+        emitLocalNorm( 0.044f,  0.116f, -0.404f, -0.276f, 0.118f, 0.155f); // Suite 202
+        emitLocalNorm(-0.388f, -0.292f,  0.188f,  0.292f, 0.118f, 0.155f); // Suite 203
+        emitLocalNorm( 0.064f,  0.136f,  0.196f,  0.324f, 0.118f, 0.155f); // Suite 204
+    } else if (mesh == MeshID::SchoolBuilding) {
+        // 2 Classroom Teacher Desks + 2x6 Student Desks + 4 Front Portico Columns
+        for (float bx : {-0.26f, 0.26f}) {
+            emitLocalNorm(bx - 0.06f, bx + 0.06f, -0.382f, -0.312f, fy, fy + 0.065f);
+            for (int r = 0; r < 2; ++r) {
+                for (int col = -1; col <= 1; ++col) {
+                    float dx = bx + float(col) * 0.085f;
+                    float dz = -0.202f + float(r) * 0.16f;
+                    emitLocalNorm(dx - 0.028f, dx + 0.028f, dz - 0.028f, dz + 0.028f, fy, fy + 0.055f);
+                }
+            }
+        }
+        for (float colX : {-0.20f, -0.14f, 0.14f, 0.20f}) {
+            emitLocalNorm(colX - 0.020f, colX + 0.020f, 0.520f, 0.560f, 0.0f, 0.44f);
+        }
+    } else if (mesh == MeshID::SeaCave) {
+        // Smuggler Cargo Crates & Brass-Banded Treasure Chest inside the Sea Cave!
+        emitLocalNorm(-0.24f, -0.12f, -0.36f, -0.24f, fy, 0.235f);
+        emitLocalNorm( 0.10f,  0.22f, -0.38f, -0.29f, fy, 0.140f);
+    }
 
     outFirstIdx = firstIdx;
-    outCount    = 5;
+    outCount    = count;
 
+    // Register exact interior footprint box for rain occlusion & exact floor elevation support!
+    const float ibLocalCx = 0.5f * (sp.extMinX + sp.extMaxX) * w;
+    const float ibLocalCz = 0.5f * (sp.extMinZ + sp.extMaxZ) * d;
     BuildingInteriorBox ibox;
-    ibox.center = {cx, padY, cz};
-    ibox.floorY = padY;
-    ibox.roofY  = padY + h;
-    ibox.halfW  = w * 0.48f;
-    ibox.halfD  = d * 0.48f;
-    ibox.cosYaw = c;
-    ibox.sinYaw = s;
+    ibox.center    = {cx + c * ibLocalCx + s * ibLocalCz, padY, cz - s * ibLocalCx + c * ibLocalCz};
+    ibox.floorY    = padY;
+    ibox.floorTopY = padY + sp.floorTopY * h;
+    ibox.roofY     = padY + h;
+    ibox.halfW     = 0.5f * (sp.extMaxX - sp.extMinX) * w;
+    ibox.halfD     = 0.5f * (sp.extMaxZ - sp.extMinZ) * d;
+    ibox.maxRadius = std::sqrt(ibox.halfW * ibox.halfW + ibox.halfD * ibox.halfD) + 0.5f;
+    ibox.cosYaw    = c;
+    ibox.sinYaw    = s;
     m_allBuildingInteriors.push_back(ibox);
 }
 
 bool CityWorld::resolveCircleCollision(Vec2& posXZ, float radius, float entityY, float entityHeight, Vec2* outNormal) const {
     if (m_spatialGrid.empty()) return false;
 
-    int x0 = std::clamp(int(std::floor((posXZ.x - radius - GRID_MIN) / GRID_CELL)), 0, GRID_DIM - 1);
-    int x1 = std::clamp(int(std::floor((posXZ.x + radius - GRID_MIN) / GRID_CELL)), 0, GRID_DIM - 1);
-    int z0 = std::clamp(int(std::floor((posXZ.y - radius - GRID_MIN) / GRID_CELL)), 0, GRID_DIM - 1);
-    int z1 = std::clamp(int(std::floor((posXZ.y + radius - GRID_MIN) / GRID_CELL)), 0, GRID_DIM - 1);
-
     bool hitAny = false;
     Vec2 accumNormal{0.0f, 0.0f};
 
-    auto resolveOne = [&](uint32_t id) {
-        const auto& col = m_colliders[id];
-        if (col.disabled) return;
-        if (col.isPier && entityY >= col.box.max.y - 0.55f) return;
-        if (entityY + entityHeight <= col.box.min.y || entityY >= col.box.max.y) return;
+    // 2-pass iterative resolution prevents squeezing through indoor L-corners or doorway jambs!
+    for (int iter = 0; iter < 2; ++iter) {
+        bool hitThisPass = false;
 
-        if (col.isOriented) {
-            const float c = col.cosYaw;
-            const float s = col.sinYaw;
-            const float relX = posXZ.x - col.centerXZ.x;
-            const float relZ = posXZ.y - col.centerXZ.y;
-            // Inverse of Mat4::rotateY(yaw): lx = c*dx - s*dz, lz = s*dx + c*dz
-            const float lx =  c * relX - s * relZ;
-            const float lz =  s * relX + c * relZ;
+        int x0 = std::clamp(int(std::floor((posXZ.x - radius - GRID_MIN) / GRID_CELL)), 0, GRID_DIM - 1);
+        int x1 = std::clamp(int(std::floor((posXZ.x + radius - GRID_MIN) / GRID_CELL)), 0, GRID_DIM - 1);
+        int z0 = std::clamp(int(std::floor((posXZ.y - radius - GRID_MIN) / GRID_CELL)), 0, GRID_DIM - 1);
+        int z1 = std::clamp(int(std::floor((posXZ.y + radius - GRID_MIN) / GRID_CELL)), 0, GRID_DIM - 1);
 
-            const float clx = clampf(lx, -col.halfXZ.x, col.halfXZ.x);
-            const float clz = clampf(lz, -col.halfXZ.y, col.halfXZ.y);
-            const float dlx = lx - clx;
-            const float dlz = lz - clz;
-            const float distSq = dlx * dlx + dlz * dlz;
+        auto resolveOne = [&](uint32_t id) {
+            const auto& col = m_colliders[id];
+            if (col.disabled) return;
+            if (col.isPier && entityY >= col.box.max.y - 0.55f) return;
+            if (entityY + entityHeight <= col.box.min.y || entityY >= col.box.max.y) return;
+
+            if (col.isOriented) {
+                const float c = col.cosYaw;
+                const float s = col.sinYaw;
+                const float relX = posXZ.x - col.centerXZ.x;
+                const float relZ = posXZ.y - col.centerXZ.y;
+                // Inverse of Mat4::rotateY(yaw): lx = c*dx - s*dz, lz = s*dx + c*dz
+                const float lx =  c * relX - s * relZ;
+                const float lz =  s * relX + c * relZ;
+
+                const float clx = clampf(lx, -col.halfXZ.x, col.halfXZ.x);
+                const float clz = clampf(lz, -col.halfXZ.y, col.halfXZ.y);
+                const float dlx = lx - clx;
+                const float dlz = lz - clz;
+                const float distSq = dlx * dlx + dlz * dlz;
+
+                if (distSq < radius * radius) {
+                    hitAny = true;
+                    hitThisPass = true;
+                    Vec2 localN{0.0f, 0.0f};
+                    float push = 0.0f;
+                    if (distSq > 1e-8f) {
+                        float dist = std::sqrt(distSq);
+                        push = radius - dist;
+                        localN = {dlx / dist, dlz / dist};
+                    } else {
+                        float dL = std::abs(lx + col.halfXZ.x);
+                        float dR = std::abs(col.halfXZ.x - lx);
+                        float dB = std::abs(lz + col.halfXZ.y);
+                        float dT = std::abs(col.halfXZ.y - lz);
+                        float m = std::min(std::min(dL, dR), std::min(dB, dT));
+                        if (m == dL)      { push = dL + radius; localN = {-1.0f,  0.0f}; }
+                        else if (m == dR) { push = dR + radius; localN = { 1.0f,  0.0f}; }
+                        else if (m == dB) { push = dB + radius; localN = { 0.0f, -1.0f}; }
+                        else              { push = dT + radius; localN = { 0.0f,  1.0f}; }
+                    }
+                    // Rotate pushout normal back to world space: wx = c*nlx + s*nlz, wz = -s*nlx + c*nlz
+                    Vec2 worldN{c * localN.x + s * localN.y, -s * localN.x + c * localN.y};
+                    posXZ.x += worldN.x * push;
+                    posXZ.y += worldN.y * push;
+                    accumNormal += worldN;
+                }
+                return;
+            }
+
+            float cxCol = clampf(posXZ.x, col.box.min.x, col.box.max.x);
+            float czCol = clampf(posXZ.y, col.box.min.z, col.box.max.z);
+            float dx = posXZ.x - cxCol;
+            float dz = posXZ.y - czCol;
+            float distSq = dx * dx + dz * dz;
 
             if (distSq < radius * radius) {
                 hitAny = true;
-                Vec2 localN{0.0f, 0.0f};
-                float push = 0.0f;
+                hitThisPass = true;
                 if (distSq > 1e-8f) {
                     float dist = std::sqrt(distSq);
-                    push = radius - dist;
-                    localN = {dlx / dist, dlz / dist};
+                    float push = radius - dist;
+                    Vec2 n{dx / dist, dz / dist};
+                    posXZ.x += n.x * push;
+                    posXZ.y += n.y * push;
+                    accumNormal += n;
                 } else {
-                    float dL = std::abs(lx + col.halfXZ.x);
-                    float dR = std::abs(col.halfXZ.x - lx);
-                    float dB = std::abs(lz + col.halfXZ.y);
-                    float dT = std::abs(col.halfXZ.y - lz);
+                    float dL = std::abs(posXZ.x - col.box.min.x);
+                    float dR = std::abs(col.box.max.x - posXZ.x);
+                    float dB = std::abs(posXZ.y - col.box.min.z);
+                    float dT = std::abs(col.box.max.z - posXZ.y);
                     float m = std::min(std::min(dL, dR), std::min(dB, dT));
-                    if (m == dL)      { push = dL + radius; localN = {-1.0f,  0.0f}; }
-                    else if (m == dR) { push = dR + radius; localN = { 1.0f,  0.0f}; }
-                    else if (m == dB) { push = dB + radius; localN = { 0.0f, -1.0f}; }
-                    else              { push = dT + radius; localN = { 0.0f,  1.0f}; }
+                    Vec2 n{0.0f, 0.0f};
+                    if (m == dL)      { posXZ.x = col.box.min.x - radius; n = {-1.0f,  0.0f}; }
+                    else if (m == dR) { posXZ.x = col.box.max.x + radius; n = { 1.0f,  0.0f}; }
+                    else if (m == dB) { posXZ.y = col.box.min.z - radius; n = { 0.0f, -1.0f}; }
+                    else              { posXZ.y = col.box.max.z + radius; n = { 0.0f,  1.0f}; }
+                    accumNormal += n;
                 }
-                // Rotate pushout normal back to world space: wx = c*nlx + s*nlz, wz = -s*nlx + c*nlz
-                Vec2 worldN{c * localN.x + s * localN.y, -s * localN.x + c * localN.y};
-                posXZ.x += worldN.x * push;
-                posXZ.y += worldN.y * push;
-                accumNormal += worldN;
             }
-            return;
-        }
+        };
 
-        float cx = clampf(posXZ.x, col.box.min.x, col.box.max.x);
-        float cz = clampf(posXZ.y, col.box.min.z, col.box.max.z);
-        float dx = posXZ.x - cx;
-        float dz = posXZ.y - cz;
-        float distSq = dx * dx + dz * dz;
-
-        if (distSq < radius * radius) {
-            hitAny = true;
-            if (distSq > 1e-8f) {
-                float dist = std::sqrt(distSq);
-                float push = radius - dist;
-                Vec2 n{dx / dist, dz / dist};
-                posXZ.x += n.x * push;
-                posXZ.y += n.y * push;
-                accumNormal += n;
-            } else {
-                float dL = std::abs(posXZ.x - col.box.min.x);
-                float dR = std::abs(col.box.max.x - posXZ.x);
-                float dB = std::abs(posXZ.y - col.box.min.z);
-                float dT = std::abs(col.box.max.z - posXZ.y);
-                float m = std::min(std::min(dL, dR), std::min(dB, dT));
-                Vec2 n{0.0f, 0.0f};
-                if (m == dL)      { posXZ.x = col.box.min.x - radius; n = {-1.0f,  0.0f}; }
-                else if (m == dR) { posXZ.x = col.box.max.x + radius; n = { 1.0f,  0.0f}; }
-                else if (m == dB) { posXZ.y = col.box.min.z - radius; n = { 0.0f, -1.0f}; }
-                else              { posXZ.y = col.box.max.z + radius; n = { 0.0f,  1.0f}; }
-                accumNormal += n;
+        if (x0 == x1 && z0 == z1) {
+            const auto& bucket = m_spatialGrid[static_cast<size_t>(gridIndex(x0, z0))];
+            for (uint32_t id : bucket) {
+                resolveOne(id);
             }
-        }
-    };
+        } else {
+            std::array<uint32_t, 128> visited;
+            uint32_t visitedCount = 0;
 
-    if (x0 == x1 && z0 == z1) {
-        // Single-cell fast path: each collider appears at most once per cell, so skip visited deduplication!
-        const auto& bucket = m_spatialGrid[static_cast<size_t>(gridIndex(x0, z0))];
-        for (uint32_t id : bucket) {
-            resolveOne(id);
-        }
-    } else {
-        std::array<uint32_t, 128> visited;
-        uint32_t visitedCount = 0;
-
-        for (int gz = z0; gz <= z1; ++gz) {
-            for (int gx = x0; gx <= x1; ++gx) {
-                const auto& bucket = m_spatialGrid[static_cast<size_t>(gridIndex(gx, gz))];
-                for (uint32_t id : bucket) {
-                    bool seen = false;
-                    for (uint32_t k = 0; k < visitedCount; ++k) {
-                        if (visited[k] == id) { seen = true; break; }
+            for (int gz = z0; gz <= z1; ++gz) {
+                for (int gx = x0; gx <= x1; ++gx) {
+                    const auto& bucket = m_spatialGrid[static_cast<size_t>(gridIndex(gx, gz))];
+                    for (uint32_t id : bucket) {
+                        bool seen = false;
+                        for (uint32_t k = 0; k < visitedCount; ++k) {
+                            if (visited[k] == id) { seen = true; break; }
+                        }
+                        if (seen) continue;
+                        if (visitedCount < visited.size()) visited[visitedCount++] = id;
+                        resolveOne(id);
                     }
-                    if (seen) continue;
-                    if (visitedCount < visited.size()) visited[visitedCount++] = id;
-                    resolveOne(id);
                 }
             }
         }
+
+        if (!hitThisPass) break;
     }
 
     if (hitAny && outNormal) {
@@ -2987,21 +3250,21 @@ void CityWorld::generate(uint32_t seed) {
                 m_hotelCasino.valid = true;
                 m_hotelCasino.center = {hcCx, hcPadY, hcCz};
                 m_hotelCasino.doorPos = {hcCx, hcPadY, hcCz + hcD * 0.5f + 2.2f};
-                m_hotelCasino.slotPos = {hcCx - 11.5f, hcPadY, hcCz + 1.0f};
-                m_hotelCasino.blackjackPos = {hcCx, hcPadY, hcCz - 1.5f};
-                m_hotelCasino.roulettePos = {hcCx + 11.5f, hcPadY, hcCz + 1.0f};
+                m_hotelCasino.slotPos = {hcCx - 11.5f, hcPadY + 0.12f, hcCz + 1.0f};
+                m_hotelCasino.blackjackPos = {hcCx, hcPadY + 0.12f, hcCz - 1.5f};
+                m_hotelCasino.roulettePos = {hcCx + 11.5f, hcPadY + 0.12f, hcCz + 1.0f};
                 m_hotelCasino.facingYaw = 0.0f;
                 m_hotelCasino.halfW = hcW * 0.5f;
                 m_hotelCasino.halfD = hcD * 0.5f;
                 m_hotelCasino.padY = hcPadY;
                 m_hotelCasino.guestSpawns = {
                     // 6 casino patrons inside the walk-in gaming floor
-                    {hcCx - 10.2f, hcPadY, hcCz + 3.2f},
-                    {hcCx - 10.2f, hcPadY, hcCz - 1.2f},
-                    {hcCx - 2.6f,  hcPadY, hcCz + 1.4f},
-                    {hcCx + 2.6f,  hcPadY, hcCz + 1.4f},
-                    {hcCx + 8.5f,  hcPadY, hcCz + 2.8f},
-                    {hcCx + 8.5f,  hcPadY, hcCz - 1.8f},
+                    {hcCx - 10.2f, hcPadY + 0.12f, hcCz + 3.2f},
+                    {hcCx - 10.2f, hcPadY + 0.12f, hcCz - 1.2f},
+                    {hcCx - 2.6f,  hcPadY + 0.12f, hcCz + 1.4f},
+                    {hcCx + 2.6f,  hcPadY + 0.12f, hcCz + 1.4f},
+                    {hcCx + 8.5f,  hcPadY + 0.12f, hcCz + 2.8f},
+                    {hcCx + 8.5f,  hcPadY + 0.12f, hcCz - 1.8f},
                     // 4 VIP guests & valet patrons on the red-carpet entry plaza
                     {hcCx - 6.5f,  hcPadY, hcCz + hcD * 0.5f + 3.8f},
                     {hcCx + 6.5f,  hcPadY, hcCz + hcD * 0.5f + 3.8f},
@@ -4443,24 +4706,36 @@ void CityWorld::generate(uint32_t seed) {
                     MeshID::ZooFence, Mat4::trs({fx, fy, fz}, yaw, 0.0f, 0.0f, {segLen, 1.0f, 1.0f}),
                     {0.86f, 0.78f, 0.64f}, MaterialType::WoodMetal, 0.68f, 0.22f, 0.0f, true));
             };
-            // North & South fence walls
+            // North & South fence walls (+ matching solid colliders leaving the 6m South keeper gateway open!)
             int nxSegs = std::max(2, int(std::round(ew / 6.0f)));
             float dxSeg = ew / float(nxSegs);
             for (int s = 0; s < nxSegs; ++s) {
                 float fx = ecx - halfW + (float(s) + 0.5f) * dxSeg;
                 placeFenceSeg(fx, ecz - halfD, 0.0f, dxSeg);
+                float fny = getGroundHeight(fx, ecz - halfD);
+                addCollider(AABB{{fx - dxSeg * 0.5f, fny - 1.0f, ecz - halfD - 0.22f},
+                                 {fx + dxSeg * 0.5f, fny + 2.4f, ecz - halfD + 0.22f}}, DistrictType::Zoo, false);
                 // Leave a clean 6m viewing/keeper gateway on the South side center
                 if (std::abs(fx - ecx) > 3.5f) {
                     placeFenceSeg(fx, ecz + halfD, 0.0f, dxSeg);
+                    float fsy = getGroundHeight(fx, ecz + halfD);
+                    addCollider(AABB{{fx - dxSeg * 0.5f, fsy - 1.0f, ecz + halfD - 0.22f},
+                                     {fx + dxSeg * 0.5f, fsy + 2.4f, ecz + halfD + 0.22f}}, DistrictType::Zoo, false);
                 }
             }
-            // West & East fence walls
+            // West & East fence walls (+ solid colliders!)
             int nzSegs = std::max(2, int(std::round(ed / 6.0f)));
             float dzSeg = ed / float(nzSegs);
             for (int s = 0; s < nzSegs; ++s) {
                 float fz = ecz - halfD + (float(s) + 0.5f) * dzSeg;
                 placeFenceSeg(ecx - halfW, fz, HALF_PI, dzSeg);
                 placeFenceSeg(ecx + halfW, fz, HALF_PI, dzSeg);
+                float fwy = getGroundHeight(ecx - halfW, fz);
+                float fey = getGroundHeight(ecx + halfW, fz);
+                addCollider(AABB{{ecx - halfW - 0.22f, fwy - 1.0f, fz - dzSeg * 0.5f},
+                                 {ecx - halfW + 0.22f, fwy + 2.4f, fz + dzSeg * 0.5f}}, DistrictType::Zoo, false);
+                addCollider(AABB{{ecx + halfW - 0.22f, fey - 1.0f, fz - dzSeg * 0.5f},
+                                 {ecx + halfW + 0.22f, fey + 2.4f, fz + dzSeg * 0.5f}}, DistrictType::Zoo, false);
             }
             // Spawn herd / pride of live animated animals inside this habitat!
             float roamR = std::min(halfW, halfD) - 3.8f;
@@ -4547,11 +4822,11 @@ void CityWorld::generate(uint32_t seed) {
             eh.neonColor, MaterialType::EmissiveNeon, 0.20f, 0.10f, 3.4f, false
         ));
 
-        // 5 Split Wall AABBs leaving the 7.2m wide front doorway & entire interior 100% walkable!
+        // Exact 6 Split Wall AABBs + Interior Counter & Columns matching buildEnterableHall() 1:1!
         float hw = eh.w * 0.5f;
         float hd = eh.d * 0.5f;
-        float wallT = eh.w * 0.072f; // 1.73m thick outer masonry walls matching buildEnterableHall
-        float doorHalfW = eh.w * 0.152f; // 3.65m half-width => 7.3m open front doorway!
+        float wallT = eh.w * 0.070f;     // Exact 0.070 normalized outer masonry wall thickness ([-0.50..-0.43])
+        float doorHalfW = eh.w * 0.150f; // Exact 0.150 normalized open front doorway ([-0.15..+0.15])
         // 1. Left wall
         addCollider(AABB{{eh.cx - hw, eh.padY - 4.0f, eh.cz - hd}, {eh.cx - hw + wallT, eh.padY + eh.h, eh.cz + hd}}, DistrictType::Downtown, false);
         // 2. Right wall
@@ -4562,16 +4837,39 @@ void CityWorld::generate(uint32_t seed) {
         addCollider(AABB{{eh.cx - hw, eh.padY - 4.0f, eh.cz + hd - wallT}, {eh.cx - doorHalfW, eh.padY + eh.h, eh.cz + hd}}, DistrictType::Downtown, false);
         // 5. Front-right wall (right of doorway)
         addCollider(AABB{{eh.cx + doorHalfW, eh.padY - 4.0f, eh.cz + hd - wallT}, {eh.cx + hw, eh.padY + eh.h, eh.cz + hd}}, DistrictType::Downtown, false);
+        // 6. Front doorway lintel above y = 0.48*h
+        addCollider(AABB{{eh.cx - doorHalfW, eh.padY + eh.h * 0.48f, eh.cz + hd - wallT}, {eh.cx + doorHalfW, eh.padY + eh.h, eh.cz + hd}}, DistrictType::Downtown, false);
+        // 7. Interior Teller/Security Counter ([-0.31..+0.31], [-0.19..-0.10], y in [0..0.17])
+        addCollider(AABB{{eh.cx - eh.w * 0.31f, eh.padY, eh.cz - eh.d * 0.19f}, {eh.cx + eh.w * 0.31f, eh.padY + eh.h * 0.17f, eh.cz - eh.d * 0.10f}}, DistrictType::Downtown, false);
+        // 8. 4 Interior Marble Columns & 4 Exterior Front Portico Columns
+        for (float ix : {-0.26f, 0.26f}) {
+            for (float iz : {-0.02f, 0.24f}) {
+                float r = eh.w * 0.028f;
+                addCollider(AABB{{eh.cx + ix * eh.w - r, eh.padY, eh.cz + iz * eh.d - r},
+                                 {eh.cx + ix * eh.w + r, eh.padY + eh.h * 0.90f, eh.cz + iz * eh.d + r}}, DistrictType::Downtown, false);
+            }
+        }
+        for (float cxP : {-0.38f, -0.20f, 0.20f, 0.38f}) {
+            float r = eh.w * 0.032f;
+            addCollider(AABB{{eh.cx + cxP * eh.w - r, eh.padY, eh.cz + eh.d * 0.525f - r},
+                             {eh.cx + cxP * eh.w + r, eh.padY + eh.h * 0.90f, eh.cz + eh.d * 0.525f + r}}, DistrictType::Downtown, false);
+        }
+
+        const float hallFloorTopY = eh.padY + 0.012f * eh.h;
+        m_allBuildingInteriors.push_back(BuildingInteriorBox{
+            {eh.cx, eh.padY, eh.cz}, eh.padY, hallFloorTopY, eh.padY + eh.h,
+            hw, hd, std::sqrt(hw * hw + hd * hd) + 0.5f, 1.0f, 0.0f
+        });
 
         EnterableBuildingInfo info;
         info.id             = static_cast<uint32_t>(ei + 1);
         info.name           = eh.name;
-        info.center         = {eh.cx, eh.padY + 0.24f, eh.cz};
-        info.doorPos        = {eh.cx, eh.padY + 0.24f, eh.cz + hd + 1.0f};
-        info.vaultPos       = {eh.cx, eh.padY + 0.24f, eh.cz - hd * 0.32f};
+        info.center         = {eh.cx, hallFloorTopY, eh.cz};
+        info.doorPos        = {eh.cx, hallFloorTopY, eh.cz + hd + 1.0f};
+        info.vaultPos       = {eh.cx, hallFloorTopY, eh.cz - hd * 0.32f};
         info.interiorHalfW  = hw - wallT - 1.2f;
         info.interiorHalfD  = hd - wallT - 1.2f;
-        info.floorY         = eh.padY + 0.24f;
+        info.floorY         = hallFloorTopY;
         info.guardCount     = eh.guardCount;
         m_enterableBuildings.push_back(info);
 
@@ -4608,41 +4906,21 @@ void CityWorld::generate(uint32_t seed) {
             ));
         }
 
-        float doorHalfWidthFrac = 0.15f;
-        switch (b.mesh) {
-            case MeshID::VillaBuilding:
-            case MeshID::HotelCasino:
-                doorHalfWidthFrac = 0.17f;
-                break;
-            case MeshID::WarehouseBuilding:
-                doorHalfWidthFrac = 0.24f;
-                break;
-            case MeshID::GraveMausoleum:
-                doorHalfWidthFrac = 0.22f;
-                break;
-            case MeshID::BankBuilding:
-            case MeshID::JewelryStore:
-            case MeshID::CornerStore:
-            case MeshID::Hospital:
-                doorHalfWidthFrac = 0.16f;
-                break;
-            default:
-                doorHalfWidthFrac = 0.15f;
-                break;
-        }
-
         int32_t firstCol = -1;
         int32_t colCount = 0;
-        addWalkInBuildingColliders(b.cx, b.cz, b.padY, b.w, b.h, b.d, b.yaw, b.dist, doorHalfWidthFrac, firstCol, colCount);
+        addWalkInBuildingColliders(b.cx, b.cz, b.padY, b.w, b.h, b.d, b.yaw, b.dist, b.mesh, firstCol, colCount);
 
         if (b.mesh == MeshID::VillaBuilding) {
+            // VillaBuilding visual interior sits at local z in [-0.42..+0.28] (center local z = -0.07*d, front wall +0.30*d!)
+            const float localCenterZ = -0.07f * b.d;
+            const float doorLocalZ   =  0.30f * b.d + 1.4f;
+            const float villaFloorY  = b.padY + 0.0028f * b.h;
             HouseInfo hi;
-            hi.center  = bPos;
-            hi.doorPos = {b.cx + std::sin(b.yaw) * (b.d * 0.5f + 1.5f), b.padY,
-                          b.cz + std::cos(b.yaw) * (b.d * 0.5f + 1.5f)};
-            hi.floorY  = b.padY;
-            hi.halfW   = b.w * 0.45f;
-            hi.halfD   = b.d * 0.45f;
+            hi.center  = {b.cx + std::sin(b.yaw) * localCenterZ, villaFloorY, b.cz + std::cos(b.yaw) * localCenterZ};
+            hi.doorPos = {b.cx + std::sin(b.yaw) * doorLocalZ, b.padY, b.cz + std::cos(b.yaw) * doorLocalZ};
+            hi.floorY  = villaFloorY;
+            hi.halfW   = b.w * 0.39f;
+            hi.halfD   = b.d * 0.32f;
             hi.yaw     = b.yaw;
             m_houses.push_back(hi);
         }
@@ -4723,6 +5001,9 @@ void CityWorld::generate(uint32_t seed) {
                     Mat4::trs(lampPos, 0.0f, 0.0f, 0.0f, {2.8f, 2.8f, 2.8f}),
                     {1.00f, 0.20f, 0.22f}, MaterialType::EmissiveNeon, 0.15f, 0.0f, 4.8f, false
                 ));
+                addCollider(AABB{{lampPos.x - 0.28f, b.padY, lampPos.z - 0.28f},
+                                 {lampPos.x + 0.28f, b.padY + 3.1f, lampPos.z + 0.28f}}, b.dist, false);
+                ++m_destructibleBuildings.back().colliderCount;
             }
             // Hospital plaza visitor spawns
             m_pedSpawnPoints.push_back({b.cx - 8.5f, b.padY, b.cz + b.d * 0.5f + 3.2f});
@@ -4768,30 +5049,42 @@ void CityWorld::generate(uint32_t seed) {
                     {1.00f, 0.84f, 0.28f}, MaterialType::EmissiveNeon, 0.14f, 0.0f, 4.8f, false
                 ));
                 m_streetLamps.push_back(StreetLampInfo{{lampPos.x, lampPos.y + 0.6f, lampPos.z}, 0.0f});
+                addCollider(AABB{{lampPos.x - 0.32f, b.padY, lampPos.z - 0.32f},
+                                 {lampPos.x + 0.32f, b.padY + 3.5f, lampPos.z + 0.32f}}, b.dist, false);
+                ++m_destructibleBuildings.back().colliderCount;
             }
 
-            // Inside Walk-In Casino Floor:
+            // Inside Walk-In Casino Floor (flush at b.padY + 0.12f matching HotelCasino fy = 0.0025*48m!):
             //   1) Row of 5 glowing Slot Machines along the West wing (facing East +X)
             for (int s = 0; s < 5; ++s) {
                 float sz = b.cz - 4.0f + float(s) * 2.0f;
                 m_staticInstances.push_back(makeStaticInst(
                     MeshID::SlotMachine,
-                    Mat4::trs({b.cx - 13.5f, b.padY + 0.04f, sz}, HALF_PI, 0.0f, 0.0f, Vec3(1.0f)),
+                    Mat4::trs({b.cx - 13.5f, b.padY + 0.12f, sz}, HALF_PI, 0.0f, 0.0f, Vec3(1.0f)),
                     {0.98f, 0.84f, 0.42f}, MaterialType::WoodMetal, 0.28f, 0.45f, 0.85f, true
                 ));
+                addCollider(AABB{{b.cx - 13.92f, b.padY + 0.12f, sz - 0.48f},
+                                 {b.cx - 13.08f, b.padY + 2.08f, sz + 0.48f}}, b.dist, false);
+                ++m_destructibleBuildings.back().colliderCount;
             }
             //   2) Blackjack Casino Table at center of walk-in casino floor (facing South +Z, emerald felt)
             m_staticInstances.push_back(makeStaticInst(
                 MeshID::CasinoTable,
-                Mat4::trs({m_hotelCasino.blackjackPos.x, b.padY + 0.04f, m_hotelCasino.blackjackPos.z}, 0.0f, 0.0f, 0.0f, Vec3(1.0f)),
+                Mat4::trs({m_hotelCasino.blackjackPos.x, b.padY + 0.12f, m_hotelCasino.blackjackPos.z}, 0.0f, 0.0f, 0.0f, Vec3(1.0f)),
                 {0.14f, 0.72f, 0.34f}, MaterialType::WoodMetal, 0.48f, 0.14f, 0.12f, true
             ));
+            addCollider(AABB{{m_hotelCasino.blackjackPos.x - 1.28f, b.padY + 0.12f, m_hotelCasino.blackjackPos.z - 0.60f},
+                             {m_hotelCasino.blackjackPos.x + 1.28f, b.padY + 1.08f, m_hotelCasino.blackjackPos.z + 0.62f}}, b.dist, false);
+            ++m_destructibleBuildings.back().colliderCount;
             //   3) Roulette Casino Table in East wing of walk-in casino floor (facing West -X, crimson/gold felt)
             m_staticInstances.push_back(makeStaticInst(
                 MeshID::CasinoTable,
-                Mat4::trs({m_hotelCasino.roulettePos.x, b.padY + 0.04f, m_hotelCasino.roulettePos.z}, -HALF_PI, 0.0f, 0.0f, Vec3(1.0f)),
+                Mat4::trs({m_hotelCasino.roulettePos.x, b.padY + 0.12f, m_hotelCasino.roulettePos.z}, -HALF_PI, 0.0f, 0.0f, Vec3(1.0f)),
                 {0.82f, 0.18f, 0.24f}, MaterialType::WoodMetal, 0.48f, 0.14f, 0.12f, true
             ));
+            addCollider(AABB{{m_hotelCasino.roulettePos.x - 0.62f, b.padY + 0.12f, m_hotelCasino.roulettePos.z - 1.28f},
+                             {m_hotelCasino.roulettePos.x + 0.60f, b.padY + 1.08f, m_hotelCasino.roulettePos.z + 1.28f}}, b.dist, false);
+            ++m_destructibleBuildings.back().colliderCount;
 
             // Hotel & Casino red-carpet plaza guest spawns
             m_pedSpawnPoints.push_back({b.cx - 8.5f, b.padY, b.cz + b.d * 0.5f + 4.2f});
@@ -4823,6 +5116,8 @@ void CityWorld::generate(uint32_t seed) {
                 Mat4::trs({pgX, b.padY + 3.18f, pgZ}, 0.0f, 0.0f, 0.0f, {5.5f, 0.20f, 0.22f}),
                 {1.00f, 0.80f, 0.14f}, MaterialType::WoodMetal, 0.35f, 0.45f, 0.0f, true
             ));
+            addCollider(AABB{{pgX - 2.75f, b.padY, pgZ - 0.20f}, {pgX - 2.45f, b.padY + 3.25f, pgZ + 0.20f}}, b.dist, false);
+            addCollider(AABB{{pgX + 2.45f, b.padY, pgZ - 0.20f}, {pgX + 2.75f, b.padY + 3.25f, pgZ + 0.20f}}, b.dist, false);
             // Schoolyard Flagpole on the east courtyard lawn
             m_staticInstances.push_back(makeStaticInst(
                 MeshID::CoasterPillar,
@@ -4834,6 +5129,9 @@ void CityWorld::generate(uint32_t seed) {
                 Mat4::trs({b.cx + 12.0f, b.padY + 7.25f, b.cz + b.d * 0.5f + 5.5f}, 0.0f, 0.0f, 0.0f, Vec3(1.5f)),
                 {1.00f, 0.86f, 0.24f}, MaterialType::EmissiveNeon, 0.15f, 0.0f, 3.2f, false
             ));
+            addCollider(AABB{{b.cx + 11.82f, b.padY, b.cz + b.d * 0.5f + 5.32f},
+                             {b.cx + 12.18f, b.padY + 7.25f, b.cz + b.d * 0.5f + 5.68f}}, b.dist, false);
+            m_destructibleBuildings.back().colliderCount += 3;
         }
 
         if (b.mesh == MeshID::PoliceStation) {
@@ -4850,6 +5148,9 @@ void CityWorld::generate(uint32_t seed) {
                     Mat4::trs(lampPos, 0.0f, 0.0f, 0.0f, {2.8f, 2.8f, 2.8f}),
                     {0.18f, 0.58f, 1.00f}, MaterialType::EmissiveNeon, 0.15f, 0.0f, 4.8f, false
                 ));
+                addCollider(AABB{{lampPos.x - 0.28f, b.padY, lampPos.z - 0.28f},
+                                 {lampPos.x + 0.28f, b.padY + 3.1f, lampPos.z + 0.28f}}, b.dist, false);
+                ++m_destructibleBuildings.back().colliderCount;
             }
             // Bright illuminated blue POLICE HQ sign bar above front portico + 4 rooftop helipad corner beacons!
             m_staticInstances.push_back(makeStaticInst(
@@ -5065,29 +5366,32 @@ void CityWorld::generate(uint32_t seed) {
         const Vec3& cc = m_amusementPark.carouselCenter;
         const Vec3& dc = m_amusementPark.dropTowerCenter;
 
-        // 1. Giant Ferris Wheel Static A-Frame Tower & Boarding Deck
+        // 1. Giant Ferris Wheel Static A-Frame Tower & Boarding Deck (split A-frame leg footings + raised deck matching mesh!)
         m_staticInstances.push_back(makeStaticInst(
             MeshID::FerrisWheelFrame,
             Mat4::trs(fc, m_amusementPark.ferrisYaw, 0.0f, 0.0f, Vec3(1.0f)),
             {0.96f, 0.96f, 0.98f}, MaterialType::WoodMetal, 0.36f, 0.72f, 0.0f, true
         ));
-        addCollider(AABB{{fc.x - 10.5f, apY - 1.0f, fc.z - 4.5f}, {fc.x + 10.5f, apY + 24.0f, fc.z + 4.5f}}, DistrictType::AmusementPark, false);
+        addCollider(AABB{{fc.x - 11.2f, apY - 1.0f, fc.z - 4.15f}, {fc.x - 8.2f, apY + 12.0f, fc.z + 4.15f}}, DistrictType::AmusementPark, false);
+        addCollider(AABB{{fc.x +  8.2f, apY - 1.0f, fc.z - 4.15f}, {fc.x + 11.2f, apY + 12.0f, fc.z + 4.15f}}, DistrictType::AmusementPark, false);
+        addCollider(AABB{{fc.x -  6.5f, apY - 1.0f, fc.z - 4.40f}, {fc.x +  6.5f, apY +  1.15f, fc.z + 4.40f}}, DistrictType::AmusementPark, false);
 
-        // 2. Grand Carousel Static Striped Tent Canopy & Platform
+        // 2. Grand Carousel Static Striped Tent Canopy & Platform (exact R=1.95m central column!)
         m_staticInstances.push_back(makeStaticInst(
             MeshID::CarouselCanopy,
             Mat4::trs(cc, 0.0f, 0.0f, 0.0f, Vec3(1.0f)),
             {1.0f, 1.0f, 1.0f}, MaterialType::WoodMetal, 0.46f, 0.25f, 0.0f, true
         ));
-        addCollider(AABB{{cc.x - 2.2f, apY - 1.0f, cc.z - 2.2f}, {cc.x + 2.2f, apY + 9.0f, cc.z + 2.2f}}, DistrictType::AmusementPark, false);
+        addCollider(AABB{{cc.x - 1.95f, apY - 1.0f, cc.z - 1.95f}, {cc.x + 1.95f, apY + 9.0f, cc.z + 1.95f}}, DistrictType::AmusementPark, false);
 
-        // 3. Sky-Drop Freefall Tower 35m Mast
+        // 3. Sky-Drop Freefall Tower 35m Mast (base pad + slim R=1.40m mast!)
         m_staticInstances.push_back(makeStaticInst(
             MeshID::DropTowerMast,
             Mat4::trs(dc, 0.0f, 0.0f, 0.0f, Vec3(1.0f)),
             {1.0f, 1.0f, 1.0f}, MaterialType::WoodMetal, 0.34f, 0.74f, 0.0f, true
         ));
-        addCollider(AABB{{dc.x - 2.4f, apY - 1.0f, dc.z - 2.4f}, {dc.x + 2.4f, apY + 35.0f, dc.z + 2.4f}}, DistrictType::AmusementPark, false);
+        addCollider(AABB{{dc.x - 4.6f, apY - 1.0f, dc.z - 4.6f}, {dc.x + 4.6f, apY + 0.65f, dc.z + 4.6f}}, DistrictType::AmusementPark, false);
+        addCollider(AABB{{dc.x - 1.45f, apY + 0.65f, dc.z - 1.45f}, {dc.x + 1.45f, apY + 35.4f, dc.z + 1.45f}}, DistrictType::AmusementPark, false);
         // Glowing red beacon crown atop Drop Tower
         m_staticInstances.push_back(makeStaticInst(
             MeshID::TrafficSignalBulb,
@@ -5193,7 +5497,7 @@ void CityWorld::generate(uint32_t seed) {
                 Mat4::trs({bs.x, apY + 3.02f, bs.z}, bs.yaw, 0.0f, 0.0f, {3.8f, 0.26f, 0.26f}),
                 bs.neon, MaterialType::EmissiveNeon, 0.15f, 0.0f, 3.6f, false
             ));
-            addCollider(AABB{{bs.x - 2.3f, apY - 1.0f, bs.z - 2.1f}, {bs.x + 2.3f, apY + 3.5f, bs.z + 2.1f}}, DistrictType::AmusementPark, false);
+            addOrientedCollider({bs.x, bs.z}, {2.35f, 1.65f}, apY - 1.0f, apY + 3.55f, bs.yaw, DistrictType::AmusementPark);
         }
 
         // 7. Wooden Sunset Beach Pier extending straight from the Amusement Park out onto the sandy beach!
@@ -5265,6 +5569,9 @@ void CityWorld::generate(uint32_t seed) {
         for (int s = 0; s < kNorthSegs; ++s) {
             float fx = (gyCx - fHalfW) + (float(s) + 0.5f) * northStep;
             placeIronFence(fx, gyCz - fHalfD, 0.0f, northStep);
+            float fny = getGroundHeight(fx, gyCz - fHalfD);
+            addCollider(AABB{{fx - northStep * 0.5f, fny - 1.0f, gyCz - fHalfD - 0.22f},
+                             {fx + northStep * 0.5f, fny + 2.4f, gyCz - fHalfD + 0.22f}}, DistrictType::Graveyard, false);
         }
         // South wall (exact 8.0m entrance gap centered at gyCx: [-322..-314])
         constexpr int kSouthHalfSegs = 7;
@@ -5275,6 +5582,12 @@ void CityWorld::generate(uint32_t seed) {
             float fxE = (gyCx + 4.0f)   + (float(s) + 0.5f) * southStep;
             placeIronFence(fxW, gyCz + fHalfD, 0.0f, southStep);
             placeIronFence(fxE, gyCz + fHalfD, 0.0f, southStep);
+            float fwy = getGroundHeight(fxW, gyCz + fHalfD);
+            float fey = getGroundHeight(fxE, gyCz + fHalfD);
+            addCollider(AABB{{fxW - southStep * 0.5f, fwy - 1.0f, gyCz + fHalfD - 0.22f},
+                             {fxW + southStep * 0.5f, fwy + 2.4f, gyCz + fHalfD + 0.22f}}, DistrictType::Graveyard, false);
+            addCollider(AABB{{fxE - southStep * 0.5f, fey - 1.0f, gyCz + fHalfD - 0.22f},
+                             {fxE + southStep * 0.5f, fey + 2.4f, gyCz + fHalfD + 0.22f}}, DistrictType::Graveyard, false);
         }
         // West & East walls (continuous 75m)
         constexpr int kSideSegs = 12;
@@ -5283,14 +5596,24 @@ void CityWorld::generate(uint32_t seed) {
             float fz = (gyCz - fHalfD) + (float(s) + 0.5f) * sideStep;
             placeIronFence(gyCx - fHalfW, fz, HALF_PI, sideStep);
             placeIronFence(gyCx + fHalfW, fz, HALF_PI, sideStep);
+            float fwy = getGroundHeight(gyCx - fHalfW, fz);
+            float fey = getGroundHeight(gyCx + fHalfW, fz);
+            addCollider(AABB{{gyCx - fHalfW - 0.22f, fwy - 1.0f, fz - sideStep * 0.5f},
+                             {gyCx - fHalfW + 0.22f, fwy + 2.4f, fz + sideStep * 0.5f}}, DistrictType::Graveyard, false);
+            addCollider(AABB{{gyCx + fHalfW - 0.22f, fey - 1.0f, fz - sideStep * 0.5f},
+                             {gyCx + fHalfW + 0.22f, fey + 2.4f, fz + sideStep * 0.5f}}, DistrictType::Graveyard, false);
         }
 
-        // 3. Ornate CemeteryGate right at the South entrance (-318, gPadY, -242)
+        // 3. Ornate CemeteryGate right at the South entrance (-318, gPadY, -242) + twin stone pillar colliders (5.6m open arch!)
         m_staticInstances.push_back(makeStaticInst(
             MeshID::CemeteryGate,
             Mat4::trs({gyCx, gPadY, -242.0f}, 0.0f, 0.0f, 0.0f, Vec3(1.0f)),
             {0.20f, 0.21f, 0.24f}, MaterialType::WoodMetal, 0.42f, 0.74f, 0.0f, true
         ));
+        for (float sx : {-3.40f, 3.40f}) {
+            addCollider(AABB{{gyCx + sx - 0.60f, gPadY - 1.0f, -242.60f},
+                             {gyCx + sx + 0.60f, gPadY + 4.60f, -241.40f}}, DistrictType::Graveyard, false);
+        }
 
         // 4. 40 Varied Carved Tombstones arranged neatly in 4 atmospheric memorial quadrants
         const std::array<float, 5> westCols = {-349.0f, -343.5f, -338.0f, -332.5f, -327.0f};
@@ -5376,14 +5699,30 @@ void CityWorld::generate(uint32_t seed) {
             {0.98f, 0.94f, 0.86f}, MaterialType::WoodMetal, 0.62f, 0.08f, 0.35f, true
         ));
 
-        // Open walk-in colliders (rear bar wall + 2 short side stubs so you walk right in from the beach!)
-        addCollider(AABB{{barCx - 8.0f, barPadY - 2.0f, barCz - 5.75f}, {barCx + 8.0f, barPadY + 6.0f, barCz - 4.75f}}, DistrictType::BeachCoast, false);
-        addCollider(AABB{{barCx - 8.0f, barPadY - 2.0f, barCz - 5.75f}, {barCx - 7.1f, barPadY + 6.0f, barCz - 0.60f}}, DistrictType::BeachCoast, false);
-        addCollider(AABB{{barCx + 7.1f, barPadY - 2.0f, barCz - 5.75f}, {barCx + 8.0f, barPadY + 6.0f, barCz - 0.60f}}, DistrictType::BeachCoast, false);
+        // Open-air Tiki Beach Bar exact visual colliders (scaled {16.0, 6.2, 11.5}):
+        //   1) 6 Bamboo corner & side support posts (NO phantom walls!)
+        for (float px : {-0.44f, 0.44f}) {
+            for (float pz : {-0.44f, 0.0f, 0.44f}) {
+                float wx = barCx + px * 16.0f;
+                float wz = barCz + pz * 11.5f;
+                addCollider(AABB{{wx - 0.45f, barPadY - 1.0f, wz - 0.45f},
+                                 {wx + 0.45f, barPadY + 3.60f, wz + 0.45f}}, DistrictType::BeachCoast, false);
+            }
+        }
+        //   2) U-Shaped Mahogany & Bamboo Bar Counter (front + left/right U-wings)
+        addCollider(AABB{{barCx - 0.31f * 16.0f, barPadY, barCz + 0.08f * 11.5f},
+                         {barCx + 0.31f * 16.0f, barPadY + 1.60f, barCz + 0.22f * 11.5f}}, DistrictType::BeachCoast, false);
+        addCollider(AABB{{barCx - 0.31f * 16.0f, barPadY, barCz - 0.24f * 11.5f},
+                         {barCx - 0.17f * 16.0f, barPadY + 1.60f, barCz + 0.08f * 11.5f}}, DistrictType::BeachCoast, false);
+        addCollider(AABB{{barCx + 0.17f * 16.0f, barPadY, barCz - 0.24f * 11.5f},
+                         {barCx + 0.31f * 16.0f, barPadY + 1.60f, barCz + 0.08f * 11.5f}}, DistrictType::BeachCoast, false);
+        //   3) Back Bottle Display Cabinet
+        addCollider(AABB{{barCx - 0.26f * 16.0f, barPadY, barCz - 0.37f * 11.5f},
+                         {barCx + 0.26f * 16.0f, barPadY + 2.85f, barCz - 0.29f * 11.5f}}, DistrictType::BeachCoast, false);
 
-        // Keep patrons dry underneath the thatched Tiki Beach Bar roof during tropical rain!
+        // Keep patrons dry underneath the thatched Tiki Beach Bar roof & standing flush on the 0.124m timber deck!
         m_allBuildingInteriors.push_back(BuildingInteriorBox{
-            {barCx, barPadY, barCz}, barPadY, barPadY + 6.2f, 7.8f, 5.6f, 1.0f, 0.0f
+            {barCx, barPadY, barCz}, barPadY, barPadY + 0.124f, barPadY + 6.2f, 7.9f, 5.7f, 10.2f, 1.0f, 0.0f
         });
 
         // Warm glowing tropical string-light bulbs draped along the front & side eaves
@@ -5438,7 +5777,7 @@ void CityWorld::generate(uint32_t seed) {
 
         int32_t caveColFirst = -1, caveColCount = 0;
         addWalkInBuildingColliders(sc.center.x, sc.center.z, sc.floorY, cw, ch, cd, sc.yaw,
-                                   DistrictType::BeachCoast, 0.28f, caveColFirst, caveColCount);
+                                   DistrictType::BeachCoast, MeshID::SeaCave, caveColFirst, caveColCount);
 
         // Twin glowing torch flames mounted on the inner cavern walls
         for (float side : {-1.0f, 1.0f}) {
@@ -5591,13 +5930,15 @@ void CityWorld::generate(uint32_t seed) {
             Mat4::trs(ub.elevatorPos, 0.0f, 0.0f, 0.0f, Vec3(1.0f)),
             {0.96f, 0.98f, 1.00f}, MaterialType::WoodMetal, 0.30f, 0.65f, 0.45f, true
         ));
-        // Compact surface pavilion side/rear colliders (front South +Z doorway wide open!)
-        addCollider(AABB{{ub.elevatorPos.x - 2.35f, ub.surfaceY - 1.0f, ub.elevatorPos.z - 2.35f},
-                         {ub.elevatorPos.x + 2.35f, ub.surfaceY + 4.5f, ub.elevatorPos.z - 1.92f}}, DistrictType::CentralPark, false);
-        addCollider(AABB{{ub.elevatorPos.x - 2.35f, ub.surfaceY - 1.0f, ub.elevatorPos.z - 2.15f},
-                         {ub.elevatorPos.x - 1.92f, ub.surfaceY + 4.5f, ub.elevatorPos.z + 2.15f}}, DistrictType::CentralPark, false);
-        addCollider(AABB{{ub.elevatorPos.x + 1.92f, ub.surfaceY - 1.0f, ub.elevatorPos.z - 2.15f},
-                         {ub.elevatorPos.x + 2.35f, ub.surfaceY + 4.5f, ub.elevatorPos.z + 2.15f}}, DistrictType::CentralPark, false);
+        // Exact surface pavilion side/rear walls + roof canopy (front South +Z doorway wide open!)
+        addCollider(AABB{{ub.elevatorPos.x - 2.18f, ub.surfaceY - 1.0f, ub.elevatorPos.z - 2.18f},
+                         {ub.elevatorPos.x + 2.18f, ub.surfaceY + 4.72f, ub.elevatorPos.z - 1.94f}}, DistrictType::CentralPark, false);
+        addCollider(AABB{{ub.elevatorPos.x - 2.18f, ub.surfaceY - 1.0f, ub.elevatorPos.z - 2.05f},
+                         {ub.elevatorPos.x - 1.94f, ub.surfaceY + 4.72f, ub.elevatorPos.z + 2.05f}}, DistrictType::CentralPark, false);
+        addCollider(AABB{{ub.elevatorPos.x + 1.94f, ub.surfaceY - 1.0f, ub.elevatorPos.z - 2.05f},
+                         {ub.elevatorPos.x + 2.18f, ub.surfaceY + 4.72f, ub.elevatorPos.z + 2.05f}}, DistrictType::CentralPark, false);
+        addCollider(AABB{{ub.elevatorPos.x - 2.65f, ub.surfaceY + 3.65f, ub.elevatorPos.z - 2.65f},
+                         {ub.elevatorPos.x + 2.65f, ub.surfaceY + 4.72f, ub.elevatorPos.z + 2.65f}}, DistrictType::CentralPark, false);
         // Glowing cyan rooftop elevator beacon bulb
         m_staticInstances.push_back(makeStaticInst(
             MeshID::TrafficSignalBulb,
@@ -5612,17 +5953,41 @@ void CityWorld::generate(uint32_t seed) {
             Mat4::trs(ub.baseCenter, 0.0f, 0.0f, 0.0f, {bw, bh, bd}),
             {0.96f, 0.98f, 1.00f}, MaterialType::Concrete, 0.62f, 0.24f, 0.55f, false
         ));
-        // 4 Solid Underground Bunker Perimeter Wall Colliders (strictly below ground, y in [baseFloorY .. baseFloorY + ceilingH])
-        const float bx0 = ub.baseCenter.x - bw * 0.485f, bx1 = ub.baseCenter.x + bw * 0.485f;
-        const float bz0 = ub.baseCenter.z - bd * 0.485f, bz1 = ub.baseCenter.z + bd * 0.485f;
-        addCollider(AABB{{bx0 - 1.2f, ub.baseFloorY - 1.0f, bz0 - 1.2f}, {bx1 + 1.2f, ub.baseFloorY + bh, bz0}}, DistrictType::CentralPark, false);
-        addCollider(AABB{{bx0 - 1.2f, ub.baseFloorY - 1.0f, bz1}, {bx1 + 1.2f, ub.baseFloorY + bh, bz1 + 1.2f}}, DistrictType::CentralPark, false);
-        addCollider(AABB{{bx0 - 1.2f, ub.baseFloorY - 1.0f, bz0}, {bx0, ub.baseFloorY + bh, bz1}}, DistrictType::CentralPark, false);
-        addCollider(AABB{{bx1, ub.baseFloorY - 1.0f, bz0}, {bx1 + 1.2f, ub.baseFloorY + bh, bz1}}, DistrictType::CentralPark, false);
+        // 4 Exact Underground Bunker Perimeter Wall Colliders (visual inner walls at +/-0.48, strictly below ground!)
+        const float bx0 = ub.baseCenter.x - bw * 0.480f, bx1 = ub.baseCenter.x + bw * 0.480f;
+        const float bz0 = ub.baseCenter.z - bd * 0.480f, bz1 = ub.baseCenter.z + bd * 0.480f;
+        addCollider(AABB{{bx0 - 1.4f, ub.baseFloorY - 1.0f, bz0 - 1.4f}, {bx1 + 1.4f, ub.baseFloorY + bh, bz0}}, DistrictType::CentralPark, false);
+        addCollider(AABB{{bx0 - 1.4f, ub.baseFloorY - 1.0f, bz1}, {bx1 + 1.4f, ub.baseFloorY + bh, bz1 + 1.4f}}, DistrictType::CentralPark, false);
+        addCollider(AABB{{bx0 - 1.4f, ub.baseFloorY - 1.0f, bz0}, {bx0, ub.baseFloorY + bh, bz1}}, DistrictType::CentralPark, false);
+        addCollider(AABB{{bx1, ub.baseFloorY - 1.0f, bz0}, {bx1 + 1.4f, ub.baseFloorY + bh, bz1}}, DistrictType::CentralPark, false);
+
+        // Exact Underground Base Interior Fixture Colliders (strictly below ground so Central Park above is unaffected!):
+        //   a) Central Holographic 3D City Tactical Command Table (center x_norm = -0.04, radius 0.096)
+        addCollider(AABB{{ub.baseCenter.x + (-0.04f - 0.096f) * bw, ub.baseFloorY, ub.baseCenter.z - 0.096f * bd},
+                         {ub.baseCenter.x + (-0.04f + 0.096f) * bw, ub.baseFloorY + 2.35f, ub.baseCenter.z + 0.096f * bd}}, DistrictType::CentralPark, false);
+        //   b) 2 Flanking Multi-Monitor Surveillance Console Desks (z_norm = +/-0.26)
+        for (float sz : {-0.26f, 0.26f}) {
+            addCollider(AABB{{ub.baseCenter.x - 0.18f * bw, ub.baseFloorY, ub.baseCenter.z + (sz - 0.028f) * bd},
+                             {ub.baseCenter.x + 0.12f * bw, ub.baseFloorY + 2.20f, ub.baseCenter.z + (sz + 0.028f) * bd}}, DistrictType::CentralPark, false);
+        }
+        //   c) Bank of 6 Glowing Mainframe Server Racks along West Wall (x_norm in [-0.46..-0.39])
+        for (int s = 0; s < 6; ++s) {
+            float sz = lerpf(-0.36f, 0.36f, float(s) / 5.0f);
+            addCollider(AABB{{ub.baseCenter.x - 0.46f * bw, ub.baseFloorY, ub.baseCenter.z + (sz - 0.042f) * bd},
+                             {ub.baseCenter.x - 0.386f * bw, ub.baseFloorY + 3.55f, ub.baseCenter.z + (sz + 0.042f) * bd}}, DistrictType::CentralPark, false);
+        }
+        //   d) 8 Armory Tactical Crates along North & South Bunker Walls
+        for (float cxCrate : {-0.30f, -0.22f, 0.20f, 0.28f}) {
+            addCollider(AABB{{ub.baseCenter.x + (cxCrate - 0.030f) * bw, ub.baseFloorY, ub.baseCenter.z - 0.45f * bd},
+                             {ub.baseCenter.x + (cxCrate + 0.030f) * bw, ub.baseFloorY + 1.55f, ub.baseCenter.z - 0.37f * bd}}, DistrictType::CentralPark, false);
+            addCollider(AABB{{ub.baseCenter.x + (cxCrate - 0.026f) * bw, ub.baseFloorY, ub.baseCenter.z + 0.37f * bd},
+                             {ub.baseCenter.x + (cxCrate + 0.026f) * bw, ub.baseFloorY + 1.45f, ub.baseCenter.z + 0.45f * bd}}, DistrictType::CentralPark, false);
+        }
 
         // Keep Underground Base 100% dry during rainstorms!
         m_allBuildingInteriors.push_back(BuildingInteriorBox{
-            ub.baseCenter, ub.baseFloorY - 1.0f, ub.baseFloorY + bh + 2.0f, bw * 0.50f, bd * 0.50f, 1.0f, 0.0f
+            ub.baseCenter, ub.baseFloorY - 1.0f, ub.baseFloorY + 0.16f, ub.baseFloorY + bh + 2.0f,
+            bw * 0.50f, bd * 0.50f, std::sqrt(bw * bw + bd * bd) * 0.5f + 1.0f, 1.0f, 0.0f
         });
     }
 

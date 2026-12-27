@@ -2164,6 +2164,41 @@ Moved **Grand Theft City Academy School** out of Downtown and into the heart of 
 
 ---
 
+### Prompt #62 — Full World & Indoor Collision Geometry Audit & Fix
+- **Timestamp (Start)**: `2026-12-26T20:58:06-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-26T21:13:00-05:00`
+- **Duration**: `~14m 54s` (Audited every building, interior room, doorway, furniture fixture, landmark, cave, fence, and ride mesh in `src/world/mesh_generator.cpp` against all collision & floor support logic in `src/world/city.h` / `src/world/city.cpp`; replaced generic `[-0.5,+0.5]` walk-in bounds with a per-`MeshID` exact `BuildingCollisionSpec` table matching visual exterior & interior wall faces 1:1; added 6th doorway lintel colliders sealing Hotel Floor 2 & upper stories; aligned all indoor floor slabs & `sampleSupportSurface()` so feet/props never sink; added exact interior furniture/counter/partition/bed/stair-railing/column colliders across all 14 building types, EnterableHalls, UndergroundBase & BeachBar; removed 3 phantom invisible walls at the open-air BeachBar; fixed SeaCave rock walls from `±0.50` to `±0.31`; added Zoo & Graveyard fence/gate colliders and oriented CarnivalBooth / split FerrisWheel & DropTower colliders; upgraded `resolveCircleCollision()` to 2-pass iterative resolution; verified 0-warning/0-error Release x64 build & 6/6 headless Vulkan validation PASS with `ValErrors=0`/`ValWarnings=0`, updated `PROMPT.md`, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `90 chars` / `16 words` (`~23 est. input tokens`)
+
+#### Exact Prompt
+```text
+a lot of the worlds collision geometry does not match the visuals, especially indoors. review and fix.
+```
+
+#### Assistant Response
+```text
+Audited all procedural building/landmark meshes in `src/world/mesh_generator.cpp` against every collider and floor support query in `src/world/city.h` and `src/world/city.cpp`, and fixed all major visual-vs-collision mismatches (especially indoors):
+
+- **Exact Per-Building Wall Bounds & Thickness (`BuildingCollisionSpec`)**: Replaced the old `addWalkInBuildingColliders()` logic—which blindly placed thick walls at `[-0.50, +0.50]` for every building—with an exact per-`MeshID` spec matching each mesh's true exterior outer faces and interior room inner faces:
+  - Fixed massive invisible front walls & inset side/back mismatches on **Houses (`VillaBuilding`, front wall was 3.2m out in the yard)**, **Banks (5.5m out)**, **Hospital (3.6m out)**, **Police Station (2.1m out)**, **SkyscraperGlass (octagonal/marble lobby sides were 5m too wide)**, **Jewelry/Corner Stores**, **Warehouses**, **Mausoleums**, **Hotel & Casino**, **Academy School**, and **Sea Caves (inner cavern walls fixed from `±0.50` to `±0.31`—4.3m closer to the real rock walls)**.
+  - Added the missing **6th doorway lintel collider** above every doorway (`doorTopY .. h`), sealing the **Hotel & Casino 2nd-floor front wall** and all upper building stories.
+  - Updated `HouseInfo` centers/doorways to match the actual `VillaBuilding` interior (`z_norm = -0.07`, front door `+0.30`).
+- **Exact Indoor Floors & Zero Foot/Prop Sinking**:
+  - Reduced oversized normalized floor slabs & doorway thresholds in `mesh_generator.cpp` (previously up to `1.34m` thick on skyscrapers and `0.43m` on the Hotel Casino) to realistic `0.10m–0.20m` heights, and raised the Hotel Casino slot machines & gaming tables flush onto the `0.12m` casino floor.
+  - Extended `BuildingInteriorBox` with `floorTopY` and updated `CityWorld::sampleSupportSurface()` so players and NPCs stand flush on the visual floor slab in **all 250+ walk-in buildings**, Enterable Halls, Beach Bar, Sea Caves, and Hotel Casino Floor 1/Staircase/Floor 2.
+- **Indoor Furniture, Counters, Partitions & Columns**:
+  - Added exact solid colliders (all tracked inside `DestructibleBuilding::colliderCount` so demolition still clears them cleanly) for **Hotel & Casino** (curved concierge desk, 5 slot machines, blackjack/roulette tables, staircase balustrade + 2nd-floor stairwell guardrail, 3 suite partition walls, 4 king beds), **Houses** (kitchen counter, L-sofa, coffee table, TV credenza, dining table, porch columns), **Skyscrapers/Midrises** (reception desk, benches), **Banks/Stores** (teller counters, shelving, portico columns, jewelry display bays), **Warehouses** (3-tier racks, pallet stacks), **Police HQ** & **Hospital** (booking/triage desks, benches/gurney bays, columns, entrance lamps), **School** (teacher/student desks, portico columns, swing-set posts, flagpole), **Mausoleums** (sarcophagus), **Enterable Halls** (teller counter, lintel, interior/portico columns), **Sea Caves** (smuggler crates & treasure chest), and **Underground Command Base** (holographic tactical table, 2 console desks, 6 server racks, 8 armory crates, plus exact `±0.48` bunker walls).
+- **Outdoor Landmarks & Corner Physics**:
+  - **Beach Bar**: Removed 3 phantom invisible walls around the open-air pavilion and replaced them with exact colliders for the 6 bamboo posts, U-shaped bar counter, and back bottle cabinet.
+  - **Amusement Park**: Switched `CarnivalBooth` colliders to rotated OBBs (`addOrientedCollider`), split `FerrisWheelFrame` into exact A-frame leg footings + raised deck, and tightened `CarouselCanopy` and `DropTowerMast` colliders.
+  - **Zoo & Graveyard**: Added solid perimeter fence colliders across all 6 Zoo habitats (preserving the 6m keeper gateways) and the Graveyard iron fence + `CemeteryGate` stone pillars (preserving the 5.6m archway).
+  - **2-Pass Iterative `resolveCircleCollision()`**: Prevents wall/corner tunneling when pushing into indoor L-corners or doorway jambs.
+- **Build & Validation**: Release x64 built cleanly (`0` warnings, `0` errors) and passed **6/6 headless Vulkan validation scenarios** (`city_clear` `190.4 FPS`, `ocean_waves` `257.2 FPS`, `rainy_city` `154.9 FPS`, `wire_overlay` `209.0 FPS`, `rvt_pages` `192.3 FPS`, `debug_dropdown` `186.7 FPS`; `ValErrors=0`, `ValWarnings=0`).
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

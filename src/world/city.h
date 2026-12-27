@@ -219,9 +219,11 @@ struct BeachSpot {
 struct BuildingInteriorBox {
     Vec3 center;
     float floorY = 2.4f;
+    float floorTopY = 2.4f;
     float roofY = 12.0f;
     float halfW = 8.0f;
     float halfD = 8.0f;
+    float maxRadius = 12.0f;
     float cosYaw = 1.0f;
     float sinYaw = 0.0f;
 };
@@ -577,7 +579,7 @@ private:
 
     int32_t addCollider(const AABB& box, DistrictType dist, bool isPier = false);
     int32_t addOrientedCollider(const Vec2& centerXZ, const Vec2& halfXZ, float minY, float maxY, float yaw, DistrictType dist);
-    void addWalkInBuildingColliders(float cx, float cz, float padY, float w, float h, float d, float yaw, DistrictType dist, float doorHalfWidthFrac, int32_t& outFirstIdx, int32_t& outCount);
+    void addWalkInBuildingColliders(float cx, float cz, float padY, float w, float h, float d, float yaw, DistrictType dist, MeshID mesh, int32_t& outFirstIdx, int32_t& outCount);
     int gridIndex(int gx, int gz) const { return gz * GRID_DIM + gx; }
 };
 

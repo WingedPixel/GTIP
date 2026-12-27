@@ -734,7 +734,8 @@ void addExteriorGroundFloorWalls(MeshBuilder& mb,
                {0, 0}, {0.25f, 0}, {0.25f, 1.0f}, {0, 1.0f}, frameCol * 0.92f, 0.84f, 0.78f, 0.88f, 0.92f, {-1, 0, 0}, inB);
     mb.addQuad({-doorHalfW, doorTopY, maxZ}, {doorHalfW, doorTopY, maxZ}, {doorHalfW, doorTopY, inMaxZ}, {-doorHalfW, doorTopY, inMaxZ},
                {0, 0}, {1.0f, 0}, {1.0f, 0.25f}, {0, 0.25f}, frameCol * 0.86f, 0.82f, 0.82f, 0.76f, 0.76f, {0, -1, 0}, inB);
-    mb.addQuad({-doorHalfW, y0 + 0.008f, inMaxZ}, {doorHalfW, y0 + 0.008f, inMaxZ}, {doorHalfW, y0 + 0.008f, maxZ}, {-doorHalfW, y0 + 0.008f, maxZ},
+    const float threshY = y0 + std::min(0.003f, h * 0.018f);
+    mb.addQuad({-doorHalfW, threshY, inMaxZ}, {doorHalfW, threshY, inMaxZ}, {doorHalfW, threshY, maxZ}, {-doorHalfW, threshY, maxZ},
                {0, 0}, {1.0f, 0}, {1.0f, 0.25f}, {0, 0.25f}, frameCol * 0.82f, 0.82f, 0.82f, 0.86f, 0.86f, {0, 1, 0}, inB);
 
     // Subtle proud exterior doorway architrave casing framing the entrance (outside [-doorHalfW, +doorHalfW]!)
@@ -756,7 +757,7 @@ void addWalkInGroundFloor(MeshBuilder& mb,
     const float d = maxZ - minZ;
     const float h = ceilY - floorY;
     const float t = std::min(0.022f, std::min(w, d) * 0.045f);
-    const float slabT = std::min(0.010f, h * 0.08f);
+    const float slabT = std::min(0.0028f, h * 0.020f);
     const float dhw = std::min(doorHalfW, std::min(-minX, maxX) - t - 0.005f);
 
     const float fy = floorY + slabT;
@@ -4177,34 +4178,34 @@ MeshData buildEnterableHall() {
 
     // Unit-normalized [-0.5..+0.5] XZ, [0..1] Y, scaled to ~22m x 10m x 22m -> OPEN 6.2m front doorway on +Z!
     // 1. Interior tiled floor slab & solid roof deck (both solidTrimBone -> crisp stone/marble!)
-    mb.addBox({-0.49f, 0.00f, -0.49f}, {0.49f, 0.022f, 0.49f}, floorTile, 4.0f, 4.0f, 0.82f, 0.96f, false, trim);
+    mb.addBox({-0.49f, 0.00f, -0.49f}, {0.49f, 0.012f, 0.49f}, floorTile, 4.0f, 4.0f, 0.82f, 0.96f, false, trim);
     mb.addBox({-0.52f, 0.90f, -0.52f}, {0.52f, 1.00f,  0.52f}, extMarble * 0.94f, 2.0f, 0.4f, 0.82f, 1.0f, true, trim);
 
     // 2. Left, Right & Back solid walls (thick enough to cleanly separate interior/exterior!)
-    mb.addBox({-0.50f, 0.022f, -0.50f}, {-0.43f, 0.90f,  0.50f}, extMarble, 1.5f, 1.5f, 0.76f, 0.96f, false, trim);
-    mb.addBox({ 0.43f, 0.022f, -0.50f}, { 0.50f, 0.90f,  0.50f}, extMarble, 1.5f, 1.5f, 0.76f, 0.96f, false, trim);
-    mb.addBox({-0.43f, 0.022f, -0.50f}, { 0.43f, 0.90f, -0.43f}, intWall,   1.5f, 1.5f, 0.76f, 0.96f, false, trim);
+    mb.addBox({-0.50f, 0.012f, -0.50f}, {-0.43f, 0.90f,  0.50f}, extMarble, 1.5f, 1.5f, 0.76f, 0.96f, false, trim);
+    mb.addBox({ 0.43f, 0.012f, -0.50f}, { 0.50f, 0.90f,  0.50f}, extMarble, 1.5f, 1.5f, 0.76f, 0.96f, false, trim);
+    mb.addBox({-0.43f, 0.012f, -0.50f}, { 0.43f, 0.90f, -0.43f}, intWall,   1.5f, 1.5f, 0.76f, 0.96f, false, trim);
 
-    // 3. Front +Z wall with WIDE OPEN WALK-IN DOORWAY (x in [-0.15 .. +0.15], y in [0.022 .. 0.48])!
-    mb.addBox({-0.43f, 0.022f, 0.43f}, {-0.15f, 0.90f, 0.50f}, extMarble, 1.0f, 1.5f, 0.76f, 0.96f, false, trim);
-    mb.addBox({ 0.15f, 0.022f, 0.43f}, { 0.43f, 0.90f, 0.50f}, extMarble, 1.0f, 1.5f, 0.76f, 0.96f, false, trim);
+    // 3. Front +Z wall with WIDE OPEN WALK-IN DOORWAY (x in [-0.15 .. +0.15], y in [0.012 .. 0.48])!
+    mb.addBox({-0.43f, 0.012f, 0.43f}, {-0.15f, 0.90f, 0.50f}, extMarble, 1.0f, 1.5f, 0.76f, 0.96f, false, trim);
+    mb.addBox({ 0.15f, 0.012f, 0.43f}, { 0.43f, 0.90f, 0.50f}, extMarble, 1.0f, 1.5f, 0.76f, 0.96f, false, trim);
     mb.addBox({-0.15f, 0.480f, 0.43f}, { 0.15f, 0.90f, 0.50f}, extMarble, 1.0f, 0.8f, 0.82f, 0.98f, true, trim);
     // Grand golden doorway architrave & classical front portico columns flanking entrance
     mb.addBox({-0.17f, 0.465f, 0.42f}, {0.17f, 0.515f, 0.525f}, goldTrim, 1.0f, 0.2f, 0.90f, 1.0f, true, trim);
     for (float cx : {-0.38f, -0.20f, 0.20f, 0.38f}) {
-        mb.addCylinder({cx, 0.022f, 0.525f}, {cx, 0.90f, 0.525f}, 0.032f, 0.028f, 12, extMarble, false, false, 0.80f, 0.98f, 1.0f, trim, trim);
+        mb.addCylinder({cx, 0.012f, 0.525f}, {cx, 0.90f, 0.525f}, 0.032f, 0.028f, 12, extMarble, false, false, 0.80f, 0.98f, 1.0f, trim, trim);
     }
 
     // 4. Furnished Interior: Teller/Security Counter, Display Pedestals, Interior Columns & Giant Round Bank Vault Door!
-    mb.addBox({-0.30f, 0.022f, -0.18f}, {0.30f, 0.145f, -0.11f}, counterWood, 2.0f, 0.4f, 0.76f, 0.94f, false, trim);
+    mb.addBox({-0.30f, 0.012f, -0.18f}, {0.30f, 0.145f, -0.11f}, counterWood, 2.0f, 0.4f, 0.76f, 0.94f, false, trim);
     mb.addBox({-0.31f, 0.145f, -0.19f}, {0.31f, 0.165f, -0.10f}, extMarble,   2.0f, 0.2f, 0.86f, 1.0f,  true,  trim);
     // Giant brushed-steel & gold circular Bank Vault Door on back interior wall (z = -0.43)!
-    mb.addBox({-0.16f, 0.022f, -0.43f}, {0.16f, 0.38f, -0.39f}, vaultSteel, 0.8f, 0.8f, 0.78f, 0.96f, false, trim);
+    mb.addBox({-0.16f, 0.012f, -0.43f}, {0.16f, 0.38f, -0.39f}, vaultSteel, 0.8f, 0.8f, 0.78f, 0.96f, false, trim);
     mb.addCylinder({0.0f, 0.21f, -0.39f}, {0.0f, 0.21f, -0.365f}, 0.12f, 0.12f, 16, goldTrim, false, true, 0.88f, 1.0f, 1.0f, trim, trim);
     // 4 Interior Marble Columns
     for (float ix : {-0.26f, 0.26f}) {
         for (float iz : {-0.02f, 0.24f}) {
-            mb.addCylinder({ix, 0.022f, iz}, {ix, 0.90f, iz}, 0.026f, 0.024f, 10, extMarble * 0.95f, false, false, 0.78f, 0.96f, 1.0f, trim, trim);
+            mb.addCylinder({ix, 0.012f, iz}, {ix, 0.90f, iz}, 0.026f, 0.024f, 10, extMarble * 0.95f, false, false, 0.78f, 0.96f, 1.0f, trim, trim);
         }
     }
     return std::move(mb.data);
@@ -5435,7 +5436,7 @@ MeshData buildGraveMausoleum() {
     mb.addBox({-0.465f, 0.580f, -0.465f}, {0.465f, 0.720f, 0.425f}, stoneMain * 1.02f, 2.0f, 0.5f, 0.80f, 0.98f, true, trim);
 
     // Walk-in Marble Interior Crypt (all indoorBone -> dry in rain, zero exterior parallax!)
-    const float fy = 0.018f, cy = 0.568f, wt = 0.025f;
+    const float fy = 0.012f, cy = 0.568f, wt = 0.025f;
     mb.addBox({-0.435f, 0.004f, -0.435f}, {0.435f, fy, 0.395f}, cryptFloor, 3.0f, 3.0f, 0.78f, 0.94f, false, inB);
     mb.addBox({-0.435f, cy, -0.435f}, {0.435f, 0.582f, 0.395f}, stoneDark * 1.15f, 2.0f, 2.0f, 0.80f, 0.94f, true, inB);
     mb.addBox({-0.435f, fy, -0.435f}, { 0.435f, cy, -0.435f + wt}, cryptWall, 2.0f, 1.5f, 0.74f, 0.94f, false, inB);
@@ -5563,13 +5564,13 @@ MeshData buildBeachBar() {
     const Vec4 inB = indoorBone();
 
     // 1. Warm weathered timber deck floor (indoorBone -> dry under thatched canopy!)
-    mb.addBox({-0.50f, 0.00f, -0.50f}, {0.50f, 0.036f, 0.50f}, deckWood, 4.0f, 4.0f, 0.76f, 0.96f, false, inB);
-    mb.addBox({-0.51f, 0.00f, -0.51f}, {0.51f, 0.022f, 0.51f}, bambooDark, 4.0f, 0.2f, 0.68f, 0.86f, false, inB);
+    mb.addBox({-0.50f, 0.00f, -0.50f}, {0.50f, 0.020f, 0.50f}, deckWood, 4.0f, 4.0f, 0.76f, 0.96f, false, inB);
+    mb.addBox({-0.51f, 0.00f, -0.51f}, {0.51f, 0.014f, 0.51f}, bambooDark, 4.0f, 0.2f, 0.68f, 0.86f, false, inB);
 
     // 2. 6 Sturdy bamboo/timber corner & side support posts + horizontal string-light rafters!
     for (float px : {-0.44f, 0.44f}) {
         for (float pz : {-0.44f, 0.0f, 0.44f}) {
-            mb.addCylinder({px, 0.036f, pz}, {px, 0.58f, pz}, 0.034f, 0.028f, 10, bambooCol, false, false, 0.76f, 0.96f, 2.0f, inB, inB);
+            mb.addCylinder({px, 0.020f, pz}, {px, 0.58f, pz}, 0.034f, 0.028f, 10, bambooCol, false, false, 0.76f, 0.96f, 2.0f, inB, inB);
             mb.addCylinder({px, 0.50f, pz}, {px, 0.55f, pz}, 0.040f, 0.040f, 8, bambooDark, true, true, 0.80f, 0.96f, 1.0f, inB, inB);
         }
         // Longitudinal side eaves beam + warm glowing festoon string-light bulbs
@@ -5596,16 +5597,16 @@ MeshData buildBeachBar() {
 
     // 5. U-Shaped Bamboo & Tropical Wood Bar Counter + Back Bottle Display Shelf (indoorBone!)
     // Front bar span + left & right U-wings
-    mb.addBox({-0.28f, 0.036f,  0.10f}, { 0.28f, 0.22f, 0.19f}, bambooCol, 2.5f, 0.8f, 0.76f, 0.94f, false, inB);
-    mb.addBox({-0.28f, 0.036f, -0.22f}, {-0.19f, 0.22f, 0.10f}, bambooCol * 0.96f, 1.5f, 0.8f, 0.76f, 0.94f, false, inB);
-    mb.addBox({ 0.19f, 0.036f, -0.22f}, { 0.28f, 0.22f, 0.10f}, bambooCol * 0.96f, 1.5f, 0.8f, 0.76f, 0.94f, false, inB);
+    mb.addBox({-0.28f, 0.020f,  0.10f}, { 0.28f, 0.22f, 0.19f}, bambooCol, 2.5f, 0.8f, 0.76f, 0.94f, false, inB);
+    mb.addBox({-0.28f, 0.020f, -0.22f}, {-0.19f, 0.22f, 0.10f}, bambooCol * 0.96f, 1.5f, 0.8f, 0.76f, 0.94f, false, inB);
+    mb.addBox({ 0.19f, 0.020f, -0.22f}, { 0.28f, 0.22f, 0.10f}, bambooCol * 0.96f, 1.5f, 0.8f, 0.76f, 0.94f, false, inB);
     // Overhanging polished mahogany bar top
     mb.addBox({-0.31f, 0.22f,  0.08f}, { 0.31f, 0.255f, 0.22f}, barTopWood, 2.5f, 0.3f, 0.84f, 0.98f, true, inB);
     mb.addBox({-0.31f, 0.22f, -0.24f}, {-0.17f, 0.255f, 0.08f}, barTopWood, 1.5f, 0.3f, 0.84f, 0.98f, true, inB);
     mb.addBox({ 0.17f, 0.22f, -0.24f}, { 0.31f, 0.255f, 0.08f}, barTopWood, 1.5f, 0.3f, 0.84f, 0.98f, true, inB);
 
     // Back bottle display cabinet & colorful tropical drink bottles
-    mb.addBox({-0.26f, 0.036f, -0.37f}, {0.26f, 0.22f, -0.29f}, bambooDark, 2.0f, 0.6f, 0.74f, 0.92f, false, inB);
+    mb.addBox({-0.26f, 0.020f, -0.37f}, {0.26f, 0.22f, -0.29f}, bambooDark, 2.0f, 0.6f, 0.74f, 0.92f, false, inB);
     for (float sy : {0.28f, 0.38f}) {
         mb.addBox({-0.24f, sy, -0.36f}, {0.24f, sy + 0.018f, -0.30f}, barTopWood, 1.5f, 0.2f, 0.82f, 0.96f, true, inB);
     }
@@ -5627,8 +5628,8 @@ MeshData buildBeachBar() {
     };
     for (const auto& sp : stoolPos) {
         mb.addCylinder({sp.x, 0.155f, sp.y}, {sp.x, 0.178f, sp.y}, 0.042f, 0.042f, 10, barTopWood * 1.15f, true, true, 0.84f, 0.98f, 1.0f, inB, inB);
-        mb.addCylinder({sp.x, 0.036f, sp.y}, {sp.x, 0.158f, sp.y}, 0.014f, 0.012f, 8, bambooCol, false, false, 0.74f, 0.90f, 1.0f, inB, inB);
-        mb.addCylinder({sp.x, 0.036f, sp.y}, {sp.x, 0.052f, sp.y}, 0.036f, 0.022f, 8, bambooDark, false, true, 0.70f, 0.86f, 1.0f, inB, inB);
+        mb.addCylinder({sp.x, 0.020f, sp.y}, {sp.x, 0.158f, sp.y}, 0.014f, 0.012f, 8, bambooCol, false, false, 0.74f, 0.90f, 1.0f, inB, inB);
+        mb.addCylinder({sp.x, 0.020f, sp.y}, {sp.x, 0.038f, sp.y}, 0.036f, 0.022f, 8, bambooDark, false, true, 0.70f, 0.86f, 1.0f, inB, inB);
     }
     return std::move(mb.data);
 }
@@ -5911,11 +5912,11 @@ MeshData buildHotelCasino() {
     mb.addBox({-0.505f, 0.000f, -0.505f}, { 0.505f, 0.028f, -0.488f}, darkMarble, 2.0f, 0.2f, 0.70f, 0.88f, false, trim);
 
     // Flush entrance marble apron + plush crimson red-carpet runner extending through the doorway!
-    mb.addBox({-0.38f, 0.000f, 0.480f}, {0.38f, 0.006f, 0.615f}, warmStone, 2.0f, 0.4f, 0.78f, 0.94f, false, trim);
-    // Exterior portion of crimson runner with gold braided border strips (top y = 0.011 clears threshold 0.008!)
-    mb.addBox({-0.150f, 0.006f, 0.456f}, { 0.150f, 0.011f, 0.605f}, carpetRed, 1.0f, 0.8f, 0.86f, 0.98f, false, trim);
-    mb.addBox({-0.165f, 0.006f, 0.456f}, {-0.150f, 0.011f, 0.605f}, goldTrim,  0.2f, 0.8f, 0.88f, 1.00f, false, trim);
-    mb.addBox({ 0.150f, 0.006f, 0.456f}, { 0.165f, 0.011f, 0.605f}, goldTrim,  0.2f, 0.8f, 0.88f, 1.00f, false, trim);
+    mb.addBox({-0.38f, 0.000f, 0.480f}, {0.38f, 0.0020f, 0.615f}, warmStone, 2.0f, 0.4f, 0.78f, 0.94f, false, trim);
+    // Exterior portion of crimson runner with gold braided border strips (clean low profile matching 0.12m lobby slab!)
+    mb.addBox({-0.150f, 0.0020f, 0.456f}, { 0.150f, 0.0033f, 0.605f}, carpetRed, 1.0f, 0.8f, 0.86f, 0.98f, false, trim);
+    mb.addBox({-0.165f, 0.0020f, 0.456f}, {-0.150f, 0.0033f, 0.605f}, goldTrim,  0.2f, 0.8f, 0.88f, 1.00f, false, trim);
+    mb.addBox({ 0.150f, 0.0020f, 0.456f}, { 0.165f, 0.0033f, 0.605f}, goldTrim,  0.2f, 0.8f, 0.88f, 1.00f, false, trim);
 
     // 6 Flanking Gold Fluted Art-Deco Columns along +Z entrance facade (outside doorHalfW = 0.17!)
     const float frontCols[6] = {-0.460f, -0.340f, -0.210f, 0.210f, 0.340f, 0.460f};
@@ -5945,7 +5946,7 @@ MeshData buildHotelCasino() {
 
     // ---- 2. Spacious 2-Story Walk-In Casino Lobby + Grand Staircase + 2nd-Floor Hotel Suite Beds (ALL indoorBone!) ----
     const float ix0 = -0.466f, ix1 = 0.466f, iz0 = -0.466f, iz1 = 0.456f;
-    const float fy = 0.009f;     // Ground casino floor (~0.43m above padY)
+    const float fy = 0.0025f;    // Ground casino floor (exact 0.12m above padY on 48m hotel!)
     const float f2Bot = 0.111f;  // 1st-floor ceiling underside (~5.33m)
     const float f2Y = 0.118f;    // 2nd-floor luxury hotel suite deck (~5.66m above padY)
     const float cy = f2Bot;      // Ground casino ceiling height for 1st-floor pilasters/chandeliers
@@ -5953,7 +5954,7 @@ MeshData buildHotelCasino() {
     const float wt = 0.018f;
 
     // Lush royal-crimson carpet ground floor slab & 2nd-floor ceiling slab
-    mb.addBox({ix0 - wt, 0.001f, iz0 - wt}, {ix1 + wt, fy, iz1 + wt}, crimsonDeep, 5.0f, 5.0f, 0.82f, 0.96f, false, inB);
+    mb.addBox({ix0 - wt, 0.0005f, iz0 - wt}, {ix1 + wt, fy, iz1 + wt}, crimsonDeep, 5.0f, 5.0f, 0.82f, 0.96f, false, inB);
     mb.addBox({ix0 - wt, cy2, iz0 - wt}, {ix1 + wt, 0.236f, iz1 + wt}, ceilCream, 4.0f, 4.0f, 0.88f, 0.98f, true, inB);
 
     // 2nd-Floor Mezzanine / Hotel Suite Floor Slab (split cleanly around the East Grand Stairwell cutout!)
@@ -6912,7 +6913,7 @@ MeshData buildSeaCave() {
     const Vec4 inB  = indoorBone();
 
     // 1. Dry sandy/pebbled cavern floor (tagged indoorBone so rain puddles never form inside!)
-    mb.addBox({-0.36f, -0.18f, -0.48f}, {0.36f, 0.015f, 0.52f}, sandFloor, 4.0f, 4.0f, 0.72f, 0.90f, false, inB);
+    mb.addBox({-0.36f, -0.18f, -0.48f}, {0.36f, 0.009f, 0.52f}, sandFloor, 4.0f, 4.0f, 0.72f, 0.90f, false, inB);
 
     // 2. Sculpted Multi-Ring Arched Rock Cavern Vault (extends from mouth z=+0.50 deep to back z=-0.46)
     constexpr int Z_RINGS = 8;
@@ -7024,9 +7025,9 @@ MeshData buildSeaCave() {
     }
 
     // 7. Hidden Smuggler's Cove Props inside the Cave (Weathered Cargo Crates, Treasure Chest & Iron Torch Sconces!)
-    mb.addBox({-0.24f, 0.015f, -0.36f}, {-0.12f, 0.14f, -0.24f}, crateWood,        1.0f, 1.0f, 0.64f, 0.88f, false, inB);
+    mb.addBox({-0.24f, 0.009f, -0.36f}, {-0.12f, 0.14f, -0.24f}, crateWood,        1.0f, 1.0f, 0.64f, 0.88f, false, inB);
     mb.addBox({-0.21f, 0.14f,  -0.34f}, {-0.13f, 0.23f, -0.26f}, crateWood * 0.88f,1.0f, 1.0f, 0.70f, 0.92f, false, inB);
-    mb.addBox({ 0.10f, 0.015f, -0.38f}, { 0.22f, 0.12f, -0.29f}, crateWood * 0.75f,1.0f, 1.0f, 0.62f, 0.88f, false, inB);
+    mb.addBox({ 0.10f, 0.009f, -0.38f}, { 0.22f, 0.12f, -0.29f}, crateWood * 0.75f,1.0f, 1.0f, 0.62f, 0.88f, false, inB);
     // Brass-banded treasure chest lid & clasp
     mb.addBox({ 0.10f, 0.115f, -0.38f}, { 0.22f, 0.135f, -0.29f}, chestGold,       1.0f, 0.4f, 0.86f, 1.00f, false, inB);
     mb.addBox({ 0.15f, 0.07f,  -0.292f},{ 0.17f, 0.13f,  -0.285f},chestGold,       0.2f, 0.2f, 0.88f, 1.00f, false, inB);
@@ -7399,7 +7400,7 @@ MeshData buildSchoolBuilding() {
 
     // 3. Walk-In Furnished School Classrooms (ALL indoorBone -> 100% dry in rain!)
     const float ix0 = -0.462f, ix1 = 0.462f, iz0 = -0.462f, iz1 = 0.454f;
-    const float fy = 0.015f, cy = 0.39f, wt = 0.018f;
+    const float fy = 0.0075f, cy = 0.39f, wt = 0.018f;
     mb.addBox({ix0 - wt, 0.001f, iz0 - wt}, {ix1 + wt, fy, iz1 + wt}, floorTile, 6.0f, 6.0f, 0.84f, 0.98f, false, inB);
     mb.addBox({ix0 - wt, cy, iz0 - wt}, {ix1 + wt, 0.41f, iz1 + wt}, wallCream, 4.0f, 4.0f, 0.88f, 0.98f, true, inB);
     mb.addBox({ix0 - wt, fy, iz0 - wt}, {ix1 + wt, cy, iz0}, wallCream, 3.0f, 1.5f, 0.80f, 0.96f, false, inB);
