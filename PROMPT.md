@@ -2971,6 +2971,32 @@ Added a secluded **Prehistoric Dinosaur Zoo Sanctuary** at the very back of **Wh
 
 ---
 
+### Prompt #86 — Fix Inverted Left/Right Steering When Riding Animals & Dinosaurs
+- **Timestamp (Start)**: `2026-12-27T23:31:43-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-27T23:33:00-05:00`
+- **Duration**: `~1m 17s` (Fixed inverted `+ steer` -> `- steer` yaw sign in `GameWorld::updateMountedAnimal` to match vehicle/tank steering convention; rebuilt Release x64 with 0 warnings/errors, passed 6/6 headless Vulkan 1.4 validation scenarios, logged in `PROMPT.md`, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `49 chars` / `8 words` (`~12 est. input tokens`)
+
+#### Exact Prompt
+```text
+riding animals the left right controls are backwards
+```
+
+#### Assistant Response
+```text
+Fixed the inverted left/right steering when riding animals and dinosaurs (**Giraffes**, **Elephants**, **T-Rex**, **Triceratops**, and **Brachiosaurus**). Rebuilt Release x64 `GTIP.exe` (`0` warnings, `0` errors), passed **6/6 headless Vulkan 1.4 validation scenarios** (`ValErrors=0`, `ValWarnings=0`), logged in `PROMPT.md`, and pushed to `origin main`.
+
+### Fix (`src/game/game_world.cpp`)
+- In `GameWorld::updateMountedAnimal`, changed `a.yaw = wrapAngle(a.yaw + steer * dirSign * turnRate * dt);` to `a.yaw = wrapAngle(a.yaw - steer * dirSign * turnRate * dt);` so **`[A]`** turns left (`+yaw`) and **`[D]`** turns right (`-yaw`), matching the rest of the game's vehicle/tank steering convention.
+
+### Verification
+- Rebuilt Release x64 `GTIP.exe` (`0` warnings, `0` errors).
+- Passed **6/6 headless Vulkan 1.4 validation scenarios** (`city_clear` `118.1 FPS`, `ocean_waves` `142.3 FPS`, `rainy_city` `111.4 FPS`, `wire_overlay` `169.5 FPS`, `rvt_pages` `124.7 FPS`, `debug_dropdown` `95.2 FPS`; **`ValErrors=0`**, **`ValWarnings=0`**).
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

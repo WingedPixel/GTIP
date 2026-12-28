@@ -11138,7 +11138,7 @@ void GameWorld::updateMountedAnimal(float dt, const InputState& input) {
                                                                  : (sprinting ? 2.35f : 2.85f))));
     if (std::abs(steer) > 0.01f) {
         const float dirSign = (throttle < -0.1f) ? -1.0f : 1.0f;
-        a.yaw = wrapAngle(a.yaw + steer * dirSign * turnRate * dt);
+        a.yaw = wrapAngle(a.yaw - steer * dirSign * turnRate * dt);
     }
 
     const float maxSpd = isTRex  ? (sprinting ? 24.5f : 14.5f)
