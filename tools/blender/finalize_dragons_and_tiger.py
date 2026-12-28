@@ -129,11 +129,13 @@ def _build_skin_pbr_maps(tag, alb_px, is_water=False, scale_height=None):
     detail = lum - blur
 
     if scale_height is not None:
-        h_field = lum * 0.55 + scale_height * 0.65
-        ao = np.clip(0.76 + detail * 1.65 + (scale_height - 0.5) * 0.45, 0.34, 1.0)
-        rough = np.clip(0.54 - detail * 0.55 - (scale_height - 0.5) * 0.36, 0.28, 0.80)
+        # Use pure scale_height so golden belly stays 100% flat-normal across UV chart seams (ZERO vertical shading crack!)
+        # while crimson body scales carry razor-sharp relief!
+        h_field = scale_height
+        ao = np.clip(0.78 + detail * 1.15 + (scale_height - 0.5) * 0.48, 0.36, 1.0)
+        rough = np.clip(0.54 - detail * 0.35 - (scale_height - 0.5) * 0.38, 0.28, 0.80)
         metal = np.clip(0.10 + np.maximum(scale_height - 0.45, 0.0) * 0.28, 0.04, 0.26)
-        gain = 2.6
+        gain = 3.2
     else:
         h_field = lum
         ao = np.clip(0.82 + detail * 1.65 + (lum - 0.30) * 0.16, 0.36, 1.0)
@@ -888,7 +890,7 @@ def finalize_dragon(
                 part = "Leg_FL" if c.x < 0.0 else "Leg_FR"
             else:
                 part = "Leg_BL" if c.x < 0.0 else "Leg_BR"
-        elif ny_core < (0.28 if asian_lung else 0.26) and (asian_lung or abs(c.x) < sx * 0.16) and nz >= 0.28:
+        elif (not use_ai_fire_head) and ny_core < (0.28 if asian_lung else 0.26) and (asian_lung or abs(c.x) < sx * 0.16) and nz >= 0.28:
             part = "Head_Main"
         elif (not asian_lung) and ny_core > 0.68 and abs(c.x) < sx * 0.18:
             part = "Tail_Main"

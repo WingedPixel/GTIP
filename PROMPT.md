@@ -23,7 +23,7 @@
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
 > **Token Measurement Note**: Exact per-turn API token counts (`input_tokens` uncached, `cache_read_tokens` prompt-cached, and `output_tokens` including reasoning & tool calls) are parsed directly from Antigravity's `transcript.jsonl` logs for the main coordinator and all spawned subagents via `tools/prompt_tokens.py`.
-> **Cumulative Exact API Usage (106 logged turns + 53 subagents, 3,269 API turns)**: **`854,270,281`** input (`30,597,899` uncached + `823,672,382` cached) / **`5,786,561`** output / **`860,056,842`** total tokens (Main coordinator: `770,733,793` in / `4,007,250` out; Subagents: `83,536,488` in / `1,779,311` out).
+> **Cumulative Exact API Usage (108 logged turns + 53 subagents, 3,303 API turns)**: **`868,643,992`** input (`30,720,913` uncached + `837,923,079` cached) / **`5,814,762`** output / **`874,458,754`** total tokens (Main coordinator: `785,107,504` in / `4,035,451` out; Subagents: `83,536,488` in / `1,779,311` out).
 
 ---
 
@@ -3521,7 +3521,7 @@ Added a glowing **Ancient Sea-Titan Kaiju Egg** inside the **Pirate Sea Cave** t
 - **Duration**: `~19m 16s` (Converted `pipeDragonWing` in `src/renderer/vulkan_renderer.cpp` from alpha-blended translucency to depth-writing `BlendMode::Opaque` and rewrote `shaders/dragon_wing.frag` with a high-scattering dual-lobe thin-membrane Subsurface Scattering BRDF using Beer-Lambert chromatic extinction, wrap-diffuse terminator scatter `wrap=0.82`, strong backlit sun transmission, multi-bounce ambient scatter, live dynamic point-light SSS, and chromatic soft-compression so wings glow richly without see-through transparency or white highlight clipping; measured exact 3D tooth/jaw centroids in Blender and fixed Fire & Water Dragon fireball/flame/lightning launch + mouth glow light offsets in `src/game/game_world.cpp`; subdivided the Red Dragon body in Blender 5.3.1 to `69,197` opaque triangles with sculpted 3D dorsal spine ridges, 3D beveled golden belly scutes, and 3D object-space overlapping ruby-crimson shield scales matching `Dragon_Head` 1:1; rebuilt all 53 shaders + Release x64 `GTIP.exe`, visually verified live Vulkan 1.4 renders, passed 6/6 headless Vulkan 1.4 validation scenarios, logged exact API tokens, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `199 chars` / `35 words` (`~50 est. input tokens`)
-- **Exact API Tokens**: `20,155,619` input (`507,886` uncached + `19,647,733` cached) / `69,146` output (`20,224,765` total across `48` API turns)
+- **Exact API Tokens**: `23,451,565` input (`524,142` uncached + `22,927,423` cached) / `71,204` output (`23,522,769` total across `55` API turns)
 
 #### Exact Prompt
 ```text
@@ -3551,6 +3551,68 @@ Implemented all three dragon upgrades, recompiled all 53 shaders and Release x64
 - Compiled all **53/53 GLSL 460 shaders** and Release x64 `GTIP.exe` via `build.ps1 -Config Release` (`0` warnings, `0` errors).
 - Visually verified Blender close-ups (`v12_fire_body_detail.png`, `photo_dragon_fire_4view.png`) and live Vulkan 1.4 renders (`build/validation/verify_fire_dragon_sss_v2.png`, `verify_water_dragon_sss.png`).
 - Passed **6/6 headless Vulkan 1.4 validation scenarios** (`city_clear` `112.6 FPS`, `ocean_waves` `167.5 FPS`, `rainy_city` `109.5 FPS`, `wire_overlay` `121.0 FPS`, `rvt_pages` `104.0 FPS`, `debug_dropdown` `138.2 FPS`; **`ValErrors=0`**, **`ValWarnings=0`**).
+```
+
+---
+
+### Prompt #100 — Locate the Ancient Kaiju Egg in the Pirate Sea Cave
+- **Timestamp (Start)**: `2026-12-28T17:05:29-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-28T17:05:45-05:00`
+- **Duration**: `~16s` (Answered the user's navigation question directly with exact world coordinates, minimap marker info, and landmarks for finding the Pirate Sea Cave and Ancient Kaiju Egg)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `23 chars` / `5 words` (`~6 est. input tokens`)
+- **Exact API Tokens**: `472,941` input (`3,364` uncached + `469,577` cached) / `811` output (`473,752` total across `1` API turns)
+
+#### Exact Prompt
+```text
+where is the kaiju egg?
+```
+
+#### Assistant Response
+```text
+The **Ancient Kaiju Egg** is inside the **Pirate Sea Cave** carved into the southwestern coastal cliff by the ocean (around world coordinates `(-537, 2, -252)`):
+
+- **Look at the minimap**: Follow the pulsing bright **cyan beacon** toward the southwest cliffs near the water.
+- **How to reach it**: Head southwest past the beach/cliffs toward the ocean shoreline, enter the arched sea cave opening with glowing torches and wooden crates/barrels inside, and walk straight to the back chamber—the glowing dark obsidian-cyan egg sits in a rocky nest beside the pirate treasure chest.
+- **Interact**: Walk up to it and press **`[E]`** to take the egg (`+$5,000`) and summon the **48-meter Ocean Kaiju** from the sea.
+```
+
+---
+
+### Prompt #101 — Fix Glowing Dragon Wings (Energy-Conserving Opaque SSS) & Eliminate Red Dragon Front Chest Crack
+- **Timestamp (Start)**: `2026-12-28T17:18:28-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-28T17:34:00-05:00`
+- **Duration**: `~15m 32s` (Rewrote `shaders/dragon_wing.frag` to match `deferred_lighting.frag` PBR radiometry 1:1 with `/ PI` normalization, Frostbite windowed inverse-square dynamic light attenuation, 3D SH GI probe lookup `sampleWingGI()` for real cave/indoor `skyVis` occlusion so sunlight never leaks into caves, energy-conserving wrap diffuse, and strict zero resting emission in `src/game/game_world.cpp`; eliminated all 3 root causes of the Red Dragon front chest crack in `tools/blender/dragon_head_sculpt.py` and `tools/blender/finalize_dragons_and_tiger.py` by welding duplicate UV-seam vertices before Catmull-Clark subdivision, fixing the `Head_Main` bone-bucket fallback that was detaching the upper chest slab during idle head nodding, and flattening chest tangent normals + adding 4-pixel UV gutter dilation across the sculpted 3D golden belly ledges; rebuilt all 53 shaders + Release x64 `GTIP.exe`, visually verified Blender renders and live Vulkan 1.4 screenshots `verify_fire_dragon_sss_v5.png` & `verify_water_dragon_sss_v3.png`, passed 6/6 headless Vulkan 1.4 validation scenarios, logged exact API tokens, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `109 chars` / `21 words` (`~28 est. input tokens`)
+- **Exact API Tokens**: `10,604,824` input (`103,394` uncached + `10,501,430` cached) / `25,332` output (`10,630,156` total across `26` API turns)
+
+#### Exact Prompt
+```text
+the dragon's wings now glow rather than just scatter some linght.  the dragon body seems to have a crack down the front
+```
+
+#### Assistant Response
+```text
+Fixed both dragon rendering and geometry issues, recompiled all **53/53 shaders** and Release x64 `GTIP.exe`, visually verified the updated Blender renders and live Vulkan 1.4 captures, and passed **6/6 headless Vulkan 1.4 validation scenarios** (`ValErrors=0`, `ValWarnings=0`).
+
+### 1. Eliminated Glowing Dragon Wings -> True Energy-Conserving Opaque SSS (`shaders/dragon_wing.frag`, `src/game/game_world.cpp`)
+- **Root Cause**: The previous wing SSS shader omitted `/ PI` normalization on diffuse/SSS lobes, used a much flatter dynamic-light falloff (`1 / (1 + d^2 * 0.08)`) than `deferred_lighting.frag` (making cave braziers ~12× too bright), lacked cave/indoor `skyVis` occlusion on sun transmission, and carried a constant resting emissive floor (`0.04`), pushing the membranes into bloom.
+- **Fix**:
+  - Matched `deferred_lighting.frag` PBR radiometry 1:1 with `INV_PI` normalization on all direct diffuse and SSS scattering lobes, Frostbite windowed inverse-square attenuation `window^2 / (distSq + 1.0)` on dynamic lights, and energy-conserving wrap diffuse `(rawNdotL + wrap) / (1 + wrap)^2`.
+  - Added real 3D spherical-harmonic GI probe lookup (`sampleWingGI()` via `giProbes[]`) so cave/indoor `skyVis` naturally occludes sunlight while leaving genuine backlit sun transmission outdoors and realistic warm local light scatter near cave braziers & fireballs.
+  - Zeroed resting membrane emissive (`mem.pbrParams.z = 0.0f` in `src/game/game_world.cpp`), keeping emissive strictly tied to active breath attacks.
+
+### 2. Eliminated Red Dragon Front Chest Crack (`tools/blender/dragon_head_sculpt.py`, `tools/blender/finalize_dragons_and_tiger.py`, `assets/models/dragon_fire.glb`, `assets/models/source/dragon_fire.blend`)
+- **Three Root Causes Fixed**:
+  1. **Unwelded glTF/Hunyuan3D-2 UV Seam**: Welded duplicate chest-seam vertices (`bmesh.ops.remove_doubles(..., dist=0.012)`) + gentle chest smoothing *before* Catmull-Clark `SUBSURF` and 3D belly ledge displacement so subdivision never tears open a gap down the center of the chest.
+  2. **Detached `Head_Main` Bone-Bucket Slice**: Fixed the `Head_Main` fallback condition (`elif (not use_ai_fire_head) and ny_core < ...`) in `finalize_dragons_and_tiger.py`, which had been placing the front slab of the golden chest into `Head_Main` so it shifted independently from `Body_Torso` during idle head nodding.
+  3. **Tangent-Normal UV Seam**: Kept flat tangent normals (`scale_height = 0.5`) across the sculpted 3D golden belly chevron plates (which already have true 3D beveled geometry and baked albedo crevices) and added 4-pixel UV gutter dilation in `paint_seamless_fire_belly()` to prevent opposite-handed UV islands and mipmaps from forming a vertical shading line down the chest.
+
+### 3. Build & Verification
+- Compiled all **53/53 GLSL 460 shaders** and Release x64 `GTIP.exe` via `build.ps1 -Config Release` (`0` warnings, `0` errors).
+- Visually verified live Vulkan 1.4 renders: `build/validation/verify_fire_dragon_sss_v5.png` (`96 FPS` — deep non-glowing burnt-crimson-orange SSS wing membranes and 100% continuous crack-free golden chevron chest) and `build/validation/verify_water_dragon_sss_v3.png` (`62 FPS`), plus Blender 4-view sheet `build/validation/blender_sheets/photo_dragon_fire_4view.png`.
+- Passed **6/6 headless Vulkan 1.4 validation scenarios** (`city_clear` `87.9 FPS`, `ocean_waves` `142.5 FPS`, `rainy_city` `88.4 FPS`, `wire_overlay` `112.4 FPS`, `rvt_pages` `88.8 FPS`, `debug_dropdown` `87.4 FPS`; **`ValErrors=0`**, **`ValWarnings=0`**).
 ```
 
 ---

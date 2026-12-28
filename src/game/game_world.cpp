@@ -13641,9 +13641,9 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                         ? Vec4{0.86f, 0.98f, 1.08f, 0.0f}
                         : Vec4{1.06f, 0.92f, 0.80f, 0.0f};
                     mem.pbrParams = {
-                        v.isWaterDragon ? 0.38f : 0.46f,
+                        v.isWaterDragon ? 0.38f : 0.48f,
                         0.04f,
-                        (v.fireBreathTimer > 0.0f) ? 1.15f : 0.04f,
+                        (v.fireBreathTimer > 0.0f) ? 0.45f : 0.0f,
                         static_cast<float>(16 + memGlb.albedoTextureLayer)
                     };
                     mem.animParams = body.animParams;

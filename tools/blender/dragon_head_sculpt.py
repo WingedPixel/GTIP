@@ -24,11 +24,32 @@ def _smoothstep(edge0, edge1, x):
 def enhance_fire_dragon_body_geometry(obj):
     """
     Increase geometric detail on the Red Dragon's body, muscular shoulders, legs, and tail
-    to match the high-res AI-sculpted head:
-      1. Catmull-Clark smooth subdivision (level 1 -> silky smooth high-density body matching head!)
-      2. Clean 3D beveled overlapping golden chevron belly scute ledges (NO pebbly distortion!)
-      3. Prominent 3D armored dorsal spine ridge plates running down the back & sweeping tail
+    to match the high-res AI-sculpted head — WITHOUT EVER splitting UV seams:
+      1. Weld ALL duplicate UV-seam vertices via bmesh.ops.remove_doubles() BEFORE subdivision!
+         (Preserves every per-loop UV coordinate while fusing the front chest seam into a
+          100% watertight seamless manifold -> ZERO crack down the front of the dragon!)
+      2. Catmull-Clark smooth subdivision (level 1 -> silky smooth high-density body matching head!)
+      3. Clean 3D beveled overlapping golden chevron belly scute ledges
+      4. Prominent 3D armored dorsal spine ridge plates running down the back & sweeping tail
     """
+    # CRITICAL: Fuse split glTF/Hunyuan3D-2 UV-seam vertices FIRST so Catmull-Clark & displacement
+    # never pull open a geometric crack down the chest or back!
+    bm_w = bmesh.new()
+    bm_w.from_mesh(obj.data)
+    bmesh.ops.remove_doubles(bm_w, verts=bm_w.verts[:], dist=0.012)
+    # Gently relax any raw Hunyuan3D-2 front-chest seam dent/crease before Catmull-Clark subdiv!
+    chest_verts = [
+        v for v in bm_w.verts
+        if abs(v.co.x) < 1.15 and v.co.y < -1.15 and 1.35 <= v.co.z <= 5.15
+    ]
+    if chest_verts:
+        bmesh.ops.smooth_vert(bm_w, verts=chest_verts, factor=0.55, use_axis_x=True, use_axis_y=True, use_axis_z=True)
+        bmesh.ops.smooth_vert(bm_w, verts=chest_verts, factor=0.45, use_axis_x=True, use_axis_y=True, use_axis_z=True)
+    bmesh.ops.recalc_face_normals(bm_w, faces=bm_w.faces)
+    bm_w.to_mesh(obj.data)
+    bm_w.free()
+    obj.data.update()
+
     mod = obj.modifiers.new(name="FireBodySubdiv", type='SUBSURF')
     mod.levels = 1
     mod.render_levels = 1
@@ -48,15 +69,17 @@ def enhance_fire_dragon_body_geometry(obj):
             continue
 
         disp = 0.0
-        # 1. Clean 3D beveled overlapping golden chevron belly scute ledges!
-        if abs(p.x) < 1.15 and p.y < -0.75 and 1.25 <= p.z <= 5.40 and n.y < -0.22:
-            chest_t = max(0.0, min(1.0, (p.z - 1.4) / 4.0))
-            half_w = 0.42 + 0.34 * math.sin(chest_t * math.pi)
-            if abs(p.x) < half_w:
-                mx = 1.0 - max(0.0, min(1.0, (abs(p.x) - half_w * 0.55) / max(half_w * 0.45, 0.05)))
-                cz = p.z + 0.22 * (p.x * p.x)
+        # 1. Clean 3D beveled overlapping golden chevron belly scute ledges (centered cleanly on chest!)
+        if abs(p.x) < 1.25 and p.y < -1.05 and 1.25 <= p.z <= 5.20:
+            chest_t = max(0.0, min(1.0, (p.z - 1.35) / 4.25))
+            half_w = 0.50 + 0.38 * math.sin(chest_t * math.pi)
+            cx_b = 0.12 * (1.0 - chest_t)
+            dx_b = p.x - cx_b
+            if abs(dx_b) < half_w:
+                mx = 1.0 - max(0.0, min(1.0, (abs(dx_b) - half_w * 0.55) / max(half_w * 0.45, 0.05)))
+                cz = p.z + 0.22 * (dx_b * dx_b)
                 ph = (cz / 0.26) % 1.0
-                ledge = (ph - 0.30) * 0.032 if ph > 0.14 else -0.018
+                ledge = (ph - 0.30) * 0.024 if ph > 0.14 else -0.012
                 disp += ledge * mx
 
         # 2. Prominent 3D Armored Dorsal Spine Ridge Plates running down upper back & sweeping tail!
@@ -225,11 +248,34 @@ def paint_seamless_fire_belly(bm, uv_layer, alb_px):
 
             b_m = belly_blend[:, None]
             cur = cur * (1.0 - b_m) + plate_rgb * b_m
-            belly_h = np.clip(0.20 + 0.72 * crevice * (0.68 + 0.32 * plate_phase), 0.0, 1.0)
-            h_val = h_val * (1.0 - belly_blend) + belly_h * belly_blend
+            # Keep tangent-space normal map flat (0.5) on the golden belly so opposite-handed UV islands
+            # along the chest midline NEVER produce a vertical normal-map shading seam!
+            # (Real 3D sculpted chevron ledges + baked crevice shading provide crisp 3D plate relief!)
+            h_val = h_val * (1.0 - belly_blend) + 0.5 * belly_blend
 
         out[iy, ix, :3] = cur
         scale_h[iy, ix] = h_val
+
+    # Dilate painted belly/scale pixels by 4px into UV chart gutters so mipmaps never bleed dark gutter lines!
+    painted = np.abs(out[:, :, 0] - alb_px[:, :, 0]) + np.abs(out[:, :, 1] - alb_px[:, :, 1]) + np.abs(out[:, :, 2] - alb_px[:, :, 2]) > 1e-4
+    for _ in range(4):
+        unp = ~painted
+        if not np.any(unp):
+            break
+        acc_rgb = np.zeros_like(out[:, :, :3])
+        acc_h   = np.zeros_like(scale_h)
+        acc_w   = np.zeros((h, w), dtype=np.float32)
+        for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            np_m = np.roll(np.roll(painted, dy, axis=0), dx, axis=1).astype(np.float32)
+            acc_rgb += np.roll(np.roll(out[:, :, :3], dy, axis=0), dx, axis=1) * np_m[:, :, None]
+            acc_h   += np.roll(np.roll(scale_h, dy, axis=0), dx, axis=1) * np_m
+            acc_w   += np_m
+        fill = unp & (acc_w > 0.5)
+        if not np.any(fill):
+            break
+        out[fill, :3] = acc_rgb[fill] / acc_w[fill, None]
+        scale_h[fill] = acc_h[fill] / acc_w[fill]
+        painted |= fill
 
     return out, scale_h
 
