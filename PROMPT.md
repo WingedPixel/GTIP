@@ -23,7 +23,7 @@
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
 > **Token Measurement Note**: Exact per-turn API token counts (`input_tokens` uncached, `cache_read_tokens` prompt-cached, and `output_tokens` including reasoning & tool calls) are parsed directly from Antigravity's `transcript.jsonl` logs for the main coordinator and all spawned subagents via `tools/prompt_tokens.py`.
-> **Cumulative Exact API Usage (104 logged turns + 52 subagents, 3,143 API turns)**: **`813,860,378`** input (`29,820,272` uncached + `784,040,106` cached) / **`5,644,620`** output / **`819,504,998`** total tokens (Main coordinator: `730,343,852` in / `3,867,212` out; Subagents: `83,516,526` in / `1,777,408` out).
+> **Cumulative Exact API Usage (105 logged turns + 53 subagents, 3,215 API turns)**: **`832,044,960`** input (`30,075,752` uncached + `801,969,208` cached) / **`5,715,066`** output / **`837,760,026`** total tokens (Main coordinator: `748,508,472` in / `3,935,755` out; Subagents: `83,536,488` in / `1,779,311` out).
 
 ---
 
@@ -3442,7 +3442,7 @@ Rebuilt both dragons from your chosen studio concepts (**Fire Dragon Option #2 �
 - **Duration**: `~22m 06s` (Upgraded Water Dragon Mode-8 GPU skinning in `shaders/common.glsl` so its arched torso and coiled tail uncoil and stretch `+3.9m` backward into a sleek ~17.3m flying sky-serpent with traveling horizontal & vertical sinusoidal S-waves and tucked limbs; removed all floating procedural claw cones on both dragons in `tools/blender/finalize_dragons_and_tiger.py` so real sculpted dark obsidian toe tips carry glossy `Dragon_Claw` PBR seamlessly; eliminated the Fire Dragon's chest/belly UV mirroring seam via 3D object-space chevron scute baking `paint_seamless_fire_belly()` in `tools/blender/dragon_head_sculpt.py`; generated a dedicated high-resolution Crimson & Gold Elder Dragon bust via `image-generator`, reconstructed it at `8,000` tris in local Hunyuan3D-2, and grafted it seamlessly onto the Fire Dragon's neck collar with dedicated `Dragon_Head`, pixel-aligned glowing `Dragon_Eye`, and sculpted ivory `Dragon_Tooth` PBR materials; recompiled all 53 shaders, visually verified Blender close-ups + live Vulkan 1.4 renders, passed 6/6 headless Vulkan 1.4 validation scenarios, logged exact API tokens, committed & pushed)
 - **Model**: Gemini Neon (High) (+ 1 `image-generator` subagent)
 - **Prompt Size**: `205 chars` / `38 words` (`~52 est. input tokens`)
-- **Exact API Tokens**: `13,222,364` input (`305,242` uncached + `12,917,122` cached) / `95,211` output (`13,317,575` total across `69` API turns; incl. `1` subagent(s): `19,314` in / `1,437` out)
+- **Exact API Tokens**: `14,416,714` input (`321,699` uncached + `14,095,015` cached) / `97,289` output (`14,514,003` total across `76` API turns; incl. `1` subagent(s): `19,314` in / `1,437` out)
 
 #### Exact Prompt
 ```text
@@ -3476,6 +3476,41 @@ Fixed all four dragon animation and visual issues across both the **Fire Dragon 
 - Recompiled all **53/53 GLSL 460 shaders** via `build_shaders.ps1` (`0` warnings, `0` errors).
 - Visually verified live Vulkan 1.4 close-ups (`build/validation/verify_fire_dragon_v4.png`, `verify_fire_face_v4.png`, `verify_water_dragon_v4.png`).
 - Passed **6/6 headless Vulkan 1.4 validation scenarios** (`city_clear` `92.6 FPS`, `ocean_waves` `221.8 FPS`, `rainy_city` `121.9 FPS`, `wire_overlay` `174.8 FPS`, `rvt_pages` `132.5 FPS`, `debug_dropdown` `135.6 FPS`; **`ValErrors=0`**, **`ValWarnings=0`**).
+```
+
+---
+
+### Prompt #98 — Pirate Cave Ancient Kaiju Egg & Ginormous 48m Ocean Kaiju City Rampage Boss Event
+- **Timestamp (Start)**: `2026-12-28T15:37:38-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-28T15:54:00-05:00`
+- **Duration**: `~16m 22s` (Sculpted a bioluminescent armored `1.38 m` Ancient Kaiju Egg in a sea-rock cradle `kaiju_egg.glb` + `kaiju_egg.blend` in Blender 5.3.1; generated a studio concept of a Deep-Sea Atomic Ocean Kaiju via `image-generator`, reconstructed & AI-painted it at `16,000` tris / `octree=320` in local Hunyuan3D-2, and finalized it in Blender 5.3.1 as a towering `48.0 m` 3-material bone-segmented titan `kaiju_titan.glb` + `kaiju_titan.blend` with glowing electric-cyan crystalline dorsal plates, gills & eyes; placed the glowing egg inside the Pirate Sea Cave next to the smuggler crates & treasure chest with `[E]` pickup interaction, `+$5,000` bonus, glowing cyan cave light & minimap beacon `kind=31`; implemented Mode-9 bipedal Kaiju GPU skinning in `shaders/common.glsl`, scaled `GlbLoader` geodesic blend bands up to `6.5 m` for giant proportions, added Ocean Emergence with giant FFT ocean tsunami displacement & sea spray, Wading Ashore, City Rampage building smashing, `150 m` electric-cyan Atomic Plasma Breath demolishing skyscrapers, seismic footstep camera shake & vehicle tossing, full boss combat (`18,000 HP`, `+$50,000` bounty), non-overlapping top HUD Boss Health Bar & pulsing `K` minimap icon `kind=32`; rebuilt all 53 shaders + Release x64 `GTIP.exe`, visually verified live Vulkan 1.4 renders of the Pirate Cave Egg & 48m Ocean Kaiju emergence, passed 6/6 headless Vulkan 1.4 validation scenarios, logged exact API tokens, committed & pushed)
+- **Model**: Gemini Neon (High) (+ 1 `image-generator` subagent)
+- **Prompt Size**: `127 chars` / `25 words` (`~32 est. input tokens`)
+- **Exact API Tokens**: `16,990,232` input (`239,023` uncached + `16,751,209` cached) / `68,368` output (`17,058,600` total across `65` API turns; incl. `1` subagent(s): `19,962` in / `1,903` out)
+
+#### Exact Prompt
+```text
+in the pirate cave add an egg, if you interact with the egg by taking it then a ginormous kaiju will come out of the ocean and attack the city.
+```
+
+#### Assistant Response
+```text
+Added a glowing **Ancient Sea-Titan Kaiju Egg** inside the **Pirate Sea Cave** that, when taken with **`[E]`**, awakens a **ginormous 48-meter Ocean Kaiju Titan** from the deep ocean to wade ashore and lay waste to the city!
+
+### 1. New Full-PBR 3D Assets (`kaiju_egg.glb`, `kaiju_titan.glb`, packed `.blend` sources)
+- **Pirate Cave Ancient Kaiju Egg (`assets/models/kaiju_egg.glb`, `tools/blender/build_kaiju_egg.py`)**: `1.38 m` tall armored obsidian-jade egg with glowing electric-cyan bioluminescent plasma veins cradled in an ancient sea-rock nest inside the Pirate Sea Cave (`m_seaCaves[0]`, right beside the smuggler cargo crates and brass-banded pirate treasure chest), complete with pulsing cyan cave lighting, rising energy motes, and a pulsing cyan minimap beacon (`kind=31`).
+- **48-Meter Deep-Sea Ocean Kaiju Titan (`assets/models/kaiju_titan.glb`, `tools/blender/finalize_kaiju.py`)**: Reconstructed & AI-painted at `16,000` tris (`octree=320`) in local **Hunyuan3D-2** from a studio deep-sea titan concept and finalized in **Blender 5.3.1** (`48.0 m` tall × `65.5 m` long) with 3 PBR materials (`Kaiju_ArmorSkin` wet barnacle-encrusted obsidian-teal scales, `Kaiju_DorsalGlow` electric-cyan crystalline dorsal plates/gills/eyes, and honed `Kaiju_Claw`) segmented into 7 anatomical bone parts (`Body_Torso`, `Head_Main`, `Tail_Main`, `Leg_BL/BR`, `Leg_FL/FR`).
+
+### 2. Pirate Cave Egg Interaction & Colossal Ocean Kaiju City Rampage (`src/game/game_world.h`, `src/game/game_world.cpp`, `shaders/common.glsl`, `src/world/glb_loader.cpp`, `src/renderer/vulkan_renderer.cpp`)
+- **Egg Interaction (`[E]`)**: Walking up to the egg inside the Pirate Sea Cave displays `PRESS [E] TO TAKE THE ANCIENT KAIJU EGG`. Pressing `[E]` collects the egg (`+$5,000`), shakes the cave with seismic thunder & a deep roar, and summons the Kaiju offshore right outside the Pirate Cave mouth.
+- **Ocean Emergence & FFT Tsunami Wake**: The 48m Kaiju rises smoothly from `-44 m` beneath the ocean surface, injecting massive `18.5–26 m` wave impulses into the live GPU FFT ocean heightfield (`m_oceanInteractors`), shooting towering spray & cyan plasma plumes, and roaring with glowing cyan dorsal reflections across the waves.
+- **City Rampage, Building Destruction & Atomic Plasma Breath**: Wades ashore onto South Beach and marches relentlessly toward intact Downtown buildings using **Mode-9 GPU bipedal skinning** (with expanded `6.5 m` geodesic seam blend bands in `GlbLoader` for smooth giant-scale articulation). Every heavy footstep shakes the camera, smashes street props, panics crowds, and flings nearby cars flying; reaching a building smashes it into a collapsing rubble crater, and every `~9–12 s` the Kaiju unleashes a blinding `150 m` electric-cyan **Atomic Plasma Breath** beam that detonates skyscrapers.
+- **Boss Combat & HUD**: Fightable boss (`18,000 HP`) taking damage from all weapons, rockets, laser gun, tank shells, jet missiles, helicopter bombs, and dragon fire/lightning, tracked via a top-center **Ocean Kaiju Boss Health Bar** and pulsing crimson-cyan **`K`** minimap icon (`kind=32`); defeating it triggers a dramatic collapse and awards `+$50,000` + `25,000` score.
+
+### 3. Build & Verification
+- Rebuilt all **53/53 GLSL 460 shaders** + Release x64 `GTIP.exe` via `build.ps1 -Config Release` (`0` warnings, `0` errors).
+- Visually verified live Vulkan 1.4 renders: `build/validation/verify_pirate_egg.png` (`107.5 FPS`), `verify_kaiju_ocean_v2.png` (smooth 48m Kaiju rising from golden-hour FFT ocean with Boss Bar & `K` minimap icon), and `verify_kaiju_city_v2.png`.
+- Passed **6/6 headless Vulkan 1.4 validation scenarios** (`city_clear` `148.6 FPS`, `ocean_waves` `214.7 FPS`, `rainy_city` `130.3 FPS`, `wire_overlay` `186.6 FPS`, `rvt_pages` `134.8 FPS`, `debug_dropdown` `129.1 FPS`; **`ValErrors=0`**, **`ValWarnings=0`**).
 ```
 
 ---

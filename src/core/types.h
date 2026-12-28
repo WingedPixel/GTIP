@@ -150,6 +150,8 @@ enum class MeshID : uint32_t {
     WaterDragonBody,
     DragonWingMembrane,
     WaterDragonWingMembrane,
+    KaijuEgg,
+    KaijuTitan,
     WaterGrid,
     TerrainPatch,
     DecalCube,
@@ -458,6 +460,13 @@ struct HUDState {
     int rouletteResultNum = 7;   // 0..36
     int rouletteResultColor = 1; // 0=GREEN, 1=RED, 2=BLACK
     float rouletteSpinTimer = 0.0f;
+
+    // Pirate Cave Ancient Kaiju Egg & Colossal Ocean Kaiju Boss Event!
+    bool hasKaijuEgg = false;
+    bool kaijuActive = false;
+    float kaijuHealth = 0.0f;
+    float kaijuMaxHealth = 18000.0f;
+    std::string kaijuStatusText;
 
     std::vector<MinimapBlip> blips;
 };

@@ -443,6 +443,49 @@ struct LaserBeamFx {
     Vec3 end;
     float timer = 0.0f;
     float maxTimer = 0.13f;
+    float radius = 0.06f; // Support both handheld laser (0.06m) and colossal Kaiju Atomic Plasma Breath (2.4m+)!
+};
+
+struct KaijuState {
+    // Pirate Sea Cave Ancient Kaiju Egg (inside main Coastal Pirate Sea Cave m_seaCaves[0]!)
+    bool  eggActive = false;
+    bool  eggTaken = false;
+    Vec3  eggPos{};
+    float eggYaw = 0.0f;
+    float eggPulsePhase = 0.0f;
+
+    // Colossal 48m Ocean Kaiju Titan
+    bool  active = false;
+    bool  defeated = false;
+    int   phase = 0; // 0=Dormant, 1=OceanEmergence, 2=WadingAshore, 3=CityRampage, 4=AtomicBreath, 5=Collapsing
+    Vec3  pos{};
+    Vec3  prevPos{};
+    float yaw = 0.0f;
+    float prevYaw = 0.0f;
+    float pitch = 0.0f;
+    float prevPitch = 0.0f;
+    float roll = 0.0f;
+    float prevRoll = 0.0f;
+    float walkPhase = 0.0f;
+    float prevWalkPhase = 0.0f;
+    float strideAmp = 0.0f;
+    float prevStrideAmp = 0.0f;
+    float roarAmp = 0.0f;
+    float prevRoarAmp = 0.0f;
+    float phaseTimer = 0.0f;
+    float stepTimer = 0.0f;
+    float breathCooldown = 8.5f;
+    float breathTimer = 0.0f;
+    float roarAudioTimer = 0.0f;
+    float health = 18000.0f;
+    float maxHealth = 18000.0f;
+    float damageFlash = 0.0f;
+    int   targetBldgIdx = -1;
+    Vec3  targetPos{};
+    Vec3  beamEndPos{};
+    float beamActive = 0.0f;
+    float collapseProgress = 0.0f;
+    int   buildingsSmashed = 0;
 };
 
 struct Particle {
@@ -461,6 +504,8 @@ public:
     void update(float dt, const InputState& input, GraphicsSettings& gfx);
     void setValidationCamera(const Vec3& pos, float yaw, float pitch);
     void clearValidationCamera();
+    void triggerKaijuDemo(const std::string& mode); // "ocean" or "city" for automated visual verification
+    Vec3 pirateEggPos() const { return m_kaiju.eggPos; }
 
     // Frame outputs for Vulkan renderer
     const CameraState& camera() const { return m_camera; }
@@ -724,6 +769,7 @@ private:
     std::vector<uint32_t> m_scratchPropIndices;
     std::vector<uint32_t> m_scratchSignalIndices;
     std::vector<uint32_t> m_scratchLampIndices;
+    KaijuState m_kaiju{};
 
     void rebuildDynamicSpatialGrids();
 
@@ -751,6 +797,9 @@ private:
     void updateAutomaticDoors(float dt);
     bool resolveAutomaticDoorCollision(Vec2& posXZ, float radius, float entityY, Vec2* outNormal = nullptr) const;
     void updateAmusementPark(float dt);
+    void updatePirateEggAndKaiju(float dt, const InputState& input);
+    void awakenOceanKaiju(bool instantCityRampage = false);
+    void damageKaiju(float dmg, const Vec3& hitPos, bool fromPlayer);
     int  findNearestFairgroundRide(Vec3& outBoardPos, float& outDist) const;
     bool tryBoardOrExitFairgroundRide();
     void exitFairgroundRide(bool showBanner);

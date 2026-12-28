@@ -434,6 +434,7 @@ struct CliOptions {
     int debugViewMode = -1;
     bool debugMenuOpen = false;
     float timeOfDay = -1.0f;
+    std::string kaijuDemo; // "", "ocean", or "city"
 };
 
 // ============================================================================
@@ -557,6 +558,8 @@ const char* meshIdToString(gtip::MeshID id) {
         case MeshID::Fireball:             return "Fireball";
         case MeshID::CaveBat:              return "CaveBat";
         case MeshID::GraveyardGhost:       return "GraveyardGhost";
+        case MeshID::KaijuEgg:             return "KaijuEgg";
+        case MeshID::KaijuTitan:           return "KaijuTitan";
         case MeshID::WaterGrid:            return "WaterGrid";
         case MeshID::TerrainPatch:      return "TerrainPatch";
         case MeshID::DecalCube:         return "DecalCube";
@@ -1097,6 +1100,8 @@ CliOptions parseCli(const wchar_t* fullCmdLine) {
             opt.debugMenuOpen = true;
         } else if (a == "--time") {
             opt.timeOfDay = static_cast<float>(std::atof(nextVal().c_str()));
+        } else if (a == "--kaiju-demo") {
+            opt.kaijuDemo = nextVal();
         }
     }
     return opt;
@@ -1254,6 +1259,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR /*lp
 
     gtip::GameWorld game;
     game.init(&city, audioOk ? &audio : nullptr);
+    {
+        const auto ep = game.pirateEggPos();
+        logApp("Pirate Cave Kaiju Egg: pos=(" + std::to_string(ep.x) + "," +
+               std::to_string(ep.y) + "," + std::to_string(ep.z) + ")");
+    }
+    if (!cli.kaijuDemo.empty()) {
+        game.triggerKaijuDemo(cli.kaijuDemo);
+    }
     if (cli.hasCustomCamPos) {
         game.setValidationCamera(cli.customCamPos,
                                  cli.hasCustomCamAngles ? cli.customCamYaw : 0.0f,

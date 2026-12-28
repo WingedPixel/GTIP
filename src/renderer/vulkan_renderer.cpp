@@ -5026,8 +5026,8 @@ struct VulkanRenderer::Impl {
                 const float dist = rp.length();
                 const float maxR = radarR - 7.0f;
                 if (dist > maxR) {
-                    if (b.kind == 5 || b.kind == 6 || (b.kind >= 8 && b.kind <= 30)) {
-                        // Clamp Landmarks, Heavy Military Vehicles, Emergency Services, Hotel & Casino, Mini-Game Depots, Sea Caves, Underground Base & School to radar rim!
+                    if (b.kind == 5 || b.kind == 6 || (b.kind >= 8 && b.kind <= 32)) {
+                        // Clamp Landmarks, Heavy Military Vehicles, Emergency Services, Hotel & Casino, Mini-Game Depots, Sea Caves, Underground Base, School, Pirate Egg & Kaiju Boss to radar rim!
                         rp = rp * (maxR / dist);
                     } else {
                         continue;
@@ -5188,6 +5188,18 @@ struct VulkanRenderer::Impl {
                     hb.addCircle(bx, by, 7.2f, 14, Vec4{0.96f, 0.72f, 0.14f, 0.98f});
                     hb.addCircle(bx, by, 5.8f, 14, Vec4{0.14f, 0.56f, 0.20f, 0.99f});
                     hb.addText(bx - 2.4f, by - 3.3f, 0.96f, "D", Vec4{1.00f, 0.94f, 0.70f, 1.0f}, false);
+                } else if (b.kind == 31) {
+                    // Pirate Cave Ancient Kaiju Egg: pulsing luminous electric-cyan ovoid beacon with gold rim!
+                    const float p01 = 0.5f + 0.5f * std::sin(simTime * 5.5f);
+                    hb.addCircle(bx, by, 7.4f + 1.4f * p01, 14, Vec4{0.04f, 0.16f, 0.22f, 0.95f});
+                    hb.addCircle(bx, by, 5.8f, 14, Vec4{0.10f, 0.94f, 1.00f, 0.99f});
+                    hb.addCircle(bx, by, 3.2f, 10, Vec4{0.82f, 0.99f, 1.00f, 1.00f});
+                } else if (b.kind == 32) {
+                    // COLOSSAL OCEAN KAIJU TITAN BOSS: pulsing massive crimson & electric-cyan skull/star diamond + 'K'!
+                    const float p01 = 0.5f + 0.5f * std::sin(simTime * 7.5f);
+                    hb.addDiamond(bx, by, 10.2f + 2.2f * p01, Vec4{0.08f, 0.96f, 1.00f, 0.96f});
+                    hb.addDiamond(bx, by, 8.2f, Vec4{0.94f, 0.10f, 0.16f, 0.99f});
+                    hb.addText(bx - 2.8f, by - 3.6f, 1.10f, "K", Vec4{1.00f, 0.98f, 0.85f, 1.0f}, false);
                 }
             }
 
@@ -5281,6 +5293,33 @@ struct VulkanRenderer::Impl {
             char clkBuf[64];
             std::snprintf(clkBuf, sizeof(clkBuf), "%02d:%02d  %s", hh, mm, phase);
             hb.addText(px + 14.0f, yCur, 1.8f, clkBuf, colMuted);
+        }
+
+        // 5b. Top-Center: Colossal Ocean Kaiju Boss Health Bar (visible while Kaiju is attacking the city!)
+        if (hud.kaijuActive && hud.kaijuMaxHealth > 1.0f) {
+            const float bw = std::min(520.0f, W * 0.44f);
+            const float bh = 44.0f;
+            const float bx = W * 0.5f - bw * 0.5f;
+            const float by = 92.0f;
+            const float hpR = clampf(hud.kaijuHealth / hud.kaijuMaxHealth, 0.0f, 1.0f);
+            const float pulse = 0.65f + 0.35f * std::sin(simTime * 6.0f);
+
+            hb.addRect(bx, by, bw, bh, Vec4{0.04f, 0.06f, 0.10f, 0.86f});
+            hb.addRect(bx, by, bw, 2.5f, Vec4{0.14f, 0.96f * pulse, 1.00f, 0.98f});
+            hb.addRectOutline(bx, by, bw, bh, 1.2f, Vec4{0.16f, 0.88f, 1.00f, 0.55f});
+
+            const std::string title = hud.kaijuStatusText.empty()
+                ? "OCEAN KAIJU TITAN  -  CITY UNDER ATTACK!"
+                : hud.kaijuStatusText;
+            const float tw = hb.measureText(title, 1.55f);
+            hb.addText(W * 0.5f - tw * 0.5f, by + 6.0f, 1.55f, title, Vec4{0.34f, 0.98f, 1.00f, 1.0f});
+
+            const float gx = bx + 14.0f;
+            const float gy = by + 25.0f;
+            const float gw = bw - 28.0f;
+            hb.addRect(gx, gy, gw, 11.0f, Vec4{0.12f, 0.14f, 0.18f, 0.92f});
+            hb.addRect(gx, gy, gw * hpR, 11.0f, hpR > 0.30f ? Vec4{0.94f, 0.16f, 0.22f, 0.98f} : Vec4{1.00f, 0.55f, 0.10f, 0.98f});
+            hb.addRect(gx, gy, gw * hpR, 3.0f, Vec4{0.30f, 0.96f, 1.00f, 0.72f});
         }
 
         // 5. Center: Dynamic Crosshair, Hitmarker, Interaction Prompt & Status Banner

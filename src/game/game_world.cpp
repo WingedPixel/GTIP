@@ -216,6 +216,8 @@ struct WorldAuxState {
     std::string storeInteractPrompt;
     std::string miniGameInteractPrompt;
     std::string rideInteractPrompt;
+    std::string kaijuEggPrompt;
+    float camShake = 0.0f;
     std::vector<ExplosionLight> explosionLights;
 
     void reset() {
@@ -236,6 +238,8 @@ struct WorldAuxState {
         storeInteractPrompt.clear();
         miniGameInteractPrompt.clear();
         rideInteractPrompt.clear();
+        kaijuEggPrompt.clear();
+        camShake = 0.0f;
         explosionLights.clear();
     }
 };
@@ -822,6 +826,19 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
 
     spawnInitialWorldEntities();
     rebuildDynamicSpatialGrids();
+
+    // Place the glowing Ancient Sea-Titan Kaiju Egg inside the main Pirate Sea Cave!
+    m_kaiju = KaijuState{};
+    if (m_city && !m_city->seaCaves().empty()) {
+        const auto& pc = m_city->seaCaves()[0];
+        const Vec3 caveFwd   = forwardFromYaw(pc.yaw);
+        const Vec3 caveRight = rightFromYaw(pc.yaw);
+        m_kaiju.eggActive = true;
+        m_kaiju.eggTaken  = false;
+        m_kaiju.eggPos    = pc.center - caveFwd * 3.8f + caveRight * 0.35f;
+        m_kaiju.eggPos.y  = pc.floorY + 0.16f;
+        m_kaiju.eggYaw    = pc.yaw;
+    }
 
     // Initialize camera facing skyline behind player
     m_camera = CameraState{};
@@ -3224,6 +3241,7 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
     updateParkElevator(dt, (casinoSessionActive || m_debugFlyMode || gfx.debugMenuOpen) ? InputState{} : input);
     updateAutomaticDoors(dt);
     updateAmusementPark(dt);
+    updatePirateEggAndKaiju(dt, (casinoSessionActive || m_debugFlyMode || gfx.debugMenuOpen) ? InputState{} : input);
     updatePoliceSystem(dt);
     rebuildDynamicSpatialGrids();
     if (!casinoSessionActive && m_casinoActiveGame == 0 && m_activeRideType < 0) {
@@ -3575,6 +3593,8 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
             } else {
                 m_hud.interactPrompt = "RIDING TOWERING GIRAFFE  |  [SHIFT] GALLOP  |  [SPACE] HOP  |  [V] POV  |  [F] DISMOUNT";
             }
+        } else if (!g_aux.kaijuEggPrompt.empty()) {
+            m_hud.interactPrompt = g_aux.kaijuEggPrompt;
         } else if (m_activeVehicleIdx < 0 && !g_aux.storeInteractPrompt.empty()) {
             m_hud.interactPrompt = g_aux.storeInteractPrompt;
         } else if (!g_aux.miniGameInteractPrompt.empty()) {
@@ -3691,10 +3711,21 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
         }
     }
 
-    // 3. Swimming Player
+    // 3. Swimming Player & Colossal Ocean Kaiju Tsunami Displacement!
     if (g_aux.playerSwimming) {
         float spd = std::sqrt(m_playerVel.x * m_playerVel.x + m_playerVel.z * m_playerVel.z);
         pushInteractor(m_playerPos, 0.95f, m_playerVel, (spd > 0.45f) ? 0.38f : 0.18f);
+    }
+    if (m_kaiju.active && !m_kaiju.defeated && m_kaiju.pos.y < 6.0f) {
+        const Vec3 kFwd = forwardFromYaw(m_kaiju.yaw);
+        const float kSpd = (m_kaiju.phase == 1) ? 8.0f : 15.0f;
+        const Vec3 kVel = kFwd * kSpd;
+        if (m_oceanInteractors.size() < MAX_OCEAN_INTERACTORS) {
+            m_oceanInteractors.push_back(GpuOceanInteractor{
+                Vec4(m_kaiju.pos.x, 0.0f, m_kaiju.pos.z, 18.5f),
+                Vec4(kVel.x, -6.5f, kVel.z, (m_kaiju.phase == 1) ? -1.95f : 1.45f)
+            });
+        }
     }
 
     // 4. Floating / Splashing Ragdolled Pedestrians, Cops & Playing Beach Swimmers in Ocean Water!
@@ -10945,8 +10976,33 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
             }
         }
 
+        // Boss combat hit detection against the Colossal 48m Ocean Kaiju Titan!
+        if (proj.fromPlayer && m_kaiju.active && !m_kaiju.defeated && m_kaiju.phase >= 1 && m_kaiju.phase <= 4) {
+            float kt = 0.0f;
+            if (rayCylinderHit(proj.prevPos, stepDir, m_kaiju.pos, 12.5f, 47.5f, bestT, kt)) {
+                bestT = kt;
+                hitKind = 7;
+                hitNormal = -stepDir;
+            }
+        }
+
         if (hitKind != 0) {
             Vec3 hitPos = proj.prevPos + stepDir * bestT;
+            if (hitKind == 7) {
+                const float kDmg = (proj.kind >= 1) ? std::max(proj.damage * 2.2f, 380.0f) : proj.damage;
+                damageKaiju(kDmg, hitPos, true);
+                if (proj.kind >= 1) {
+                    spawnExplosion(hitPos, (proj.kind == 4) ? 1.55f : 1.15f, true);
+                } else {
+                    for (int sp = 0; sp < 4; ++sp) {
+                        spawnParticle(hitPos, hitNormal * randRange(4.0f, 10.0f) + Vec3{randRange(-3.0f, 3.0f), randRange(1.0f, 5.0f), randRange(-3.0f, 3.0f)},
+                                      {0.18f, 0.94f, 1.00f, 1.0f}, randRange(0.28f, 0.55f), 0.35f, 1.0f);
+                    }
+                }
+                m_projectiles[i] = m_projectiles.back();
+                m_projectiles.pop_back();
+                continue;
+            }
             if (hitKind == 6 && hitIdx >= 0 && hitIdx < static_cast<int>(m_zombies.size())) {
                 GraveyardZombie& z = m_zombies[static_cast<size_t>(hitIdx)];
                 if (z.state == 1 || z.state == 2) {
@@ -11409,11 +11465,23 @@ void GameWorld::fireWeapon(bool fromPlayer, const Vec3& origin, const Vec3& dir,
             }
         }
 
+        // Check Colossal Ocean Kaiju Titan boss hit for Laser Gun!
+        if (fromPlayer && m_kaiju.active && !m_kaiju.defeated && m_kaiju.phase >= 1 && m_kaiju.phase <= 4) {
+            float kt = 0.0f;
+            if (rayCylinderHit(origin, dir, m_kaiju.pos, 12.5f, 47.5f, bestT, kt)) {
+                bestT = kt;
+                hitNormal = normalize(-dir);
+                hitKind = 5;
+            }
+        }
+
         const Vec3 hitPos = origin + dir * bestT;
-        m_laserBeams.push_back(LaserBeamFx{origin, hitPos, 0.14f, 0.14f});
+        m_laserBeams.push_back(LaserBeamFx{origin, hitPos, 0.14f, 0.14f, 0.065f});
 
         // Apply high-energy plasma impact effects!
-        if (hitKind == 2 && hitIdx >= 0 && hitIdx < static_cast<int>(m_vehicles.size())) {
+        if (hitKind == 5) {
+            damageKaiju(spec.damage * 2.4f, hitPos, true);
+        } else if (hitKind == 2 && hitIdx >= 0 && hitIdx < static_cast<int>(m_vehicles.size())) {
             Vehicle& v = m_vehicles[static_cast<size_t>(hitIdx)];
             v.health -= spec.damage * 1.15f;
             if (fromPlayer) {
@@ -12167,6 +12235,14 @@ void GameWorld::spawnExplosion(const Vec3& pos, float scale, bool fromPlayer) {
     g_aux.lastThreatPos = pos;
     g_aux.threatTimer = 7.0f;
 
+    // Splash damage against the Colossal Ocean Kaiju Titan from player rockets/tank/jet/dragon blasts!
+    if (fromPlayer && m_kaiju.active && !m_kaiju.defeated && m_kaiju.phase >= 1 && m_kaiju.phase <= 4) {
+        const float dK = distanceXZ(pos, m_kaiju.pos);
+        if (dK < 26.0f * clampf(scale, 0.8f, 1.8f) && pos.y >= m_kaiju.pos.y - 6.0f && pos.y <= m_kaiju.pos.y + 52.0f) {
+            damageKaiju(420.0f * scale, pos, true);
+        }
+    }
+
     const int fireCnt = static_cast<int>(28.0f * clampf(scale, 0.8f, 1.6f));
     for (int i = 0; i < fireCnt; ++i) {
         Vec3 v{randRange(-8.0f, 8.0f) * scale, randRange(2.5f, 11.5f) * scale, randRange(-8.0f, 8.0f) * scale};
@@ -12452,9 +12528,453 @@ void GameWorld::updateCamera(float dt, const InputState& input) {
         m_camera.position = camPos;
     }
 
+    // Seismic camera shake (Kaiju stomps, roars & emergence — suppressed during static validation captures!)
+    if (!m_validationCamActive && g_aux.camShake > 0.001f) {
+        g_aux.camShake = std::max(0.0f, g_aux.camShake - dt * 1.45f);
+        const float amp = g_aux.camShake * 0.42f;
+        m_camera.position.x += std::sin(m_simTime * 41.0f) * amp;
+        m_camera.position.y += std::cos(m_simTime * 53.0f) * amp * 0.85f;
+        m_camera.position.z += std::sin(m_simTime * 47.0f + 1.3f) * amp;
+    }
+
     m_camera.forward = lookFwd;
     m_camera.right = lookRight;
     m_camera.up = lookUp;
+}
+
+// ============================================================================
+// Pirate Sea Cave Ancient Kaiju Egg & Colossal 48m Ocean Kaiju City Rampage!
+// ============================================================================
+void GameWorld::triggerKaijuDemo(const std::string& mode) {
+    if (mode == "city") {
+        awakenOceanKaiju(true);
+    } else if (mode == "ocean") {
+        awakenOceanKaiju(false);
+        // Advance immediately to dramatic mid-emergence towering half out of the crashing ocean surf!
+        m_kaiju.phase = 1;
+        m_kaiju.phaseTimer = 5.4f;
+        m_kaiju.pos.y = -4.2f;
+        m_kaiju.prevPos = m_kaiju.pos;
+        m_kaiju.roarAmp = 1.25f;
+        m_kaiju.prevRoarAmp = 1.25f;
+    }
+}
+
+void GameWorld::awakenOceanKaiju(bool instantCityRampage) {
+    if (m_kaiju.active && !m_kaiju.defeated) return;
+
+    m_kaiju.eggActive = false;
+    m_kaiju.eggTaken  = true;
+    m_kaiju.active    = true;
+    m_kaiju.defeated  = false;
+    m_kaiju.health    = m_kaiju.maxHealth;
+    m_kaiju.damageFlash = 0.0f;
+    m_kaiju.walkPhase = 0.0f;
+    m_kaiju.prevWalkPhase = 0.0f;
+    m_kaiju.strideAmp = 0.25f;
+    m_kaiju.prevStrideAmp = 0.25f;
+    m_kaiju.roarAmp = 1.10f;
+    m_kaiju.prevRoarAmp = 1.10f;
+    m_kaiju.pitch = 0.0f; m_kaiju.prevPitch = 0.0f;
+    m_kaiju.roll  = 0.0f; m_kaiju.prevRoll  = 0.0f;
+    m_kaiju.phaseTimer = 0.0f;
+    m_kaiju.stepTimer = 0.0f;
+    m_kaiju.breathCooldown = 6.5f;
+    m_kaiju.breathTimer = 0.0f;
+    m_kaiju.beamActive = 0.0f;
+    m_kaiju.roarAudioTimer = 0.0f;
+    m_kaiju.collapseProgress = 0.0f;
+    m_kaiju.buildingsSmashed = 0;
+    m_kaiju.targetBldgIdx = -1;
+
+    if (instantCityRampage) {
+        // Place towering 48m Kaiju straight in Downtown charging an electric-cyan Atomic Breath at skyscrapers!
+        const float kx = -28.0f, kz = 48.0f;
+        const float ky = m_city ? std::max(CityWorld::GROUND_LEVEL, m_city->getGroundHeight(kx, kz)) : CityWorld::GROUND_LEVEL;
+        m_kaiju.pos = {kx, ky, kz};
+        m_kaiju.prevPos = m_kaiju.pos;
+        m_kaiju.yaw = 3.14159f; // Facing North (-Z) straight into Downtown skyline!
+        m_kaiju.prevYaw = m_kaiju.yaw;
+        m_kaiju.phase = 4; // Atomic Breath showcase right into Downtown!
+        m_kaiju.breathTimer = 2.4f;
+        m_kaiju.beamActive = 1.0f;
+        m_kaiju.roarAmp = 1.30f;
+        m_kaiju.prevRoarAmp = 1.30f;
+        m_kaiju.targetPos = {-12.0f, ky + 34.0f, -62.0f};
+        m_kaiju.beamEndPos = m_kaiju.targetPos;
+    } else {
+        // Spawn deep offshore directly in front of the Pirate Sea Cave mouth facing North toward the city!
+        Vec3 spawnXZ{318.0f, 0.0f, 755.0f};
+        float spawnYaw = 3.14159f; // North (-Z) toward South Beach & Downtown skyline!
+        if (m_city && !m_city->seaCaves().empty()) {
+            const auto& pc = m_city->seaCaves()[0];
+            const Vec3 seaOut = forwardFromYaw(pc.yaw);
+            spawnXZ = pc.mouthPos + seaOut * 138.0f;
+            spawnYaw = std::atan2(-seaOut.x, -seaOut.z); // Facing directly back toward the Pirate Cave & City!
+        }
+        m_kaiju.pos = {spawnXZ.x, -44.0f, spawnXZ.z};
+        m_kaiju.prevPos = m_kaiju.pos;
+        m_kaiju.yaw = spawnYaw;
+        m_kaiju.prevYaw = spawnYaw;
+        m_kaiju.phase = 1; // Colossal Ocean Emergence!
+    }
+
+    m_playerCash += 5000;
+    m_hud.score  += 2500;
+    g_aux.camShake = 1.65f;
+    m_hud.statusBanner = "YOU TOOK THE KAIJU EGG! (+$5000)  A GINORMOUS KAIJU IS RISING FROM THE OCEAN!!";
+    m_bannerTimer = 6.8f;
+
+    if (m_audio) {
+        m_audio->playThunder(1.40f);
+        m_audio->playAnimalCall(10, m_kaiju.pos + Vec3{0.0f, 38.0f, 0.0f}, 1.40f);
+    }
+    if (m_pendingOceanImpulses.size() < 16) {
+        m_pendingOceanImpulses.push_back(GpuOceanInteractor{
+            Vec4(m_kaiju.pos.x, 0.0f, m_kaiju.pos.z, 26.0f),
+            Vec4(0.0f, -18.0f, 0.0f, -2.5f)
+        });
+    }
+}
+
+void GameWorld::damageKaiju(float dmg, const Vec3& hitPos, bool fromPlayer) {
+    if (!m_kaiju.active || m_kaiju.defeated || m_kaiju.phase == 5) return;
+    m_kaiju.health = std::max(0.0f, m_kaiju.health - dmg);
+    m_kaiju.damageFlash = 1.0f;
+    if (fromPlayer) {
+        m_hud.hitMarkerTimer = 0.20f;
+    }
+    for (int k = 0; k < 5; ++k) {
+        spawnParticle(hitPos, {randRange(-9.0f, 9.0f), randRange(2.0f, 11.0f), randRange(-9.0f, 9.0f)},
+                      {0.16f, 0.94f, 1.00f, 1.0f}, randRange(0.45f, 1.15f), randRange(0.30f, 0.65f), 1.0f);
+    }
+    if (m_kaiju.health <= 0.0f) {
+        m_kaiju.phase = 5; // Colossal Meltdown Collapse!
+        m_kaiju.phaseTimer = 0.0f;
+        m_kaiju.beamActive = 0.0f;
+        m_kaiju.collapseProgress = 0.0f;
+        m_playerCash += 50000;
+        m_hud.score  += 25000;
+        g_aux.camShake = 2.0f;
+        m_hud.statusBanner = "OCEAN KAIJU TITAN DEFEATED!!  +$50,000 BOUNTY  +25,000 PTS!";
+        m_bannerTimer = 7.5f;
+        if (m_audio) {
+            m_audio->playBuildingCollapse(m_kaiju.pos, true);
+            m_audio->playThunder(1.50f);
+        }
+        spawnExplosion(m_kaiju.pos + Vec3{0.0f, 24.0f, 0.0f}, 2.4f, false);
+    }
+}
+
+void GameWorld::updatePirateEggAndKaiju(float dt, const InputState& input) {
+    g_aux.kaijuEggPrompt.clear();
+
+    // 1. Pirate Sea Cave Bioluminescent Ancient Kaiju Egg Interaction!
+    if (m_kaiju.eggActive) {
+        m_kaiju.eggPulsePhase += dt * 2.8f;
+        const float distToPlayer = distance(m_playerPos, m_kaiju.eggPos);
+        if (distToPlayer < 46.0f && rand01() < dt * 7.5f) {
+            spawnParticle(
+                m_kaiju.eggPos + Vec3{randRange(-0.55f, 0.55f), randRange(0.25f, 1.35f), randRange(-0.55f, 0.55f)},
+                {randRange(-0.3f, 0.3f), randRange(0.6f, 1.5f), randRange(-0.3f, 0.3f)},
+                {0.14f, 0.94f, 1.00f, 0.92f}, randRange(0.10f, 0.22f), randRange(0.75f, 1.45f), 1.0f
+            );
+        }
+        if (distToPlayer < 6.4f) {
+            g_aux.kaijuEggPrompt = "PRESS [E] TO TAKE THE ANCIENT KAIJU EGG";
+            if (input.wasPressed('E')) {
+                awakenOceanKaiju(false);
+            }
+        }
+    }
+
+    // Sync HUD Boss State
+    m_hud.hasKaijuEgg = m_kaiju.eggTaken;
+    if (!m_kaiju.active || m_kaiju.defeated) {
+        m_hud.kaijuActive = false;
+        m_hud.kaijuHealth = 0.0f;
+        m_hud.kaijuStatusText.clear();
+        return;
+    }
+
+    m_hud.kaijuActive    = true;
+    m_hud.kaijuHealth    = m_kaiju.health;
+    m_hud.kaijuMaxHealth = m_kaiju.maxHealth;
+
+    // Save previous-frame transform & skinning state for razor-sharp TAA motion vectors!
+    m_kaiju.prevPos       = m_kaiju.pos;
+    m_kaiju.prevYaw       = m_kaiju.yaw;
+    m_kaiju.prevPitch     = m_kaiju.pitch;
+    m_kaiju.prevRoll      = m_kaiju.roll;
+    m_kaiju.prevWalkPhase = m_kaiju.walkPhase;
+    m_kaiju.prevStrideAmp = m_kaiju.strideAmp;
+    m_kaiju.prevRoarAmp   = m_kaiju.roarAmp;
+    m_kaiju.damageFlash   = std::max(0.0f, m_kaiju.damageFlash - dt * 3.5f);
+    m_kaiju.phaseTimer   += dt;
+    m_kaiju.roarAudioTimer = std::max(0.0f, m_kaiju.roarAudioTimer - dt);
+
+    auto pickNextCityBuilding = [&]() -> int {
+        if (!m_city) return -1;
+        const auto& bldgs = m_city->destructibleBuildings();
+        int bestIdx = -1;
+        float bestScore = 1e9f;
+        for (int bi = 0; bi < static_cast<int>(bldgs.size()); ++bi) {
+            const auto& db = bldgs[static_cast<size_t>(bi)];
+            if (db.state != 0) continue;
+            // Prioritize towering Downtown skyscrapers & city buildings over tiny sheds!
+            const float d = distanceXZ(m_kaiju.pos, db.center);
+            const float heightBonus = (db.scale.y >= 24.0f) ? 0.58f : ((db.scale.y >= 12.0f) ? 0.80f : 1.15f);
+            const float score = d * heightBonus;
+            if (score < bestScore) {
+                bestScore = score;
+                bestIdx = bi;
+            }
+        }
+        return bestIdx;
+    };
+
+    auto triggerSeismicStomp = [&](bool inWater) {
+        const float distCam = distanceXZ(m_kaiju.pos, m_camera.position);
+        if (distCam < 440.0f) {
+            const float prox = clampf(1.0f - distCam / 440.0f, 0.0f, 1.0f);
+            g_aux.camShake = std::max(g_aux.camShake, 0.28f + 1.15f * prox * prox);
+        }
+        if (m_audio && distCam < 520.0f) {
+            if (inWater) m_audio->playSplash(m_kaiju.pos, 1.35f);
+            else         m_audio->playImpact(1.40f, m_kaiju.pos, true);
+        }
+        // Shockwave dust or ocean spray ring around the colossal stomping foot!
+        for (int k = 0; k < 14; ++k) {
+            const float a = (TWO_PI * float(k)) / 14.0f;
+            const Vec3 p = m_kaiju.pos + Vec3{std::cos(a) * 10.5f, inWater ? 1.5f : 1.2f, std::sin(a) * 10.5f};
+            const Vec4 col = inWater ? Vec4{0.82f, 0.94f, 1.00f, 0.88f} : Vec4{0.46f, 0.42f, 0.36f, 0.78f};
+            spawnParticle(p, {std::cos(a) * 14.0f, randRange(4.0f, 12.0f), std::sin(a) * 14.0f},
+                          col, randRange(2.4f, 4.8f), randRange(1.0f, 1.9f), 0.0f);
+        }
+        // Smash street props & fling nearby vehicles spinning!
+        smashPropsAlongMotion(m_kaiju.pos, forwardFromYaw(m_kaiju.yaw) * 16.0f, 19.0f, true, false);
+        for (auto& v : m_vehicles) {
+            if (v.wrecked || v.isDragon) continue;
+            const float dv = distanceXZ(v.pos, m_kaiju.pos);
+            if (dv < 21.0f && dv > 0.1f) {
+                const Vec3 away = normalize(Vec3{v.pos.x - m_kaiju.pos.x, 0.0f, v.pos.z - m_kaiju.pos.z});
+                v.vel += away * 24.0f + Vec3{0.0f, 11.5f, 0.0f};
+                v.health -= 55.0f;
+                if (v.health <= 0.0f) {
+                    v.wrecked = true;
+                    v.occupiedByAI = false;
+                    spawnExplosion(v.pos + Vec3{0.0f, 1.2f, 0.0f}, 1.0f, false);
+                }
+            }
+        }
+        // Panic city crowds within 190m!
+        g_aux.lastThreatPos = m_kaiju.pos;
+        g_aux.threatTimer = 10.0f;
+        for (auto& ped : m_peds) {
+            if (ped.alive && !ped.isCop && distanceXZ(ped.pos, m_kaiju.pos) < 190.0f) {
+                ped.panicked = true;
+                ped.stateTimer = randRange(7.0f, 12.0f);
+            }
+        }
+    };
+
+    // ---- PHASE 1: Colossal Emergence Straight Out of the Ocean! ----
+    if (m_kaiju.phase == 1) {
+        m_hud.kaijuStatusText = "OCEAN KAIJU TITAN  -  RISING FROM THE ABYSS!";
+        const float t01 = clampf(m_kaiju.phaseTimer / 7.2f, 0.0f, 1.0f);
+        const float ease = t01 * t01 * (3.0f - 2.0f * t01);
+        m_kaiju.pos.y = lerpf(-44.0f, -4.5f, ease);
+        m_kaiju.walkPhase += dt * 1.4f;
+        m_kaiju.strideAmp = lerpf(m_kaiju.strideAmp, 0.35f, clampf(dt * 2.5f, 0.0f, 1.0f));
+        m_kaiju.roarAmp   = lerpf(m_kaiju.roarAmp, (t01 > 0.58f) ? 1.35f : 0.45f, clampf(dt * 3.0f, 0.0f, 1.0f));
+
+        // Colossal boiling ocean spray plumes & bioluminescent plasma mist!
+        for (int k = 0; k < 4; ++k) {
+            const float a = randRange(0.0f, TWO_PI);
+            const float r = randRange(6.0f, 22.0f);
+            spawnParticle(
+                {m_kaiju.pos.x + std::cos(a) * r, randRange(0.4f, 4.5f), m_kaiju.pos.z + std::sin(a) * r},
+                {std::cos(a) * randRange(5.0f, 14.0f), randRange(12.0f, 28.0f), std::sin(a) * randRange(5.0f, 14.0f)},
+                (k == 0) ? Vec4{0.18f, 0.94f, 1.00f, 0.95f} : Vec4{0.86f, 0.95f, 1.00f, 0.85f},
+                randRange(3.2f, 6.8f), randRange(1.1f, 2.2f), (k == 0) ? 1.0f : 0.0f
+            );
+        }
+        if (m_kaiju.phaseTimer > 4.4f && m_kaiju.roarAudioTimer <= 0.0f) {
+            m_kaiju.roarAudioTimer = 5.0f;
+            g_aux.camShake = 1.55f;
+            if (m_audio) {
+                m_audio->playThunder(1.45f);
+                m_audio->playAnimalCall(10, m_kaiju.pos + Vec3{0.0f, 40.0f, 0.0f}, 1.45f);
+            }
+        }
+        if (t01 >= 1.0f) {
+            m_kaiju.phase = 2; // Wading Ashore!
+            m_kaiju.phaseTimer = 0.0f;
+            m_hud.statusBanner = "THE OCEAN KAIJU IS WADING ASHORE TOWARD DOWNTOWN!!";
+            m_bannerTimer = 5.5f;
+        }
+        return;
+    }
+
+    // ---- PHASE 5: Colossal Meltdown Collapse ----
+    if (m_kaiju.phase == 5) {
+        m_hud.kaijuStatusText = "OCEAN KAIJU TITAN  -  COLLAPSING!";
+        m_kaiju.collapseProgress = std::min(1.0f, m_kaiju.collapseProgress + dt / 5.5f);
+        const float e = m_kaiju.collapseProgress * m_kaiju.collapseProgress;
+        m_kaiju.pitch = e * 1.38f;
+        m_kaiju.roll  = e * 0.45f;
+        m_kaiju.pos.y -= dt * 3.8f;
+        m_kaiju.strideAmp = 0.0f;
+        m_kaiju.roarAmp = (1.0f - m_kaiju.collapseProgress) * 1.1f;
+        if (rand01() < dt * 8.0f) {
+            spawnExplosion(m_kaiju.pos + Vec3{randRange(-12.0f, 12.0f), randRange(4.0f, 28.0f), randRange(-12.0f, 12.0f)}, 1.4f, false);
+        }
+        if (m_kaiju.collapseProgress >= 1.0f) {
+            m_kaiju.defeated = true;
+            m_kaiju.active = false;
+        }
+        return;
+    }
+
+    // ---- PHASE 4: Blazing 150m Electric-Cyan Atomic Plasma Breath Attack! ----
+    if (m_kaiju.phase == 4) {
+        m_hud.kaijuStatusText = "OCEAN KAIJU TITAN  -  ATOMIC PLASMA BREATH!!";
+        m_kaiju.breathTimer -= dt;
+        m_kaiju.walkPhase += dt * 0.8f;
+        m_kaiju.strideAmp = lerpf(m_kaiju.strideAmp, 0.12f, clampf(dt * 4.0f, 0.0f, 1.0f));
+        m_kaiju.roarAmp   = lerpf(m_kaiju.roarAmp, 1.40f, clampf(dt * 5.0f, 0.0f, 1.0f));
+
+        // Rotate smoothly toward target building
+        const Vec3 toT = m_kaiju.targetPos - m_kaiju.pos;
+        const float desYaw = std::atan2(toT.x, toT.z);
+        const float dYaw = wrapAngle(desYaw - m_kaiju.yaw);
+        m_kaiju.yaw = wrapAngle(m_kaiju.yaw + clampf(dYaw, -0.75f * dt, 0.75f * dt));
+
+        const Vec3 kFwd = forwardFromYaw(m_kaiju.yaw);
+        const Vec3 mouthPos = m_kaiju.pos + kFwd * 11.5f + Vec3{0.0f, 40.5f, 0.0f};
+        m_kaiju.beamActive = 1.0f;
+
+        // Sweep beam slightly across the target skyscraper facade!
+        const Vec3 rightV = rightFromYaw(m_kaiju.yaw);
+        const float sweep = std::sin(m_simTime * 2.6f) * 8.5f;
+        m_kaiju.beamEndPos = m_kaiju.targetPos + rightV * sweep;
+
+        // Emit blazing thick 2.15m-radius electric-cyan plasma beam + inner white-hot core!
+        m_laserBeams.push_back(LaserBeamFx{mouthPos, m_kaiju.beamEndPos, 0.10f, 0.10f, 2.15f});
+        m_laserBeams.push_back(LaserBeamFx{mouthPos, m_kaiju.beamEndPos, 0.08f, 0.08f, 0.85f});
+
+        // Continuous plasma firestorm & building demolition at beam impact!
+        m_kaiju.stepTimer -= dt;
+        if (m_kaiju.stepTimer <= 0.0f) {
+            m_kaiju.stepTimer = 0.24f;
+            damageEnvironmentAt(m_kaiju.beamEndPos, 28.0f, 460.0f, false);
+            spawnExplosion(m_kaiju.beamEndPos, 1.65f, false);
+            g_aux.camShake = std::max(g_aux.camShake, 0.85f);
+        }
+        for (int k = 0; k < 5; ++k) {
+            spawnParticle(
+                m_kaiju.beamEndPos + Vec3{randRange(-5.0f, 5.0f), randRange(-4.0f, 6.0f), randRange(-5.0f, 5.0f)},
+                {randRange(-18.0f, 18.0f), randRange(6.0f, 24.0f), randRange(-18.0f, 18.0f)},
+                {0.18f, 0.96f, 1.00f, 1.0f}, randRange(1.8f, 4.2f), randRange(0.35f, 0.75f), 1.0f
+            );
+        }
+
+        if (m_kaiju.breathTimer <= 0.0f) {
+            m_kaiju.beamActive = 0.0f;
+            m_kaiju.phase = 3;
+            m_kaiju.phaseTimer = 0.0f;
+            m_kaiju.breathCooldown = randRange(8.5f, 12.5f);
+            m_kaiju.targetBldgIdx = -1;
+        }
+        return;
+    }
+
+    // ---- PHASE 2 (Wading Ashore) & PHASE 3 (Full City Destruction Rampage!) ----
+    m_kaiju.beamActive = 0.0f;
+    m_kaiju.breathCooldown = std::max(0.0f, m_kaiju.breathCooldown - dt);
+    m_kaiju.roarAmp = lerpf(m_kaiju.roarAmp, 0.15f, clampf(dt * 2.2f, 0.0f, 1.0f));
+
+    const bool inWater = (m_city && m_city->isWater(m_kaiju.pos.x, m_kaiju.pos.z));
+    if (m_kaiju.phase == 2 && !inWater) {
+        m_kaiju.phase = 3;
+        m_kaiju.phaseTimer = 0.0f;
+        m_hud.statusBanner = "EMERGENCY ALERT: OCEAN KAIJU REACHED THE CITY — BUILDINGS UNDER ATTACK!!";
+        m_bannerTimer = 5.5f;
+    }
+    m_hud.kaijuStatusText = (m_kaiju.phase == 2)
+        ? "OCEAN KAIJU TITAN  -  WADING ASHORE!"
+        : ("OCEAN KAIJU TITAN  -  ATTACKING CITY! (" + std::to_string(m_kaiju.buildingsSmashed) + " BUILDINGS SMASHED)");
+
+    // Select or refresh nearest intact destructible city building!
+    if (m_city) {
+        const auto& bldgs = m_city->destructibleBuildings();
+        if (m_kaiju.targetBldgIdx < 0 || m_kaiju.targetBldgIdx >= static_cast<int>(bldgs.size()) ||
+            bldgs[static_cast<size_t>(m_kaiju.targetBldgIdx)].state != 0) {
+            m_kaiju.targetBldgIdx = pickNextCityBuilding();
+        }
+        if (m_kaiju.targetBldgIdx >= 0) {
+            const auto& db = bldgs[static_cast<size_t>(m_kaiju.targetBldgIdx)];
+            m_kaiju.targetPos = db.center + Vec3{0.0f, std::min(db.scale.y * 0.55f, 36.0f), 0.0f};
+        } else {
+            // Patrol Downtown core if city already flattened!
+            m_kaiju.targetPos = {std::sin(m_simTime * 0.15f) * 140.0f, 12.0f, std::cos(m_simTime * 0.15f) * 140.0f};
+        }
+    }
+
+    // Steer & march colossally toward target!
+    const Vec3 toGoal = m_kaiju.targetPos - m_kaiju.pos;
+    const float distGoal = std::sqrt(toGoal.x * toGoal.x + toGoal.z * toGoal.z);
+    const float desYaw = std::atan2(toGoal.x, toGoal.z);
+    const float dYaw = wrapAngle(desYaw - m_kaiju.yaw);
+    m_kaiju.yaw = wrapAngle(m_kaiju.yaw + clampf(dYaw, -0.82f * dt, 0.82f * dt));
+
+    const float marchSpeed = inWater ? 14.5f : 16.8f;
+    const Vec3 fwd = forwardFromYaw(m_kaiju.yaw);
+    m_kaiju.pos.x += fwd.x * marchSpeed * dt;
+    m_kaiju.pos.z += fwd.z * marchSpeed * dt;
+
+    float targetY = -3.8f;
+    if (m_city) {
+        const float gh = m_city->getGroundHeight(m_kaiju.pos.x, m_kaiju.pos.z);
+        targetY = inWater ? std::max(gh, -4.5f) : std::max(CityWorld::GROUND_LEVEL, gh);
+    }
+    m_kaiju.pos.y = lerpf(m_kaiju.pos.y, targetY, clampf(dt * 3.8f, 0.0f, 1.0f));
+
+    // Step colossal bipedal stride cycle & trigger seismic stomps on every footplant!
+    const float prevSin = std::sin(m_kaiju.walkPhase);
+    m_kaiju.walkPhase += dt * (inWater ? 1.85f : 2.15f);
+    m_kaiju.strideAmp = lerpf(m_kaiju.strideAmp, 1.10f, clampf(dt * 3.0f, 0.0f, 1.0f));
+    const float curSin = std::sin(m_kaiju.walkPhase);
+    if ((prevSin < 0.0f && curSin >= 0.0f) || (prevSin > 0.0f && curSin <= 0.0f)) {
+        triggerSeismicStomp(inWater);
+    }
+
+    // Smash buildings on contact!
+    if (m_kaiju.targetBldgIdx >= 0 && distGoal < 34.0f) {
+        m_kaiju.roarAmp = 1.30f;
+        const Vec3 smashPos = m_kaiju.targetPos;
+        damageEnvironmentAt(smashPos, 30.0f, 680.0f, false);
+        spawnExplosion(smashPos, 1.85f, false);
+        ++m_kaiju.buildingsSmashed;
+        g_aux.camShake = std::max(g_aux.camShake, 1.25f);
+        if (m_audio && m_kaiju.roarAudioTimer <= 0.0f) {
+            m_kaiju.roarAudioTimer = 4.2f;
+            m_audio->playAnimalCall(10, m_kaiju.pos + Vec3{0.0f, 40.0f, 0.0f}, 1.35f);
+        }
+    }
+
+    // Trigger Electric-Cyan Atomic Plasma Breath against tall city buildings ahead!
+    if (m_kaiju.phase == 3 && m_kaiju.breathCooldown <= 0.0f && m_kaiju.targetBldgIdx >= 0 &&
+        distGoal > 36.0f && distGoal < 155.0f && std::abs(dYaw) < 0.42f) {
+        m_kaiju.phase = 4;
+        m_kaiju.phaseTimer = 0.0f;
+        m_kaiju.breathTimer = 3.1f;
+        m_kaiju.stepTimer = 0.05f;
+        if (m_audio) {
+            m_audio->playThunder(1.40f);
+            m_audio->playAnimalCall(10, m_kaiju.pos + Vec3{0.0f, 42.0f, 0.0f}, 1.45f);
+        }
+    }
 }
 
 // ============================================================================
@@ -13305,7 +13825,9 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         Vec3 ref = (std::abs(dirB.y) < 0.95f) ? Vec3{0.0f, 1.0f, 0.0f} : Vec3{1.0f, 0.0f, 0.0f};
         Vec3 rVec = normalize(cross(ref, dirB));
         Vec3 fVec = normalize(cross(dirB, rVec));
-        const float rad = (0.045f + 0.055f * fade);
+        const float rad = (lb.radius > 0.10f)
+            ? (lb.radius * (0.65f + 0.35f * fade))
+            : (0.045f + 0.055f * fade);
 
         Mat4 bm = Mat4::identity();
         bm.m[0]  = rVec.x * rad; bm.m[1]  = rVec.y * rad; bm.m[2]  = rVec.z * rad;
@@ -13323,6 +13845,46 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         bi.prevAnimParams = bi.animParams;
         bi.castShadow = false;
         m_dynamicInstances.push_back(bi);
+    }
+
+    // ---- 3b3. Pirate Sea Cave Ancient Kaiju Egg & Colossal 48m Ocean Kaiju Titan! ----
+    if (m_kaiju.eggActive) {
+        const float ePulse = 0.55f + 0.45f * std::sin(m_kaiju.eggPulsePhase);
+        RenderInstance ei{};
+        ei.mesh = MeshID::KaijuEgg;
+        ei.model = Mat4::trs(m_kaiju.eggPos, m_kaiju.eggYaw, 0.0f, 0.0f, {1.0f, 1.0f, 1.0f});
+        ei.prevModel = ei.model;
+        ei.albedoTint = {1.0f, 1.0f, 1.0f, -1.0f};
+        const int32_t eggLayer = GlbLoader::getVehicleOverride(MeshID::KaijuEgg).albedoTextureLayer;
+        ei.pbrParams = {0.26f, 0.16f, 0.55f + 0.45f * ePulse,
+                        (eggLayer >= 0) ? (16.0f + static_cast<float>(eggLayer)) : static_cast<float>(MaterialType::EmissiveNeon)};
+        ei.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
+        ei.prevAnimParams = ei.animParams;
+        ei.castShadow = true;
+        m_dynamicInstances.push_back(ei);
+
+        // Pulsing cyan-gold Pirate Egg minimap beacon!
+        m_hud.blips.push_back({m_kaiju.eggPos.x, m_kaiju.eggPos.z, 31u});
+    }
+
+    if (m_kaiju.active && !m_kaiju.defeated) {
+        RenderInstance ki{};
+        ki.mesh = MeshID::KaijuTitan;
+        ki.model     = Mat4::trs(m_kaiju.pos,     m_kaiju.yaw,     m_kaiju.pitch,     m_kaiju.roll,     {1.0f, 1.0f, 1.0f});
+        ki.prevModel = Mat4::trs(m_kaiju.prevPos, m_kaiju.prevYaw, m_kaiju.prevPitch, m_kaiju.prevRoll, {1.0f, 1.0f, 1.0f});
+        const float flash = m_kaiju.damageFlash * 0.45f;
+        ki.albedoTint = {1.0f + flash, 1.0f + flash * 0.4f, 1.0f + flash * 0.6f, -1.0f};
+        const int32_t kLayer = GlbLoader::getVehicleOverride(MeshID::KaijuTitan).albedoTextureLayer;
+        const float dorsalEmi = 0.25f + 0.55f * clampf(m_kaiju.roarAmp, 0.0f, 1.4f) + 0.90f * m_kaiju.beamActive;
+        ki.pbrParams = {0.42f, 0.14f, dorsalEmi,
+                        (kLayer >= 0) ? (16.0f + static_cast<float>(kLayer)) : static_cast<float>(MaterialType::FabricSkin)};
+        ki.animParams     = {m_kaiju.walkPhase,     m_kaiju.strideAmp,     m_kaiju.roarAmp,     9.0f};
+        ki.prevAnimParams = {m_kaiju.prevWalkPhase, m_kaiju.prevStrideAmp, m_kaiju.prevRoarAmp, 9.0f};
+        ki.castShadow = true;
+        m_dynamicInstances.push_back(ki);
+
+        // Colossal pulsing Crimson/Cyan Kaiju Boss minimap icon!
+        m_hud.blips.push_back({m_kaiju.pos.x, m_kaiju.pos.z, 32u});
     }
 
     // ---- 3c. Live Tumbling Knocked-Over Street Props & Demolished Building Rubble ----
@@ -14204,9 +14766,30 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         // Blazing Cyan Plasma Laser Impact Dynamic Flash Lights!
         for (const auto& lb : m_laserBeams) {
             const float fade = clampf(lb.timer / std::max(lb.maxTimer, 0.01f), 0.0f, 1.0f);
+            const float lightRad = (lb.radius > 0.5f) ? 85.0f : 22.0f;
+            const float lightInt = (lb.radius > 0.5f) ? (88.0f * fade) : (28.0f * fade);
             pushLight({
-                {lb.end.x, lb.end.y + 0.4f, lb.end.z, 22.0f},
-                {0.18f, 0.95f, 1.00f, 28.0f * fade},
+                {lb.end.x, lb.end.y + 0.4f, lb.end.z, lightRad},
+                {0.16f, 0.94f, 1.00f, lightInt},
+                {0.0f, 0.0f, 0.0f, -2.0f}
+            });
+        }
+        // Pulsing Bioluminescent Electric-Cyan Light on the Pirate Cave Kaiju Egg!
+        if (m_kaiju.eggActive && distanceXZ(m_kaiju.eggPos, m_camera.position) < 120.0f) {
+            const float ePulse = 0.72f + 0.28f * std::sin(m_kaiju.eggPulsePhase);
+            pushLight({
+                {m_kaiju.eggPos.x, m_kaiju.eggPos.y + 1.15f, m_kaiju.eggPos.z, 22.0f},
+                {0.10f, 0.94f, 1.00f, 24.0f * ePulse},
+                {0.0f, 0.0f, 0.0f, -2.0f}
+            });
+        }
+        // Colossal Glowing Cyan Dorsal Spine Light on the 48m Ocean Kaiju Titan!
+        if (m_kaiju.active && !m_kaiju.defeated && distanceXZ(m_kaiju.pos, m_camera.position) < 480.0f) {
+            const float charge = 1.0f + 1.4f * clampf(m_kaiju.roarAmp, 0.0f, 1.4f) + 2.2f * m_kaiju.beamActive;
+            const Vec3 kBack = m_kaiju.pos - forwardFromYaw(m_kaiju.yaw) * 4.5f + Vec3{0.0f, 34.0f, 0.0f};
+            pushLight({
+                {kBack.x, kBack.y, kBack.z, 125.0f},
+                {0.08f, 0.88f, 1.00f, 52.0f * charge},
                 {0.0f, 0.0f, 0.0f, -2.0f}
             });
         }

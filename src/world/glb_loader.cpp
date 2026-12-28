@@ -800,7 +800,8 @@ bool meshIdFromName(const std::string& rawName, MeshID& outId) {
         {"cliffboulder", MeshID::CliffBoulder}, {"cliffdebriscluster", MeshID::CliffDebrisCluster},
         {"dinotrex", MeshID::DinoTRex}, {"dinotriceratops", MeshID::DinoTriceratops}, {"dinobrachiosaurus", MeshID::DinoBrachiosaurus},
         {"animaltiger", MeshID::AnimalTiger}, {"waterdragonbody", MeshID::WaterDragonBody},
-        {"dragonwingmembrane", MeshID::DragonWingMembrane}, {"waterdragonwingmembrane", MeshID::WaterDragonWingMembrane}
+        {"dragonwingmembrane", MeshID::DragonWingMembrane}, {"waterdragonwingmembrane", MeshID::WaterDragonWingMembrane},
+        {"kaijuegg", MeshID::KaijuEgg}, {"kaijutitan", MeshID::KaijuTitan}
     };
     auto it = kNames.find(key);
     if (it == kNames.end()) return false;
@@ -1932,7 +1933,7 @@ GlbLoadResult GlbLoader::loadGlbFile(const std::string& filePath,
                         const float anatW = smooth01((pivY - p.y) / std::max(h * 0.72f, 0.04f));
                         float finalW = anatW;
                         if (hasSeam) {
-                            const float blendBand = clampf(h * 0.42f, 0.04f, 0.45f);
+                            const float blendBand = clampf(h * 0.42f, 0.04f, 6.50f);
                             const float seamW = smooth01(distToSeam[w] / blendBand);
                             finalW = seamW * (0.35f + 0.65f * anatW);
                         }
@@ -1945,7 +1946,7 @@ GlbLoadResult GlbLoader::loadGlbFile(const std::string& filePath,
                         const float anatW = smooth01(std::max(wz, wy * 0.85f));
                         float finalW = anatW;
                         if (hasSeam) {
-                            const float blendBand = clampf(std::max(h, lenZ) * 0.36f, 0.05f, 0.48f);
+                            const float blendBand = clampf(std::max(h, lenZ) * 0.36f, 0.05f, 6.50f);
                             const float seamW = smooth01(distToSeam[w] / blendBand);
                             finalW = seamW * (0.30f + 0.70f * anatW);
                         }
@@ -1956,7 +1957,7 @@ GlbLoadResult GlbLoader::loadGlbFile(const std::string& filePath,
                         const float anatW = smooth01((pivZ - p.z) / std::max(lenZ * 0.80f, 0.05f));
                         float finalW = anatW;
                         if (hasSeam) {
-                            const float blendBand = clampf(std::max(h, lenZ) * 0.38f, 0.04f, 0.42f);
+                            const float blendBand = clampf(std::max(h, lenZ) * 0.38f, 0.04f, 6.50f);
                             const float seamW = smooth01(distToSeam[w] / blendBand);
                             finalW = seamW * (0.35f + 0.65f * anatW);
                         }

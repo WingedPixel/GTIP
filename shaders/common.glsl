@@ -505,6 +505,60 @@ void applyHumanSkinning(inout vec3 pos, inout vec3 nrm, vec4 boneData, vec4 anim
         return;
     }
 
+    // Mode 9 (animParams.w >= 8.5): Colossal Bipedal Ocean Kaiju Titan GPU Skinning!
+    //   Heavy seismic stomping legs (part 3=BL, 4=BR), swiping clawed arms (part 1=FL, 2=FR),
+    //   roaring/beam-charging head (part 5), sweeping armored whip tail (part 6), and torso stomp heave!
+    if (animParams.w >= 8.5) {
+        int part     = int(boneData.x + 0.5);
+        float pivotY = boneData.y;
+        float pivotZ = boneData.z;
+        float w      = clamp(boneData.w, 0.0, 1.0);
+        float phase  = animParams.x;
+        float stride = clamp(animParams.y, 0.0, 1.4);
+        float roar   = clamp(animParams.z, 0.0, 1.5); // 0=march, 1=roaring/atomic breath/smash lunge!
+
+        float s = sin(phase);
+        float c = cos(phase);
+        if (w > 0.001) {
+            if (part == 3 || part == 4) {
+                // Colossal bipedal stomping thighs & feet (opposite phase!)
+                float side = (part == 3) ? 1.0 : -1.0;
+                float swing = s * 0.24 * stride * side * w;
+                vec3 pivot = vec3(pos.x, pivotY, pivotZ);
+                pos = rotXAround(pos, pivot, swing);
+                nrm = normalize(rotXDir(nrm, swing));
+            } else if (part == 1 || part == 2) {
+                // Powerful clawed arms: counter-swing while marching, raise & swipe smoothly when smashing/roaring!
+                float side = (part == 1) ? -1.0 : 1.0;
+                float armPitch = (-s * 0.18 * stride * side - roar * (0.28 + sin(phase * 2.2 + side) * 0.14)) * w;
+                float armOut   = (side * roar * 0.12) * w;
+                vec3 pivot = vec3(pos.x, pivotY, pivotZ);
+                pos = rotXAround(rotZAround(pos, pivot, armOut), pivot, armPitch);
+                nrm = normalize(rotXDir(rotZDir(nrm, armOut), armPitch));
+            } else if (part == 5) {
+                // Roaring crocodilian head & neck: smooth majestic tilt during roar / atomic plasma breath!
+                vec3 pivot = vec3(0.0, pivotY, pivotZ);
+                float headPitch = (-0.14 * roar + sin(phase * 0.5) * 0.04) * w;
+                float headYaw   = (sin(phase * 0.8) * 0.08 + sin(phase * 3.0) * 0.05 * roar) * w;
+                pos = rotYAround(rotXAround(pos, pivot, headPitch), pivot, headYaw);
+                nrm = normalize(rotYDir(rotXDir(nrm, headPitch), headYaw));
+            } else if (part == 6) {
+                // Massive armored whip tail counter-balancing every colossal footstep!
+                vec3 pivot = vec3(0.0, pivotY, pivotZ);
+                float tailDist = max(pivotZ - pos.z, 0.0);
+                float tailYaw  = (sin(phase - tailDist * 0.08) * (0.20 + 0.14 * stride + 0.14 * roar)) * w;
+                float tailLift = (cos(phase * 0.7 - tailDist * 0.05) * 0.06) * w;
+                pos = rotXAround(rotYAround(pos, pivot, tailYaw), pivot, tailLift);
+                nrm = normalize(rotXDir(rotYDir(nrm, tailYaw), tailLift));
+            }
+        }
+        // Heavy torso stomp heave & shoulder roll (smoothly anchored to 0 at feet y=0 so feet never float!)
+        float footPin = smoothstep(2.0, 14.0, pos.y);
+        pos.y += (abs(c) * 0.85 * stride + sin(phase * 0.6) * 0.28) * footPin;
+        pos.x += (s * 0.62 * stride) * footPin;
+        return;
+    }
+
     // Mode 8 (animParams.w >= 7.5): East Asian Serpentine Sea Lung Tri-Mode Skinning (Land / Sea / Snake-Like Stretched Air!)
     //   As the Sea Lung launches into Air or glides into Sea, its arched torso & coiled tail smoothly uncoil and
     //   stretch out long like a flying Chinese sky-serpent with a traveling sinusoidal S-wave across body & fins!
@@ -1006,6 +1060,46 @@ vec3 evalRagdollBonePosOnly(int boneId, vec3 p, float flailPhase, float flailAmp
 
 vec3 applyHumanSkinningPosOnly(vec3 pos, vec4 boneData, vec4 animParams) {
     if (animParams.w < 0.5) return pos;
+
+    // Mode 9: Colossal Bipedal Ocean Kaiju Titan (Position-Only for CSM Shadows & TAA Motion Vectors!)
+    if (animParams.w >= 8.5) {
+        int part     = int(boneData.x + 0.5);
+        float pivotY = boneData.y;
+        float pivotZ = boneData.z;
+        float w      = clamp(boneData.w, 0.0, 1.0);
+        float phase  = animParams.x;
+        float stride = clamp(animParams.y, 0.0, 1.4);
+        float roar   = clamp(animParams.z, 0.0, 1.5);
+        float s = sin(phase);
+        float c = cos(phase);
+        if (w > 0.001) {
+            if (part == 3 || part == 4) {
+                float side = (part == 3) ? 1.0 : -1.0;
+                pos = rotXAround(pos, vec3(pos.x, pivotY, pivotZ), s * 0.24 * stride * side * w);
+            } else if (part == 1 || part == 2) {
+                float side = (part == 1) ? -1.0 : 1.0;
+                float armPitch = (-s * 0.18 * stride * side - roar * (0.28 + sin(phase * 2.2 + side) * 0.14)) * w;
+                float armOut   = (side * roar * 0.12) * w;
+                vec3 pivot = vec3(pos.x, pivotY, pivotZ);
+                pos = rotXAround(rotZAround(pos, pivot, armOut), pivot, armPitch);
+            } else if (part == 5) {
+                vec3 pivot = vec3(0.0, pivotY, pivotZ);
+                float headPitch = (-0.14 * roar + sin(phase * 0.5) * 0.04) * w;
+                float headYaw   = (sin(phase * 0.8) * 0.08 + sin(phase * 3.0) * 0.05 * roar) * w;
+                pos = rotYAround(rotXAround(pos, pivot, headPitch), pivot, headYaw);
+            } else if (part == 6) {
+                vec3 pivot = vec3(0.0, pivotY, pivotZ);
+                float tailDist = max(pivotZ - pos.z, 0.0);
+                float tailYaw  = (sin(phase - tailDist * 0.08) * (0.20 + 0.14 * stride + 0.14 * roar)) * w;
+                float tailLift = (cos(phase * 0.7 - tailDist * 0.05) * 0.06) * w;
+                pos = rotXAround(rotYAround(pos, pivot, tailYaw), pivot, tailLift);
+            }
+        }
+        float footPin = smoothstep(2.0, 14.0, pos.y);
+        pos.y += (abs(c) * 0.85 * stride + sin(phase * 0.6) * 0.28) * footPin;
+        pos.x += (s * 0.62 * stride) * footPin;
+        return pos;
+    }
 
     // Mode 8: East Asian Serpentine Sea Lung (Land / Sea / Snake-Like Stretched Air!)
     if (animParams.w >= 7.5) {
