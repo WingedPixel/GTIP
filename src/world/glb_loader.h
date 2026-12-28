@@ -21,10 +21,19 @@ struct GlbLoadResult {
     std::string error;
 };
 
+enum class GlbRigMode : uint8_t {
+    None = 0,
+    Quadruped = 1, // Mode 4: legs (1..4), head/neck (5), tail (6) from glTF node names
+    Bird = 2,      // Mode 3: wings (1..2), head/neck (3), body/tail (0) from glTF node names
+    Fish = 3       // Mode 5: smooth head-to-tail swimming undulation weights along -Z
+};
+
 struct GlbVehicleOverrideInfo {
     bool loaded = false;
     bool hasIntegratedWheels = true; // True for AI-generated / full-car GLBs (skips separate procedural wheels)
-    bool useFleetTint = false;       // True if instance albedoTint should selectively tint clearcoat body paint
+    bool useFleetTint = false;       // True if instance albedoTint should selectively tint clearcoat paint or fur coat
+    bool isFurry = false;            // True for furry mammals/bats -> activates dedicated PBR Fur Shader (MaterialType::Fur)
+    float furStrength = 0.0f;        // 0.35 (short velvet) .. 1.0 (thick shaggy fur)
     int32_t albedoTextureLayer = -1; // >= 0 indexes into uAssetAlbedoArray (Set 0 binding 27)
     float scaleApplied = 1.0f;
     float yawDegApplied = 0.0f;
@@ -42,14 +51,15 @@ public:
 
     // Load a single .glb file into a unified GTIP MeshData + optional 1024x1024 albedo/roughness texture.
     // Performs full glTF node hierarchy traversal, normal/tangent generation, multi-material packing,
-    // and optional auto-fit normalization to targetLength (meters along +Z) and yOffset.
+    // optional auto-fit normalization, and optional anatomical GPU animal rigging from node names.
     static GlbLoadResult loadGlbFile(const std::string& filePath,
                                      float targetLengthMeters = 0.0f,
                                      float yOffsetMeters = 0.0f,
                                      bool autoOrientZ = true,
                                      float extraYawDeg = 0.0f,
                                      float extraScale = 1.0f,
-                                     bool hasCustomYaw = false);
+                                     bool hasCustomYaw = false,
+                                     GlbRigMode rigMode = GlbRigMode::None);
 
     // Scan assets/vehicles/ (and optional vehicles.cfg), replace matching vehicle meshes in-place,
     // populate embedded 1024x1024 texture layers, and record human-readable load logs.

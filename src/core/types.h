@@ -159,7 +159,8 @@ enum class MaterialType : uint32_t {
     CarPaint = 8,         // Layer 7 micro-flake + Automotive Clearcoat
     ChromeMetal = 9,      // Layer 5 brushed/polished chrome
     EmissiveNeon = 10,    // Self-illuminated signs/lights/traffic bulbs
-    TerrainGrass = 11     // Layer 6 grass/park turf
+    TerrainGrass = 11,    // Layer 6 grass/park turf
+    Fur = 12              // Dedicated PBR Animal Fur (anisotropic micro-strands, multi-scatter SSS & backlit grazing sheen)
 };
 
 enum class DecalType : uint32_t {

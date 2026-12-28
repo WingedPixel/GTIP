@@ -401,6 +401,9 @@ void main() {
     }
 
     // Material-specific AAA surface craft
+    bool isFurPixel = false;
+    bool isSkinnedGlbAsset = false;
+
     if (matType == 0) {
         // Asphalt: macro tar/oil sheen variation + close-up aggregate micro-detail normal
         float macroNoise = fbm2(vWorldPos.xz * 0.085);
@@ -622,7 +625,7 @@ void main() {
         texNormal.xy += evalMicroNormalDetail(vWorldPos, 3.8, 0.009 * microFade);
         normalStrength = 0.75;
     } else if (matType >= 16) {
-        // Imported glTF 2.0 (.glb) 3D Vehicle/Asset with Embedded 1024x1024 Full 4-Map PBR:
+        // Imported glTF 2.0 (.glb) 3D Vehicle/Prop/Animal with Embedded 1024x1024 Full 4-Map PBR:
         //   uAssetAlbedoArray: RGB = sRGB BaseColor, A = Linear Roughness
         //   uAssetNormalArray: RG  = Tangent Normal XY, B = Linear Metallic, A = Baked AO
         float assetLayer = float(matType - 16);
@@ -630,36 +633,110 @@ void main() {
         vec4 rawNorm  = texture(uAssetNormalArray, vec3(vUV, assetLayer));
         vec3 assetLin = pow(max(rawAsset.rgb, vec3(0.0)), vec3(2.2));
 
-        // Combine per-texel glTF metallicRoughnessTexture (A=rough, B=metal) with per-primitive scalars
-        float primRough = (vAnimParams.x > 0.01) ? vAnimParams.x : vPbrParams.x;
-        float texRough  = rawAsset.a;
-        roughness = clamp(mix(primRough, texRough, 0.85), 0.05, 0.96);
-        float texMetal  = rawNorm.b;
-        metallic  = clamp(max(texMetal, (vAnimParams.y > 0.001) ? vAnimParams.y : vPbrParams.y), 0.0, 0.98);
-        emissive  = max(vPbrParams.z, vAnimParams.z);
-
-        // Glossy painted body & glass get automotive clearcoat; matte tires/grilles stay rough & non-coated
-        float glossMask = smoothstep(0.62, 0.18, roughness);
-        float baseCoat  = (vAnimParams.w > 0.001) ? vAnimParams.w : 0.85;
-        coat = clamp(baseCoat * glossMask, 0.0, 0.96);
-
-        // Apply per-car fleet paint color ONLY to clearcoated body paint panels (vAlbedoTint.a > 0.5 && coat >= 0.78),
-        // keeping tinted glass, chrome, brake calipers, grilles, headlights, taillights & rubber tires untouched!
-        vec3 paintTint = (vAlbedoTint.a > 0.5 && baseCoat > 0.78 && metallic < 0.75) ? vAlbedoTint.rgb : vec3(1.0);
-        albedo = assetLin * vVertColor.rgb * paintTint;
-        ao = clamp(vVertColor.a * rawNorm.a, 0.18, 1.0);
-
-        // Reconstruct true tangent-space normal map from uAssetNormalArray.rg + subtle metallic paint micro-flake!
+        // Reconstruct tangent-space normal map from uAssetNormalArray.rg
         vec2 mapNxy = rawNorm.rg * 2.0 - 1.0;
         float mapNz = sqrt(max(1.0 - dot(mapNxy, mapNxy), 0.04));
         vec3 mapN   = vec3(mapNxy, mapNz);
 
-        vec3 flakeCoord = vWorldPos * 235.0;
-        float flakeX = hash21(floor(flakeCoord.xz + flakeCoord.y * 1.37)) - 0.5;
-        float flakeY = hash21(floor(flakeCoord.xy * 1.19 - flakeCoord.z * 0.93)) - 0.5;
-        float paintFlakeMask = smoothstep(0.76, 0.86, baseCoat) * glossMask * mix(0.35, 1.0, microFade);
-        texNormal = normalize(vec3(mapN.xy + vec2(flakeX, flakeY) * (0.045 * paintFlakeMask), mapN.z));
-        normalStrength = 1.0;
+        isSkinnedGlbAsset = (vAnimParams.w >= 2.5);
+        if (isSkinnedGlbAsset) {
+            // Skinned GLB Animal (Quadruped=4.0, Bird/Bat=3.0, Fish=5.0):
+            // Per-texel PBR maps drive roughness/metallic/AO cleanly while inBoneData drives GPU skinning!
+            roughness = clamp(rawAsset.a, 0.05, 0.97);
+            metallic  = clamp(rawNorm.b, 0.0, 0.98);
+            emissive  = max(vPbrParams.z, 0.0);
+            ao        = clamp(vVertColor.a * rawNorm.a, 0.14, 1.0);
+
+            bool isFurryAnimal = (vAlbedoTint.a > 1.5);
+            bool applyCoatTint = (vAlbedoTint.a > 0.5 && (vAlbedoTint.a < 1.5 || vAlbedoTint.a > 2.5));
+            // Selective per-pixel fur mask: fur has rough matte dielectric texels (rough >= 0.58, metal < 0.15);
+            // glossy eyes, wet noses, claws, hooves, antlers, beaks, collars & metal tags stay crisp non-fur PBR!
+            float furMask = isFurryAnimal
+                          ? smoothstep(0.54, 0.72, rawAsset.a) * (1.0 - smoothstep(0.08, 0.24, rawNorm.b))
+                          : 0.0;
+
+            vec3 coatTint = vec3(1.0);
+            if (applyCoatTint) {
+                coatTint = isFurryAnimal ? mix(vec3(1.0), vAlbedoTint.rgb, furMask) : vAlbedoTint.rgb;
+            }
+            albedo = assetLin * vVertColor.rgb * coatTint;
+
+            if (furMask > 0.02) {
+                // Dedicated Real-Time Micro-Strand Groomed PBR Fur Synthesis (Parallax Depth + Guard-Hair Ridges)
+                float furLen = clamp(vPbrParams.x, 0.35, 1.0);
+                float NdotV_f = max(dot(Ngeom, V_world), 0.05);
+                float furDetailFade = 1.0 - smoothstep(10.0, 52.0, camDist);
+
+                // View-dependent micro-parallax shift along tangent plane gives volumetric tuft depth!
+                vec2 viewTan = vec2(dot(V_world, T), dot(V_world, B));
+                vec2 furUV = vUV * vec2(128.0, 26.0) + viewTan * (0.42 * furLen * (1.0 - NdotV_f));
+
+                // 2-octave anisotropic hair strands: primary clumps (5:1) + fine guard-hair fibers (11:1)
+                float clumpH  = noise2D(furUV * vec2(0.45, 0.28) + vec2(3.7, 1.9));
+                float strandA = noise2D(furUV * vec2(1.15, 0.22));
+                float strandB = noise2D(furUV * vec2(2.35, 0.38) + vec2(17.3, 9.1));
+                float strandH = clamp(clumpH * 0.42 + strandA * 0.36 + strandB * 0.22, 0.0, 1.0);
+
+                // Cross-strand tangent normal relief (subtle, TAA-friendly, fades smoothly with distance)
+                float eU = 0.24;
+                float sU = noise2D((furUV + vec2(eU, 0.0)) * vec2(1.15, 0.22)) * 0.58
+                         + noise2D((furUV + vec2(eU, 0.0)) * vec2(2.35, 0.38) + vec2(17.3, 9.1)) * 0.42;
+                float sV = noise2D((furUV + vec2(0.0, eU)) * vec2(0.45, 0.28) + vec2(3.7, 1.9));
+                vec2 furBump = vec2((strandA * 0.58 + strandB * 0.42) - sU, clumpH - sV)
+                             * (1.35 * furLen * furMask * furDetailFade);
+
+                // Root-to-tip self-occlusion & sun-bleached guard-hair tip micro-contrast
+                float rootTipAO = mix(0.68, 1.06, strandH);
+                ao = clamp(ao * mix(1.0, rootTipAO, furMask * furLen * 0.72), 0.14, 1.0);
+                // Grazing angles see lighter translucent guard-hair tips; steep angles peer deeper into warm roots!
+                float tipLift = mix(0.90, 1.12, strandH) + pow(1.0 - NdotV_f, 2.2) * (0.12 * furLen);
+                albedo *= mix(1.0, tipLift, furMask * (0.45 + 0.55 * furDetailFade));
+                roughness = clamp(mix(roughness, mix(0.62, 0.90, 1.0 - strandH * 0.45), furMask * 0.55), 0.48, 0.96);
+
+                texNormal = normalize(vec3(mapN.xy + furBump, mapN.z));
+                normalStrength = 1.0;
+
+                if (furMask > 0.45) {
+                    isFurPixel = true;
+                    // Pack furLength/fluffiness into outMaterial.a for deferred_lighting.frag PBR Fur BRDF!
+                    coat = clamp(furLen * furMask, 0.30, 1.0);
+                } else {
+                    coat = 0.14 * (1.0 - roughness);
+                }
+            } else {
+                // Non-fur animal parts (wrinkled elephant hide, penguin plumage, bird feathers, fish scales, eyes, noses, hooves, collars)
+                texNormal = mapN;
+                normalStrength = 1.0;
+                // Organic subtle SSS wrap in outMaterial.a (gbufMatType = 7 FabricSkin); glossy eyes/noses stay crisp!
+                coat = (roughness < 0.24) ? 0.04 : 0.16;
+            }
+        } else {
+            // Rigid GLB Vehicle / Military / Weapon / Prop
+            float primRough = (vAnimParams.x > 0.01) ? vAnimParams.x : vPbrParams.x;
+            float texRough  = rawAsset.a;
+            roughness = clamp(mix(primRough, texRough, 0.85), 0.05, 0.96);
+            float texMetal  = rawNorm.b;
+            metallic  = clamp(max(texMetal, (vAnimParams.y > 0.001) ? vAnimParams.y : vPbrParams.y), 0.0, 0.98);
+            emissive  = max(vPbrParams.z, vAnimParams.z);
+
+            // Glossy painted body & glass get automotive clearcoat; matte tires/grilles stay rough & non-coated
+            float glossMask = smoothstep(0.62, 0.18, roughness);
+            float baseCoat  = (vAnimParams.w > 0.001) ? vAnimParams.w : 0.85;
+            coat = clamp(baseCoat * glossMask, 0.0, 0.96);
+
+            // Apply per-car fleet paint color ONLY to clearcoated body paint panels (vAlbedoTint.a > 0.5 && coat >= 0.78),
+            // keeping tinted glass, chrome, brake calipers, grilles, headlights, taillights & rubber tires untouched!
+            vec3 paintTint = (vAlbedoTint.a > 0.5 && baseCoat > 0.78 && metallic < 0.75) ? vAlbedoTint.rgb : vec3(1.0);
+            albedo = assetLin * vVertColor.rgb * paintTint;
+            ao = clamp(vVertColor.a * rawNorm.a, 0.18, 1.0);
+
+            vec3 flakeCoord = vWorldPos * 235.0;
+            float flakeX = hash21(floor(flakeCoord.xz + flakeCoord.y * 1.37)) - 0.5;
+            float flakeY = hash21(floor(flakeCoord.xy * 1.19 - flakeCoord.z * 0.93)) - 0.5;
+            float paintFlakeMask = smoothstep(0.76, 0.86, baseCoat) * glossMask * mix(0.35, 1.0, microFade);
+            texNormal = normalize(vec3(mapN.xy + vec2(flakeX, flakeY) * (0.045 * paintFlakeMask), mapN.z));
+            normalStrength = 1.0;
+        }
     }
 
     vec3 localN = normalize(vec3(texNormal.xy * normalStrength, max(texNormal.z, 0.1)));
@@ -668,8 +745,8 @@ void main() {
         N = -N;
     }
 
-    // Map imported .glb vehicles (matType >= 16) to CarPaint (8) for rain wetness & deferred lighting compatibility
-    int gbufMatType = (matType >= 16) ? 8 : matType;
+    // Map imported .glb assets: furry animal pixels -> MaterialType::Fur (12), other skinned animals -> FabricSkin (7), rigid vehicles/props -> CarPaint (8)
+    int gbufMatType = (matType >= 16) ? (isFurPixel ? 12 : (isSkinnedGlbAsset ? 7 : 8)) : matType;
 
     // Apply World-Space Rain Wetness Map, porosity darkening, standing puddles & animated raindrop ripples!
     // Skip indoor floors/walls/furniture tagged with vAnimParams.y > 0.5 so ALL 250+ enterable buildings stay dry!

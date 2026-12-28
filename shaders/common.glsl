@@ -1231,13 +1231,19 @@ void applyRainWetnessPBR(
 
     // 1. Material-aware porosity darkening (internal total reflection in water film — Lagarde 2012)
     float matPorosity = (matType == 0 || matType == 1 || matType == 3 || matType == 11) ? 1.0 :
-                        ((matType == 5 || matType == 6 || matType == 7) ? 0.72 : 0.12);
+                        ((matType == 5 || matType == 6 || matType == 7 || matType == 12) ? 0.78 : 0.12);
     float effPorosity = porosity * matPorosity * (1.0 - metallic * 0.85);
     float wetFilm = localWet * mix(0.45, 1.0, upMask);
 
-    // Rich darkened wet asphalt, concrete, brick & soil (pow darkening preserves chromatic saturation!)
+    // Rich darkened wet asphalt, concrete, brick, soil & fur (pow darkening preserves chromatic saturation!)
     vec3 darkened = pow(max(albedo, vec3(0.001)), vec3(1.0 + 0.78 * effPorosity * wetFilm));
     albedo = mix(albedo, darkened * mix(1.0, 0.78, effPorosity * wetFilm), wetFilm);
+
+    if (matType == 12) {
+        // Wet animal fur darkens & clumps moderately without turning into mirror clearcoat or overwriting furLength in coat!
+        roughness = mix(roughness, max(0.44, roughness * 0.68), wetFilm * 0.65);
+        return;
+    }
 
     // Base damp roughness drop & wet sheen
     roughness = mix(roughness, min(roughness, mix(0.24, 0.09, effPorosity)), wetFilm * 0.82);

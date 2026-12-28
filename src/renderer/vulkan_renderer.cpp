@@ -1910,8 +1910,14 @@ struct VulkanRenderer::Impl {
                 const GlbVehicleOverrideInfo& glbOv = GlbLoader::getVehicleOverride(inst.mesh);
                 if (glbOv.loaded && glbOv.albedoTextureLayer >= 0) {
                     entry.gpu.pbrParams.w = 16.0f + static_cast<float>(glbOv.albedoTextureLayer);
-                    if (!glbOv.useFleetTint) entry.gpu.albedoTint = {1.0f, 1.0f, 1.0f, 0.0f};
-                    else                     entry.gpu.albedoTint.w = 1.0f;
+                    if (glbOv.isFurry) {
+                        entry.gpu.pbrParams.x = glbOv.furStrength;
+                        if (!glbOv.useFleetTint) entry.gpu.albedoTint = {1.0f, 1.0f, 1.0f, 2.0f};
+                        else                     entry.gpu.albedoTint.w = 3.0f;
+                    } else {
+                        if (!glbOv.useFleetTint) entry.gpu.albedoTint = {1.0f, 1.0f, 1.0f, 0.0f};
+                        else                     entry.gpu.albedoTint.w = 1.0f;
+                    }
                 }
             }
             entry.castShadow = inst.castShadow;
@@ -4538,8 +4544,14 @@ struct VulkanRenderer::Impl {
                         const GlbVehicleOverrideInfo& glbOv = GlbLoader::getVehicleOverride(inst.mesh);
                         if (glbOv.loaded && glbOv.albedoTextureLayer >= 0) {
                             dst.gpu.pbrParams.w = 16.0f + static_cast<float>(glbOv.albedoTextureLayer);
-                            if (!glbOv.useFleetTint) dst.gpu.albedoTint = {1.0f, 1.0f, 1.0f, 0.0f};
-                            else                     dst.gpu.albedoTint.w = 1.0f;
+                            if (glbOv.isFurry) {
+                                dst.gpu.pbrParams.x = glbOv.furStrength;
+                                if (!glbOv.useFleetTint) dst.gpu.albedoTint = {1.0f, 1.0f, 1.0f, 2.0f};
+                                else                     dst.gpu.albedoTint.w = 3.0f;
+                            } else {
+                                if (!glbOv.useFleetTint) dst.gpu.albedoTint = {1.0f, 1.0f, 1.0f, 0.0f};
+                                else                     dst.gpu.albedoTint.w = 1.0f;
+                            }
                         }
                     }
                     dst.castShadow = inst.castShadow;
@@ -4644,8 +4656,14 @@ struct VulkanRenderer::Impl {
                         const GlbVehicleOverrideInfo& glbOv = GlbLoader::getVehicleOverride(inst->mesh);
                         if (glbOv.loaded && glbOv.albedoTextureLayer >= 0) {
                             gpu.pbrParams.w = 16.0f + static_cast<float>(glbOv.albedoTextureLayer);
-                            if (!glbOv.useFleetTint) gpu.albedoTint = {1.0f, 1.0f, 1.0f, 0.0f};
-                            else                     gpu.albedoTint.w = 1.0f;
+                            if (glbOv.isFurry) {
+                                gpu.pbrParams.x = glbOv.furStrength;
+                                if (!glbOv.useFleetTint) gpu.albedoTint = {1.0f, 1.0f, 1.0f, 2.0f};
+                                else                     gpu.albedoTint.w = 3.0f;
+                            } else {
+                                if (!glbOv.useFleetTint) gpu.albedoTint = {1.0f, 1.0f, 1.0f, 0.0f};
+                                else                     gpu.albedoTint.w = 1.0f;
+                            }
                         }
                     }
                     if (inCam) {

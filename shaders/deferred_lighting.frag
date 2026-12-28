@@ -72,6 +72,51 @@ vec2 approxEnvBRDF(float roughness, float NdotV) {
     return vec2(-1.04, 1.04) * a004 + r.zw;
 }
 
+// Dedicated PBR Animal Fur Direct Shading (Marschner/Kajiya-Kay-inspired Multi-Scatter + Dual Sheen + Velvet Rim!)
+vec3 evaluateFurDirectPBR(
+    vec3 N, vec3 V, vec3 L,
+    vec3 albedo, float roughness, float furAmount, vec3 radiance
+) {
+    float rawNdotL = dot(N, L);
+    float NdotL = max(rawNdotL, 0.0);
+    float NdotV = max(dot(N, V), 1e-4);
+
+    // 1. Multi-Scatter Wrapped Hair Diffuse + Chroma-Enriched Subsurface Fiber Core
+    //    Light bouncing multiple times inside fur softens shadows and intensifies natural coat saturation!
+    float wrap = 0.34 + 0.24 * furAmount;
+    float wrapNdotL = clamp((rawNdotL + wrap) / pow2(1.0 + wrap), 0.0, 1.0);
+    vec3 chromaScatter = pow(max(albedo, vec3(0.015)), vec3(1.30)) * 1.18;
+    float scatterBand = max(wrapNdotL - NdotL * 0.78, 0.0);
+    vec3 diffuseFur = (albedo / PI) * (NdotL * 0.86) + (chromaScatter / PI) * (scatterBand * (0.58 + 0.34 * furAmount));
+
+    // 2. Dual-Lobe Fur Specular Sheen (Soft plush cuticle + Warm chroma-tinted internal hair sheen)
+    vec3 sheenSpec = vec3(0.0);
+    if (NdotL > 1e-4) {
+        vec3 H = normalize(V + L);
+        float NdotH = max(dot(N, H), 0.0);
+        // Broad soft cuticle sheen (plush velvet — never glossy/plastic!)
+        float rPrimary = clamp(roughness * 0.84, 0.48, 0.82);
+        float D1 = D_GGX(NdotH, rPrimary);
+        float V1 = V_SmithGGXCorrelated(NdotV, NdotL, rPrimary);
+        // Secondary chroma-tinted hair scatter sheen (subtle warm gleam across flanks & mane!)
+        float rSecond = clamp(roughness * 0.96, 0.62, 0.90);
+        float D2 = D_GGX(NdotH, rSecond);
+        vec3 spec1 = vec3(0.022) * (D1 * V1) * 0.24;
+        vec3 spec2 = (albedo * vec3(1.12, 1.05, 0.94)) * (D2 * V1) * (0.09 + 0.08 * furAmount);
+        sheenSpec = (spec1 + spec2) * NdotL;
+    }
+
+    // 3. Backlit Grazing Velvet Silhouette Halo (Charlie sheen + forward hair transmission along fur edges!)
+    float rimFresnel = pow(clamp(1.0 - NdotV, 0.0, 1.0), 2.45);
+    float backDot = clamp(dot(V, -normalize(L + N * 0.35)), 0.0, 1.0);
+    float backPhase = 0.30 + 0.70 * (backDot * backDot);
+    float rimWrap = smoothstep(-0.35, 0.55, rawNdotL);
+    vec3 rimTint = mix(albedo * 1.42 + vec3(0.10), vec3(1.05, 0.97, 0.86), 0.30);
+    vec3 velvetRim = (rimTint / PI) * (rimFresnel * backPhase * rimWrap * (0.60 + 0.72 * furAmount));
+
+    return (diffuseFur + sheenSpec + velvetRim) * radiance;
+}
+
 vec3 evaluateDirectPBR(
     vec3 N, vec3 V, vec3 L,
     vec3 albedo, float roughness, float metallic, float coat, float coatRough,
@@ -228,9 +273,11 @@ void main() {
     int matType     = int(round(gMat.b * 16.0));
 
     // MaterialType-specific BRDF traits:
-    // 2=GlassFacade, 3=BrickFacade, 4=MarbleStorefront, 6=Foliage, 7=FabricSkin, 8=CarPaint, 10=EmissiveNeon
-    float wrapSSS = (matType == 7) ? gMat.a * 1.25 : 0.0;
-    float coat    = (matType == 7) ? 0.0 : gMat.a;
+    // 2=GlassFacade, 3=BrickFacade, 4=MarbleStorefront, 6=Foliage, 7=FabricSkin, 8=CarPaint, 10=EmissiveNeon, 12=Fur
+    bool  isFur     = (matType == 12);
+    float furAmount = isFur ? clamp(gMat.a, 0.28, 1.0) : 0.0;
+    float wrapSSS   = (matType == 7) ? gMat.a * 1.25 : 0.0;
+    float coat      = (matType == 7 || isFur) ? 0.0 : gMat.a;
     float coatRough = (matType == 8) ? 0.055 : ((matType == 2 || matType == 4) ? 0.065 : 0.075);
 
     bool isInteriorWindow = (matType == 2 || matType == 3 || matType == 4) && (roughness < 0.14) && (coat > 0.65);
@@ -284,10 +331,12 @@ void main() {
     float microShadowSun  = clamp(max(dot(N, sunDir),  0.0) + 2.0 * ssao * ssao - 1.0, 0.0, 1.0);
     float microShadowMoon = clamp(max(dot(N, moonDir), 0.0) + 2.0 * ssao * ssao - 1.0, 0.0, 1.0);
 
-    vec3 directSun = evaluateDirectPBR(
-        N, V, sunDir, albedo, roughness, metallic, coat, coatRough, diffuseScale, wrapSSS, F0, directMsScale,
-        sunColor * sunIntensity * sunUp
-    ) * (sunVisibility * microShadowSun);
+    vec3 directSun = (isFur
+        ? evaluateFurDirectPBR(N, V, sunDir, albedo, roughness, furAmount, sunColor * sunIntensity * sunUp)
+        : evaluateDirectPBR(
+            N, V, sunDir, albedo, roughness, metallic, coat, coatRough, diffuseScale, wrapSSS, F0, directMsScale,
+            sunColor * sunIntensity * sunUp
+        )) * (sunVisibility * microShadowSun);
 
     // View-dependent backlit subsurface translucency on Foliage (matType == 6, Graphics #18)
     if (matType == 6 && sunUp > 0.02) {
@@ -299,10 +348,12 @@ void main() {
     }
 
     vec3 moonRad = vec3(0.18, 0.24, 0.38) * (1.0 - sunUp) * 0.42;
-    vec3 directMoon = evaluateDirectPBR(
-        N, V, moonDir, albedo, roughness, metallic, coat, coatRough, diffuseScale, wrapSSS, F0, directMsScale,
-        moonRad
-    ) * (moonVisibility * microShadowMoon);
+    vec3 directMoon = (isFur
+        ? evaluateFurDirectPBR(N, V, moonDir, albedo, roughness, furAmount, moonRad)
+        : evaluateDirectPBR(
+            N, V, moonDir, albedo, roughness, metallic, coat, coatRough, diffuseScale, wrapSSS, F0, directMsScale,
+            moonRad
+        )) * (moonVisibility * microShadowMoon);
 
     // 2. Dynamic Lights (headlights, flashing police sirens, streetlamps, muzzle flashes, explosions)
     vec3 directDynamic = vec3(0.0);
@@ -336,9 +387,11 @@ void main() {
 
         if (atten > 1e-4) {
             vec3 rad = L.colorIntensity.rgb * (L.colorIntensity.w * atten);
-            directDynamic += evaluateDirectPBR(
-                N, V, lDir, albedo, roughness, metallic, coat, coatRough, diffuseScale, wrapSSS, F0, directMsScale, rad
-            );
+            directDynamic += isFur
+                ? evaluateFurDirectPBR(N, V, lDir, albedo, roughness, furAmount, rad)
+                : evaluateDirectPBR(
+                    N, V, lDir, albedo, roughness, metallic, coat, coatRough, diffuseScale, wrapSSS, F0, directMsScale, rad
+                );
         }
     }
 
@@ -365,7 +418,14 @@ void main() {
     float maxEnvMip = max(scene.probeBoxMin.w, 5.0);
     vec3 prefilteredEnv = textureLod(uEnvProbeCube, R_parallax, roughness * maxEnvMip).rgb;
     float specAO = clamp(pow(NdotV + ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ao, 0.0, 1.0);
-    vec3 indirectSpec = prefilteredEnv * specIBLWeight * specAO;
+    vec3 indirectSpec = prefilteredEnv * specIBLWeight * specAO * (isFur ? 0.42 : 1.0);
+
+    // Soft Ambient Grazing Fur Sheen IBL (gives furry coats a velvety luminous edge even in shade & moonlight!)
+    if (isFur) {
+        float rimEnv = pow(clamp(1.0 - NdotV, 0.0, 1.0), 2.35) * furAmount;
+        vec3 furSheenTint = mix(albedo * 1.25 + vec3(0.06), vec3(1.0), 0.32);
+        indirectSpec += furSheenTint * giIrradiance * (rimEnv * 0.58) * multiBounceAO;
+    }
 
     // Clearcoat IBL reflection (automotive CarPaint == 8, glossy architectural glass & marble)
     if (coat > 0.01) {

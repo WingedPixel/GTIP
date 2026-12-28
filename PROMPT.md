@@ -2768,6 +2768,48 @@ Built the universal **Blender 5.3.1 → GTIP Full-PBR Asset Pipeline** and compl
 
 ---
 
+### Prompt #81 — Blender-Sculpted Full-PBR Animals (All 15 Species), Automatic Anatomical GPU Rigging & Real-Time PBR Fur Shader
+- **Timestamp (Start)**: `2026-12-27T22:10:58-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-27T22:34:30-05:00`
+- **Duration**: `~23m 32s` (Added `MaterialType::Fur = 12` in `src/core/types.h`; upgraded `GlbLoader` [`src/world/glb_loader.h`, `src/world/glb_loader.cpp`] with automatic anatomical GPU skinning from glTF node names [`quadruped`, `bird`, `fish` rig modes computed after orientation/scaling with smooth joint weights] + per-model `furStrength` config in `assets/models/models.cfg`; wired selective fur/coat-tint packing in `src/renderer/vulkan_renderer.cpp`; implemented a dedicated real-time **PBR Fur Shader** across `shaders/common.glsl` [wet-fur clumping without mirror clearcoat], `shaders/gbuffer.frag` [per-pixel fur mask keeping eyes/noses/hooves/antlers/collars/tags crisp non-fur, tangent-space parallax micro-strand synthesis, cross-strand bump & root-to-tip AO], and `shaders/deferred_lighting.frag` [Marschner/Kajiya-Kay-inspired multi-scatter wrapped hair diffuse, chroma-enriched subsurface fiber scatter, soft dual-lobe cuticle/internal sheen, backlit velvet grazing silhouette halo & ambient grazing fur sheen IBL]; built Blender 5.3.1 organic sculpting & biological PBR toolkit [`tools/blender/animal_kit.py`] with a 1024×1024 4×4 biological PBR atlas, Bishop rotation-minimizing parallel-transport Catmull-Rom lofting, 3-ring hemispherical dome caps, articulated vertebrate limbs, cambered avian wings, packed `.blend` saving, and 4-angle EEVEE verification contact sheets; sculpted, 4-angle inspected, refined, and exported all **15 real-world animals** [`tools/blender/build_animals_mammals.py`, `tools/blender/build_animals_pets_birds_fish.py`: `animal_lion`, `animal_bear`, `animal_elephant`, `animal_giraffe`, `animal_zebra`, `animal_deer`, `animal_sloth`, `animal_squirrel`, `animal_dog`, `animal_cat`, `animal_penguin`, `bird_pigeon`, `bird_gull`, `cave_bat`, `fish`]; optimized mesh density 4× after live Zoo inspection [`26 FPS` -> `147–181 FPS` in Zoo enclosures]; verified Release x64 build with 0 warnings/0 errors, `45/45` GLB assets loaded [`1024×1024×45`], 6/6 headless Vulkan 1.4 validation PASS at `140.3–231.1 FPS` with `ValErrors=0`/`ValWarnings=0`, visually verified live Zoo Lions, Bears, Elephants & Giraffes renders, updated `PROMPT.md`, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `94 chars` / `17 words` (`~24 est. input tokens`)
+
+#### Exact Prompt
+```text
+lets updated the animals using properly modelled assets. add a fur shader for the animals with fur.
+```
+
+#### Assistant Response
+```text
+Upgraded all **15 game animals** with properly sculpted, multi-part, 4-angle-verified **Blender 5.3.1 Full-PBR `.glb` + packed `.blend` models**, preserved full GPU skeletal animation via automatic anatomical glTF rigging, and implemented a dedicated real-time **GPU PBR Fur Shader** for all furry species:
+
+### 1. Real-Time GPU PBR Fur Shader (`MaterialType::Fur = 12`)
+- **Per-Pixel Fur Masking & Micro-Strand Synthesis (`shaders/gbuffer.frag`, `src/core/types.h`, `src/renderer/vulkan_renderer.cpp`)**:
+  - Automatically separates furry coat pixels (`roughness >= 0.54`, non-metallic) from non-fur anatomical parts on the exact same animal — so glossy eyes, wet noses, ivory tusks/claws, hooves, antlers, beaks, bat wing leather, red dog collars, and metallic gold collar tags stay crisp and smooth while furred coats activate the full fur shader.
+  - Synthesizes 2-octave anisotropic groomed fur strands with view-dependent micro-parallax tuft depth, cross-strand normal relief, root-to-tip self-occlusion, and guard-hair tip highlights (distance-faded for zero shimmering).
+  - Selective coat tinting on Dogs & Cats (`useFleetTint = 1`) tints only fur pixels so each pet keeps unique coat colors while collars, eyes, pink noses, and inner ears remain true-colored.
+- **Physically-Based Fur BRDF (`shaders/deferred_lighting.frag`, `shaders/common.glsl`)**:
+  - Multi-scatter wrapped hair diffuse with chroma-enriched subsurface fiber scatter (`pow(albedo, 1.30)`), soft plush dual-lobe cuticle + internal scatter sheen, strong backlit grazing velvet silhouette rim scattering (illuminated by Sun, Moon, and dynamic lights), soft ambient grazing fur sheen IBL, and realistic rain-clumped wet fur handling (`applyRainWetnessPBR()` without mirror clearcoat puddles).
+
+### 2. Automatic Anatomical GPU Rigging for Imported GLB Animals (`src/world/glb_loader.h`, `src/world/glb_loader.cpp`)
+- Added `GlbRigMode` (`quadruped`, `bird`, `fish`) and `furStrength` columns to `assets/models/models.cfg`.
+- `GlbLoader` inspects glTF anatomical node names (`Body_*`, `Leg_FL/FR/BL/BR*`, `Head_*`, `Neck_*`, `Mane_*`, `Tail_*`, `Wing_L/R*`) after orientation & scaling and computes exact hip/shoulder/neck/tail/wing pivots with smooth per-vertex weights into `Vertex::boneData` — preserving full walking/galloping strides, head grazing, tail wagging, wing flapping, and fish swimming undulation with zero seam tearing.
+
+### 3. Blender 5.3.1 Organic Animal Toolkit & 15 Verified Models (`tools/blender/`)
+- Built `tools/blender/animal_kit.py` with a dedicated **1024×1024 4×4 Biological PBR Atlas** (groomed directional fur strands, Voronoi reticulated giraffe coat, wavy zebra fur stripes, wrinkled elephant hide, overlapping plumage, iridescent fish scales, bat wing leather, keratin/ivory, wet eyes), Bishop rotation-minimizing parallel-transport Catmull-Rom lofting, hemispherical dome caps, articulated vertebrate limbs, and cambered avian wings.
+- Sculpted, 4-angle EEVEE verified, refined, and exported all **15 animals** (`assets/models/*.glb` + packed `assets/models/source/*.blend`):
+  - **Furry Mammals & Bat (10 — PBR Fur Shader enabled)**: `animal_lion` (layered shaggy cape/cheek/crown mane + tawny fur), `animal_bear` (muscular shoulder hump + thick frosted grizzly fur + claws), `animal_giraffe` (Voronoi reticulated velvet coat + towering neck + ossicones), `animal_zebra` (contoured wavy fur stripes + brush mane), `animal_deer` (russet coat + multi-tine branching antlers + white tail), `animal_sloth` (shaggy hunched coat + cream face mask + 3 curved claws), `animal_squirrel` (russet coat + giant bushy S-curved plumed tail), `animal_dog` (tintable fur + red leather collar & gold tag), `animal_cat` (tintable velvet fur + emerald eyes + pink ears/nose), and `cave_bat` (furry nocturnal body + non-fur scalloped leathery wings + amber eyes).
+  - **Hide, Plumage & Aquatic Animals (5)**: `animal_elephant` (wrinkled pachyderm hide + fanned African ears + S-curved trunk + ivory tusks), `animal_penguin` (Emperor tuxedo plumage + golden collar + flippers), `bird_pigeon` (iridescent neck + cambered wings w/ dark wing bars), `bird_gull` (sleek white coastal plumage + 1.38m soaring wings), and `fish` (iridescent tropical scales + forked tail & fins).
+
+### 4. Build, Vulkan 1.4 Validation & Live Zoo Visual Verification
+- Compiled all 47 shaders + Release x64 `GTIP.exe` (`0` warnings, `0` errors); confirmed all **45/45** Blender `.glb` assets loaded cleanly (`1024×1024×45`, 11 mips, 16× AF).
+- Visually verified live golden-hour Zoo renders (`zoo_lions_close.png` **`181 FPS`**, `zoo_bears_close.png` **`147 FPS`**, `zoo_giraffes.png` **`154 FPS`**) after optimizing mesh density 4× (`26 FPS → 147–181 FPS` across 76 live animals).
+- Passed **6/6 headless Vulkan 1.4 validation scenarios** (`city_clear` `162.2 FPS`, `ocean_waves` `231.1 FPS`, `rainy_city` `140.3 FPS`, `wire_overlay` `200.7 FPS`, `rvt_pages` `167.0 FPS`, `debug_dropdown` `158.1 FPS`; **`ValErrors=0`**, **`ValWarnings=0`**).
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

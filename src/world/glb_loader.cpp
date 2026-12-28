@@ -854,7 +854,8 @@ GlbLoadResult GlbLoader::loadGlbFile(const std::string& filePath,
                                      bool autoOrientZ,
                                      float extraYawDeg,
                                      float extraScale,
-                                     bool hasCustomYaw) {
+                                     bool hasCustomYaw,
+                                     GlbRigMode rigMode) {
     GlbLoadResult res;
 
     // 1. Read entire .glb binary file
@@ -1251,11 +1252,18 @@ GlbLoadResult GlbLoader::loadGlbFile(const std::string& filePath,
     }
 
     MeshData combined;
-    auto appendMesh = [&](int meshIdx, const Mat4& worldMat) {
+    struct NodeVertSpan {
+        uint32_t startVert = 0;
+        uint32_t endVert = 0;
+        std::string nodeName;
+    };
+    std::vector<NodeVertSpan> nodeSpans;
+    auto appendMesh = [&](int meshIdx, const Mat4& worldMat, const std::string& nodeName) {
         if (meshIdx < 0 || static_cast<size_t>(meshIdx) >= meshesJson->arrVal.size()) return;
         const JsonValue& meshObj = meshesJson->arrVal[static_cast<size_t>(meshIdx)];
         const JsonValue* prims = meshObj.get("primitives");
         if (!prims || !prims->isArray()) return;
+        const uint32_t spanStart = static_cast<uint32_t>(combined.vertices.size());
 
         const bool mirrorWinding = (det3x3(worldMat) < 0.0f);
         const Mat4 normalMat = transposeMat4(worldMat.inverse());
@@ -1477,6 +1485,14 @@ GlbLoadResult GlbLoader::loadGlbFile(const std::string& filePath,
 
             ++res.primitiveCount;
         }
+        const uint32_t spanEnd = static_cast<uint32_t>(combined.vertices.size());
+        if (spanEnd > spanStart) {
+            std::string effName = nodeName;
+            if (effName.empty()) {
+                if (const auto* mn = meshObj.get("name"); mn && mn->isString()) effName = mn->asString();
+            }
+            nodeSpans.push_back({spanStart, spanEnd, std::move(effName)});
+        }
     };
 
     // 11. Traverse glTF scene node hierarchy
@@ -1509,8 +1525,9 @@ GlbLoadResult GlbLoader::loadGlbFile(const std::string& filePath,
         const JsonValue& node = nodesJson->arrVal[static_cast<size_t>(nodeIdx)];
         const Mat4 worldMat = parentMat * evalNodeLocalMat(node);
 
+        const std::string nodeName = (node.get("name") && node.get("name")->isString()) ? node.get("name")->asString() : "";
         if (const auto* mIdx = node.get("mesh"); mIdx && mIdx->isNumber()) {
-            appendMesh(mIdx->asInt(-1), worldMat);
+            appendMesh(mIdx->asInt(-1), worldMat, nodeName);
         }
         if (const auto* children = node.get("children"); children && children->isArray()) {
             for (const auto& ch : children->arrVal) {
@@ -1553,7 +1570,7 @@ GlbLoadResult GlbLoader::loadGlbFile(const std::string& filePath,
     if (!traversedScene || combined.vertices.empty()) {
         // Fallback: load all meshes directly at identity
         for (size_t mi = 0; mi < meshesJson->arrVal.size(); ++mi) {
-            appendMesh(static_cast<int>(mi), Mat4::identity());
+            appendMesh(static_cast<int>(mi), Mat4::identity(), "");
         }
     }
 
@@ -1618,6 +1635,134 @@ GlbLoadResult GlbLoader::loadGlbFile(const std::string& filePath,
             v.pos.x *= extraScale;
             v.pos.y = v.pos.y * extraScale + yOffsetMeters;
             v.pos.z *= extraScale;
+        }
+    }
+
+    // 13. Auto-compute exact smooth GPU animal skinning boneData from glTF node names AFTER orientation & scaling!
+    if (rigMode != GlbRigMode::None && !combined.vertices.empty()) {
+        auto startsWithAny = [](const std::string& s, std::initializer_list<const char*> prefixes) -> bool {
+            for (const char* p : prefixes) {
+                const size_t n = std::strlen(p);
+                if (s.size() >= n && s.compare(0, n, p) == 0) return true;
+            }
+            return false;
+        };
+
+        if (rigMode == GlbRigMode::Fish) {
+            float zMin = 1e9f, zMax = -1e9f;
+            for (const auto& v : combined.vertices) {
+                zMin = std::min(zMin, v.pos.z);
+                zMax = std::max(zMax, v.pos.z);
+            }
+            const float zLen = std::max(zMax - zMin, 0.05f);
+            for (auto& v : combined.vertices) {
+                const float t = clampf((zMax - v.pos.z) / zLen, 0.0f, 1.0f);
+                const float w = clampf(0.05f + 0.95f * t * std::sqrt(t), 0.04f, 1.0f);
+                v.boneData = {0.0f, 0.0f, 0.0f, w};
+            }
+        } else if (rigMode == GlbRigMode::Quadruped) {
+            std::vector<int> vPart(combined.vertices.size(), 0);
+            std::array<AABB, 7> partBox{};
+            std::array<bool, 7> partHas{};
+            for (const auto& sp : nodeSpans) {
+                const std::string nm = toLowerCopy(sp.nodeName);
+                int pid = 0;
+                if      (startsWithAny(nm, {"leg_fl", "flip_l"})) pid = 1;
+                else if (startsWithAny(nm, {"leg_fr", "flip_r"})) pid = 2;
+                else if (startsWithAny(nm, {"leg_bl", "foot_l"})) pid = 3;
+                else if (startsWithAny(nm, {"leg_br", "foot_r"})) pid = 4;
+                else if (startsWithAny(nm, {"head", "neck", "mane", "ear", "antler", "trunk", "tusk", "snout", "beak", "collar", "eye", "ossicone"})) pid = 5;
+                else if (startsWithAny(nm, {"tail"})) pid = 6;
+                else pid = 0;
+
+                for (uint32_t vi = sp.startVert; vi < sp.endVert && vi < combined.vertices.size(); ++vi) {
+                    vPart[vi] = pid;
+                    const Vec3& p = combined.vertices[vi].pos;
+                    partBox[size_t(pid)].min.x = std::min(partBox[size_t(pid)].min.x, p.x);
+                    partBox[size_t(pid)].min.y = std::min(partBox[size_t(pid)].min.y, p.y);
+                    partBox[size_t(pid)].min.z = std::min(partBox[size_t(pid)].min.z, p.z);
+                    partBox[size_t(pid)].max.x = std::max(partBox[size_t(pid)].max.x, p.x);
+                    partBox[size_t(pid)].max.y = std::max(partBox[size_t(pid)].max.y, p.y);
+                    partBox[size_t(pid)].max.z = std::max(partBox[size_t(pid)].max.z, p.z);
+                    partHas[size_t(pid)] = true;
+                }
+            }
+
+            for (size_t vi = 0; vi < combined.vertices.size(); ++vi) {
+                const int pid = vPart[vi];
+                const Vec3& p = combined.vertices[vi].pos;
+                if (pid == 0 || !partHas[size_t(pid)]) {
+                    combined.vertices[vi].boneData = {0.0f, 0.0f, 0.0f, 0.0f};
+                } else if (pid >= 1 && pid <= 4) {
+                    const AABB& b = partBox[size_t(pid)];
+                    const float h = std::max(b.max.y - b.min.y, 0.05f);
+                    const float pivY = b.max.y - 0.05f * h;
+                    const float pivZ = 0.5f * (b.min.z + b.max.z);
+                    const float w = clampf((pivY - p.y) / std::max(h * 0.72f, 0.04f), 0.06f, 1.0f);
+                    combined.vertices[vi].boneData = {float(pid), pivY, pivZ, w};
+                } else if (pid == 5) {
+                    const AABB& b = partBox[5];
+                    const float h = std::max(b.max.y - b.min.y, 0.05f);
+                    const float lenZ = std::max(b.max.z - b.min.z, 0.05f);
+                    const float pivY = b.min.y + 0.14f * h;
+                    const float pivZ = b.min.z + 0.12f * lenZ;
+                    const float wz = clampf((p.z - b.min.z) / std::max(lenZ * 0.45f, 0.05f), 0.0f, 1.0f);
+                    const float wy = clampf((p.y - b.min.y) / std::max(h * 0.42f, 0.08f), 0.0f, 1.0f);
+                    const float w = clampf(std::max(wz, wy * 0.85f), 0.16f, 1.0f);
+                    combined.vertices[vi].boneData = {5.0f, pivY, pivZ, w};
+                } else if (pid == 6) {
+                    const AABB& b = partBox[6];
+                    const float h = std::max(b.max.y - b.min.y, 0.04f);
+                    const float lenZ = std::max(b.max.z - b.min.z, 0.05f);
+                    const float pivY = b.max.y - 0.12f * h;
+                    const float pivZ = b.max.z;
+                    const float w = clampf((pivZ - p.z) / std::max(lenZ * 0.82f, 0.05f), 0.10f, 1.0f);
+                    combined.vertices[vi].boneData = {6.0f, pivY, pivZ, w};
+                }
+            }
+        } else if (rigMode == GlbRigMode::Bird) {
+            std::vector<int> vPart(combined.vertices.size(), 0);
+            std::array<AABB, 4> partBox{};
+            std::array<bool, 4> partHas{};
+            for (const auto& sp : nodeSpans) {
+                const std::string nm = toLowerCopy(sp.nodeName);
+                int pid = 0;
+                if      (startsWithAny(nm, {"wing_l"})) pid = 1;
+                else if (startsWithAny(nm, {"wing_r"})) pid = 2;
+                else if (startsWithAny(nm, {"head", "neck", "beak", "ear", "eye"})) pid = 3;
+                else pid = 0;
+
+                for (uint32_t vi = sp.startVert; vi < sp.endVert && vi < combined.vertices.size(); ++vi) {
+                    vPart[vi] = pid;
+                    const Vec3& p = combined.vertices[vi].pos;
+                    partBox[size_t(pid)].min.x = std::min(partBox[size_t(pid)].min.x, p.x);
+                    partBox[size_t(pid)].min.y = std::min(partBox[size_t(pid)].min.y, p.y);
+                    partBox[size_t(pid)].min.z = std::min(partBox[size_t(pid)].min.z, p.z);
+                    partBox[size_t(pid)].max.x = std::max(partBox[size_t(pid)].max.x, p.x);
+                    partBox[size_t(pid)].max.y = std::max(partBox[size_t(pid)].max.y, p.y);
+                    partBox[size_t(pid)].max.z = std::max(partBox[size_t(pid)].max.z, p.z);
+                    partHas[size_t(pid)] = true;
+                }
+            }
+            for (size_t vi = 0; vi < combined.vertices.size(); ++vi) {
+                const int pid = vPart[vi];
+                const Vec3& p = combined.vertices[vi].pos;
+                if (pid == 0 || !partHas[size_t(pid)]) {
+                    combined.vertices[vi].boneData = {0.0f, 0.20f, 0.0f, 0.0f};
+                } else if (pid == 1 || pid == 2) {
+                    const AABB& b = partBox[size_t(pid)];
+                    const float pivY = 0.5f * (b.min.y + b.max.y);
+                    const float pivZ = 0.5f * (b.min.z + b.max.z);
+                    const float maxAbsX = std::max(std::abs(b.min.x), std::abs(b.max.x));
+                    const float tipW = clampf((std::abs(p.x) - 0.055f) / std::max(maxAbsX - 0.055f, 0.08f), 0.05f, 1.0f);
+                    combined.vertices[vi].boneData = {float(pid), pivY, pivZ, tipW};
+                } else if (pid == 3) {
+                    const AABB& b = partBox[3];
+                    const float pivY = b.min.y + 0.15f * (b.max.y - b.min.y);
+                    const float pivZ = b.min.z + 0.15f * (b.max.z - b.min.z);
+                    combined.vertices[vi].boneData = {3.0f, pivY, pivZ, 1.0f};
+                }
+            }
         }
     }
 
@@ -1725,11 +1870,17 @@ void GlbLoader::applyVehicleOverrides(std::vector<MeshData>& meshes, std::vector
                 const size_t hashPos = line.find('#');
                 if (hashPos != std::string::npos) line.resize(hashPos);
                 std::istringstream iss(line);
-                std::string meshName, filename, fitMode = "none";
-                float yawDeg = 0.0f, sc = 1.0f, yOff = 0.0f;
+                std::string meshName, filename, fitMode = "none", rigStr = "none";
+                float yawDeg = 0.0f, sc = 1.0f, yOff = 0.0f, furStr = 0.0f;
                 int tintFlag = 0;
                 if (!(iss >> meshName >> filename) || meshName.empty() || filename.empty()) continue;
-                iss >> fitMode >> yawDeg >> sc >> yOff >> tintFlag;
+                iss >> fitMode >> yawDeg >> sc >> yOff >> tintFlag >> rigStr >> furStr;
+
+                GlbRigMode rigMode = GlbRigMode::None;
+                const std::string rl = toLowerCopy(rigStr);
+                if      (rl == "quadruped") rigMode = GlbRigMode::Quadruped;
+                else if (rl == "bird")      rigMode = GlbRigMode::Bird;
+                else if (rl == "fish")      rigMode = GlbRigMode::Fish;
 
                 MeshID mid{};
                 if (!meshIdFromName(meshName, mid)) continue;
@@ -1755,7 +1906,7 @@ void GlbLoader::applyVehicleOverrides(std::vector<MeshData>& meshes, std::vector
                 }
 
                 GlbLoadResult r = loadGlbFile(glbPath.string(), targetLen, (targetLen > 0.0f) ? yOff : 0.0f,
-                                              false, yawDeg, (matchHeight ? 1.0f : sc), true);
+                                              false, yawDeg, (matchHeight ? 1.0f : sc), true, rigMode);
                 if (!r.success) {
                     if (outLogs) {
                         outLogs->push_back("WARNING: GLB model load failed for " + glbPath.string() + " -> " + r.error);
@@ -1779,9 +1930,18 @@ void GlbLoader::applyVehicleOverrides(std::vector<MeshData>& meshes, std::vector
                         v.pos.x *= hScale;
                         v.pos.y = (v.pos.y - gMinY) * hScale + oMinY + yOff;
                         v.pos.z *= hScale;
+                        if (rigMode == GlbRigMode::Quadruped || rigMode == GlbRigMode::Bird) {
+                            v.boneData.y = (v.boneData.y - gMinY) * hScale + oMinY + yOff;
+                            v.boneData.z *= hScale;
+                        }
                     }
                 } else if (targetLen <= 0.0f && std::abs(yOff) > 1e-4f) {
-                    for (auto& v : r.mesh.vertices) v.pos.y += yOff;
+                    for (auto& v : r.mesh.vertices) {
+                        v.pos.y += yOff;
+                        if (rigMode == GlbRigMode::Quadruped || rigMode == GlbRigMode::Bird) {
+                            v.boneData.y += yOff;
+                        }
+                    }
                 }
 
                 meshes[idx] = std::move(r.mesh);
@@ -1789,6 +1949,8 @@ void GlbLoader::applyVehicleOverrides(std::vector<MeshData>& meshes, std::vector
                 info.loaded = true;
                 info.hasIntegratedWheels = true;
                 info.useFleetTint = (tintFlag != 0);
+                info.isFurry = (furStr > 0.01f);
+                info.furStrength = clampf(furStr, 0.0f, 1.0f);
                 info.vertexCount = static_cast<uint32_t>(meshes[idx].vertices.size());
                 info.triangleCount = static_cast<uint32_t>(meshes[idx].indices.size() / 3u);
                 info.sourcePath = glbPath.string();
