@@ -448,6 +448,7 @@ def finalize_dragon(
     mem_asset_name,
     src_glb,
     is_water=False,
+    asian_lung=False,
     target_wingspan=13.8,
     yaw_override_deg=None,
     extra_yaw_deg=0.0,
@@ -483,7 +484,9 @@ def finalize_dragon(
     if alb_img is None:
         raise RuntimeError(f"No painted albedo texture found in {src_glb}")
 
-    # Align wingspan along X, nose-to-tail along Y (-Y = nose = GTIP +Z!)
+    # Align axes:
+    #   - Winged dragon: wingspan along X, nose-to-tail along Y (-Y = nose = GTIP +Z)
+    #   - Wingless Asian Lung: longest horizontal axis is nose-to-tail along Y (-Y = nose = GTIP +Z)!
     verts_np = np.array([[v.co.x, v.co.y, v.co.z] for v in obj.data.vertices], dtype=np.float64)
     if yaw_override_deg is not None:
         yaw_rad = math.radians(yaw_override_deg)
@@ -491,15 +494,20 @@ def finalize_dragon(
         xy = verts_np[:, :2] - verts_np[:, :2].mean(axis=0)
         cov = np.cov(xy.T)
         evals, evecs = np.linalg.eigh(cov)
-        major = evecs[:, np.argmax(evals)]  # Wingspan axis -> X
-        yaw_rad = -math.atan2(major[1], major[0])
+        major = evecs[:, np.argmax(evals)]
+        if asian_lung:
+            # Longest axis -> Y (nose-to-tail)
+            yaw_rad = math.atan2(major[0], major[1])
+        else:
+            # Longest axis -> X (wingspan)
+            yaw_rad = -math.atan2(major[1], major[0])
     obj.data.transform(mathutils.Matrix.Rotation(yaw_rad, 4, 'Z'))
 
-    # Auto-detect nose (-Y) vs tail (+Y): central core (|x| < 18% wingspan) is taller/heavier at chest+head than tail!
+    # Auto-detect nose (-Y) vs tail (+Y): central core is taller/heavier at chest+head than tail!
     if yaw_override_deg is None:
         v2 = np.array([[v.co.x, v.co.y, v.co.z] for v in obj.data.vertices], dtype=np.float64)
         span_x = max(v2[:, 0].max() - v2[:, 0].min(), 1e-4)
-        core = v2[np.abs(v2[:, 0] - np.median(v2[:, 0])) < span_x * 0.16]
+        core = v2 if asian_lung else v2[np.abs(v2[:, 0] - np.median(v2[:, 0])) < span_x * 0.16]
         if len(core) > 40:
             y_mid = 0.5 * (core[:, 1].min() + core[:, 1].max())
             neg_core = core[core[:, 1] < y_mid]
@@ -515,11 +523,11 @@ def finalize_dragon(
     if flip_180:
         obj.data.transform(mathutils.Matrix.Rotation(math.pi, 4, 'Z'))
 
-    # Normalize center X/Y and ground feet at Z=0, scale to majestic real-world wingspan (13.8 m!)
+    # Normalize center X/Y and ground feet at Z=0, scale cleanly to majestic real-world meters!
     v3 = np.array([[v.co.x, v.co.y, v.co.z] for v in obj.data.vertices], dtype=np.float64)
     mn = v3.min(axis=0); mx = v3.max(axis=0)
-    cur_wing = max(float(mx[0] - mn[0]), 1e-4)
-    scale = float(target_wingspan) / cur_wing
+    cur_span = max(float(mx[1] - mn[1]), 1e-4) if asian_lung else max(float(mx[0] - mn[0]), 1e-4)
+    scale = float(target_wingspan) / cur_span
     cx0 = 0.5 * (mn[0] + mx[0]); cy0 = 0.5 * (mn[1] + mx[1]); mz0 = mn[2]
     for v in obj.data.vertices:
         v.co.x = (v.co.x - cx0) * scale
@@ -567,16 +575,18 @@ def finalize_dragon(
     sy = max(b_max.y - b_min.y, 1e-4)
     sz = max(b_max.z - b_min.z, 1e-4)
 
-    # Locate core torso bounds (ignoring spread wings) for exact anatomical head/leg/tail/wing cuts!
-    core_pts = np.array([[v.co.x, v.co.y, v.co.z] for v in bm.verts if abs(v.co.x) < sx * 0.14], dtype=np.float64)
+    # Locate core torso bounds (ignoring spread wings on winged dragons) for exact anatomical cuts!
+    core_pts = np.array(
+        [[v.co.x, v.co.y, v.co.z] for v in bm.verts if (asian_lung or abs(v.co.x) < sx * 0.14)],
+        dtype=np.float64
+    )
     core_ymin = float(core_pts[:, 1].min()) if len(core_pts) > 20 else b_min.y
     core_ymax = float(core_pts[:, 1].max()) if len(core_pts) > 20 else b_max.y
     core_sy   = max(core_ymax - core_ymin, 1e-4)
 
-    # 1. Classify Wing Membrane faces vs Opaque Body/Bone faces + native Claw/Tooth/Eye classification!
+    # 1. Classify Translucent Membrane / Aquatic Fin faces vs Opaque Body + native Claw/Tooth classification!
     membrane_faces = set()
     wing_root_x = sx * 0.125
-    # Track head region bounds for sculpting glossy eyes & fangs, and paw clusters for talons
     head_pts = []
     paw_pts = {"FL": [], "FR": [], "BL": [], "BR": []}
 
@@ -591,38 +601,49 @@ def finalize_dragon(
         lum = float(0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2])
 
         # Record head & paw points for crisp multi-material eye/tooth/claw socket geometry
-        if abs(c.x) < sx * 0.12 and ny_core < 0.25 and nz > 0.34:
+        head_x_lim = sx * 0.45 if asian_lung else sx * 0.12
+        paw_x_lim  = sx * 0.55 if asian_lung else sx * 0.24
+        if abs(c.x) < head_x_lim and ny_core < 0.28 and nz > 0.32:
             head_pts.append((c.x, c.y, c.z))
-        if abs(c.x) < sx * 0.24 and nz < 0.11:
+        if abs(c.x) < paw_x_lim and nz < 0.12:
             if ny_core < 0.48:
                 paw_pts["FL" if c.x < 0.0 else "FR"].append((c.x, c.y, c.z))
-            elif ny_core < 0.80:
+            elif ny_core < 0.82:
                 paw_pts["BL" if c.x < 0.0 else "BR"].append((c.x, c.y, c.z))
 
-        # Wing membrane detection: outside torso & elevated above legs -> measure local thickness via BVH!
-        if abs(c.x) > wing_root_x and nz > 0.24:
-            hit_loc, hit_n, hit_idx, hit_dist = bvh.ray_cast(c - n * 0.012, -n, 0.80)
-            local_thick = float(hit_dist) if hit_loc is not None else 0.99
-            is_thin_sheet = (local_thick < 0.30)
-            # Color-assisted membrane check (separates translucent warm/aqua membrane from dark structural wing arm!)
-            if is_water:
-                is_mem_color = (rgb[1] > 0.22 and rgb[2] > 0.26 and lum > 0.20)
-            else:
-                is_mem_color = (rgb[0] > 0.24 and (rgb[0] - rgb[2]) > 0.09 and lum > 0.18)
+        if asian_lung:
+            # East Asian Sea Lung: extract thin translucent veined dorsal crest fins, limb flare fins & sweeping fan tail!
+            # Avoid the head/whiskers/antlers (ny_core < 0.27) so antlers & face stay crisp solid opaque!
+            if ny_core > 0.26 and nz > 0.20:
+                hit_loc, _, _, hit_dist = bvh.ray_cast(c - n * 0.010, -n, 0.55)
+                local_thick = float(hit_dist) if hit_loc is not None else 0.99
+                is_pale_fin = (rgb[1] > 0.26 and rgb[2] > 0.28 and lum > 0.24)
+                in_tail_fan = (ny_core > 0.78 and nz > 0.34)
+                in_dorsal   = (nz > 0.56 and ny_core > 0.32 and ny_core < 0.82)
+                if (local_thick < 0.18 and is_pale_fin) or (in_tail_fan and local_thick < 0.26 and is_pale_fin) or (in_dorsal and local_thick < 0.22):
+                    membrane_faces.add(f)
+                    continue
+        else:
+            # Winged Dragon: thin stretched wing membrane panels outside torso & elevated above legs!
+            if abs(c.x) > wing_root_x and nz > 0.24:
+                hit_loc, hit_n, hit_idx, hit_dist = bvh.ray_cast(c - n * 0.012, -n, 0.80)
+                local_thick = float(hit_dist) if hit_loc is not None else 0.99
+                is_thin_sheet = (local_thick < 0.30)
+                if is_water:
+                    is_mem_color = (rgb[1] > 0.22 and rgb[2] > 0.26 and lum > 0.20)
+                else:
+                    is_mem_color = (rgb[0] > 0.24 and (rgb[0] - rgb[2]) > 0.09 and lum > 0.18)
 
-            # Outer wing region (> 22% wingspan): thin sheets or translucent-colored web become membrane;
-            # leading upper dark arm stays opaque structural bone!
-            outer_wing = abs(c.x) > sx * 0.185
-            if (is_thin_sheet and is_mem_color) or (outer_wing and local_thick < 0.16) or (outer_wing and is_mem_color and local_thick < 0.42):
-                membrane_faces.add(f)
-                continue
+                outer_wing = abs(c.x) > sx * 0.185
+                if (is_thin_sheet and is_mem_color) or (outer_wing and local_thick < 0.16) or (outer_wing and is_mem_color and local_thick < 0.42):
+                    membrane_faces.add(f)
+                    continue
 
         # Native material classification on opaque body:
-        # Claw tips on feet
-        if abs(c.x) < sx * 0.24 and nz < 0.045 and ny_core < 0.78:
+        if abs(c.x) < paw_x_lim and nz < 0.048 and ny_core < 0.80:
             f.material_index = 3  # Dragon_Claw
-        # Bright ivory tooth pixels inside open snout
-        elif abs(c.x) < sx * 0.075 and ny_core < 0.14 and (0.34 < nz < 0.62) and lum > 0.42:
+        # Only tag tiny interior mouth teeth, NEVER pale golden chest/belly plates!
+        elif abs(c.x) < (sx * 0.10 if asian_lung else sx * 0.055) and ny_core < 0.12 and (0.58 < nz < 0.78) and lum > 0.58:
             f.material_index = 2  # Dragon_Tooth
 
     # Smooth membrane selection (1-ring majority fill to eliminate stray 1-tri pinholes inside membrane!)
@@ -639,7 +660,11 @@ def finalize_dragon(
         in_mem = sum(1 for nf in nbrs if nf in membrane_faces)
         if f not in membrane_faces and in_mem >= max(2, len(nbrs) - 1):
             c = f.calc_center_median()
-            if abs(c.x) > wing_root_x and (c.z - b_min.z) / sz > 0.24:
+            ny_c = (c.y - core_ymin) / core_sy
+            if asian_lung:
+                if ny_c > 0.27 and (c.z - b_min.z) / sz > 0.22:
+                    mem_add.add(f)
+            elif abs(c.x) > wing_root_x and (c.z - b_min.z) / sz > 0.24:
                 mem_add.add(f)
         elif f in membrane_faces and in_mem == 0:
             mem_rem.add(f)
@@ -647,32 +672,39 @@ def finalize_dragon(
     membrane_faces -= mem_rem
 
     # 2. Seat crisp multi-material 3D Reptilian Eyes (Dragon_Eye), Ivory Fangs (Dragon_Tooth), and Keratin Claws (Dragon_Claw)
-    #    using exact skull/snout vertex slices (robust against tall horns!) + BVH surface snapping!
-    # Gather ALL head/snout vertices from the front core region (ny_core < 0.26, nz > 0.25)
+    #    using exact UPPER-SKULL & SNOUT vertex slices (ignores tall neck/chest AND wide curling whiskers!) + BVH snapping!
+    head_x_bound = sx * 0.30 if asian_lung else sx * 0.13
+    head_z_min_frac = 0.50 if (not asian_lung) else 0.46  # Strictly above chest/neck, right on the skull!
     head_verts = [
         (v.co.x, v.co.y, v.co.z) for v in bm.verts
-        if abs(v.co.x) < sx * 0.15 and ((v.co.y - core_ymin) / core_sy) < 0.26 and ((v.co.z - b_min.z) / sz) > 0.24
+        if abs(v.co.x) < head_x_bound
+        and ((v.co.y - core_ymin) / core_sy) < (0.28 if asian_lung else 0.30)
+        and ((v.co.z - b_min.z) / sz) > head_z_min_frac
     ]
     if len(head_verts) > 30:
-        hp = np.array(head_verts, dtype=np.float64)
+        hp_all = np.array(head_verts, dtype=np.float64)
+        # Filter out wide-curling thin Asian whiskers (keep compact skull/snout core within 0.85m of head median X!)
+        h_med_x = float(np.median(hp_all[:, 0]))
+        hp = hp_all[np.abs(hp_all[:, 0] - h_med_x) < 0.85]
+        if len(hp) < 25:
+            hp = hp_all
         h_ymin = float(hp[:, 1].min())
         h_ymax = float(hp[:, 1].max())
         h_len  = max(h_ymax - h_ymin, 0.6)
 
-        # A. Eye socket slice: 32%..56% back from snout tip; recessed naturally under the armored brow ridge!
-        eye_slice = hp[(hp[:, 1] >= h_ymin + h_len * 0.28) & (hp[:, 1] <= h_ymin + h_len * 0.54)]
+        # A. Eye socket slice: 30%..55% back from snout tip; recessed naturally under the armored brow ridge!
+        eye_slice = hp[(hp[:, 1] >= h_ymin + h_len * 0.28) & (hp[:, 1] <= h_ymin + h_len * 0.56)]
         if len(eye_slice) < 12:
             eye_slice = hp
         skull_z_lo = float(np.percentile(eye_slice[:, 2], 14))
-        skull_z_hi = float(np.percentile(eye_slice[:, 2], 70))  # Brow line right below horns!
-        skull_h    = max(skull_z_hi - skull_z_lo, 0.55)
+        skull_z_hi = float(np.percentile(eye_slice[:, 2], 66))  # Brow line right below horns/antlers!
+        skull_h    = max(skull_z_hi - skull_z_lo, 0.50)
         eye_y      = float(np.median(eye_slice[:, 1]))
-        eye_z      = skull_z_lo + skull_h * 0.68
+        eye_z      = skull_z_lo + skull_h * 0.66
         eye_cx     = float(np.median(eye_slice[:, 0]))
-        eye_r      = clamp(skull_h * 0.082, 0.075, 0.115)
+        eye_r      = clamp(skull_h * 0.088, 0.075, 0.115)
 
-        # Find exact left/right temple surface points near (eye_y, eye_z) and recess eyeball cleanly into socket!
-        band = eye_slice[np.abs(eye_slice[:, 2] - eye_z) < skull_h * 0.24]
+        band = eye_slice[np.abs(eye_slice[:, 2] - eye_z) < skull_h * 0.26]
         if len(band) < 6:
             band = eye_slice
         for side in (-1.0, 1.0):
@@ -681,50 +713,50 @@ def finalize_dragon(
                 best_i = int(np.argmin(side_pts[:, 0]) if side < 0 else np.argmax(side_pts[:, 0]))
                 surf_p = mathutils.Vector(side_pts[best_i])
             else:
-                surf_p = mathutils.Vector((eye_cx + side * 0.30, eye_y, eye_z))
+                surf_p = mathutils.Vector((eye_cx + side * 0.28, eye_y, eye_z))
             ray_o = mathutils.Vector((surf_p.x + side * 1.2, surf_p.y, surf_p.z))
             hit_loc, hit_n, _, _ = bvh.ray_cast(ray_o, mathutils.Vector((-side, 0.0, 0.0)), 2.4)
             if hit_loc is not None:
                 n_out = hit_n.normalized()
-                # Recess 56% of radius INTO the skull socket so the brow ridge frames a fierce reptilian eye!
-                eye_pos = hit_loc - n_out * (eye_r * 0.56)
+                eye_pos = hit_loc - n_out * (eye_r * 0.52)
                 look_v = (n_out * 0.68 + mathutils.Vector((0.0, -0.62, 0.04))).normalized()
             else:
-                eye_pos = surf_p - mathutils.Vector((side * eye_r * 0.56, 0.0, 0.0))
+                eye_pos = surf_p - mathutils.Vector((side * eye_r * 0.52, 0.0, 0.0))
                 look_v = mathutils.Vector((side * 0.70, -0.70, 0.04)).normalized()
             _add_uv_sphere(bm, uv_layer, eye_pos, eye_r, mat_idx=1, segs=16, rings=12, look_dir=look_v)
 
-        # B. Snout jaw slice: front 6%..34% of head -> tuck sharp curved ivory fangs cleanly INSIDE the jaw line!
-        snout_slice = hp[(hp[:, 1] >= h_ymin + h_len * 0.04) & (hp[:, 1] <= h_ymin + h_len * 0.36)]
+        # B. Snout jaw slice: front 5%..34% of skull (strictly excluding curling whiskers!) -> ivory fangs inside mouth!
+        snout_slice = hp[(hp[:, 1] >= h_ymin + h_len * 0.04) & (hp[:, 1] <= h_ymin + h_len * 0.34)]
         if len(snout_slice) < 10:
             snout_slice = hp[hp[:, 1] <= h_ymin + h_len * 0.42]
         sn_cx = float(np.median(snout_slice[:, 0]))
-        sn_z_lo = float(np.percentile(snout_slice[:, 2], 16))
-        sn_z_hi = float(np.percentile(snout_slice[:, 2], 76))
+        snout_slice = snout_slice[np.abs(snout_slice[:, 0] - sn_cx) < 0.55]
+        if len(snout_slice) < 6:
+            snout_slice = hp[hp[:, 1] <= h_ymin + h_len * 0.40]
+        sn_z_lo = float(np.percentile(snout_slice[:, 2], 14))
+        sn_z_hi = float(np.percentile(snout_slice[:, 2], 74))
         sn_mid_z = 0.50 * (sn_z_lo + sn_z_hi)
-        sn_h = max(sn_z_hi - sn_z_lo, 0.45)
+        sn_h = max(sn_z_hi - sn_z_lo, 0.40)
 
         for side in (-1.0, 1.0):
             for fi in range(5):
-                fy = h_ymin + h_len * (0.07 + fi * 0.056)
+                fy = h_ymin + h_len * (0.07 + fi * 0.052)
                 local_band = snout_slice[np.abs(snout_slice[:, 1] - fy) < h_len * 0.08]
                 if len(local_band) > 0:
                     loc_cx = float(np.median(local_band[:, 0]))
                     s_pts = local_band[local_band[:, 0] < loc_cx] if side < 0 else local_band[local_band[:, 0] >= loc_cx]
-                    outer_x = float(np.percentile(s_pts[:, 0], 35 if side < 0 else 65)) if len(s_pts) > 0 else (loc_cx + side * 0.14)
-                    # Follow exact per-slice snout centerline so fangs stay cleanly inside the mouth on BOTH sides!
-                    jaw_x   = loc_cx + (outer_x - loc_cx) * 0.58
+                    outer_x = float(np.percentile(s_pts[:, 0], 38 if side < 0 else 62)) if len(s_pts) > 0 else (loc_cx + side * 0.12)
+                    jaw_x   = loc_cx + clamp(outer_x - loc_cx, -0.32, 0.32) * 0.58
                     jaw_z_u = float(np.percentile(local_band[:, 2], 46))
                     jaw_z_l = float(np.percentile(local_band[:, 2], 24))
                 else:
                     loc_cx  = sn_cx
-                    jaw_x   = sn_cx + side * (0.10 + fi * 0.020)
+                    jaw_x   = sn_cx + side * (0.09 + fi * 0.018)
                     jaw_z_u = sn_mid_z + sn_h * 0.05
                     jaw_z_l = sn_mid_z - sn_h * 0.16
 
-                fang_len = (0.16 if fi <= 1 else 0.11) * clamp(sn_h / 0.85, 0.75, 1.15)
+                fang_len = (0.15 if fi <= 1 else 0.10) * clamp(sn_h / 0.85, 0.72, 1.12)
                 fang_rad = fang_len * 0.16
-                # Upper ivory fang rooted slightly up in upper gum, curving downward into mouth
                 _add_curved_cone(
                     bm, uv_layer,
                     mathutils.Vector((jaw_x, fy, jaw_z_u + 0.03)),
@@ -732,7 +764,6 @@ def finalize_dragon(
                     mathutils.Vector((0.0, 1.0, 0.0)),
                     fang_len, fang_rad, mat_idx=2, segs=7, steps=3
                 )
-                # Lower ivory fang rooted in lower jaw, curving upward
                 _add_curved_cone(
                     bm, uv_layer,
                     mathutils.Vector((loc_cx + (jaw_x - loc_cx) * 0.85, fy + 0.03, jaw_z_l - 0.02)),
@@ -781,20 +812,25 @@ def finalize_dragon(
         nz = (c.z - b_min.z) / sz
 
         if f in membrane_faces:
-            part = "Wing_L" if c.x < 0.0 else "Wing_R"
+            if asian_lung:
+                # East Asian Sea Lung: dorsal & tail translucent fins stay on Body_Torso so Mode-8 continuous
+                # coordinate-based serpentine wave moves opaque scales & translucent fins bit-identically!
+                part = "Body_Torso"
+            else:
+                part = "Wing_L" if c.x < 0.0 else "Wing_R"
             mem_buckets.setdefault(part, []).append(f)
             continue
 
-        if abs(c.x) > wing_root_x and nz > 0.24:
+        if (not asian_lung) and abs(c.x) > wing_root_x and nz > 0.24:
             part = "Wing_L" if c.x < 0.0 else "Wing_R"
-        elif nz < 0.30 and abs(c.x) < sx * 0.26 and ny_core < 0.82:
+        elif nz < (0.34 if asian_lung else 0.30) and (asian_lung or abs(c.x) < sx * 0.26) and ny_core < 0.82:
             if ny_core < 0.48:
                 part = "Leg_FL" if c.x < 0.0 else "Leg_FR"
             else:
                 part = "Leg_BL" if c.x < 0.0 else "Leg_BR"
-        elif ny_core < 0.26 and abs(c.x) < sx * 0.16 and nz >= 0.28:
+        elif ny_core < (0.28 if asian_lung else 0.26) and (asian_lung or abs(c.x) < sx * 0.16) and nz >= 0.28:
             part = "Head_Main"
-        elif ny_core > 0.68 and abs(c.x) < sx * 0.18:
+        elif (not asian_lung) and ny_core > 0.68 and abs(c.x) < sx * 0.18:
             part = "Tail_Main"
         else:
             part = "Body_Torso"
@@ -984,6 +1020,24 @@ def finalize_dragon(
         "materials": [m.name for m in opaque_mats] + [mat_mem.name],
         "sheet": sheet_path,
     }
+
+
+def finalize_dragons_v2(fire_extra_yaw=90.0, water_extra_yaw=0.0, fire_flip=False, water_flip=False):
+    src_dir = os.path.join(REPO_ROOT, "tools", "hunyuan3d", "output", "dragons_v2")
+    res = {}
+    res["dragon_fire"] = finalize_dragon(
+        "dragon_fire", "dragon_fire_membranes",
+        os.path.join(src_dir, "dragon_fire_textured.glb"),
+        is_water=False, asian_lung=False, target_wingspan=14.2,
+        extra_yaw_deg=fire_extra_yaw, flip_180=fire_flip
+    )
+    res["dragon_water"] = finalize_dragon(
+        "dragon_water", "dragon_water_membranes",
+        os.path.join(src_dir, "dragon_water_textured.glb"),
+        is_water=True, asian_lung=True, target_wingspan=13.5,
+        extra_yaw_deg=water_extra_yaw, flip_180=water_flip
+    )
+    return res
 
 
 def finalize_dragons_only(fire_extra_yaw=90.0, water_extra_yaw=90.0):

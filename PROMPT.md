@@ -23,7 +23,7 @@
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
 > **Token Measurement Note**: Exact per-turn API token counts (`input_tokens` uncached, `cache_read_tokens` prompt-cached, and `output_tokens` including reasoning & tool calls) are parsed directly from Antigravity's `transcript.jsonl` logs for the main coordinator and all spawned subagents via `tools/prompt_tokens.py`.
-> **Cumulative Exact API Usage (100 logged turns + 43 subagents, 2,995 API turns)**: **`780,725,664`** input (`29,267,308` uncached + `751,458,356` cached) / **`5,480,225`** output / **`786,205,889`** total tokens (Main coordinator: `697,454,599` in / `3,722,646` out; Subagents: `83,271,065` in / `1,757,579` out).
+> **Cumulative Exact API Usage (103 logged turns + 51 subagents, 3,071 API turns)**: **`799,280,251`** input (`29,507,906` uncached + `769,772,345` cached) / **`5,547,790`** output / **`804,828,041`** total tokens (Main coordinator: `715,783,039` in / `3,771,819` out; Subagents: `83,497,212` in / `1,775,971` out).
 
 ---
 
@@ -3311,7 +3311,7 @@ Rebalanced the police and wanted system in `src/game/game_world.cpp` so police s
 - **Duration**: `~26m 25s` (Generated 3 studio reference photos via parallel `image-generator` subagents; reconstructed and AI-painted all 3 models offline via local Hunyuan3D-2 on RTX 3060; finalized 5-material Fire & Water Dragons (`Dragon_Skin`, `Dragon_Eye`, `Dragon_Tooth`, `Dragon_Claw`, separated aligned translucent `Dragon_WingMembrane`) and Royal Bengal Tiger in Blender 5.3.1 with packed `.blend` sources & 4-angle + close-up EEVEE verification; built post-TAA backlit translucent wing membrane pipeline `pipeDragonWing` (`shaders/dragon_wing.vert`/`.frag`) + Mode-7 tri-mode Land/Sea/Air dragon GPU skinning (`shaders/common.glsl`, `src/world/glb_loader.cpp`); carved Coastal Water Dragon Sea Grotto w/ crackling 3D forked lightning bolts & chain-lightning breath + 6 rideable 24-shell-fur Forest Bengal Tigers; rebuilt 53 shaders + Release x64, visually verified live Vulkan close-ups of all 3 assets, and passed 6/6 headless Vulkan 1.4 validation scenarios)
 - **Model**: Gemini Neon (High) (+ 3 `image-generator` subagents)
 - **Prompt Size**: `370 chars` / `68 words` (`~93 est. input tokens`)
-- **Exact API Tokens**: `23,141,061` input (`1,017,436` uncached + `22,123,625` cached) / `132,279` output (`23,273,340` total across `102` API turns; incl. `3` subagent(s): `57,038` in / `4,392` out)
+- **Exact API Tokens**: `24,958,247` input (`1,030,239` uncached + `23,928,008` cached) / `135,358` output (`25,093,605` total across `107` API turns; incl. `3` subagent(s): `57,038` in / `4,392` out)
 
 #### Exact Prompt
 ```text
@@ -3346,6 +3346,92 @@ Upgraded GTIP with image-based AI-modeled multi-material Fire & Water Dragons fe
 - Compiled all **53/53 GLSL 460 shaders** + Release x64 `GTIP.exe` (`0` warnings, `0` errors); loaded `1024×1024×55` GLB Full-PBR `Texture2DArray`s cleanly.
 - Visually verified live Vulkan 1.4 close-ups of the Fire Dragon (`117 FPS`), Water Dragon & Coastal Sea Grotto (`110 FPS`), and Forest Bengal Tiger (`115 FPS`), plus Blender 4-angle & head close-up EEVEE sheets.
 - Passed **6/6 headless Vulkan 1.4 validation scenarios** (`city_clear` `90.6 FPS`, `ocean_waves` `213.3 FPS`, `rainy_city` `125.3 FPS`, `wire_overlay` `180.2 FPS`, `rvt_pages` `148.8 FPS`, `debug_dropdown` `144.1 FPS`; **`ValErrors=0`**, **`ValWarnings=0`**).
+```
+
+---
+
+### Prompt #94 — Generate 4 Dragon Model Concept Candidates for User Selection
+- **Timestamp (Start)**: `2026-12-28T14:13:56-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-28T14:15:10-05:00`
+- **Duration**: `~1m 14s` (Generated 4 distinct full-body studio Fire Dragon concept images in parallel via 4 `image-generator` subagents and presented them in `dragon_concepts.md` for user selection)
+- **Model**: Gemini Neon (High) (+ 4 `image-generator` subagents)
+- **Prompt Size**: `101 chars` / `21 words` (`~26 est. input tokens`)
+- **Exact API Tokens**: `2,684,515` input (`61,008` uncached + `2,623,507` cached) / `11,861` output (`2,696,376` total across `20` API turns; incl. `4` subagent(s): `89,855` in / `7,601` out)
+
+#### Exact Prompt
+```text
+lets redo the dragon model, generate a few images and let me pick the one I want to base the model on
+```
+
+#### Assistant Response
+```text
+Generated 4 distinct studio Fire Dragon concept options in parallel (`dragon_concepts.md`):
+1. Volcanic Obsidian & Molten Crimson Wyrm
+2. Classic Crimson & Gold Elder Dragon
+3. Sleek Bronze & Copper Predator Dragon
+4. Ancient Spiked Ironscale Dread Dragon
+Presented all 4 concepts for user selection before running Hunyuan3D-2 reconstruction.
+```
+
+---
+
+### Prompt #95 — Lock In Fire Dragon Option #2 & Generate 4 East Asian-Style Water Dragon Concepts
+- **Timestamp (Start)**: `2026-12-28T14:28:34-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-28T14:30:35-05:00`
+- **Duration**: `~2m 01s` (Locked in Fire Dragon Option #2 Crimson & Gold Elder Dragon; generated 4 distinct East Asian-style Water Dragon (`Lung`/`Ryū`) studio reference concepts in parallel via 4 `image-generator` subagents and presented them in `water_dragon_concepts.md`)
+- **Model**: Gemini Neon (High) (+ 4 `image-generator` subagents)
+- **Prompt Size**: `97 chars` / `19 words` (`~25 est. input tokens`)
+- **Exact API Tokens**: `3,953,800` input (`83,012` uncached + `3,870,788` cached) / `15,619` output (`3,969,419` total across `27` API turns; incl. `4` subagent(s): `136,292` in / `10,791` out)
+
+#### Exact Prompt
+```text
+use #2 for the fire breathing dragon.
+generate 4 more images for the water dragon, go with more asian style dragons
+```
+
+#### Assistant Response
+```text
+Locked in Option #2 (Classic Crimson & Gold Elder Dragon) for the Fire Dragon and generated 4 East Asian-style Water Dragon concepts in parallel (`water_dragon_concepts.md`):
+1. Imperial Azure Sea Lung (classic wingless serpentine dragon w/ translucent dorsal, limb & tail fins)
+2. Winged Jade & Sapphire Sea Ryū
+3. Storm-Tempest Indigo & Silver Thunder Lung
+4. Celestial Pearl & Turquoise Coral Sea Dragon
+```
+
+---
+
+### Prompt #96 — Reconstruct & Finalize Chosen Fire Dragon (#2) & East Asian Sea Lung Water Dragon (#1) + Mode-8 Serpentine Flight
+- **Timestamp (Start)**: `2026-12-28T14:31:35-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-28T14:43:30-05:00`
+- **Duration**: `~11m 55s` (Reconstructed Fire Dragon Option #2 Crimson & Gold Elder Dragon and Water Dragon Option #1 Imperial Azure East Asian Sea Lung at `16,000` tris / `octree=320` / `25 steps` in local Hunyuan3D-2; finalized both 5-material models in Blender 5.3.1 with packed `.blend` sources & 4-angle/head close-up EEVEE verification; added Mode-8 East Asian serpentine Land/Sea/Sky-Serpent GPU skinning in `shaders/common.glsl` & Mode-7/8 `applyHumanSkinningPosOnly` for crisp dragon CSM shadows & TAA motion vectors; rebuilt 53 shaders + Release x64, visually verified live Vulkan 1.4 close-ups, and passed 6/6 headless Vulkan 1.4 validation scenarios)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `29 chars` / `6 words` (`~8 est. input tokens`)
+- **Exact API Tokens**: `10,099,086` input (`83,775` uncached + `10,015,311` cached) / `37,006` output (`10,136,092` total across `24` API turns)
+
+#### Exact Prompt
+```text
+option 1 for the water dragon
+```
+
+#### Assistant Response
+```text
+Rebuilt both dragons from your chosen studio concepts (**Fire Dragon Option #2 — Classic Crimson & Gold Elder Dragon** and **Water Dragon Option #1 — Imperial Azure East Asian Sea Lung**), added dedicated East Asian serpentine sky/sea undulation skinning (`Mode 8`) for the wingless Sea Lung plus full `applyHumanSkinningPosOnly` support for crisp dragon CSM shadows & TAA motion vectors, verified both Blender 5.3.1 4-view sheets and live Vulkan 1.4 close-ups, passed **6/6 headless Vulkan 1.4 validation scenarios** (`ValErrors=0`, `ValWarnings=0`), logged exact API tokens in `PROMPT.md`, and pushed to `origin main`.
+
+### 1. High-Detail Hunyuan3D-2 Reconstruction & 5-Material Blender 5.3.1 Assets
+- Reconstructed both winning designs locally on RTX 3060 via **Hunyuan3D-2** at higher geometric fidelity (`16,000` tris each, `--octree-res 320 --steps 25`):
+  - **Fire Dragon (`dragon_fire.glb`, `dragon_fire_membranes.glb`, `assets/models/source/dragon_fire.blend`)**: Deep ruby-scarlet armored scales, burnished-gold segmented chest/belly plates, sweeping horned crown, recessed glowing golden-amber slit eyes (`Dragon_Eye`), curved ivory fangs (`Dragon_Tooth`), dark talons (`Dragon_Claw`), and `3,470`-tri backlit translucent golden-amber veined wing membranes (`Dragon_WingMembrane`).
+  - **Water Dragon (`dragon_water.glb`, `dragon_water_membranes.glb`, `assets/models/source/dragon_water.blend`)**: `13.5 m` sinuous wingless East Asian Imperial Azure Sea Lung (`Lung`/`Ryū`) with iridescent sapphire-turquoise carp scales, pearlescent belly plates, branching ivory deer antlers, curling whisker barbels, glowing cyan slit eyes, ivory fangs, dark claws, and `2,925`-tri backlit translucent aquamarine dorsal crest, limb flare & sweeping aquatic tail fins (`Dragon_WingMembrane`).
+
+### 2. East Asian Serpentine Lung Flight/Swim Skinning & Shadow/Motion-Vector Sync (`shaders/common.glsl`, `src/game/game_world.cpp`, `tools/blender/finalize_dragons_and_tiger.py`)
+- Added **Mode 8** in `shaders/common.glsl` (and both Mode 7 & Mode 8 in `applyHumanSkinningPosOnly` for exact CSM shadows and zero-ghosting TAA motion vectors):
+  - **Land**: dignified quadruped stride (`Leg_FL/FR/BL/BR`) with gentle serpentine tail sway.
+  - **Sea**: powerful horizontal sea-serpent wave (`sin(phase + pos.z)`) rippling continuously from shoulders through opaque scales and translucent dorsal/tail fins with zero seam gaps.
+  - **Air**: classic East Asian sky-dragon undulating S-curve flight with tucked limbs and glowing translucent fins.
+
+### 3. Verification & Vulkan 1.4 Validation
+- Compiled all **53/53 GLSL 460 shaders** + Release x64 `GTIP.exe` (`0` warnings, `0` errors).
+- Visually verified live Vulkan 1.4 close-ups: `build/validation/verify_fire_dragon_v2.png` (Crimson & Gold Elder Dragon w/ backlit amber wings) and `build/validation/verify_water_dragon_v2.png` (Imperial Azure Sea Lung w/ translucent aquamarine fins at `123 FPS`).
+- Passed **6/6 headless Vulkan 1.4 validation scenarios** (`city_clear` `127.9 FPS`, `ocean_waves` `214.0 FPS`, `rainy_city` `127.3 FPS`, `wire_overlay` `97.3 FPS`, `rvt_pages` `150.7 FPS`, `debug_dropdown` `147.0 FPS`; **`ValErrors=0`**, **`ValWarnings=0`**).
 ```
 
 ---

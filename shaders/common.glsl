@@ -505,6 +505,53 @@ void applyHumanSkinning(inout vec3 pos, inout vec3 nrm, vec4 boneData, vec4 anim
         return;
     }
 
+    // Mode 8 (animParams.w >= 7.5): East Asian Serpentine Sea Lung Tri-Mode Skinning (Land / Sea / Sky-Serpent Air!)
+    //   Continuous coordinate-based serpentine undulation moves opaque scales & translucent dorsal/tail fins
+    //   bit-identically with ZERO gaps across Land pacing, Sea swimming, and graceful undulating Sky-Dragon flight!
+    if (animParams.w >= 7.5) {
+        int part      = int(boneData.x + 0.5);
+        float pivotY  = boneData.y;
+        float pivotZ  = boneData.z;
+        float w       = clamp(boneData.w, 0.0, 1.0);
+        float phase   = animParams.x;
+        float amp     = clamp(animParams.y, 0.0, 1.45);
+        float modeB   = clamp(animParams.z, 0.0, 2.0);
+        float wLand   = clamp(1.0 - modeB, 0.0, 1.0);
+        float wAir    = clamp(modeB - 1.0, 0.0, 1.0);
+        float wSea    = clamp(1.0 - abs(modeB - 1.0), 0.0, 1.0);
+
+        if (w > 0.001) {
+            if (part >= 1 && part <= 4) {
+                float diagSign = (part == 1 || part == 4) ? 1.0 : -1.0;
+                float landAng  = sin(phase) * 0.42 * amp * diagSign;
+                float seaAng   = -0.68 + sin(phase * 1.45 + diagSign * 1.2) * 0.16 * max(amp, 0.35);
+                float airAng   = -0.74 + sin(phase * 1.10 + diagSign * 0.8) * 0.14 * max(amp, 0.35);
+                float legAng   = (landAng * wLand + seaAng * wSea + airAng * wAir) * w;
+                vec3 pivot     = vec3(pos.x, pivotY, pivotZ);
+                pos = rotXAround(pos, pivot, legAng);
+                nrm = normalize(rotXDir(nrm, legAng));
+            } else if (part == 5) {
+                vec3 pivot   = vec3(0.0, pivotY, pivotZ);
+                float nod    = (sin(phase * 0.7) * 0.06 * wLand
+                             + sin(phase * 1.35) * 0.08 * wSea
+                             + cos(phase * 1.15) * 0.09 * max(amp, 0.4) * wAir) * w;
+                float yawSw  = (sin(phase * 0.5) * 0.08 * wLand
+                             - sin(phase * 1.45) * 0.18 * max(amp, 0.4) * wSea
+                             - sin(phase * 1.15) * 0.14 * max(amp, 0.4) * wAir) * w;
+                pos = rotYAround(rotXAround(pos, pivot, nod), pivot, yawSw);
+                nrm = normalize(rotYDir(rotXDir(nrm, nod), yawSw));
+            }
+        }
+        // Continuous sinuous East Asian Lung body + tail wave (0 at chest/front, sweeping smoothly back to tail fan!)
+        float tailRamp = smoothstep(3.2, -5.8, pos.z);
+        float activeWave = max(amp, 0.42);
+        float latWave  = sin(phase * 1.35 + pos.z * 0.46) * (0.14 * wLand * max(amp, 0.25) + 0.54 * activeWave * wSea + 0.48 * activeWave * wAir) * (0.18 + 0.82 * tailRamp);
+        float vertWave = cos(phase * 1.20 + pos.z * 0.42) * (0.10 * activeWave * wSea + 0.32 * activeWave * wAir) * tailRamp;
+        pos.x += latWave;
+        pos.y += vertWave;
+        return;
+    }
+
     // Mode 7 (animParams.w >= 6.5): Tri-Mode Articulated Dragon Skinning (Land Walk / Sea Swim / Air Flight!)
     //   Shared IDENTICALLY between opaque dragon body+bones AND translucent wing membranes for ZERO seam gaps!
     //   boneData: x=part (0=Torso, 1..4=Legs, 5=Head, 6=Tail, 7=WingL, 8=WingR), y=pivY, z=pivZ, w=weight (0..1)
@@ -926,6 +973,95 @@ vec3 evalRagdollBonePosOnly(int boneId, vec3 p, float flailPhase, float flailAmp
 
 vec3 applyHumanSkinningPosOnly(vec3 pos, vec4 boneData, vec4 animParams) {
     if (animParams.w < 0.5) return pos;
+
+    // Mode 8: East Asian Serpentine Sea Lung (Land / Sea / Sky-Serpent Air!)
+    if (animParams.w >= 7.5) {
+        int part     = int(boneData.x + 0.5);
+        float pivotY = boneData.y;
+        float pivotZ = boneData.z;
+        float w      = clamp(boneData.w, 0.0, 1.0);
+        float phase  = animParams.x;
+        float amp    = clamp(animParams.y, 0.0, 1.45);
+        float modeB  = clamp(animParams.z, 0.0, 2.0);
+        float wLand  = clamp(1.0 - modeB, 0.0, 1.0);
+        float wAir   = clamp(modeB - 1.0, 0.0, 1.0);
+        float wSea   = clamp(1.0 - abs(modeB - 1.0), 0.0, 1.0);
+
+        if (w > 0.001) {
+            if (part >= 1 && part <= 4) {
+                float diagSign = (part == 1 || part == 4) ? 1.0 : -1.0;
+                float landAng  = sin(phase) * 0.42 * amp * diagSign;
+                float seaAng   = -0.68 + sin(phase * 1.45 + diagSign * 1.2) * 0.16 * max(amp, 0.35);
+                float airAng   = -0.74 + sin(phase * 1.10 + diagSign * 0.8) * 0.14 * max(amp, 0.35);
+                pos = rotXAround(pos, vec3(pos.x, pivotY, pivotZ), (landAng * wLand + seaAng * wSea + airAng * wAir) * w);
+            } else if (part == 5) {
+                vec3 pivot  = vec3(0.0, pivotY, pivotZ);
+                float nod   = (sin(phase * 0.7) * 0.06 * wLand + sin(phase * 1.35) * 0.08 * wSea + cos(phase * 1.15) * 0.09 * max(amp, 0.4) * wAir) * w;
+                float yawSw = (sin(phase * 0.5) * 0.08 * wLand - sin(phase * 1.45) * 0.18 * max(amp, 0.4) * wSea - sin(phase * 1.15) * 0.14 * max(amp, 0.4) * wAir) * w;
+                pos = rotYAround(rotXAround(pos, pivot, nod), pivot, yawSw);
+            }
+        }
+        float tailRamp   = smoothstep(3.2, -5.8, pos.z);
+        float activeWave = max(amp, 0.42);
+        pos.x += sin(phase * 1.35 + pos.z * 0.46) * (0.14 * wLand * max(amp, 0.25) + 0.54 * activeWave * wSea + 0.48 * activeWave * wAir) * (0.18 + 0.82 * tailRamp);
+        pos.y += cos(phase * 1.20 + pos.z * 0.42) * (0.10 * activeWave * wSea + 0.32 * activeWave * wAir) * tailRamp;
+        return pos;
+    }
+
+    // Mode 7: Winged Tri-Mode Articulated Dragon (Land / Sea / Air!)
+    if (animParams.w >= 6.5) {
+        int part     = int(boneData.x + 0.5);
+        float pivotY = boneData.y;
+        float pivotZ = boneData.z;
+        float w      = clamp(boneData.w, 0.0, 1.0);
+        float phase  = animParams.x;
+        float amp    = clamp(animParams.y, 0.0, 1.45);
+        float modeB  = clamp(animParams.z, 0.0, 2.0);
+        float wLand  = clamp(1.0 - modeB, 0.0, 1.0);
+        float wAir   = clamp(modeB - 1.0, 0.0, 1.0);
+        float wSea   = clamp(1.0 - abs(modeB - 1.0), 0.0, 1.0);
+
+        if (w > 0.001) {
+            if (part >= 1 && part <= 4) {
+                float diagSign = (part == 1 || part == 4) ? 1.0 : -1.0;
+                float landAng  = sin(phase) * 0.42 * amp * diagSign;
+                float seaAng   = -0.68 + sin(phase * 1.45 + diagSign * 1.2) * 0.18 * max(amp, 0.35);
+                float airAng   = -0.82 + sin(phase * 0.5) * 0.05;
+                pos = rotXAround(pos, vec3(pos.x, pivotY, pivotZ), (landAng * wLand + seaAng * wSea + airAng * wAir) * w);
+            } else if (part == 5) {
+                vec3 pivot  = vec3(0.0, pivotY, pivotZ);
+                float nod   = (sin(phase * 0.7) * 0.06 * wLand + sin(phase * 1.35) * 0.08 * wSea + sin(phase) * 0.07 * max(amp, 0.3) * wAir) * w;
+                float yawSw = (sin(phase * 0.5) * 0.08 * wLand - sin(phase * 1.45) * 0.22 * max(amp, 0.4) * wSea + sin(phase * 0.4) * 0.05 * wAir) * w;
+                pos = rotYAround(rotXAround(pos, pivot, nod), pivot, yawSw);
+            } else if (part == 6) {
+                vec3 pivot = vec3(0.0, pivotY, pivotZ);
+                float tailDist = max(pivotZ - pos.z, 0.0);
+                float landSw = sin(phase * 0.65 - tailDist * 0.25) * 0.18 * (0.35 + 0.65 * amp);
+                float seaSw  = sin(phase * 1.55 - tailDist * 0.42) * 0.58 * max(amp, 0.45);
+                float airSw  = sin(phase * 0.85 - tailDist * 0.30) * 0.20 * max(amp, 0.35);
+                float tailYaw   = (landSw * wLand + seaSw * wSea + airSw * wAir) * w;
+                float tailPitch = (sin(phase) * 0.12 * max(amp, 0.3) * wAir - 0.08 * wSea) * w;
+                pos = rotXAround(rotYAround(pos, pivot, tailYaw), pivot, tailPitch);
+            } else if (part == 7 || part == 8) {
+                float side = (part == 7) ? -1.0 : 1.0;
+                vec3 shoulder = vec3(side * 1.50, pivotY, pivotZ);
+                float airAmp    = max(amp, 0.32);
+                float flapAir   = sin(phase) * 0.56 * airAmp + sin(phase - 0.62) * 0.22 * airAmp * w;
+                float flapLand  = 0.36 + sin(phase * 0.45) * 0.05;
+                float flapSea   = -0.22 + sin(phase * 1.35) * 0.08 * max(amp, 0.35);
+                float rollAng   = side * (flapLand * wLand + flapSea * wSea + flapAir * wAir) * w;
+                float sweepLand = -side * (0.48 + 0.06 * sin(phase * 0.45));
+                float sweepSea  = -side * (0.86 + 0.08 * cos(phase * 1.35));
+                float sweepAir  = -side * (0.06 - cos(phase) * 0.14 * airAmp);
+                float sweepAng  = (sweepLand * wLand + sweepSea * wSea + sweepAir * wAir) * w;
+                pos = rotYAround(rotZAround(pos, shoulder, rollAng), shoulder, sweepAng);
+            }
+        }
+        if (wSea > 0.01) {
+            pos.x += sin(phase * 1.55 + pos.z * 0.38) * 0.24 * max(amp, 0.4) * wSea;
+        }
+        return pos;
+    }
 
     // Mode 3: Avian
     if (animParams.w > 2.5 && animParams.w < 3.5) {

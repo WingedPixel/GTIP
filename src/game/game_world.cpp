@@ -13074,9 +13074,10 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                 };
             }
             if (v.isDragon) {
-                // Mode 7 Tri-Mode Dragon Skinning (0=Land quadruped, 1=Sea serpentine swim, 2=Air full wingbeats!)
-                body.animParams     = {v.wingFlapPhase, v.dragonAnimAmp, v.dragonModeBlend, 7.0f};
-                body.prevAnimParams = {v.prevWingFlapPhase, v.prevDragonAnimAmp, v.prevDragonModeBlend, 7.0f};
+                // Mode 7 = Winged Fire Dragon (Land/Sea/Air flaps), Mode 8 = East Asian Serpentine Sea Lung (undulating sky/sea serpent!)
+                const float skinMode = v.isWaterDragon ? 8.0f : 7.0f;
+                body.animParams     = {v.wingFlapPhase, v.dragonAnimAmp, v.dragonModeBlend, skinMode};
+                body.prevAnimParams = {v.prevWingFlapPhase, v.prevDragonAnimAmp, v.prevDragonModeBlend, skinMode};
             } else {
                 body.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
                 body.prevAnimParams = body.animParams;
