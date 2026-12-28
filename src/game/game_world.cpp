@@ -26,7 +26,7 @@ namespace {
 
 constexpr size_t kMaxParticles = 2048;
 constexpr float kGravity = 21.5f;
-constexpr float kEvadeDuration = 18.0f;
+constexpr float kEvadeDuration = 11.0f;
 constexpr float kInteractRadius = 6.5f;
 constexpr float kStoreInteractRadius = 5.5f;
 constexpr float kStoreAbortRadius = 7.2f;
@@ -3824,7 +3824,7 @@ void GameWorld::updateStoreRobberies(float dt, const InputState& input) {
         }
 
         // Escalate Police Wanted Level to match store.wantedStarsOnRob (Bank=4, Jewelry=3, Store=2)
-        static constexpr float kStarTargetHeat[6] = {0.0f, 0.55f, 1.55f, 2.75f, 4.10f, 5.50f};
+        static constexpr float kStarTargetHeat[6] = {0.0f, 0.90f, 2.05f, 3.35f, 4.75f, 6.15f};
         const int targetStars = std::clamp(st.wantedStarsOnRob, 1, 5);
         const float targetHeat = kStarTargetHeat[targetStars];
         const char* crimeReason = (st.type == StoreType::Bank)
@@ -3833,11 +3833,13 @@ void GameWorld::updateStoreRobberies(float dt, const InputState& input) {
         float neededHeat = std::max(0.65f, targetHeat - m_wantedHeat);
         addWantedHeat(neededHeat, crimeReason);
 
-        // Immediately wake up police dispatch so cruisers race toward the heist!
-        m_policeSpawnTimer = 0.20f;
-        for (auto& v : m_vehicles) {
-            if (v.isPolice && !v.wrecked && !v.playerControlled && v.occupiedByAI) {
-                v.sirenOn = true;
+        // Only wake up active police pursuit sirens when wanted level reaches 3+ stars!
+        if (m_wantedLevel >= 3) {
+            m_policeSpawnTimer = 0.80f;
+            for (auto& v : m_vehicles) {
+                if (v.isPolice && !v.wrecked && !v.playerControlled && v.occupiedByAI) {
+                    v.sirenOn = true;
+                }
             }
         }
         if (m_audio) {
@@ -5192,9 +5194,9 @@ void GameWorld::updateVehiclePhysics(Vehicle& v, float dt, float throttle, float
                         if (v.playerControlled) {
                             if (m_audio) m_audio->playImpact(clampf((-sepVel) / 22.0f, 0.35f, 1.2f));
                             if (other.isPolice) {
-                                addWantedHeat(0.55f, "RAMMED POLICE CRUISER");
+                                addWantedHeat(0.32f, "RAMMED POLICE CRUISER");
                             } else if (-sepVel > 13.0f) {
-                                addWantedHeat(0.28f, "RECKLESS COLLISION");
+                                addWantedHeat(0.12f, "RECKLESS COLLISION");
                             }
                         }
                         if (other.health <= 0.0f && !other.wrecked) {
@@ -5247,9 +5249,9 @@ void GameWorld::updateVehiclePhysics(Vehicle& v, float dt, float throttle, float
                 if (wasAlive && v.playerControlled) {
                     if (!ped.alive) {
                         m_hud.score += ped.isCop ? 100 : 25;
-                        addWantedHeat(ped.isCop ? 0.90f : 0.45f, ped.isCop ? "OFFICER DOWN" : "HIT AND RUN");
+                        addWantedHeat(ped.isCop ? 0.65f : 0.28f, ped.isCop ? "OFFICER DOWN" : "HIT AND RUN");
                     } else {
-                        addWantedHeat(ped.isCop ? 0.55f : 0.25f, "RECKLESS DRIVING");
+                        addWantedHeat(ped.isCop ? 0.30f : 0.12f, "RECKLESS DRIVING");
                     }
                 }
             }
@@ -7864,7 +7866,7 @@ void GameWorld::updatePoliceHeliAI(Vehicle& h, float dt, bool& anyPoliceHasLOS) 
         return;
     }
 
-    const bool scrambled = (m_wantedLevel >= 3) || m_policeStationAlerted;
+    const bool scrambled = (m_wantedLevel >= 4) || m_policeStationAlerted;
     if (!scrambled) {
         // Idle parked cleanly on the Police Station HQ rooftop helipad!
         h.sirenOn = false;
@@ -7917,7 +7919,7 @@ void GameWorld::updatePoliceHeliAI(Vehicle& h, float dt, bool& anyPoliceHasLOS) 
     h.roll  = lerpf(h.roll,  clampf(-sideSpd * 0.014f, -0.34f, 0.34f), clampf(dt * 4.0f, 0.0f, 1.0f));
 
     // Line-of-sight Tracking & Sweeping Aerial Searchlight Spotlight (NO weapons — pure pursuit spotlight!)
-    if (distPlayer < 175.0f && distPlayer > 2.0f) {
+    if (distPlayer < 125.0f && distPlayer > 2.0f) {
         float hitD = 0.0f;
         Vec3 hitN{};
         Vec3 eyeA = h.pos + Vec3{0.0f, 0.4f, 0.0f};
@@ -8731,7 +8733,7 @@ void GameWorld::updateTrafficAI(float dt) {
             continue;
         }
 
-        if (v.isPolice && m_wantedLevel > 0) {
+        if (v.isPolice && (m_wantedLevel >= 3 || m_policeStationAlerted)) {
             continue;
         }
 
@@ -9467,17 +9469,17 @@ void GameWorld::updatePedestrians(float dt) {
 
         if (!p.alive) continue;
 
-        if (p.isCop && m_wantedLevel > 0) {
+        if (p.isCop && (m_wantedLevel >= 3 || m_policeStationAlerted)) {
             if (p.umbrellaOpen > 0.0f) p.umbrellaOpen = std::max(0.0f, p.umbrellaOpen - dt * 5.0f);
             continue;
         }
 
-        // ---- Interior Security Guards inside Enterable Buildings (ONLY attack when player is WANTED!) ----
+        // ---- Interior Security Guards inside Enterable Buildings (ONLY attack at 3+ stars!) ----
         if (p.isGuard) {
             if (p.shootCooldown > 0.0f) p.shootCooldown -= dt;
             const float distPlayerToHall = distanceXZ(m_playerPos, p.guardHomePos);
             const float distToPlayer = distance(p.pos, m_playerPos);
-            const bool guardHostile = (m_wantedLevel > 0) &&
+            const bool guardHostile = (m_wantedLevel >= 3) &&
                                       ((distPlayerToHall < 26.0f) || (distToPlayer < 24.0f));
 
             Vec2 desiredDir{0.0f, 0.0f};
@@ -9972,7 +9974,7 @@ void GameWorld::updatePoliceSystem(float dt) {
         if (!ph.playerControlled) {
             updatePoliceHeliAI(ph, dt, heliLOS);
         }
-        if (ph.wrecked && (m_wantedLevel >= 3 || m_policeStationAlerted)) {
+        if (ph.wrecked && (m_wantedLevel >= 4 || m_policeStationAlerted)) {
             m_policeHeliRespawnTimer += dt;
             if (m_policeHeliRespawnTimer >= 24.0f && m_vehicles.size() < 144) {
                 m_policeHeliRespawnTimer = 0.0f;
@@ -10025,12 +10027,21 @@ void GameWorld::updatePoliceSystem(float dt) {
         }
     }
 
-    if (m_wantedLevel <= 0) {
+    const bool policePursuitActive = (m_wantedLevel >= 3) || m_policeStationAlerted;
+    if (!policePursuitActive) {
         m_hud.evadingPolice = false;
         m_timeSinceSeenByPolice = 0.0f;
         m_policeStationAlerted = false;
+        // At 0..2 stars, police stay on calm patrol (no sirens/chasing!) and minor heat decays naturally
+        for (auto& v : m_vehicles) {
+            if (v.isPolice && !v.playerControlled && v.sirenOn) {
+                v.sirenOn = false;
+            }
+        }
         if (m_wantedHeat > 0.0f) {
-            m_wantedHeat = std::max(0.0f, m_wantedHeat - dt * 0.05f);
+            m_wantedHeat = std::max(0.0f, m_wantedHeat - dt * 0.16f);
+            if (m_wantedHeat < 0.70f) m_wantedLevel = 0;
+            else if (m_wantedHeat < 1.80f && m_wantedLevel > 1) m_wantedLevel = 1;
         }
         return;
     }
@@ -10058,7 +10069,7 @@ void GameWorld::updatePoliceSystem(float dt) {
         const float distToPlayer = distance(v.pos, m_playerPos);
 
         bool unitHasLOS = false;
-        if (distToPlayer < 105.0f) {
+        if (distToPlayer < 72.0f) {
             Vec3 eyeA = v.pos + Vec3{0.0f, 1.8f, 0.0f};
             Vec3 eyeB = m_playerPos + Vec3{0.0f, 1.4f, 0.0f};
             Vec3 toP = eyeB - eyeA;
@@ -10091,14 +10102,14 @@ void GameWorld::updatePoliceSystem(float dt) {
                     steer = (m_city->getWaterDepth(leftP.x, leftP.z) > m_city->getWaterDepth(rightP.x, rightP.z)) ? -1.0f : 1.0f;
                 }
 
-                float throttle = (distToPlayer > 18.0f) ? 1.0f : 0.35f;
+                float throttle = (distToPlayer > 22.0f) ? 0.78f : 0.30f;
                 updateBoatPhysics(v, dt, throttle, steer);
 
-                if (unitHasLOS && distToPlayer < 72.0f && m_wantedLevel >= 2 && v.fireCooldown <= 0.0f) {
+                if (unitHasLOS && distToPlayer < 56.0f && m_wantedLevel >= 4 && v.fireCooldown <= 0.0f) {
                     Vec3 muzzle = v.pos + Vec3{0.0f, 1.75f, 0.0f} + fwd * 1.5f;
                     Vec3 aimDir = normalize((m_playerPos + Vec3{0.0f, 0.8f, 0.0f}) - muzzle);
-                    fireWeapon(false, muzzle, aimDir, WeaponType::AssaultRifle);
-                    v.fireCooldown = lerpf(1.4f, 0.55f, static_cast<float>(m_wantedLevel - 1) / 4.0f);
+                    fireWeapon(false, muzzle, aimDir, WeaponType::Pistol);
+                    v.fireCooldown = lerpf(2.2f, 1.15f, static_cast<float>(m_wantedLevel - 3) / 2.0f);
                 }
             } else {
                 updateBoatPhysics(v, dt, 0.45f, std::sin(m_simTime * 0.4f + static_cast<float>(v.id)) * 0.25f);
@@ -10158,25 +10169,25 @@ void GameWorld::updatePoliceSystem(float dt) {
             if (blockedAhead && std::abs(v.speed) < 1.2f && distToPlayer > 12.0f) {
                 v.aiWaitTimer = 0.85f;
             }
-            float throttle = 1.0f;
-            if (distToPlayer < 14.0f && m_activeVehicleIdx < 0) {
-                throttle = (distToPlayer < 9.5f) ? -0.6f : 0.25f;
-            } else if (std::abs(yawErr) > 1.25f && v.speed > 16.0f) {
+            float throttle = (m_wantedLevel >= 4) ? 0.84f : 0.72f;
+            if (distToPlayer < 16.0f && m_activeVehicleIdx < 0) {
+                throttle = (distToPlayer < 11.0f) ? -0.45f : 0.20f;
+            } else if (std::abs(yawErr) > 1.25f && v.speed > 14.0f) {
                 throttle = 0.15f;
             }
-            const bool boost = (m_wantedLevel >= 3 && distToPlayer > 28.0f && std::abs(yawErr) < 0.35f);
+            const bool boost = (m_wantedLevel >= 5 && distToPlayer > 38.0f && std::abs(yawErr) < 0.30f);
             updateVehiclePhysics(v, dt, throttle, steer, false, boost);
         }
 
-        if (unitHasLOS && m_wantedLevel >= 2 && distToPlayer < 38.0f && v.fireCooldown <= 0.0f) {
+        if (unitHasLOS && m_wantedLevel >= 4 && distToPlayer < 32.0f && v.fireCooldown <= 0.0f) {
             Vec3 muzzle = v.pos + Vec3{0.0f, 1.45f, 0.0f};
             Vec3 aimDir = normalize((m_playerPos + Vec3{0.0f, 1.0f, 0.0f}) - muzzle);
             fireWeapon(false, muzzle, aimDir, WeaponType::Pistol);
-            v.fireCooldown = lerpf(1.65f, 0.65f, static_cast<float>(m_wantedLevel - 1) / 4.0f);
+            v.fireCooldown = lerpf(2.35f, 1.25f, static_cast<float>(m_wantedLevel - 3) / 2.0f);
         }
     }
 
-    // 2. Update Armed Cops on Foot
+    // 2. Update Armed Cops on Foot (measured pursuit & fire rate at 3..5 stars)
     for (auto& cop : m_peds) {
         if (!cop.alive || cop.ragdolled || !cop.isCop) continue;
         ++activeFootCops;
@@ -10189,7 +10200,7 @@ void GameWorld::updatePoliceSystem(float dt) {
         float len = toP.length();
         float hitD = 0.0f;
         Vec3 hitN{};
-        bool hasLOS = (dist < 85.0f) && !(m_city && len > 1.0f && m_city->raycastBuildings(eyeA, toP / len, len - 0.5f, hitD, hitN));
+        bool hasLOS = (dist < 56.0f) && !(m_city && len > 1.0f && m_city->raycastBuildings(eyeA, toP / len, len - 0.5f, hitD, hitN));
         if (hasLOS) {
             anyPoliceHasLOS = true;
         }
@@ -10200,16 +10211,16 @@ void GameWorld::updatePoliceSystem(float dt) {
         float speed = 0.0f;
         if (lenXZ > 1e-3f) {
             dirXZ = dirXZ / lenXZ;
-            if (dist > 22.0f || !hasLOS) {
+            if (dist > 24.0f || !hasLOS) {
                 moveDir = dirXZ;
-                speed = 5.4f;
-            } else if (dist < 10.0f) {
+                speed = 3.85f;
+            } else if (dist < 12.0f) {
                 moveDir = {-dirXZ.x, -dirXZ.y};
-                speed = 3.2f;
+                speed = 2.4f;
             } else {
                 float strafeSign = ((cop.id % 2 == 0) ? 1.0f : -1.0f) * std::sin(m_simTime * 0.9f + static_cast<float>(cop.id));
                 moveDir = {-dirXZ.y * strafeSign, dirXZ.x * strafeSign};
-                speed = 2.6f;
+                speed = 2.1f;
             }
         }
 
@@ -10239,23 +10250,23 @@ void GameWorld::updatePoliceSystem(float dt) {
             if (cop.walkPhase > TWO_PI * 100.0f) cop.walkPhase -= TWO_PI * 100.0f;
         }
 
-        if (hasLOS && dist < 52.0f && cop.shootCooldown <= 0.0f) {
+        if (hasLOS && dist < 42.0f && cop.shootCooldown <= 0.0f) {
             Vec3 muzzle = cop.pos + Vec3{0.0f, 1.35f, 0.0f} + forwardFromYaw(cop.yaw) * 0.55f;
             Vec3 aimDir = normalize(eyeB - muzzle);
-            WeaponType wt = (m_wantedLevel >= 4) ? WeaponType::AssaultRifle : WeaponType::Pistol;
+            WeaponType wt = (m_wantedLevel >= 5) ? WeaponType::AssaultRifle : WeaponType::Pistol;
             fireWeapon(false, muzzle, aimDir, wt);
-            cop.shootCooldown = lerpf(1.35f, 0.42f, static_cast<float>(m_wantedLevel - 1) / 4.0f) + randRange(0.0f, 0.35f);
+            cop.shootCooldown = lerpf(2.25f, 1.05f, static_cast<float>(std::max(0, m_wantedLevel - 3)) / 2.0f) + randRange(0.15f, 0.55f);
         }
     }
 
-    // 3. Escalating Reinforcements based on Wanted Stars (1..5)
+    // 3. Measured Escalating Reinforcements at 3..5 Stars
     m_policeSpawnTimer -= dt;
     if (m_policeSpawnTimer <= 0.0f) {
-        m_policeSpawnTimer = lerpf(4.8f, 2.0f, static_cast<float>(m_wantedLevel - 1) / 4.0f);
+        m_policeSpawnTimer = lerpf(8.5f, 4.5f, static_cast<float>(std::max(0, m_wantedLevel - 3)) / 2.0f);
 
-        const int desiredCruisers = std::min(12, 2 * m_wantedLevel);
-        const int desiredFootCops = (m_wantedLevel >= 2) ? std::min(18, 8 + m_wantedLevel * 2) : 10;
-        const int desiredPatrolBoats = playerOnWater ? std::min(5, 1 + m_wantedLevel) : 3;
+        const int desiredCruisers = std::min(6, std::max(2, (m_wantedLevel - 2) * 2));
+        const int desiredFootCops = std::min(8, std::max(3, (m_wantedLevel - 2) * 2 + 1));
+        const int desiredPatrolBoats = playerOnWater ? std::min(3, std::max(1, m_wantedLevel - 2)) : 1;
 
         int nearbyCruisers = 0;
         for (const auto& v : m_vehicles) {
@@ -10531,7 +10542,7 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
 
             g_aux.lastThreatPos = m_playerPos;
             g_aux.threatTimer = 4.5f;
-            addWantedHeat(0.11f, "DISCHARGING FIREARM");
+            addWantedHeat(0.05f, "DISCHARGING FIREARM");
         }
     }
 
@@ -10843,7 +10854,7 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
                             triggerPoliceStationSwarm("ATTACKED POLICE HQ UNITS!");
                         }
                     } else {
-                        addWantedHeat(0.16f, "PROPERTY DESTRUCTION");
+                        addWantedHeat(0.08f, "PROPERTY DESTRUCTION");
                     }
                 }
                 if (v.health <= 0.0f && !v.wrecked) {
@@ -11637,9 +11648,9 @@ void GameWorld::tryEnterOrExitVehicle() {
 
         if (v.isPolice) {
             v.sirenOn = true;
-            addWantedHeat(1.45f, "STOLE POLICE VEHICLE");
+            addWantedHeat(0.95f, "STOLE POLICE VEHICLE");
         } else if (wasOccupied) {
-            addWantedHeat(0.45f, "GRAND THEFT AUTO");
+            addWantedHeat(0.25f, "GRAND THEFT AUTO");
         }
 
         if (v.isDragon) {
@@ -11670,22 +11681,27 @@ void GameWorld::tryEnterOrExitVehicle() {
 // GameWorld::addWantedHeat
 // ============================================================================
 void GameWorld::addWantedHeat(float amount, const char* reason) {
-    m_wantedHeat = clampf(m_wantedHeat + amount, 0.0f, 6.2f);
+    m_wantedHeat = clampf(m_wantedHeat + amount, 0.0f, 6.8f);
     m_timeSinceSeenByPolice = 0.0f;
     m_hud.evadingPolice = false;
 
     int newLevel = 0;
-    if (m_wantedHeat >= 5.2f) newLevel = 5;
-    else if (m_wantedHeat >= 3.8f) newLevel = 4;
-    else if (m_wantedHeat >= 2.5f) newLevel = 3;
-    else if (m_wantedHeat >= 1.35f) newLevel = 2;
-    else if (m_wantedHeat >= 0.40f) newLevel = 1;
+    if (m_wantedHeat >= 6.00f) newLevel = 5;
+    else if (m_wantedHeat >= 4.60f) newLevel = 4;
+    else if (m_wantedHeat >= 3.20f) newLevel = 3;
+    else if (m_wantedHeat >= 1.90f) newLevel = 2;
+    else if (m_wantedHeat >= 0.80f) newLevel = 1;
 
     if (newLevel > m_wantedLevel) {
         m_wantedLevel = newLevel;
-        m_policeSpawnTimer = 0.5f;
-        m_hud.statusBanner = "WANTED LEVEL " + std::to_string(m_wantedLevel) + " STAR" +
-                             (m_wantedLevel > 1 ? "S" : "") + "  -  " + (reason ? reason : "CRIME");
+        if (m_wantedLevel >= 3) {
+            m_policeSpawnTimer = 1.2f;
+            m_hud.statusBanner = "WANTED LEVEL " + std::to_string(m_wantedLevel) + " STARS  -  POLICE PURSUIT (" +
+                                 (reason ? reason : "CRIME") + ")";
+        } else {
+            m_hud.statusBanner = "WANTED " + std::to_string(m_wantedLevel) + (m_wantedLevel == 1 ? " STAR" : " STARS") +
+                                 " (CAUTION - POLICE NOT PURSUING)  -  " + (reason ? reason : "CRIME");
+        }
         m_bannerTimer = 3.5f;
     }
 }

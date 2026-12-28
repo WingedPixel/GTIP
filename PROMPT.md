@@ -23,7 +23,7 @@
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
 > **Token Measurement Note**: Exact per-turn API token counts (`input_tokens` uncached, `cache_read_tokens` prompt-cached, and `output_tokens` including reasoning & tool calls) are parsed directly from Antigravity's `transcript.jsonl` logs for the main coordinator and all spawned subagents via `tools/prompt_tokens.py`.
-> **Cumulative Exact API Usage (97 logged turns + 40 subagents, 2,865 API turns)**: **`743,857,874`** input (`28,159,427` uncached + `715,698,447` cached) / **`5,325,691`** output / **`749,183,565`** total tokens (Main coordinator: `660,643,847` in / `3,572,504` out; Subagents: `83,214,027` in / `1,753,187` out).
+> **Cumulative Exact API Usage (99 logged turns + 40 subagents, 2,888 API turns)**: **`755,041,713`** input (`28,238,616` uncached + `726,803,097` cached) / **`5,346,531`** output / **`760,388,244`** total tokens (Main coordinator: `671,827,686` in / `3,593,344` out; Subagents: `83,214,027` in / `1,753,187` out).
 
 ---
 
@@ -3241,7 +3241,7 @@ Replaced the synthetic Win32 `waveOut` oscillator audio with a **native `miniaud
 - **Duration**: `~32m 09s` (Diagnosed `bug_20261228_113255` showing jagged sawtooth cracks at the elephant's rump/tail & legs plus a detached trunk tip chunk caused by non-zero minimum skinning weights at glTF cut seams, elephant trunk misclassification as `Leg_FL`, and unpinned avian root transforms; implemented topological vertex welding, connected-component leg cleanup, and multi-source geodesic Dijkstra seam-pinned skinning in `src/world/glb_loader.cpp` plus root-pinned avian skinning in `shaders/common.glsl`; rebuilt Release x64, replayed exact bug camera mid-stride confirming 0 cracks, and passed 6/6 headless Vulkan 1.4 validation scenarios)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `109 chars` / `19 words` (`~27 est. input tokens`)
-- **Exact API Tokens**: `7,112,055` input (`67,971` uncached + `7,044,084` cached) / `24,397` output (`7,136,452` total across `16` API turns)
+- **Exact API Tokens**: `9,429,029` input (`79,393` uncached + `9,349,636` cached) / `26,292` output (`9,455,321` total across `21` API turns)
 
 #### Exact Prompt
 ```text
@@ -3265,6 +3265,42 @@ Inspected `bug_reports/bug_20261228_113255` and fixed the root causes of the mes
 ### Verification
 - Replayed the exact `bug_20261228_113255` camera mid-stride (`build/validation/repro_20261228_113255_fix90.png`, `187.0 FPS`) plus mid-stride Zoo Lions (`skin_fix_lions.png`, `108.7 FPS`) and Grizzly Bears (`skin_fix_bears.png`, `118.7 FPS`): confirmed zero rump/tail cracks, zero leg-root splits, and zero detached elephant trunk chunks.
 - Passed **6/6 headless Vulkan 1.4 validation scenarios** (`city_clear` `148.7 FPS`, `ocean_waves` `211.6 FPS`, `rainy_city` `127.9 FPS`, `wire_overlay` `186.4 FPS`, `rvt_pages` `153.1 FPS`, `debug_dropdown` `144.8 FPS`; **`ValErrors=0`**, **`ValWarnings=0`**).
+```
+
+---
+
+### Prompt #92 — Rebalance Police Aggression & Defer Active Pursuit Until 3+ Wanted Stars
+- **Timestamp (Start)**: `2026-12-28T11:34:25-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-28T12:16:12-05:00`
+- **Duration**: `~41m 47s` (Rebalanced wanted heat thresholds, minor crime heat gains, 3-star pursuit gate, calmer cruiser/boat/foot-cop pursuit & fire rates, 4-star police helicopter scramble, and 11s evasion timer in `src/game/game_world.cpp`; relinked Release x64 cleanly after user closed `GTIP.exe` and passed 6/6 headless Vulkan 1.4 validation scenarios)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `92 chars` / `17 words` (`~23 est. input tokens`) + follow-up `relink` (`6 chars` / `1 word`)
+- **Exact API Tokens**: `8,866,865` input (`67,767` uncached + `8,799,098` cached) / `18,945` output (`8,885,810` total across `18` API turns; incl. 1 continuation turn)
+
+#### Exact Prompt
+```text
+make the police much less agressive, the shouldn't start chasing you until you have a few stars
+```
+*(Follow-up: `relink`)*
+
+#### Assistant Response
+```text
+Rebalanced the police and wanted system in `src/game/game_world.cpp` so police stay completely calm at **1–2 stars** and only begin a much more measured pursuit starting at **3+ stars**. Relinked Release x64 `GTIP.exe` (`0` warnings, `0` errors), passed **6/6 headless Vulkan 1.4 validation scenarios** (`ValErrors=0`, `ValWarnings=0`), logged in `PROMPT.md`, and pushed to `origin main`.
+
+### Police & Wanted Rebalance (`src/game/game_world.cpp`)
+- **No Chasing at 1–2 Stars**:
+  - Police cruisers, harbor patrol boats, foot cops, and interior building guards now stay on normal patrol (no sirens, no chasing, no gunfire, no reinforcement spawns) until you reach **3+ stars** (or directly attack Police HQ).
+  - At 1–2 stars, wanted heat cools down naturally (`-0.16/s`) back to 0 stars on its own, and the status banner shows `CAUTION - POLICE NOT PURSUING`.
+- **Higher Star Thresholds & Gentler Minor Crime Heat**:
+  - Raised wanted star thresholds from `0.40 / 1.35 / 2.50 / 3.80 / 5.20` to **`0.80 / 1.90 / 3.20 / 4.60 / 6.00`**.
+  - Cut minor-crime heat spikes in half (fender-benders `0.28 -> 0.12`, firing into the air `0.11 -> 0.05`, property damage `0.16 -> 0.08`, carjacking `0.45 -> 0.25`, stealing a police car `1.45 -> 0.95`).
+- **Much Less Aggressive Pursuit at 3–5 Stars**:
+  - **Fewer pursuing units & slower dispatch**: Cruisers capped at `2 / 4 / 6` (3★/4★/5★, down from up to 12), foot cops at `3 / 5 / 8` (down from 18), patrol boats at `1–3` (down from 5), spawn interval slowed (`4.8–2.0s` -> `8.5–4.5s`), and the **Police Helicopter** now only scrambles at **4+ stars** (up from 3★).
+  - **Calmer driving, shorter sight range, slower fire rate & faster evasion**: Cruiser pursuit throttle toned down (`0.72` at 3★, `0.84` at 4–5★, boost only at 5★), cruiser/boat gunfire delayed until **4+ stars**, foot-cop jog speed reduced (`5.4 -> 3.85 m/s`) with slower pistol cooldowns (`2.25–1.05s`, rifles only at 5★), LOS sight ranges shortened (`105m -> 72m` cruisers, `85m -> 56m` foot cops, `175m -> 125m` helicopter), and evasion timer tightened from `18s` to **`11s`**.
+
+### Verification
+- Relinked Release x64 `GTIP.exe` (`0` warnings, `0` errors).
+- Passed **6/6 headless Vulkan 1.4 validation scenarios** (`city_clear` `141.0 FPS`, `ocean_waves` `208.3 FPS`, `rainy_city` `128.1 FPS`, `wire_overlay` `175.0 FPS`, `rvt_pages` `142.2 FPS`, `debug_dropdown` `137.3 FPS`; **`ValErrors=0`**, **`ValWarnings=0`**).
 ```
 
 ---
