@@ -279,6 +279,10 @@ vec3 rotYDir(vec3 v, float angle) {
     float c = cos(angle), s = sin(angle);
     return vec3(v.x * c + v.z * s, v.y, -v.x * s + v.z * c);
 }
+vec3 rotZDir(vec3 v, float angle) {
+    float c = cos(angle), s = sin(angle);
+    return vec3(v.x * c - v.y * s, v.x * s + v.y * c, v.z);
+}
 
 void evalSingleBone(int boneId, vec3 p, vec3 n, float phase, float stride, float aimPitch, out vec3 outP, out vec3 outN) {
     float s = sin(phase);
@@ -291,16 +295,20 @@ void evalSingleBone(int boneId, vec3 p, vec3 n, float phase, float stride, float
     outP = p;
     outN = n;
 
-    vec3 hipL = vec3(-0.105, 0.90, 0.0);
-    vec3 hipR = vec3( 0.105, 0.90, 0.0);
-    vec3 kneeL = vec3(-0.105, 0.48, 0.0);
-    vec3 kneeR = vec3( 0.105, 0.48, 0.0);
-    vec3 shL = vec3(-0.22, 1.40, 0.0);
-    vec3 shR = vec3( 0.22, 1.40, 0.0);
-    vec3 elbL = vec3(-0.24, 1.11, 0.0);
-    vec3 elbR = vec3( 0.24, 1.11, 0.0);
-    vec3 pelvis = vec3(0.0, 0.92, 0.0);
-    vec3 neck = vec3(0.0, 1.50, 0.0);
+    // Canonical T-Pose Rest Pivots (arms outstretched horizontally along +-X at y = 1.415m!)
+    vec3 hipL   = vec3(-0.105, 0.900, 0.0);
+    vec3 hipR   = vec3( 0.105, 0.900, 0.0);
+    vec3 kneeL  = vec3(-0.105, 0.490, 0.0);
+    vec3 kneeR  = vec3( 0.105, 0.490, 0.0);
+    vec3 shL    = vec3(-0.175, 1.385, 0.0);
+    vec3 shR    = vec3( 0.175, 1.385, 0.0);
+    vec3 elbL   = vec3(-0.460, 1.375, 0.0);
+    vec3 elbR   = vec3( 0.460, 1.375, 0.0);
+    vec3 pelvis = vec3( 0.000, 0.920, 0.0);
+    vec3 neck   = vec3( 0.000, 1.500, 0.0);
+
+    // T-Pose horizontal -> natural relaxed arms-at-sides adduction (~79 deg)
+    const float kArmDown = 1.335;
 
     if (boneId == 0) { // Pelvis
         outP += vec3(hipSwayX, bobY, 0.0);
@@ -315,34 +323,38 @@ void evalSingleBone(int boneId, vec3 p, vec3 n, float phase, float stride, float
         outP = rotXAround(outP, neck, clamp(aimPitch * 0.4, -0.35, 0.35));
         outP += vec3(hipSwayX * 0.6, bobY, 0.0);
         outN = rotYDir(outN, headTurn);
-    } else if (boneId == 3) { // Left Upper Arm
-        float swing = -s * 0.58 * stride;
+    } else if (boneId == 3) { // Left Upper Arm (T-Pose -X -> lowered + walk swing)
+        float swing = -s * 0.56 * stride;
+        outP = rotZAround(outP, shL, kArmDown);
         outP = rotXAround(outP, shL, swing);
         outP = rotYAround(outP, pelvis, spineTwist);
         outP += vec3(hipSwayX * 0.8, bobY, 0.0);
-        outN = rotYDir(rotXDir(outN, swing), spineTwist);
-    } else if (boneId == 4) { // Left Forearm
-        float swing = -s * 0.58 * stride;
-        float bend = -(0.18 + max(0.0, -s) * 0.42) * stride;
-        outP = rotXAround(outP, elbL, bend);
+        outN = rotYDir(rotXDir(rotZDir(outN, kArmDown), swing), spineTwist);
+    } else if (boneId == 4) { // Left Forearm (T-Pose elbow bend around +Y -> lowered + walk swing)
+        float swing = -s * 0.56 * stride;
+        float bend  = 0.14 + (0.18 + max(0.0, -s) * 0.42) * stride;
+        outP = rotYAround(outP, elbL, bend);
+        outP = rotZAround(outP, shL, kArmDown);
         outP = rotXAround(outP, shL, swing);
         outP = rotYAround(outP, pelvis, spineTwist);
         outP += vec3(hipSwayX * 0.8, bobY, 0.0);
-        outN = rotYDir(rotXDir(outN, swing + bend), spineTwist);
-    } else if (boneId == 5) { // Right Upper Arm
-        float swing = s * 0.58 * stride;
+        outN = rotYDir(rotXDir(rotZDir(rotYDir(outN, bend), kArmDown), swing), spineTwist);
+    } else if (boneId == 5) { // Right Upper Arm (T-Pose +X -> lowered + walk swing)
+        float swing = s * 0.56 * stride;
+        outP = rotZAround(outP, shR, -kArmDown);
         outP = rotXAround(outP, shR, swing);
         outP = rotYAround(outP, pelvis, spineTwist);
         outP += vec3(hipSwayX * 0.8, bobY, 0.0);
-        outN = rotYDir(rotXDir(outN, swing), spineTwist);
-    } else if (boneId == 6) { // Right Forearm
-        float swing = s * 0.58 * stride;
-        float bend = -(0.18 + max(0.0, s) * 0.42) * stride;
-        outP = rotXAround(outP, elbR, bend);
+        outN = rotYDir(rotXDir(rotZDir(outN, -kArmDown), swing), spineTwist);
+    } else if (boneId == 6) { // Right Forearm (T-Pose elbow bend around -Y -> lowered + walk swing)
+        float swing = s * 0.56 * stride;
+        float bend  = 0.14 + (0.18 + max(0.0, s) * 0.42) * stride;
+        outP = rotYAround(outP, elbR, -bend);
+        outP = rotZAround(outP, shR, -kArmDown);
         outP = rotXAround(outP, shR, swing);
         outP = rotYAround(outP, pelvis, spineTwist);
         outP += vec3(hipSwayX * 0.8, bobY, 0.0);
-        outN = rotYDir(rotXDir(outN, swing + bend), spineTwist);
+        outN = rotYDir(rotXDir(rotZDir(rotYDir(outN, -bend), -kArmDown), swing), spineTwist);
     } else if (boneId == 7) { // Left Thigh
         float swing = s * 0.62 * stride;
         outP = rotXAround(outP, hipL, swing);
@@ -370,11 +382,6 @@ void evalSingleBone(int boneId, vec3 p, vec3 n, float phase, float stride, float
     }
 }
 
-vec3 rotZDir(vec3 v, float angle) {
-    float c = cos(angle), s = sin(angle);
-    return vec3(v.x * c - v.y * s, v.x * s + v.y * c, v.z);
-}
-
 void evalRagdollBone(int boneId, vec3 p, vec3 n, float flailPhase, float flailAmp, float seed, float blend, out vec3 outP, out vec3 outN) {
     outP = p;
     outN = n;
@@ -387,16 +394,16 @@ void evalRagdollBone(int boneId, vec3 p, vec3 n, float flailPhase, float flailAm
     float flA = sin(flailPhase) * flailAmp;
     float flB = cos(flailPhase * 1.23 + 0.9) * flailAmp;
 
-    vec3 hipL   = vec3(-0.105, 0.90, 0.0);
-    vec3 hipR   = vec3( 0.105, 0.90, 0.0);
-    vec3 kneeL  = vec3(-0.105, 0.48, 0.0);
-    vec3 kneeR  = vec3( 0.105, 0.48, 0.0);
-    vec3 shL    = vec3(-0.22, 1.40, 0.0);
-    vec3 shR    = vec3( 0.22, 1.40, 0.0);
-    vec3 elbL   = vec3(-0.24, 1.11, 0.0);
-    vec3 elbR   = vec3( 0.24, 1.11, 0.0);
-    vec3 pelvis = vec3(0.0, 0.92, 0.0);
-    vec3 neck   = vec3(0.0, 1.50, 0.0);
+    vec3 hipL   = vec3(-0.105, 0.900, 0.0);
+    vec3 hipR   = vec3( 0.105, 0.900, 0.0);
+    vec3 kneeL  = vec3(-0.105, 0.490, 0.0);
+    vec3 kneeR  = vec3( 0.105, 0.490, 0.0);
+    vec3 shL    = vec3(-0.175, 1.385, 0.0);
+    vec3 shR    = vec3( 0.175, 1.385, 0.0);
+    vec3 elbL   = vec3(-0.460, 1.375, 0.0);
+    vec3 elbR   = vec3( 0.460, 1.375, 0.0);
+    vec3 pelvis = vec3( 0.000, 0.920, 0.0);
+    vec3 neck   = vec3( 0.000, 1.500, 0.0);
 
     float spineYaw  = (r1 * 0.24 + flB * 0.18) * blend;
     float spineBend = (r2 * 0.18 + flA * 0.16) * blend;
@@ -417,8 +424,8 @@ void evalRagdollBone(int boneId, vec3 p, vec3 n, float flailPhase, float flailAm
         outP = rotXAround(outP, pelvis, spineBend);
         outP = rotYAround(outP, pelvis, spineYaw);
         outN = rotYDir(rotXDir(rotYDir(rotXDir(rotZDir(outN, hZ), hX), hY), spineBend), spineYaw);
-    } else if (boneId == 3) { // Left Upper Arm (splayed outward + overhead flail)
-        float sZ = -(0.55 + 0.58 * abs(r1) + flA * 0.48) * blend;
+    } else if (boneId == 3) { // Left Upper Arm (T-Pose -> relaxed sides -> splayed ragdoll flail)
+        float sZ = 1.38 - (0.55 + 0.58 * abs(r1) + flA * 0.48) * blend;
         float sX = (r2 * 0.65 + flB * 0.65) * blend;
         outP = rotZAround(outP, shL, sZ);
         outP = rotXAround(outP, shL, sX);
@@ -426,17 +433,17 @@ void evalRagdollBone(int boneId, vec3 p, vec3 n, float flailPhase, float flailAm
         outP = rotYAround(outP, pelvis, spineYaw);
         outN = rotYDir(rotXDir(rotXDir(rotZDir(outN, sZ), sX), spineBend), spineYaw);
     } else if (boneId == 4) { // Left Forearm
-        float sZ = -(0.55 + 0.58 * abs(r1) + flA * 0.48) * blend;
+        float sZ = 1.38 - (0.55 + 0.58 * abs(r1) + flA * 0.48) * blend;
         float sX = (r2 * 0.65 + flB * 0.65) * blend;
-        float eBend = -(0.35 + 0.65 * abs(r3) + abs(flB) * 0.45) * blend;
-        outP = rotXAround(outP, elbL, eBend);
+        float eBend = 0.14 + (0.35 + 0.65 * abs(r3) + abs(flB) * 0.45) * blend;
+        outP = rotYAround(outP, elbL, eBend);
         outP = rotZAround(outP, shL, sZ);
         outP = rotXAround(outP, shL, sX);
         outP = rotXAround(outP, pelvis, spineBend);
         outP = rotYAround(outP, pelvis, spineYaw);
-        outN = rotYDir(rotXDir(rotXDir(rotZDir(rotXDir(outN, eBend), sZ), sX), spineBend), spineYaw);
+        outN = rotYDir(rotXDir(rotXDir(rotZDir(rotYDir(outN, eBend), sZ), sX), spineBend), spineYaw);
     } else if (boneId == 5) { // Right Upper Arm
-        float sZ = (0.50 + 0.62 * abs(r2) - flB * 0.48) * blend;
+        float sZ = -1.38 + (0.50 + 0.62 * abs(r2) - flB * 0.48) * blend;
         float sX = (r4 * 0.72 - flA * 0.65) * blend;
         outP = rotZAround(outP, shR, sZ);
         outP = rotXAround(outP, shR, sX);
@@ -444,15 +451,15 @@ void evalRagdollBone(int boneId, vec3 p, vec3 n, float flailPhase, float flailAm
         outP = rotYAround(outP, pelvis, spineYaw);
         outN = rotYDir(rotXDir(rotXDir(rotZDir(outN, sZ), sX), spineBend), spineYaw);
     } else if (boneId == 6) { // Right Forearm
-        float sZ = (0.50 + 0.62 * abs(r2) - flB * 0.48) * blend;
+        float sZ = -1.38 + (0.50 + 0.62 * abs(r2) - flB * 0.48) * blend;
         float sX = (r4 * 0.72 - flA * 0.65) * blend;
-        float eBend = -(0.30 + 0.72 * abs(r4) + abs(flA) * 0.45) * blend;
-        outP = rotXAround(outP, elbR, eBend);
+        float eBend = 0.14 + (0.30 + 0.72 * abs(r4) + abs(flA) * 0.45) * blend;
+        outP = rotYAround(outP, elbR, -eBend);
         outP = rotZAround(outP, shR, sZ);
         outP = rotXAround(outP, shR, sX);
         outP = rotXAround(outP, pelvis, spineBend);
         outP = rotYAround(outP, pelvis, spineYaw);
-        outN = rotYDir(rotXDir(rotXDir(rotZDir(rotXDir(outN, eBend), sZ), sX), spineBend), spineYaw);
+        outN = rotYDir(rotXDir(rotXDir(rotZDir(rotYDir(outN, -eBend), sZ), sX), spineBend), spineYaw);
     } else if (boneId == 7) { // Left Thigh
         float tZ = -(0.16 + 0.24 * abs(r3) + flA * 0.16) * blend;
         float tX = (-0.15 + r1 * 0.42 + flB * 0.52) * blend;
@@ -482,6 +489,116 @@ void evalRagdollBone(int boneId, vec3 p, vec3 n, float flailPhase, float flailAm
         outP = rotXAround(outP, hipR, tX);
         outN = rotXDir(rotZDir(rotXDir(outN, kBend), tZ), tX);
     }
+}
+
+void evalSwimBone(int boneId, vec3 p, vec3 n, float phase, float amp, out vec3 outP, out vec3 outN) {
+    outP = p;
+    outN = n;
+    vec3 pelvis = vec3( 0.000, 0.920, 0.0);
+    vec3 neck   = vec3( 0.000, 1.500, 0.0);
+    vec3 shL    = vec3(-0.175, 1.385, 0.0);
+    vec3 shR    = vec3( 0.175, 1.385, 0.0);
+    vec3 elbL   = vec3(-0.460, 1.375, 0.0);
+    vec3 elbR   = vec3( 0.460, 1.375, 0.0);
+    vec3 hipL   = vec3(-0.105, 0.900, 0.0);
+    vec3 hipR   = vec3( 0.105, 0.900, 0.0);
+    vec3 kneeL  = vec3(-0.105, 0.490, 0.0);
+    vec3 kneeR  = vec3( 0.105, 0.490, 0.0);
+
+    if (boneId == 2) {
+        float headLift = -1.06 + sin(phase) * 0.08 * amp;
+        float headTurn = sin(phase) * 0.16 * amp;
+        outP = rotYAround(rotXAround(outP, neck, headLift), neck, headTurn);
+        outN = rotYDir(rotXDir(outN, headLift), headTurn);
+    } else if (boneId == 3 || boneId == 4) {
+        float sL = sin(phase);
+        float cL = cos(phase);
+        float armPitch = -1.75 + sL * 1.18 * amp;
+        float armDown  = 1.16 - max(0.0, cL) * 0.36 * amp;
+        if (boneId == 4) {
+            float eFlex = 0.28 + max(0.0, -cL) * 0.62 * amp;
+            outP = rotYAround(outP, elbL, eFlex);
+            outN = rotYDir(outN, eFlex);
+        }
+        outP = rotXAround(rotZAround(outP, shL, armDown), shL, armPitch);
+        outN = rotXDir(rotZDir(outN, armDown), armPitch);
+    } else if (boneId == 5 || boneId == 6) {
+        float sR = sin(phase + PI);
+        float cR = cos(phase + PI);
+        float armPitch = -1.75 + sR * 1.18 * amp;
+        float armDown  = -1.16 + max(0.0, cR) * 0.36 * amp;
+        if (boneId == 6) {
+            float eFlex = 0.28 + max(0.0, -cR) * 0.62 * amp;
+            outP = rotYAround(outP, elbR, -eFlex);
+            outN = rotYDir(outN, -eFlex);
+        }
+        outP = rotXAround(rotZAround(outP, shR, armDown), shR, armPitch);
+        outN = rotXDir(rotZDir(outN, armDown), armPitch);
+    } else if (boneId == 7 || boneId == 8) {
+        float kickL = sin(phase * 2.2) * 0.36 * amp;
+        if (boneId == 8) {
+            float kFlex = 0.22 + max(0.0, kickL) * 0.45;
+            outP = rotXAround(outP, kneeL, kFlex);
+            outN = rotXDir(outN, kFlex);
+        }
+        outP = rotXAround(outP, hipL, kickL);
+        outN = rotXDir(outN, kickL);
+    } else if (boneId == 9 || boneId == 10) {
+        float kickR = -sin(phase * 2.2) * 0.36 * amp;
+        if (boneId == 10) {
+            float kFlex = 0.22 + max(0.0, kickR) * 0.45;
+            outP = rotXAround(outP, kneeR, kFlex);
+            outN = rotXDir(outN, kFlex);
+        }
+        outP = rotXAround(outP, hipR, kickR);
+        outN = rotXDir(outN, kickR);
+    }
+
+    float pronePitch = 1.24;
+    float swimRoll   = sin(phase) * 0.16 * amp;
+    outP = rotZAround(rotXAround(outP, pelvis, pronePitch), pelvis, swimRoll);
+    outP.y += 0.18 + sin(phase * 2.0) * 0.03 * amp;
+    outN = rotZDir(rotXDir(outN, pronePitch), swimRoll);
+}
+
+vec3 evalSwimBonePosOnly(int boneId, vec3 p, float phase, float amp) {
+    vec3 outP = p;
+    vec3 pelvis = vec3( 0.000, 0.920, 0.0);
+    vec3 neck   = vec3( 0.000, 1.500, 0.0);
+    vec3 shL    = vec3(-0.175, 1.385, 0.0);
+    vec3 shR    = vec3( 0.175, 1.385, 0.0);
+    vec3 elbL   = vec3(-0.460, 1.375, 0.0);
+    vec3 elbR   = vec3( 0.460, 1.375, 0.0);
+    vec3 hipL   = vec3(-0.105, 0.900, 0.0);
+    vec3 hipR   = vec3( 0.105, 0.900, 0.0);
+    vec3 kneeL  = vec3(-0.105, 0.490, 0.0);
+    vec3 kneeR  = vec3( 0.105, 0.490, 0.0);
+
+    if (boneId == 2) {
+        outP = rotYAround(rotXAround(outP, neck, -1.06 + sin(phase) * 0.08 * amp), neck, sin(phase) * 0.16 * amp);
+    } else if (boneId == 3 || boneId == 4) {
+        float sL = sin(phase);
+        float cL = cos(phase);
+        if (boneId == 4) outP = rotYAround(outP, elbL, 0.28 + max(0.0, -cL) * 0.62 * amp);
+        outP = rotXAround(rotZAround(outP, shL, 1.16 - max(0.0, cL) * 0.36 * amp), shL, -1.75 + sL * 1.18 * amp);
+    } else if (boneId == 5 || boneId == 6) {
+        float sR = sin(phase + PI);
+        float cR = cos(phase + PI);
+        if (boneId == 6) outP = rotYAround(outP, elbR, -(0.28 + max(0.0, -cR) * 0.62 * amp));
+        outP = rotXAround(rotZAround(outP, shR, -1.16 + max(0.0, cR) * 0.36 * amp), shR, -1.75 + sR * 1.18 * amp);
+    } else if (boneId == 7 || boneId == 8) {
+        float kickL = sin(phase * 2.2) * 0.36 * amp;
+        if (boneId == 8) outP = rotXAround(outP, kneeL, 0.22 + max(0.0, kickL) * 0.45);
+        outP = rotXAround(outP, hipL, kickL);
+    } else if (boneId == 9 || boneId == 10) {
+        float kickR = -sin(phase * 2.2) * 0.36 * amp;
+        if (boneId == 10) outP = rotXAround(outP, kneeR, 0.22 + max(0.0, kickR) * 0.45);
+        outP = rotXAround(outP, hipR, kickR);
+    }
+
+    outP = rotZAround(rotXAround(outP, pelvis, 1.24), pelvis, sin(phase) * 0.16 * amp);
+    outP.y += 0.18 + sin(phase * 2.0) * 0.03 * amp;
+    return outP;
 }
 
 void applyHumanSkinning(inout vec3 pos, inout vec3 nrm, vec4 boneData, vec4 animParams) {
@@ -744,84 +861,24 @@ void applyHumanSkinning(inout vec3 pos, inout vec3 nrm, vec4 boneData, vec4 anim
         return;
     }
 
-    // Mode 6 (animParams.w >= 5.5): Prone Human Swimming Animation (Freestyle Arm Strokes + Flutter Kick!)
+    // Mode 6 (animParams.w >= 5.5): Dual-Bone Smooth T-Pose Prone Human Swimming Animation!
     if (animParams.w >= 5.5) {
-        int boneId = int(boneData.x + 0.5);
+        float wA = boneData.y;
+        float wB = boneData.w;
+        float wSum = wA + wB;
+        if (wSum < 0.001) return;
         float phase = animParams.x;
         float amp   = clamp(animParams.y, 0.25, 1.35);
-        vec3 pelvis = vec3(0.0, 0.92, 0.0);
-        vec3 neck   = vec3(0.0, 1.48, 0.0);
-        vec3 shL    = vec3(-0.22, 1.42, 0.0);
-        vec3 shR    = vec3( 0.22, 1.42, 0.0);
-        vec3 elbL   = vec3(-0.26, 1.12, 0.0);
-        vec3 elbR   = vec3( 0.26, 1.12, 0.0);
-        vec3 hipL   = vec3(-0.11, 0.92, 0.0);
-        vec3 hipR   = vec3( 0.11, 0.92, 0.0);
-        vec3 kneeL  = vec3(-0.11, 0.48, 0.0);
-        vec3 kneeR  = vec3( 0.11, 0.48, 0.0);
-
-        // Local limb motion before pitching torso horizontal into the water
-        if (boneId == 2) {
-            // Keep head lifted comfortably above the waterline looking forward!
-            float headLift = -1.06 + sin(phase) * 0.08 * amp;
-            float headTurn = sin(phase) * 0.16 * amp;
-            pos = rotYAround(rotXAround(pos, neck, headLift), neck, headTurn);
-            nrm = normalize(rotYDir(rotXDir(nrm, headLift), headTurn));
-        } else if (boneId == 3 || boneId == 4) {
-            // Left arm freestyle reach-and-pull sweep
-            float sL = sin(phase);
-            float cL = cos(phase);
-            float armPitch = -1.75 + sL * 1.18 * amp;
-            float armOut   = -0.24 - max(0.0, cL) * 0.34 * amp;
-            if (boneId == 4) {
-                float eFlex = -0.35 - max(0.0, -cL) * 0.65 * amp;
-                pos = rotXAround(pos, elbL, eFlex);
-                nrm = rotXDir(nrm, eFlex);
-            }
-            pos = rotXAround(rotZAround(pos, shL, armOut), shL, armPitch);
-            nrm = normalize(rotXDir(rotZDir(nrm, armOut), armPitch));
-        } else if (boneId == 5 || boneId == 6) {
-            // Right arm opposite-phase freestyle stroke
-            float sR = sin(phase + PI);
-            float cR = cos(phase + PI);
-            float armPitch = -1.75 + sR * 1.18 * amp;
-            float armOut   =  0.24 + max(0.0, cR) * 0.34 * amp;
-            if (boneId == 6) {
-                float eFlex = -0.35 - max(0.0, -cR) * 0.65 * amp;
-                pos = rotXAround(pos, elbR, eFlex);
-                nrm = rotXDir(nrm, eFlex);
-            }
-            pos = rotXAround(rotZAround(pos, shR, armOut), shR, armPitch);
-            nrm = normalize(rotXDir(rotZDir(nrm, armOut), armPitch));
-        } else if (boneId == 7 || boneId == 8) {
-            // Left leg lively flutter kick
-            float kickL = sin(phase * 2.2) * 0.36 * amp;
-            if (boneId == 8) {
-                float kFlex = 0.22 + max(0.0, kickL) * 0.45;
-                pos = rotXAround(pos, kneeL, kFlex);
-                nrm = rotXDir(nrm, kFlex);
-            }
-            pos = rotXAround(pos, hipL, kickL);
-            nrm = normalize(rotXDir(nrm, kickL));
-        } else if (boneId == 9 || boneId == 10) {
-            // Right leg opposite flutter kick
-            float kickR = -sin(phase * 2.2) * 0.36 * amp;
-            if (boneId == 10) {
-                float kFlex = 0.22 + max(0.0, kickR) * 0.45;
-                pos = rotXAround(pos, kneeR, kFlex);
-                nrm = rotXDir(nrm, kFlex);
-            }
-            pos = rotXAround(pos, hipR, kickR);
-            nrm = normalize(rotXDir(nrm, kickR));
+        vec3 pA, nA, pB, nB;
+        evalSwimBone(int(boneData.x + 0.5), pos, nrm, phase, amp, pA, nA);
+        if (wB > 0.001) {
+            evalSwimBone(int(boneData.z + 0.5), pos, nrm, phase, amp, pB, nB);
+            pos = (pA * wA + pB * wB) / wSum;
+            nrm = normalize((nA * wA + nB * wB) / wSum);
+        } else {
+            pos = pA;
+            nrm = normalize(nA);
         }
-
-        // Pitch entire swimmer prone (+72 deg forward around pelvis) + gentle freestyle shoulder roll & surface bob!
-        float pronePitch = 1.24;
-        float swimRoll   = sin(phase) * 0.16 * amp;
-        pos = rotXAround(pos, pelvis, pronePitch);
-        pos = rotZAround(pos, pelvis, swimRoll);
-        pos.y += 0.18 + sin(phase * 2.0) * 0.03 * amp;
-        nrm = normalize(rotZDir(rotXDir(nrm, pronePitch), swimRoll));
         return;
     }
 
@@ -920,16 +977,17 @@ vec3 evalSingleBonePosOnly(int boneId, vec3 p, float phase, float stride, float 
     float breath = sin(phase * 0.35 + 1.0) * 0.008;
 
     vec3 outP = p;
-    vec3 hipL = vec3(-0.105, 0.90, 0.0);
-    vec3 hipR = vec3( 0.105, 0.90, 0.0);
-    vec3 kneeL = vec3(-0.105, 0.48, 0.0);
-    vec3 kneeR = vec3( 0.105, 0.48, 0.0);
-    vec3 shL = vec3(-0.22, 1.40, 0.0);
-    vec3 shR = vec3( 0.22, 1.40, 0.0);
-    vec3 elbL = vec3(-0.24, 1.11, 0.0);
-    vec3 elbR = vec3( 0.24, 1.11, 0.0);
-    vec3 pelvis = vec3(0.0, 0.92, 0.0);
-    vec3 neck = vec3(0.0, 1.50, 0.0);
+    vec3 hipL   = vec3(-0.105, 0.900, 0.0);
+    vec3 hipR   = vec3( 0.105, 0.900, 0.0);
+    vec3 kneeL  = vec3(-0.105, 0.490, 0.0);
+    vec3 kneeR  = vec3( 0.105, 0.490, 0.0);
+    vec3 shL    = vec3(-0.175, 1.385, 0.0);
+    vec3 shR    = vec3( 0.175, 1.385, 0.0);
+    vec3 elbL   = vec3(-0.460, 1.375, 0.0);
+    vec3 elbR   = vec3( 0.460, 1.375, 0.0);
+    vec3 pelvis = vec3( 0.000, 0.920, 0.0);
+    vec3 neck   = vec3( 0.000, 1.500, 0.0);
+    const float kArmDown = 1.335;
 
     if (boneId == 0) {
         outP += vec3(hipSwayX, bobY, 0.0);
@@ -943,26 +1001,30 @@ vec3 evalSingleBonePosOnly(int boneId, vec3 p, float phase, float stride, float 
         outP = rotXAround(outP, neck, clamp(aimPitch * 0.4, -0.35, 0.35));
         outP += vec3(hipSwayX * 0.6, bobY, 0.0);
     } else if (boneId == 3) {
-        float swing = -s * 0.58 * stride;
+        float swing = -s * 0.56 * stride;
+        outP = rotZAround(outP, shL, kArmDown);
         outP = rotXAround(outP, shL, swing);
         outP = rotYAround(outP, pelvis, spineTwist);
         outP += vec3(hipSwayX * 0.8, bobY, 0.0);
     } else if (boneId == 4) {
-        float swing = -s * 0.58 * stride;
-        float bend = -(0.18 + max(0.0, -s) * 0.42) * stride;
-        outP = rotXAround(outP, elbL, bend);
+        float swing = -s * 0.56 * stride;
+        float bend  = 0.14 + (0.18 + max(0.0, -s) * 0.42) * stride;
+        outP = rotYAround(outP, elbL, bend);
+        outP = rotZAround(outP, shL, kArmDown);
         outP = rotXAround(outP, shL, swing);
         outP = rotYAround(outP, pelvis, spineTwist);
         outP += vec3(hipSwayX * 0.8, bobY, 0.0);
     } else if (boneId == 5) {
-        float swing = s * 0.58 * stride;
+        float swing = s * 0.56 * stride;
+        outP = rotZAround(outP, shR, -kArmDown);
         outP = rotXAround(outP, shR, swing);
         outP = rotYAround(outP, pelvis, spineTwist);
         outP += vec3(hipSwayX * 0.8, bobY, 0.0);
     } else if (boneId == 6) {
-        float swing = s * 0.58 * stride;
-        float bend = -(0.18 + max(0.0, s) * 0.42) * stride;
-        outP = rotXAround(outP, elbR, bend);
+        float swing = s * 0.56 * stride;
+        float bend  = 0.14 + (0.18 + max(0.0, s) * 0.42) * stride;
+        outP = rotYAround(outP, elbR, -bend);
+        outP = rotZAround(outP, shR, -kArmDown);
         outP = rotXAround(outP, shR, swing);
         outP = rotYAround(outP, pelvis, spineTwist);
         outP += vec3(hipSwayX * 0.8, bobY, 0.0);
@@ -999,16 +1061,16 @@ vec3 evalRagdollBonePosOnly(int boneId, vec3 p, float flailPhase, float flailAmp
     float flA = sin(flailPhase) * flailAmp;
     float flB = cos(flailPhase * 1.23 + 0.9) * flailAmp;
 
-    vec3 hipL   = vec3(-0.105, 0.90, 0.0);
-    vec3 hipR   = vec3( 0.105, 0.90, 0.0);
-    vec3 kneeL  = vec3(-0.105, 0.48, 0.0);
-    vec3 kneeR  = vec3( 0.105, 0.48, 0.0);
-    vec3 shL    = vec3(-0.22, 1.40, 0.0);
-    vec3 shR    = vec3( 0.22, 1.40, 0.0);
-    vec3 elbL   = vec3(-0.24, 1.11, 0.0);
-    vec3 elbR   = vec3( 0.24, 1.11, 0.0);
-    vec3 pelvis = vec3(0.0, 0.92, 0.0);
-    vec3 neck   = vec3(0.0, 1.50, 0.0);
+    vec3 hipL   = vec3(-0.105, 0.900, 0.0);
+    vec3 hipR   = vec3( 0.105, 0.900, 0.0);
+    vec3 kneeL  = vec3(-0.105, 0.490, 0.0);
+    vec3 kneeR  = vec3( 0.105, 0.490, 0.0);
+    vec3 shL    = vec3(-0.175, 1.385, 0.0);
+    vec3 shR    = vec3( 0.175, 1.385, 0.0);
+    vec3 elbL   = vec3(-0.460, 1.375, 0.0);
+    vec3 elbR   = vec3( 0.460, 1.375, 0.0);
+    vec3 pelvis = vec3( 0.000, 0.920, 0.0);
+    vec3 neck   = vec3( 0.000, 1.500, 0.0);
 
     float spineYaw  = (r1 * 0.24 + flB * 0.18) * blend;
     float spineBend = (r2 * 0.18 + flA * 0.16) * blend;
@@ -1026,33 +1088,33 @@ vec3 evalRagdollBonePosOnly(int boneId, vec3 p, float flailPhase, float flailAmp
         outP = rotXAround(outP, pelvis, spineBend);
         outP = rotYAround(outP, pelvis, spineYaw);
     } else if (boneId == 3) {
-        float sZ = -(0.55 + 0.58 * abs(r1) + flA * 0.48) * blend;
+        float sZ = 1.38 - (0.55 + 0.58 * abs(r1) + flA * 0.48) * blend;
         float sX = (r2 * 0.65 + flB * 0.65) * blend;
         outP = rotZAround(outP, shL, sZ);
         outP = rotXAround(outP, shL, sX);
         outP = rotXAround(outP, pelvis, spineBend);
         outP = rotYAround(outP, pelvis, spineYaw);
     } else if (boneId == 4) {
-        float sZ = -(0.55 + 0.58 * abs(r1) + flA * 0.48) * blend;
+        float sZ = 1.38 - (0.55 + 0.58 * abs(r1) + flA * 0.48) * blend;
         float sX = (r2 * 0.65 + flB * 0.65) * blend;
-        float eBend = -(0.35 + 0.65 * abs(r3) + abs(flB) * 0.45) * blend;
-        outP = rotXAround(outP, elbL, eBend);
+        float eBend = 0.14 + (0.35 + 0.65 * abs(r3) + abs(flB) * 0.45) * blend;
+        outP = rotYAround(outP, elbL, eBend);
         outP = rotZAround(outP, shL, sZ);
         outP = rotXAround(outP, shL, sX);
         outP = rotXAround(outP, pelvis, spineBend);
         outP = rotYAround(outP, pelvis, spineYaw);
     } else if (boneId == 5) {
-        float sZ = (0.50 + 0.62 * abs(r2) - flB * 0.48) * blend;
+        float sZ = -1.38 + (0.50 + 0.62 * abs(r2) - flB * 0.48) * blend;
         float sX = (r4 * 0.72 - flA * 0.65) * blend;
         outP = rotZAround(outP, shR, sZ);
         outP = rotXAround(outP, shR, sX);
         outP = rotXAround(outP, pelvis, spineBend);
         outP = rotYAround(outP, pelvis, spineYaw);
     } else if (boneId == 6) {
-        float sZ = (0.50 + 0.62 * abs(r2) - flB * 0.48) * blend;
+        float sZ = -1.38 + (0.50 + 0.62 * abs(r2) - flB * 0.48) * blend;
         float sX = (r4 * 0.72 - flA * 0.65) * blend;
-        float eBend = -(0.30 + 0.72 * abs(r4) + abs(flA) * 0.45) * blend;
-        outP = rotXAround(outP, elbR, eBend);
+        float eBend = 0.14 + (0.30 + 0.72 * abs(r4) + abs(flA) * 0.45) * blend;
+        outP = rotYAround(outP, elbR, -eBend);
         outP = rotZAround(outP, shR, sZ);
         outP = rotXAround(outP, shR, sX);
         outP = rotXAround(outP, pelvis, spineBend);
@@ -1226,6 +1288,22 @@ vec3 applyHumanSkinningPosOnly(vec3 pos, vec4 boneData, vec4 animParams) {
             pos.x += sin(phase * 1.55 + pos.z * 0.38) * 0.24 * max(amp, 0.4) * wSea;
         }
         return pos;
+    }
+
+    // Mode 6: Dual-Bone Smooth T-Pose Prone Human Swimming (Position-Only for CSM Shadows & TAA Motion Vectors!)
+    if (animParams.w >= 5.5) {
+        float wA = boneData.y;
+        float wB = boneData.w;
+        float wSum = wA + wB;
+        if (wSum < 0.001) return pos;
+        float phase = animParams.x;
+        float amp   = clamp(animParams.y, 0.25, 1.35);
+        vec3 pA = evalSwimBonePosOnly(int(boneData.x + 0.5), pos, phase, amp);
+        if (wB > 0.001) {
+            vec3 pB = evalSwimBonePosOnly(int(boneData.z + 0.5), pos, phase, amp);
+            return (pA * wA + pB * wB) / wSum;
+        }
+        return pA;
     }
 
     // Mode 3: Avian

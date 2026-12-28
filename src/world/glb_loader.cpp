@@ -601,6 +601,7 @@ bool readAccessorIndex(const GltfAccessor& acc,
 // 6. glTF Parsed Material & Image Metadata
 // ============================================================================
 struct GltfMaterial {
+    std::string name;
     Vec4 baseColorFactor{1.0f, 1.0f, 1.0f, 1.0f};
     float roughnessFactor = 0.45f;
     float metallicFactor = 0.15f;
@@ -801,7 +802,11 @@ bool meshIdFromName(const std::string& rawName, MeshID& outId) {
         {"dinotrex", MeshID::DinoTRex}, {"dinotriceratops", MeshID::DinoTriceratops}, {"dinobrachiosaurus", MeshID::DinoBrachiosaurus},
         {"animaltiger", MeshID::AnimalTiger}, {"waterdragonbody", MeshID::WaterDragonBody},
         {"dragonwingmembrane", MeshID::DragonWingMembrane}, {"waterdragonwingmembrane", MeshID::WaterDragonWingMembrane},
-        {"kaijuegg", MeshID::KaijuEgg}, {"kaijutitan", MeshID::KaijuTitan}
+        {"kaijuegg", MeshID::KaijuEgg}, {"kaijutitan", MeshID::KaijuTitan},
+        {"charhead", MeshID::CharHead}, {"charhairshort", MeshID::CharHairShort},
+        {"charhairlong", MeshID::CharHairLong}, {"charcap", MeshID::CharCap},
+        {"chartorsoshirt", MeshID::CharTorsoShirt}, {"chartorsojacket", MeshID::CharTorsoJacket},
+        {"charlegspants", MeshID::CharLegsPants}
     };
     auto it = kNames.find(key);
     if (it == kNames.end()) return false;
@@ -999,6 +1004,9 @@ GlbLoadResult GlbLoader::loadGlbFile(const std::string& filePath,
         materials.reserve(mats->arrVal.size());
         for (const auto& mJson : mats->arrVal) {
             GltfMaterial mat{};
+            if (const auto* nm = mJson.get("name"); nm && nm->isString()) {
+                mat.name = nm->strVal;
+            }
             if (const auto* pbr = mJson.get("pbrMetallicRoughness"); pbr && pbr->isObject()) {
                 if (const auto* bcf = pbr->get("baseColorFactor"); bcf && bcf->isArray() && bcf->arrVal.size() >= 3) {
                     mat.baseColorFactor.x = clampf(bcf->arrVal[0].asFloat(1.0f), 0.0f, 1.0f);
@@ -1380,6 +1388,22 @@ GlbLoadResult GlbLoader::loadGlbFile(const std::string& filePath,
                     }
                 }
                 col.w = 1.0f; // AO channel = 1.0 (shader multiplies by SSAO + texture AO)
+                if (rigMode == GlbRigMode::Human) {
+                    // Explicit per-material selective tint mask packed into vertex alpha:
+                    //   a = 0.45 -> keep original untinted PBR color (eyes, lips, belt, metal buckle/badge, white undershirt, shoes/soles!)
+                    //   a = 1.00 -> multiply by character instance tint (skinCol, hairCol, shirtCol, pantsCol)!
+                    const std::string mn = toLowerCopy(mat.name);
+                    const bool noTint = (mn.find("notint") != std::string::npos) ||
+                                        (mn.find("eye") != std::string::npos) ||
+                                        (mn.find("brow") != std::string::npos) ||
+                                        (mn.find("lip") != std::string::npos) ||
+                                        (mn.find("belt") != std::string::npos) ||
+                                        (mn.find("metal") != std::string::npos) ||
+                                        (mn.find("shoe") != std::string::npos) ||
+                                        (mn.find("sole") != std::string::npos) ||
+                                        (mn.find("undershirt") != std::string::npos);
+                    col.w = noTint ? 0.45f : 1.0f;
+                }
 
                 combined.vertices.push_back(Vertex{pos, nrm, tang, uv, col, primPbrPack});
             }
@@ -1656,7 +1680,102 @@ GlbLoadResult GlbLoader::loadGlbFile(const std::string& filePath,
             return false;
         };
 
-        if (rigMode == GlbRigMode::Fish) {
+        if (rigMode == GlbRigMode::Human) {
+            // Canonical 11-Bone T-Pose Human Dual-Bone Smooth Skeletal Weights!
+            // T-Pose rest anatomy (1.78m adult, facing +Z, arms outstretched horizontally along +-X at y ~ 1.415m):
+            //   0=Pelvis, 1=Torso/Spine, 2=Head,
+            //   3=LeftUpperArm (-X), 4=LeftForearm (-X), 5=RightUpperArm (+X), 6=RightForearm (+X),
+            //   7=LeftThigh (-X), 8=LeftCalf (-X), 9=RightThigh (+X), 10=RightCalf (+X)
+            auto smooth01 = [](float t) -> float {
+                t = clampf(t, 0.0f, 1.0f);
+                return t * t * (3.0f - 2.0f * t);
+            };
+            bool isHairLong = false, isHeadwear = false;
+            for (const auto& sp : nodeSpans) {
+                const std::string nm = toLowerCopy(sp.nodeName);
+                if (nm.find("hairlong") != std::string::npos || nm.find("hair_long") != std::string::npos) {
+                    isHairLong = true;
+                } else if (nm.find("hairshort") != std::string::npos || nm.find("hair_short") != std::string::npos ||
+                           nm.find("cap") != std::string::npos) {
+                    isHeadwear = true;
+                }
+            }
+
+            for (auto& v : combined.vertices) {
+                const Vec3& p = v.pos;
+                const float ax = std::abs(p.x);
+                if (isHeadwear) {
+                    v.boneData = {2.0f, 1.0f, 2.0f, 0.0f};
+                    continue;
+                }
+                if (isHairLong) {
+                    const float wHead = smooth01((p.y - 1.38f) / 0.16f);
+                    v.boneData = {2.0f, wHead, 1.0f, 1.0f - wHead};
+                    continue;
+                }
+
+                // 1. Outstretched Horizontal T-Pose Arms (cleanly separated from torso ribs because y >= 1.24 & |x| >= 0.145!)
+                if (p.y >= 1.24f && ax >= 0.145f) {
+                    const bool isLeft = (p.x < 0.0f);
+                    const float bUpper = isLeft ? 3.0f : 5.0f;
+                    const float bFore  = isLeft ? 4.0f : 6.0f;
+                    if (ax < 0.215f) {
+                        const float wArm = smooth01((ax - 0.145f) / 0.070f);
+                        v.boneData = {1.0f, 1.0f - wArm, bUpper, wArm};
+                    } else if (ax < 0.420f) {
+                        v.boneData = {bUpper, 1.0f, bUpper, 0.0f};
+                    } else if (ax < 0.510f) {
+                        const float wFore = smooth01((ax - 0.420f) / 0.090f);
+                        v.boneData = {bUpper, 1.0f - wFore, bFore, wFore};
+                    } else {
+                        v.boneData = {bFore, 1.0f, bFore, 0.0f};
+                    }
+                    continue;
+                }
+
+                // 2. Neck & Head (y >= 1.455 & |x| < 0.165)
+                if (p.y >= 1.455f) {
+                    if (p.y < 1.545f) {
+                        const float wHead = smooth01((p.y - 1.455f) / 0.090f);
+                        v.boneData = {1.0f, 1.0f - wHead, 2.0f, wHead};
+                    } else {
+                        v.boneData = {2.0f, 1.0f, 2.0f, 0.0f};
+                    }
+                    continue;
+                }
+
+                // 3. Upper Torso & Ribcage (y in [0.99, 1.455])
+                if (p.y >= 0.99f) {
+                    v.boneData = {1.0f, 1.0f, 1.0f, 0.0f};
+                    continue;
+                }
+
+                // 4. Waist Transition (Pelvis 0 <-> Spine 1 across y in [0.89, 0.99])
+                if (p.y >= 0.89f) {
+                    const float wSpine = smooth01((p.y - 0.89f) / 0.10f);
+                    v.boneData = {0.0f, 1.0f - wSpine, 1.0f, wSpine};
+                    continue;
+                }
+
+                // 5. Pelvis, Hips, Thighs, Knees, Calves & Sneakers (y < 0.89)
+                const bool isLeftLeg = (p.x < 0.0f);
+                const float bThigh = isLeftLeg ? 7.0f : 9.0f;
+                const float bCalf  = isLeftLeg ? 8.0f : 10.0f;
+                if (p.y >= 0.77f) {
+                    const float yT = smooth01((0.89f - p.y) / 0.12f);
+                    const float sideT = smooth01((ax - 0.015f) / 0.055f);
+                    const float wThigh = clampf(yT * (0.45f + 0.55f * sideT), 0.0f, 1.0f);
+                    v.boneData = {0.0f, 1.0f - wThigh, bThigh, wThigh};
+                } else if (p.y >= 0.55f) {
+                    v.boneData = {bThigh, 1.0f, bThigh, 0.0f};
+                } else if (p.y >= 0.43f) {
+                    const float wCalf = smooth01((0.55f - p.y) / 0.12f);
+                    v.boneData = {bThigh, 1.0f - wCalf, bCalf, wCalf};
+                } else {
+                    v.boneData = {bCalf, 1.0f, bCalf, 0.0f};
+                }
+            }
+        } else if (rigMode == GlbRigMode::Fish) {
             float zMin = 1e9f, zMax = -1e9f;
             for (const auto& v : combined.vertices) {
                 zMin = std::min(zMin, v.pos.z);
@@ -2122,6 +2241,7 @@ void GlbLoader::applyVehicleOverrides(std::vector<MeshData>& meshes, std::vector
                 else if (rl == "bird")      rigMode = GlbRigMode::Bird;
                 else if (rl == "fish")      rigMode = GlbRigMode::Fish;
                 else if (rl == "dragon")    rigMode = GlbRigMode::Dragon;
+                else if (rl == "human")     rigMode = GlbRigMode::Human;
 
                 MeshID mid{};
                 if (!meshIdFromName(meshName, mid)) continue;

@@ -23,7 +23,7 @@
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
 > **Token Measurement Note**: Exact per-turn API token counts (`input_tokens` uncached, `cache_read_tokens` prompt-cached, and `output_tokens` including reasoning & tool calls) are parsed directly from Antigravity's `transcript.jsonl` logs for the main coordinator and all spawned subagents via `tools/prompt_tokens.py`.
-> **Cumulative Exact API Usage (109 logged turns + 53 subagents, 3,361 API turns)**: **`875,989,765`** input (`31,120,738` uncached + `844,869,027` cached) / **`5,864,818`** output / **`881,854,583`** total tokens (Main coordinator: `792,453,277` in / `4,085,507` out; Subagents: `83,536,488` in / `1,779,311` out).
+> **Cumulative Exact API Usage (110 logged turns + 55 subagents, 3,437 API turns)**: **`899,610,300`** input (`31,451,906` uncached + `868,158,394` cached) / **`5,994,694`** output / **`905,604,994`** total tokens (Main coordinator: `816,033,535` in / `4,211,552` out; Subagents: `83,576,765` in / `1,783,142` out).
 
 ---
 
@@ -3623,7 +3623,7 @@ Fixed both dragon rendering and geometry issues, recompiled all **53/53 shaders*
 - **Duration**: `~13m 46s` (Inspected `bug_reports/bug_20261228_180552` showing the coastal cliff terrain slicing vertically across the middle of the Pirate Sea Cave and blocking access to the Ancient Kaiju Egg; added 4 overhanging Sea Cave 3D terrain portal cutout volumes to `SceneUBO` in `src/renderer/gpu_types.h`, `shaders/common.glsl`, and `src/renderer/vulkan_renderer.cpp`; discarded terrain fragments rising inside the stone cave tunnel in `shaders/terrain.frag`, `shaders/terrain_probe.frag`, and a new `shaders/terrain_depth.frag` bound to `pipeTerrainDepthPrepass` so Hi-Z depth prepass matches G-Buffer cutout 1:1 while keeping the cliff bluff overhead 100% solid; added `CityWorld::isInsideSeaCave()` floor support in `sampleSupportSurface()` (`src/world/city.h`, `src/world/city.cpp`) and camera ceiling clamping in `updateCamera()` (`src/game/game_world.cpp`) so players and cameras walk smoothly beneath the cliff to the Kaiju Egg without snapping up to the hilltop; shifted the beach mouth apron flush with the cave floor, widened cave-mouth talus boulder clearance, and fixed inverted quad winding normals on `archInner` & `archOuter` in `buildSeaCave()` (`src/world/mesh_generator.cpp`); rebuilt all 54 shaders + Release x64 `GTIP.exe`, visually verified the exact bug-report replay + exterior/interior views, passed 6/6 headless Vulkan 1.4 validation scenarios, logged exact API tokens, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `96 chars` / `18 words` (`~24 est. input tokens`)
-- **Exact API Tokens**: `7,025,564` input (`382,632` uncached + `6,642,932` cached) / `48,040` output (`7,073,604` total across `51` API turns)
+- **Exact API Tokens**: `8,212,156` input (`396,633` uncached + `7,815,523` cached) / `50,084` output (`8,262,240` total across `57` API turns)
 
 #### Exact Prompt
 ```text
@@ -3646,6 +3646,45 @@ Fixed the coastal cliff blocking the Pirate Sea Cave (and all 4 coastal sea cave
 - Recompiled all **54/54 GLSL 460 shaders** and Release x64 `GTIP.exe` via `build.ps1 -Config Release` (`0` warnings, `0` errors).
 - Visually verified the **exact bug-report replay viewpoint** (`build/validation/repro_20261228_180552.png`, `89.9 FPS`), daytime exterior cliff (`verify_pirate_cave_outside.png`, `75.2 FPS`), and deep cave interior (`verify_pirate_cave_inside.png`, `71.2 FPS`): the cliff wall is completely gone inside the cavern, the glowing cyan Kaiju Egg, crates, chest, torches, and bats are cleanly visible and reachable, and the overhanging cliff bluff above is smooth and solid.
 - Passed **6/6 headless Vulkan 1.4 validation scenarios** (`city_clear` `109.4 FPS`, `ocean_waves` `152.5 FPS`, `rainy_city` `101.5 FPS`, `wire_overlay` `111.6 FPS`, `rvt_pages` `98.7 FPS`, `debug_dropdown` `87.9 FPS`; **`ValErrors=0`**, **`ValWarnings=0`**).
+```
+
+---
+
+### Prompt #103 — Photorealistic T-Pose Modular Human Models, 11-Bone T-Pose Rigging & True T-Pose GPU Skinning
+- **Timestamp (Start)**: `2026-12-28T18:31:22-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-28T18:58:00-05:00`
+- **Duration**: `~26m 38s` (Generated two studio front-orthographic textbook T-Pose human references via `image-generator` subagents — casual crew-neck t-shirt + jeans + sneakers and tailored jacket/uniform coat over crisp white collared shirt — reconstructed & AI-painted both at `18,000` tris / `octree=320` / `2048×2048` textures in local **Hunyuan3D-2** on RTX 3060; authored `tools/blender/finalize_humans_tpose.py` in **Blender 5.3.1** to normalize both to canonical `1.78 m` GTIP T-Pose scale with aligned `1.375 m` outstretched horizontal arms, segment them into all 7 modular game-ready full-PBR GLBs (`char_head.glb`, `char_hair_short.glb`, `char_hair_long.glb`, `char_cap.glb`, `char_torso_shirt.glb`, `char_torso_jacket.glb`, `char_legs_pants.glb`) with luminance-normalized tintable cloth/skin/hair PBR maps + untinted accent materials (belt, sneakers/soles, crisp white undershirt, gold cap badge) and a real 11-bone T-Pose Blender Armature saved in packed `assets/models/source/human_tpose_suite.blend`; added `GlbRigMode::Human` 11-bone dual-weight T-Pose rigging + material-name selective tint masking in `src/world/glb_loader.h` / `src/world/glb_loader.cpp` / `assets/models/models.cfg`; enabled skinned GLB human PBR + per-material selective tinting in `shaders/gbuffer.frag`; upgraded all walking, idle, ragdoll, and dual-bone freestyle swimming GPU skinning paths + `PosOnly` shadow/velocity twins in `shaders/common.glsl` to animate directly from the canonical T-Pose rest bind pose; fixed `pipeDragonWing` read-only depth-write validation compliance in `src/renderer/vulkan_renderer.cpp`; rebuilt all 54 shaders + Release x64 `GTIP.exe`, visually verified Blender 4-view T-Pose sheets and live Vulkan 1.4 gameplay render, passed 6/6 headless Vulkan 1.4 validation scenarios at `82.5–190.6 FPS` with `1,158` live NPCs and `ValErrors=0`/`ValWarnings=0`, logged exact API tokens, committed & pushed)
+- **Model**: Gemini Neon (High) (+ 2 parallel `image-generator` subagents)
+- **Prompt Size**: `88 chars` / `16 words` (`~22 est. input tokens`)
+- **Exact API Tokens**: `22,433,943` input (`317,167` uncached + `22,116,776` cached) / `127,832` output (`22,561,775` total across `70` API turns; incl. `2` subagent(s): `40,277` in / `3,831` out)
+
+#### Exact Prompt
+```text
+lets update the human models. make sure to model them in a t-pose for better animation and skinning.
+```
+
+#### Assistant Response
+```text
+Upgraded all human character models across GTIP to photorealistic, **canonical T-Pose modular full-PBR 3D assets** with an **11-bone T-Pose skeleton** and true **T-Pose-to-animation GPU skinning**, rebuilt all **54/54 shaders** and Release x64 `GTIP.exe`, visually verified the Blender 4-view T-Pose contact sheets and live Vulkan 1.4 gameplay renders, and passed **6/6 headless Vulkan 1.4 validation scenarios** (`ValErrors=0`, `ValWarnings=0`, `1,158` live pedestrians + `43` police).
+
+### 1. Photorealistic T-Pose Modular Human Suite (`tools/blender/finalize_humans_tpose.py`, `assets/models/char_*.glb`, `assets/models/source/human_tpose_suite.blend`)
+- Generated two symmetrical front-orthographic studio **T-Pose** human references (casual crew-neck T-shirt + jeans + sneakers, and tailored jacket/uniform coat over crisp white dress shirt) and reconstructed/AI-painted both in local **Hunyuan3D-2** (`octree=320`, `18,000` tris, `2048×2048` texture).
+- Normalized both models in **Blender 5.3.1** to exact `1.78 m` GTIP adult scale (facing `-Y` Blender -> `+Z` GTIP, feet flat at `0.0`, arms horizontally outstretched along `±X` at `1.375 m`), rigged a real **11-bone T-Pose Blender Armature** (`GTIP_Human_Rig`), and segmented/exported all 7 modular game-ready GLBs with 1024×1024 4-map PBR (Albedo, ORM, Sobel Tangent Normal):
+  - **`char_head.glb`** (`3,800` tris): Sculpted head & neck + bare T-Pose forearms & hands (tinted by `skinCol` so every character's face, neck, forearms, and hands match their exact skin tone with zero extra draw calls).
+  - **`char_hair_short.glb`** (`720` tris), **`char_hair_long.glb`** (`1,868` tris), **`char_cap.glb`** (`530` tris): Fitted directly to the measured skull bounds (anisotropic combed hair strands tinted by `hairCol`, plus 6-panel police/baseball cap with dark visor and untinted gold badge).
+  - **`char_torso_shirt.glb`** (`3,200` tris): Fitted crew-neck T-shirt with natural cloth folds & T-Pose short sleeves (`shirtCol`-tinted).
+  - **`char_torso_jacket.glb`** (`3,800` tris): Tailored jacket/uniform coat with notched lapels, chest pockets, long T-Pose sleeves (`shirtCol`-tinted) + untinted crisp white collared undershirt & French cuffs.
+  - **`char_legs_pants.glb`** (`3,599` tris): Contoured jeans/trousers (`pantsCol`-tinted) + untinted dark leather belt/buckle and charcoal sneakers with crisp white rubber soles.
+
+### 2. True T-Pose Rigging, Selective Human Tinting & T-Pose Forward-Kinematics Skinning (`src/world/glb_loader.h`, `src/world/glb_loader.cpp`, `assets/models/models.cfg`, `shaders/common.glsl`, `shaders/gbuffer.frag`, `src/renderer/vulkan_renderer.cpp`)
+- Added **`GlbRigMode::Human`** (`human` in `models.cfg`) computing clean, crack-free 11-bone dual-weight T-Pose skeletal weights directly from the separated outstretched arms (`y >= 1.24, |x| >= 0.145`), neck, waist, hips, and knees—completely eliminating armpit/torso and hand/thigh weight bleed.
+- Added explicit per-material tint masking in `glb_loader.cpp` + `shaders/gbuffer.frag` (`isSkinnedGlbAsset = (vAnimParams.w >= 0.5)`) so citizens keep thousands of natural skin/hair/shirt/jacket/pants color combinations while belts, sneakers, white undershirts, and gold badges stay untinted PBR.
+- Upgraded `evalSingleBone`, `evalRagdollBone`, dual-bone `evalSwimBone` (Mode 6), and all `PosOnly` shadow/TAA-velocity variants in `shaders/common.glsl` to animate directly from the **T-Pose bind pose** (anatomical Y-axis elbow flexion + relaxed Z-axis shoulder adduction + X-axis walk/swim/ragdoll swing). Also fixed `pipeDragonWing` read-only depth-write compliance in `src/renderer/vulkan_renderer.cpp`.
+
+### 3. Build & Verification
+- Rebuilt all **54/54 GLSL 460 shaders** and Release x64 `GTIP.exe` via `build.ps1 -Config Release` (`0` warnings, `0` errors).
+- Visually verified Blender 4-view T-Pose contact sheets (`human_tpose_shirt_4view.png`, `human_tpose_jacket_4view.png`, `human_tpose_longhair_4view.png`) and live Vulkan 1.4 Downtown render (`verify_humans_player.png`, `88.8 FPS`, `ValErrors=0`).
+- Passed **6/6 headless Vulkan 1.4 validation scenarios** (`city_clear` `96.7 FPS`, `ocean_waves` `190.6 FPS`, `rainy_city` `82.5 FPS`, `wire_overlay` `153.1 FPS`, `rvt_pages` `111.8 FPS`, `debug_dropdown` `85.3 FPS`; **`ValErrors=0`**, **`ValWarnings=0`**).
 ```
 
 ---

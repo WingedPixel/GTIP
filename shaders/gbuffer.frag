@@ -640,17 +640,21 @@ void main() {
         float mapNz = sqrt(max(1.0 - dot(mapNxy, mapNxy), 0.04));
         vec3 mapN   = vec3(mapNxy, mapNz);
 
-        isSkinnedGlbAsset = (vAnimParams.w >= 2.5);
+        isSkinnedGlbAsset = (vAnimParams.w >= 0.5);
         if (isSkinnedGlbAsset) {
-            // Skinned GLB Animal (Quadruped=4.0, Bird/Bat=3.0, Fish=5.0):
+            // Skinned GLB Human (1.0/2.0/6.0) & Animal (Quadruped=4.0, Bird/Bat=3.0, Fish=5.0, Dragon=7/8, Kaiju=9):
             // Per-texel PBR maps drive roughness/metallic/AO cleanly while inBoneData drives GPU skinning!
             roughness = clamp(rawAsset.a, 0.05, 0.97);
             metallic  = clamp(rawNorm.b, 0.0, 0.98);
             emissive  = max(vPbrParams.z, 0.0);
-            ao        = clamp(vVertColor.a * rawNorm.a, 0.14, 1.0);
 
             bool isFurryAnimal = (vAlbedoTint.a > 1.5);
             bool applyCoatTint = (vAlbedoTint.a > 0.5 && (vAlbedoTint.a < 1.5 || vAlbedoTint.a > 2.5));
+            // For T-Pose Human GLBs, vertex alpha < 0.75 flags untinted accent materials (eyes, lips, belt,
+            // metallic buckles/badges, white undershirts & sneakers) while rawNorm.a supplies baked AO!
+            bool isHumanNoTintPart = (!isFurryAnimal && applyCoatTint && vVertColor.a < 0.75);
+            ao = clamp((isHumanNoTintPart ? 1.0 : vVertColor.a) * rawNorm.a, 0.14, 1.0);
+
             // Selective per-pixel fur mask: fur has rough matte dielectric texels (rough >= 0.58, metal < 0.15);
             // glossy eyes, wet noses, claws, hooves, antlers, beaks, collars & metal tags stay crisp non-fur PBR!
             float furMask = isFurryAnimal
@@ -658,7 +662,7 @@ void main() {
                           : 0.0;
 
             vec3 coatTint = vec3(1.0);
-            if (applyCoatTint) {
+            if (applyCoatTint && !isHumanNoTintPart) {
                 coatTint = isFurryAnimal ? mix(vec3(1.0), vAlbedoTint.rgb, furMask) : vAlbedoTint.rgb;
             }
             albedo = assetLin * vVertColor.rgb * coatTint;
@@ -692,10 +696,12 @@ void main() {
                 texNormal = mapN;
                 normalStrength = 1.0;
                 if (roughness < 0.08) {
-                    // Wet-gloss glowing reptilian dragon iris (Dragon_Eye: rough ~ 0.045) -> crisp corneal glint + subtle glow!
+                    // Wet-gloss corneal glint (human & dragon eyes); emissive reptilian glow ONLY on Dragons (w >= 6.5)!
                     coat = 0.94;
-                    float peakC = max(albedo.r, max(albedo.g, albedo.b));
-                    emissive = max(emissive, 2.2 * smoothstep(0.12, 0.65, peakC));
+                    if (vAnimParams.w >= 6.5) {
+                        float peakC = max(albedo.r, max(albedo.g, albedo.b));
+                        emissive = max(emissive, 2.2 * smoothstep(0.12, 0.65, peakC));
+                    }
                 } else if (roughness < 0.24) {
                     // Glossy ivory dragon fangs / wet noses
                     coat = 0.36;

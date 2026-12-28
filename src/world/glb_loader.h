@@ -26,7 +26,8 @@ enum class GlbRigMode : uint8_t {
     Quadruped = 1, // Mode 4: legs (1..4), head/neck (5), tail (6) from glTF node names
     Bird = 2,      // Mode 3: wings (1..2), head/neck (3), body/tail (0) from glTF node names
     Fish = 3,      // Mode 5: smooth head-to-tail swimming undulation weights along -Z
-    Dragon = 4     // Mode 7: Tri-mode Land/Sea/Air dragon (legs 1..4, head 5, tail 6, wings 7..8 synchronized w/ translucent membranes!)
+    Dragon = 4,    // Mode 7: Tri-mode Land/Sea/Air dragon (legs 1..4, head 5, tail 6, wings 7..8 synchronized w/ translucent membranes!)
+    Human = 5      // Mode 1/2/6: Canonical 11-bone T-Pose human dual-bone smooth skinning (bones 0..10)!
 };
 
 struct GlbVehicleOverrideInfo {
