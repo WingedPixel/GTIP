@@ -1226,6 +1226,23 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR /*lp
            std::to_string(city.roadNodes().size()) + " road nodes, " +
            std::to_string(city.dockSpawns().size()) + " harbor docks, " +
            std::to_string(city.automaticDoors().size()) + " automatic sliding doors.");
+    if (city.dragonCave().valid) {
+        const auto& dc = city.dragonCave();
+        logApp("Fire Dragon Cave: pos=(" + std::to_string(dc.dragonSpawnPos.x) + "," +
+               std::to_string(dc.dragonSpawnPos.y) + "," + std::to_string(dc.dragonSpawnPos.z) + ") yaw=" + std::to_string(dc.yaw));
+    }
+    if (city.waterDragonCave().valid) {
+        const auto& wc = city.waterDragonCave();
+        logApp("Water Dragon Sea Grotto: pos=(" + std::to_string(wc.dragonSpawnPos.x) + "," +
+               std::to_string(wc.dragonSpawnPos.y) + "," + std::to_string(wc.dragonSpawnPos.z) + ") yaw=" + std::to_string(wc.yaw));
+    }
+    for (const auto& sp : city.animalSpawns()) {
+        if (sp.species == gtip::AnimalSpecies::Tiger) {
+            logApp("Forest Tiger #0: pos=(" + std::to_string(sp.pos.x) + "," +
+                   std::to_string(sp.pos.y) + "," + std::to_string(sp.pos.z) + ")");
+            break;
+        }
+    }
 
     gtip::AudioEngine audio;
     const bool audioOk = (!headless) && audio.init();

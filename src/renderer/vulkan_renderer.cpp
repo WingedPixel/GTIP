@@ -746,6 +746,7 @@ struct VulkanRenderer::Impl {
     VkPipeline pipeVolumetricSkyFog = VK_NULL_HANDLE;
     VkPipeline pipeWater = VK_NULL_HANDLE;
     VkPipeline pipeDoorGlass = VK_NULL_HANDLE;
+    VkPipeline pipeDragonWing = VK_NULL_HANDLE;
     VkPipeline pipeParticles = VK_NULL_HANDLE;
     VkPipeline pipeTaa = VK_NULL_HANDLE;
     VkPipeline pipeBloomDown = VK_NULL_HANDLE;
@@ -3565,6 +3566,21 @@ struct VulkanRenderer::Impl {
             d.blendMode = GraphicsPipeDesc::BlendMode::Alpha;
             if (!createGraphicsPipeline(d, pipeDoorGlass)) return false;
         }
+        // 7a2. Backlit Translucent Dragon Wing Membranes (Rendered AFTER TAA onto taaHistory B10G11R11!)
+        {
+            GraphicsPipeDesc d;
+            d.vertName = "dragon_wing.vert";
+            d.fragName = "dragon_wing.frag";
+            d.layout = layoutSet0Push;
+            d.colorFormats = {VK_FORMAT_B10G11R11_UFLOAT_PACK32};
+            d.depthFormat = VK_FORMAT_D32_SFLOAT;
+            d.depthTest = true;
+            d.depthWrite = false;
+            d.cullMode = VK_CULL_MODE_NONE;
+            d.vertexMode = GraphicsPipeDesc::VertexMode::Mesh3D;
+            d.blendMode = GraphicsPipeDesc::BlendMode::Alpha;
+            if (!createGraphicsPipeline(d, pipeDragonWing)) return false;
+        }
         // 7b. HDR Billboard Particles (Rendered AFTER TAA onto taaHistory B10G11R11!)
         {
             GraphicsPipeDesc d;
@@ -3690,6 +3706,7 @@ struct VulkanRenderer::Impl {
         killP(pipeVolumetricSkyFog);
         killP(pipeWater);
         killP(pipeDoorGlass);
+        killP(pipeDragonWing);
         killP(pipeParticles);
         killP(pipeTaa);
         killP(pipeBloomDown);
@@ -6464,7 +6481,9 @@ struct VulkanRenderer::Impl {
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeProbeCapture);
             for (uint32_t m = 0; m < static_cast<uint32_t>(MeshID::Count); ++m) {
                 if (m == static_cast<uint32_t>(MeshID::WaterGrid) ||
-                    m == static_cast<uint32_t>(MeshID::SlidingDoorGlass)) continue;
+                    m == static_cast<uint32_t>(MeshID::SlidingDoorGlass) ||
+                    m == static_cast<uint32_t>(MeshID::DragonWingMembrane) ||
+                    m == static_cast<uint32_t>(MeshID::WaterDragonWingMembrane)) continue;
                 if (meshBounds[m].radius < 1.8f) continue;
                 const uint32_t cnt = bucketAllCount[m];
                 if (cnt == 0 || meshSlices[m].indexCount == 0) continue;
@@ -6821,7 +6840,9 @@ struct VulkanRenderer::Impl {
             // 3b. Frustum-Culled Instanced City, Buildings, Roads, Vehicles, Characters & Props -> G-Buffer
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeGBuffer);
             for (uint32_t m = 0; m < static_cast<uint32_t>(MeshID::Count); ++m) {
-                if (m == static_cast<uint32_t>(MeshID::SlidingDoorGlass)) continue;
+                if (m == static_cast<uint32_t>(MeshID::SlidingDoorGlass) ||
+                    m == static_cast<uint32_t>(MeshID::DragonWingMembrane) ||
+                    m == static_cast<uint32_t>(MeshID::WaterDragonWingMembrane)) continue;
                 if (bucketCamCount[m] == 0 || meshSlices[m].indexCount == 0) continue;
                 PushDraw p{};
                 p.instanceOffset = bucketOffset[m];
@@ -6846,6 +6867,7 @@ struct VulkanRenderer::Impl {
                     float density = 48.0f;
                     switch (mid) {
                         case MeshID::AnimalLion:     furLenM = 0.125f; density = 36.0f; break;
+                        case MeshID::AnimalTiger:    furLenM = 0.068f; density = 58.0f; break;
                         case MeshID::AnimalBear:     furLenM = 0.135f; density = 34.0f; break;
                         case MeshID::AnimalSloth:    furLenM = 0.115f; density = 42.0f; break;
                         case MeshID::AnimalSquirrel: furLenM = 0.044f; density = 78.0f; break;
@@ -7236,9 +7258,14 @@ struct VulkanRenderer::Impl {
         // PASS 9: Graphics — Translucent Architectural Sliding Door Glass + HDR Billboard Particles
         //         Rendered AFTER TAA onto taaHistory[taaCurr] (zero TAA ghosting, true see-through glass!)
         // --------------------------------------------------------------------
-        const uint32_t doorGlassMeshIdx = static_cast<uint32_t>(MeshID::SlidingDoorGlass);
-        const uint32_t doorGlassCount   = (meshSlices[doorGlassMeshIdx].indexCount > 0) ? bucketCamCount[doorGlassMeshIdx] : 0u;
-        if (doorGlassCount > 0 || particleCount > 0) {
+        const uint32_t doorGlassMeshIdx   = static_cast<uint32_t>(MeshID::SlidingDoorGlass);
+        const uint32_t doorGlassCount     = (meshSlices[doorGlassMeshIdx].indexCount > 0) ? bucketCamCount[doorGlassMeshIdx] : 0u;
+        const uint32_t fireMemMeshIdx     = static_cast<uint32_t>(MeshID::DragonWingMembrane);
+        const uint32_t fireMemCount       = (meshSlices[fireMemMeshIdx].indexCount > 0) ? bucketCamCount[fireMemMeshIdx] : 0u;
+        const uint32_t waterMemMeshIdx    = static_cast<uint32_t>(MeshID::WaterDragonWingMembrane);
+        const uint32_t waterMemCount      = (meshSlices[waterMemMeshIdx].indexCount > 0) ? bucketCamCount[waterMemMeshIdx] : 0u;
+        const uint32_t dragonMemTotal     = fireMemCount + waterMemCount;
+        if (doorGlassCount > 0 || dragonMemTotal > 0 || particleCount > 0) {
             VkImageMemoryBarrier2 partPre[2] = {
                 makeImageBarrier(taaHistory[taaCurr], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                                  VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
@@ -7284,6 +7311,26 @@ struct VulkanRenderer::Impl {
                 vkCmdPushConstants(cmd, layoutSet0Push, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &dg);
                 vkCmdDrawIndexed(cmd, meshSlices[doorGlassMeshIdx].indexCount, doorGlassCount,
                                  meshSlices[doorGlassMeshIdx].firstIndex, meshSlices[doorGlassMeshIdx].vertexOffset, 0);
+            }
+
+            if (dragonMemTotal > 0 && pipeDragonWing != VK_NULL_HANDLE) {
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeDragonWing);
+                vkCmdBindVertexBuffers(cmd, 0, 1, &vertexBuffer.buffer, &vbOffset);
+                vkCmdBindIndexBuffer(cmd, indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
+                if (fireMemCount > 0) {
+                    PushDraw dw{};
+                    dw.instanceOffset = bucketOffset[fireMemMeshIdx];
+                    vkCmdPushConstants(cmd, layoutSet0Push, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &dw);
+                    vkCmdDrawIndexed(cmd, meshSlices[fireMemMeshIdx].indexCount, fireMemCount,
+                                     meshSlices[fireMemMeshIdx].firstIndex, meshSlices[fireMemMeshIdx].vertexOffset, 0);
+                }
+                if (waterMemCount > 0) {
+                    PushDraw dw{};
+                    dw.instanceOffset = bucketOffset[waterMemMeshIdx];
+                    vkCmdPushConstants(cmd, layoutSet0Push, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &dw);
+                    vkCmdDrawIndexed(cmd, meshSlices[waterMemMeshIdx].indexCount, waterMemCount,
+                                     meshSlices[waterMemMeshIdx].firstIndex, meshSlices[waterMemMeshIdx].vertexOffset, 0);
+                }
             }
 
             if (particleCount > 0) {

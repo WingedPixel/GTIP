@@ -505,6 +505,84 @@ void applyHumanSkinning(inout vec3 pos, inout vec3 nrm, vec4 boneData, vec4 anim
         return;
     }
 
+    // Mode 7 (animParams.w >= 6.5): Tri-Mode Articulated Dragon Skinning (Land Walk / Sea Swim / Air Flight!)
+    //   Shared IDENTICALLY between opaque dragon body+bones AND translucent wing membranes for ZERO seam gaps!
+    //   boneData: x=part (0=Torso, 1..4=Legs, 5=Head, 6=Tail, 7=WingL, 8=WingR), y=pivY, z=pivZ, w=weight (0..1)
+    //   animParams: x=phase, y=amp (stride/swim/flap), z=modeBlend (0=Land, 1=Sea, 2=Air), w=7.0
+    if (animParams.w >= 6.5) {
+        int part      = int(boneData.x + 0.5);
+        float pivotY  = boneData.y;
+        float pivotZ  = boneData.z;
+        float w       = clamp(boneData.w, 0.0, 1.0);
+        float phase   = animParams.x;
+        float amp     = clamp(animParams.y, 0.0, 1.45);
+        float modeB   = clamp(animParams.z, 0.0, 2.0);
+        float wLand   = clamp(1.0 - modeB, 0.0, 1.0);
+        float wAir    = clamp(modeB - 1.0, 0.0, 1.0);
+        float wSea    = clamp(1.0 - abs(modeB - 1.0), 0.0, 1.0);
+
+        if (w > 0.001) {
+            if (part >= 1 && part <= 4) {
+                // Legs: Land quadruped stride <-> Sea swimming paddle tuck <-> Air streamlined flight tuck!
+                float diagSign = (part == 1 || part == 4) ? 1.0 : -1.0;
+                float landAng  = sin(phase) * 0.42 * amp * diagSign;
+                float seaAng   = -0.68 + sin(phase * 1.45 + diagSign * 1.2) * 0.18 * max(amp, 0.35);
+                float airAng   = -0.82 + sin(phase * 0.5) * 0.05;
+                float legAng   = (landAng * wLand + seaAng * wSea + airAng * wAir) * w;
+                vec3 pivot     = vec3(pos.x, pivotY, pivotZ);
+                pos = rotXAround(pos, pivot, legAng);
+                nrm = normalize(rotXDir(nrm, legAng));
+            } else if (part == 5) {
+                // Head & Neck: majestic breathing sway, aquatic weaving, aerodynamic flight alignment
+                vec3 pivot   = vec3(0.0, pivotY, pivotZ);
+                float nod    = (sin(phase * 0.7) * 0.06 * wLand
+                             + sin(phase * 1.35) * 0.08 * wSea
+                             + sin(phase) * 0.07 * max(amp, 0.3) * wAir) * w;
+                float yawSw  = (sin(phase * 0.5) * 0.08 * wLand
+                             - sin(phase * 1.45) * 0.22 * max(amp, 0.4) * wSea
+                             + sin(phase * 0.4) * 0.05 * wAir) * w;
+                pos = rotYAround(rotXAround(pos, pivot, nod), pivot, yawSw);
+                nrm = normalize(rotYDir(rotXDir(nrm, nod), yawSw));
+            } else if (part == 6) {
+                // Tail: gentle land whip <-> powerful serpentine Sea swimming undulation <-> Air rudder wave!
+                vec3 pivot = vec3(0.0, pivotY, pivotZ);
+                float tailDist = max(pivotZ - pos.z, 0.0);
+                float landSw = sin(phase * 0.65 - tailDist * 0.25) * 0.18 * (0.35 + 0.65 * amp);
+                float seaSw  = sin(phase * 1.55 - tailDist * 0.42) * 0.58 * max(amp, 0.45);
+                float airSw  = sin(phase * 0.85 - tailDist * 0.30) * 0.20 * max(amp, 0.35);
+                float tailYaw = (landSw * wLand + seaSw * wSea + airSw * wAir) * w;
+                float tailPitch = (sin(phase) * 0.12 * max(amp, 0.3) * wAir - 0.08 * wSea) * w;
+                pos = rotXAround(rotYAround(pos, pivot, tailYaw), pivot, tailPitch);
+                nrm = normalize(rotXDir(rotYDir(nrm, tailYaw), tailPitch));
+            } else if (part == 7 || part == 8) {
+                // Wings (identical for opaque Wing_L/R AND translucent Wing_L/R_Membrane!):
+                //   Land = folded & swept heroically back; Sea = streamlined hydrofoil tuck; Air = deep flapping!
+                float side = (part == 7) ? -1.0 : 1.0;
+                vec3 shoulder = vec3(side * 1.50, pivotY, pivotZ);
+
+                float airAmp    = max(amp, 0.32);
+                float flapAir   = sin(phase) * 0.56 * airAmp + sin(phase - 0.62) * 0.22 * airAmp * w;
+                float flapLand  = 0.36 + sin(phase * 0.45) * 0.05;
+                float flapSea   = -0.22 + sin(phase * 1.35) * 0.08 * max(amp, 0.35);
+                float rollAng   = side * (flapLand * wLand + flapSea * wSea + flapAir * wAir) * w;
+
+                float sweepLand = -side * (0.48 + 0.06 * sin(phase * 0.45));
+                float sweepSea  = -side * (0.86 + 0.08 * cos(phase * 1.35));
+                float sweepAir  = -side * (0.06 - cos(phase) * 0.14 * airAmp);
+                float sweepAng  = (sweepLand * wLand + sweepSea * wSea + sweepAir * wAir) * w;
+
+                pos = rotYAround(rotZAround(pos, shoulder, rollAng), shoulder, sweepAng);
+                nrm = normalize(rotYDir(rotZDir(nrm, rollAng), sweepAng));
+            }
+        }
+        // Subtle serpentine lateral body wave in Sea mode (affects whole torso smoothly!)
+        if (wSea > 0.01) {
+            float bodyWave = sin(phase * 1.55 + pos.z * 0.38) * 0.24 * max(amp, 0.4) * wSea;
+            pos.x += bodyWave;
+        }
+        return;
+    }
+
     // Mode 6 (animParams.w >= 5.5): Prone Human Swimming Animation (Freestyle Arm Strokes + Flutter Kick!)
     if (animParams.w >= 5.5) {
         int boneId = int(boneData.x + 0.5);

@@ -23,7 +23,7 @@
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
 > **Token Measurement Note**: Exact per-turn API token counts (`input_tokens` uncached, `cache_read_tokens` prompt-cached, and `output_tokens` including reasoning & tool calls) are parsed directly from Antigravity's `transcript.jsonl` logs for the main coordinator and all spawned subagents via `tools/prompt_tokens.py`.
-> **Cumulative Exact API Usage (99 logged turns + 40 subagents, 2,888 API turns)**: **`755,041,713`** input (`28,238,616` uncached + `726,803,097` cached) / **`5,346,531`** output / **`760,388,244`** total tokens (Main coordinator: `671,827,686` in / `3,593,344` out; Subagents: `83,214,027` in / `1,753,187` out).
+> **Cumulative Exact API Usage (100 logged turns + 43 subagents, 2,995 API turns)**: **`780,725,664`** input (`29,267,308` uncached + `751,458,356` cached) / **`5,480,225`** output / **`786,205,889`** total tokens (Main coordinator: `697,454,599` in / `3,722,646` out; Subagents: `83,271,065` in / `1,757,579` out).
 
 ---
 
@@ -3275,7 +3275,7 @@ Inspected `bug_reports/bug_20261228_113255` and fixed the root causes of the mes
 - **Duration**: `~41m 47s` (Rebalanced wanted heat thresholds, minor crime heat gains, 3-star pursuit gate, calmer cruiser/boat/foot-cop pursuit & fire rates, 4-star police helicopter scramble, and 11s evasion timer in `src/game/game_world.cpp`; relinked Release x64 cleanly after user closed `GTIP.exe` and passed 6/6 headless Vulkan 1.4 validation scenarios)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `92 chars` / `17 words` (`~23 est. input tokens`) + follow-up `relink` (`6 chars` / `1 word`)
-- **Exact API Tokens**: `8,866,865` input (`67,767` uncached + `8,799,098` cached) / `18,945` output (`8,885,810` total across `18` API turns; incl. 1 continuation turn)
+- **Exact API Tokens**: `11,409,755` input (`79,023` uncached + `11,330,732` cached) / `20,360` output (`11,430,115` total across `23` API turns; incl. 1 continuation turn)
 
 #### Exact Prompt
 ```text
@@ -3301,6 +3301,51 @@ Rebalanced the police and wanted system in `src/game/game_world.cpp` so police s
 ### Verification
 - Relinked Release x64 `GTIP.exe` (`0` warnings, `0` errors).
 - Passed **6/6 headless Vulkan 1.4 validation scenarios** (`city_clear` `141.0 FPS`, `ocean_waves` `208.3 FPS`, `rainy_city` `128.1 FPS`, `wire_overlay` `175.0 FPS`, `rvt_pages` `142.2 FPS`, `debug_dropdown` `137.3 FPS`; **`ValErrors=0`**, **`ValWarnings=0`**).
+```
+
+---
+
+### Prompt #93 — Image-Based AI-Modeled Multi-Material Fire & Water Dragons (Translucent Backlit Wing Membranes), Coastal Water Dragon Cave w/ Lightning, Tri-Mode Land/Sea/Air Riding & Rideable Forest Bengal Tigers
+- **Timestamp (Start)**: `2026-12-28T12:59:35-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-28T13:26:00-05:00`
+- **Duration**: `~26m 25s` (Generated 3 studio reference photos via parallel `image-generator` subagents; reconstructed and AI-painted all 3 models offline via local Hunyuan3D-2 on RTX 3060; finalized 5-material Fire & Water Dragons (`Dragon_Skin`, `Dragon_Eye`, `Dragon_Tooth`, `Dragon_Claw`, separated aligned translucent `Dragon_WingMembrane`) and Royal Bengal Tiger in Blender 5.3.1 with packed `.blend` sources & 4-angle + close-up EEVEE verification; built post-TAA backlit translucent wing membrane pipeline `pipeDragonWing` (`shaders/dragon_wing.vert`/`.frag`) + Mode-7 tri-mode Land/Sea/Air dragon GPU skinning (`shaders/common.glsl`, `src/world/glb_loader.cpp`); carved Coastal Water Dragon Sea Grotto w/ crackling 3D forked lightning bolts & chain-lightning breath + 6 rideable 24-shell-fur Forest Bengal Tigers; rebuilt 53 shaders + Release x64, visually verified live Vulkan close-ups of all 3 assets, and passed 6/6 headless Vulkan 1.4 validation scenarios)
+- **Model**: Gemini Neon (High) (+ 3 `image-generator` subagents)
+- **Prompt Size**: `370 chars` / `68 words` (`~93 est. input tokens`)
+- **Exact API Tokens**: `23,141,061` input (`1,017,436` uncached + `22,123,625` cached) / `132,279` output (`23,273,340` total across `102` API turns; incl. `3` subagent(s): `57,038` in / `4,392` out)
+
+#### Exact Prompt
+```text
+make the dragons more realistic using image based AI modelling. make them have multiple materials like eye, skin, tooth, claw and make the wing membranes translucent.  add tigers to the forest that you can ride. add a second dragon cave near the water with a ridable water dragon that shoots lightning.  allow the dragons to also be ridable on land, sea and air with appropriate animations.
+```
+
+#### Assistant Response
+```text
+Upgraded GTIP with image-based AI-modeled multi-material Fire & Water Dragons featuring physically backlit translucent wing membranes, a second coastal Water Dragon Sea Grotto with crackling lightning attacks, seamless tri-mode Land/Sea/Air dragon riding & GPU animations, and rideable Royal Bengal Tigers roaming Whispering Pines Forest. Rebuilt all 53 GLSL 460 shaders + Release x64 `GTIP.exe` (`0` warnings, `0` errors), visually verified both Blender 5.3.1 renders and live Vulkan 1.4 close-ups, passed **6/6 headless Vulkan 1.4 validation scenarios** (`ValErrors=0`, `ValWarnings=0`), logged exact API tokens in `PROMPT.md`, and pushed to `origin main`.
+
+### 1. Image-Based AI Modeling & Multi-Material Blender 5.3.1 Assets (`tools/blender/finalize_dragons_and_tiger.py`, `assets/models/`, `assets/models/source/`)
+- Generated 3 seamless studio reference photos (Fire Dragon, Sea Water Dragon, Royal Bengal Tiger) and reconstructed + AI-painted all 3 meshes locally with **Hunyuan3D-2** (`hunyuan3d-dit-v2-0` + `hunyuan3d-paint-v2-0-turbo`, `14,000` tris/dragon, `10,000` tris/tiger).
+- Finalized **Fire Dragon** (`dragon_fire.glb`, `dragon_fire_membranes.glb`, `source/dragon_fire.blend`) and **Water Dragon** (`dragon_water.glb`, `dragon_water_membranes.glb`, `source/dragon_water.blend`) in Blender 5.3.1 with **5 distinct named PBR materials**:
+  - `Dragon_Skin` (photographic Hunyuan3D-Paint scales + Sobel scale bump Normal + satin scaly ORM),
+  - `Dragon_Eye` (recessed wet-gloss `rough=0.045` reptilian vertical-slit iris with amber/cyan corneal glint & subtle glow in `gbuffer.frag`),
+  - `Dragon_Tooth` (curved glossy ivory enamel fangs seated cleanly along upper & lower jaws),
+  - `Dragon_Claw` (curved dark keratin talons seated on all four feet),
+  - `Dragon_WingMembrane` (BVH-thickness + color-extracted thin outer wing web exported as a separate synchronized translucent `.glb` mesh).
+- Finalized **Royal Bengal Tiger** (`animal_tiger.glb`, `source/animal_tiger.blend`) with photographic striped coat, 7 anatomical rig nodes, and 24/12/6-shell clumped volumetric fur (`models.cfg`: `isFurry=0.92`).
+
+### 2. Backlit Translucent Wing Membranes & Tri-Mode Dragon Skinning (`shaders/dragon_wing.vert`, `shaders/dragon_wing.frag`, `shaders/common.glsl`, `shaders/gbuffer.frag`, `src/world/glb_loader.cpp`, `src/renderer/vulkan_renderer.cpp`)
+- Added **`pipeDragonWing`** post-TAA alpha-blended translucent wing-membrane rendering pass (`depthTest=true`, `depthWrite=false`, `cullMode=NONE`) right alongside `pipeDoorGlass`, featuring backlit subsurface sun scattering, thin-skin vs thick-vein variable translucency, and Fire/Lightning vein energy pulses.
+- Added **`GlbRigMode::Dragon`** (`Mode 7` in `shaders/common.glsl`) sharing deterministic shoulder pivots & span weights bit-identically between opaque wing arms and translucent wing membranes for zero seam gaps across **Land** (quadruped stride + heroically folded wings), **Sea** (serpentine tail & torso swimming undulation + streamlined hydrofoil wings), and **Air** (deep rhythmic wingbeats + tucked legs).
+
+### 3. Coastal Water Dragon Sea Grotto, Lightning Attacks, Tri-Mode Riding & Rideable Forest Tigers (`src/world/city.h`, `src/world/city.cpp`, `src/game/game_world.h`, `src/game/game_world.cpp`)
+- **Coastal Water Dragon Sea Grotto**: Carved a second 34m×19m×34m dragon cavern right along the South Coast oceanfront (`x = 248`, `z ≈ 626`) with glowing aquamarine sea-crystal beacons, coastal bats, minimap marker, and an unobstructed beachfront apron leading directly into open sea.
+- **Lightning Attacks**: Riding the Water Dragon lets you fire high-velocity crackling **Lightning Bolts** (`LMB`, `Projectile::kind == 6`) with 3D forked electric arcs (`m_laserBeams`) & EMP shockwaves + thunder audio, and unleash continuous **Chain-Lightning Breath** (`RMB`).
+- **Tri-Mode Land / Sea / Air Dragon Riding**: Both Fire and Water Dragons seamlessly walk/sprint on land, swim across the FFT ocean with foamy wakes & spray (`m_boatWakeData`), and launch/breach into full soaring flight (`[Space]`) or touch back down cleanly on terrain or water.
+- **Rideable Forest Bengal Tigers**: Spawned **6 Royal Bengal Tigers** patrolling Whispering Pines Forest with spatial big-cat roars, `[F]` riding (`26.5 m/s` predator sprint), and `[Space]` ferocious pounce leaps that smash fences & props.
+
+### 4. Verification & Vulkan 1.4 Validation
+- Compiled all **53/53 GLSL 460 shaders** + Release x64 `GTIP.exe` (`0` warnings, `0` errors); loaded `1024×1024×55` GLB Full-PBR `Texture2DArray`s cleanly.
+- Visually verified live Vulkan 1.4 close-ups of the Fire Dragon (`117 FPS`), Water Dragon & Coastal Sea Grotto (`110 FPS`), and Forest Bengal Tiger (`115 FPS`), plus Blender 4-angle & head close-up EEVEE sheets.
+- Passed **6/6 headless Vulkan 1.4 validation scenarios** (`city_clear` `90.6 FPS`, `ocean_waves` `213.3 FPS`, `rainy_city` `125.3 FPS`, `wire_overlay` `180.2 FPS`, `rvt_pages` `148.8 FPS`, `debug_dropdown` `144.1 FPS`; **`ValErrors=0`**, **`ValWarnings=0`**).
 ```
 
 ---

@@ -8003,6 +8003,10 @@ std::vector<MeshData> MeshGenerator::generateAllMeshes() {
     meshes[size_t(MeshID::DinoTRex)]             = buildAnimalElephant();
     meshes[size_t(MeshID::DinoTriceratops)]      = buildAnimalElephant();
     meshes[size_t(MeshID::DinoBrachiosaurus)]    = buildAnimalGiraffe();
+    meshes[size_t(MeshID::AnimalTiger)]          = buildAnimalLion();
+    meshes[size_t(MeshID::WaterDragonBody)]      = buildDragonBody();
+    meshes[size_t(MeshID::DragonWingMembrane)]   = buildDragonWing(false);
+    meshes[size_t(MeshID::WaterDragonWingMembrane)] = buildDragonWing(true);
     meshes[size_t(MeshID::WaterGrid)]            = buildWaterGrid();
     meshes[size_t(MeshID::TerrainPatch)]      = buildTerrainPatch();
     meshes[size_t(MeshID::DecalCube)]         = buildDecalCube();

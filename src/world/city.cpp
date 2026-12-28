@@ -2555,6 +2555,7 @@ void CityWorld::generate(uint32_t seed) {
     m_zooRanger = ZooRangerInfo{};
     m_seaCaves.clear();
     m_dragonCave = DragonCaveInfo{};
+    m_waterDragonCave = DragonCaveInfo{};
     m_coralReefZones.clear();
     m_undergroundBase = UndergroundBaseInfo{};
     m_school = SchoolInfo{};
@@ -3869,6 +3870,44 @@ void CityWorld::generate(uint32_t seed) {
     }
 
     {
+        // 5b. Coastal Water Dragon Sea Grotto right on the South Coast waterfront at x = 248!
+        //     Wide 34m x 19m x 34m oceanic cliff grotto opening directly onto the sandy shoreline & open sea!
+        const float wdCx = 248.0f;
+        float zShore = 626.0f;
+        for (float zTest = 490.0f; zTest <= 730.0f; zTest += 1.0f) {
+            if (sampleHeightGridBilinear(m_heightmap, wdCx, zTest) <= 0.15f) {
+                zShore = zTest;
+                break;
+            }
+        }
+        float zL = zShore, zR = zShore;
+        for (float zTest = 490.0f; zTest <= 730.0f; zTest += 1.0f) {
+            if (sampleHeightGridBilinear(m_heightmap, wdCx - 12.0f, zTest) <= 0.15f) { zL = zTest; break; }
+        }
+        for (float zTest = 490.0f; zTest <= 730.0f; zTest += 1.0f) {
+            if (sampleHeightGridBilinear(m_heightmap, wdCx + 12.0f, zTest) <= 0.15f) { zR = zTest; break; }
+        }
+        const float wdYaw = clampf(std::atan2(-(zR - zL), 24.0f), -0.42f, 0.42f);
+        const float wdCz  = zShore - 23.0f;
+        const float wdPadY = 1.90f;
+
+        // Carve wide cavern floor + gently sloping beachfront tide-apron straight into the ocean!
+        m_carvedPads.push_back(BuildingPad{wdCx, wdCz, 18.0f, 18.0f, wdYaw, wdPadY, 12.0f, kBiomeSand});
+        const float apronX = wdCx + std::sin(wdYaw) * 18.5f;
+        const float apronZ = wdCz + std::cos(wdYaw) * 18.5f;
+        m_carvedPads.push_back(BuildingPad{apronX, apronZ, 13.5f, 9.0f, wdYaw, 1.05f, 10.0f, kBiomeSand});
+
+        m_waterDragonCave.valid          = true;
+        m_waterDragonCave.center         = {wdCx, wdPadY, wdCz};
+        m_waterDragonCave.mouthPos       = {wdCx + std::sin(wdYaw) * 17.0f, wdPadY, wdCz + std::cos(wdYaw) * 17.0f};
+        m_waterDragonCave.dragonSpawnPos = {wdCx + std::sin(wdYaw) * 3.0f, wdPadY + 0.17f, wdCz + std::cos(wdYaw) * 3.0f};
+        m_waterDragonCave.floorY         = wdPadY;
+        m_waterDragonCave.yaw            = wdYaw;
+        m_waterDragonCave.halfW          = 17.0f;
+        m_waterDragonCave.halfD          = 17.0f;
+    }
+
+    {
         // 6. Secluded Back-Forest Dinosaur Sanctuary ("DINO ZOO") at (-24, -600) — right at the very back
         //    of Whispering Pines Forest where Northern Summit Trail & Pine Valley Connector meet!
         const float dzCx = -24.0f;
@@ -4245,8 +4284,10 @@ void CityWorld::generate(uint32_t seed) {
                               std::abs(xTest - m_dragonCave.center.x) < 25.0f &&
                               zTest > (m_dragonCave.center.z - 24.0f) &&
                               zTest < (m_dragonCave.center.z + 56.0f);
+            bool nearWaterDragon = m_waterDragonCave.valid &&
+                                   distanceSqXZ({xTest, 0.0f, zTest}, m_waterDragonCave.center) < 34.0f * 34.0f;
             bool inDinoZoo = (xTest > -82.0f && xTest < 34.0f && zTest > -646.0f && zTest < -552.0f);
-            return nearDragon || inDinoZoo;
+            return nearDragon || nearWaterDragon || inDinoZoo;
         };
         if (inDragonClearing(px, pz)) continue;
 
@@ -5006,6 +5047,32 @@ void CityWorld::generate(uint32_t seed) {
             (sp == AnimalSpecies::Bear) ? rng.range(0.95f, 1.22f) : rng.range(0.92f, 1.14f),
             rng.range(0.0f, TWO_PI)
         });
+    }
+
+    // Spawn 6 Rideable Royal Bengal Tigers prowling Whispering Pines Forest!
+    {
+        const std::array<Vec2, 6> tigerLairs = {{
+            {-168.0f, -392.0f}, // Near Whispering Pines forest trail West of Fire Dragon Cave
+            { -62.0f, -424.0f}, // Pine Valley clearing East of Fire Dragon Cave
+            {-255.0f, -456.0f}, // Deep Northwest Pine Ridge
+            {  84.0f, -438.0f}, // Northeast Whispering Pines Grove
+            {-442.0f, -340.0f}, // Western Timberlands Forest
+            {-196.0f, -518.0f}  // Northern Summit Forest Trail
+        }};
+        for (size_t ti = 0; ti < tigerLairs.size(); ++ti) {
+            const float tx = tigerLairs[ti].x;
+            const float tz = tigerLairs[ti].y;
+            if (evaluateSolidLandSignedDist(tx, tz) < 22.0f) continue;
+            const float ty = getGroundHeight(tx, tz);
+            m_animalSpawns.push_back(AnimalSpawn{
+                AnimalSpecies::Tiger,
+                {tx, ty, tz},
+                {tx, ty, tz},
+                32.0f,
+                rng.range(1.02f, 1.16f),
+                rng.range(0.0f, TWO_PI)
+            });
+        }
     }
 
     // ------------------------------------------------------------------------
@@ -6215,6 +6282,54 @@ void CityWorld::generate(uint32_t seed) {
         }
     }
 
+    // Emit the Coastal Water Dragon Sea Grotto near the ocean surf with glowing aquamarine crystal beacons!
+    if (m_waterDragonCave.valid) {
+        const auto& wc = m_waterDragonCave;
+        const float cw = wc.halfW * 2.0f; // 34.0m wide
+        const float ch = 19.0f;           // 19.0m tall
+        const float cd = wc.halfD * 2.0f; // 34.0m deep
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::SeaCave,
+            Mat4::trs({wc.center.x, wc.floorY, wc.center.z}, wc.yaw, 0.0f, 0.0f, {cw, ch, cd}),
+            {0.44f, 0.56f, 0.64f}, MaterialType::FabricSkin, 0.88f, 0.08f, 0.0f, true
+        ));
+
+        int32_t wCaveColFirst = -1, wCaveColCount = 0;
+        addWalkInBuildingColliders(wc.center.x, wc.center.z, wc.floorY, cw, ch, cd, wc.yaw,
+                                   DistrictType::BeachCoast, MeshID::SeaCave, wCaveColFirst, wCaveColCount);
+
+        const float sinY = std::sin(wc.yaw);
+        const float cosY = std::cos(wc.yaw);
+        for (float side : {-1.0f, 1.0f}) {
+            // Glowing electric-cyan coastal crystal pillars flanking the sea grotto mouth
+            const float lx = side * 10.6f;
+            const float lz = wc.halfD + 3.2f;
+            const float bx = wc.center.x + lx * cosY + lz * sinY;
+            const float bz = wc.center.z - lx * sinY + lz * cosY;
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::CoasterPillar,
+                Mat4::trs({bx, wc.floorY, bz}, 0.0f, 0.0f, 0.0f, {1.10f, 2.4f, 1.10f}),
+                {0.20f, 0.34f, 0.42f}, MaterialType::Concrete, 0.72f, 0.14f, 0.0f, true
+            ));
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::TrafficSignalBulb,
+                Mat4::trs({bx, wc.floorY + 2.75f, bz}, 0.0f, 0.0f, 0.0f, Vec3(4.2f)),
+                {0.16f, 0.92f, 1.00f}, MaterialType::EmissiveNeon, 0.12f, 0.0f, 6.4f, false
+            ));
+            addCollider(AABB{{bx - 0.65f, wc.floorY - 1.0f, bz - 0.65f},
+                             {bx + 0.65f, wc.floorY + 2.9f, bz + 0.65f}}, DistrictType::BeachCoast, false);
+            // Luminous inner cavern sea-crystal lights illuminating the resting Water Dragon!
+            const float ix = side * (cw * 0.22f);
+            const float iz = cd * 0.06f;
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::TrafficSignalBulb,
+                Mat4::trs({wc.center.x + ix * cosY + iz * sinY, wc.floorY + ch * 0.36f, wc.center.z - ix * sinY + iz * cosY},
+                          0.0f, 0.0f, 0.0f, Vec3(2.8f)),
+                {0.18f, 0.88f, 1.00f}, MaterialType::EmissiveNeon, 0.14f, 0.0f, 5.8f, false
+            ));
+        }
+    }
+
     // ------------------------------------------------------------------------
     // PHASE 6D2: Lush Underwater Tropical Coral Reefs (South Beach, West Coast & Harbor Shoals!)
     // ------------------------------------------------------------------------
@@ -6320,6 +6435,10 @@ void CityWorld::generate(uint32_t seed) {
                 }
             }
 
+            if (m_waterDragonCave.valid &&
+                distanceSqXZ({bx, 0.0f, bestDryZ}, m_waterDragonCave.center) < 34.0f * 34.0f) {
+                return;
+            }
             BeachSpot spot;
             spot.umbrellaPos = {bx, bestDryY, bestDryZ};
             spot.swimPos     = {bx + rng.range(-2.4f, 2.4f), WATER_LEVEL, bestSwimZ};
@@ -6374,6 +6493,10 @@ void CityWorld::generate(uint32_t seed) {
             if (m_dragonCave.valid) {
                 if (distanceSqXZ({rx, 0.0f, rz}, m_dragonCave.mouthPos) < 16.0f * 16.0f) return true;
                 if (distanceSqXZ({rx, 0.0f, rz}, m_dragonCave.center) < 18.0f * 18.0f) return true;
+            }
+            if (m_waterDragonCave.valid) {
+                if (distanceSqXZ({rx, 0.0f, rz}, m_waterDragonCave.mouthPos) < 16.0f * 16.0f) return true;
+                if (distanceSqXZ({rx, 0.0f, rz}, m_waterDragonCave.center) < 19.0f * 19.0f) return true;
             }
             for (const auto& bs : m_beachSpots) {
                 if (distanceSqXZ({rx, 0.0f, rz}, bs.umbrellaPos) < 4.5f * 4.5f) return true;

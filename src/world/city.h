@@ -39,7 +39,8 @@ enum class AnimalSpecies : uint8_t {
     Sloth = 9,
     DinoTRex = 10,
     DinoTriceratops = 11,
-    DinoBrachiosaurus = 12
+    DinoBrachiosaurus = 12,
+    Tiger = 13
 };
 
 struct AnimalSpawn {
@@ -500,6 +501,7 @@ public:
     const ZooRangerInfo& zooRanger() const { return m_zooRanger; }
     const std::vector<SeaCaveInfo>& seaCaves() const { return m_seaCaves; }
     const DragonCaveInfo& dragonCave() const { return m_dragonCave; }
+    const DragonCaveInfo& waterDragonCave() const { return m_waterDragonCave; }
     const std::vector<CoralReefZone>& coralReefZones() const { return m_coralReefZones; }
     const UndergroundBaseInfo& undergroundBase() const { return m_undergroundBase; }
     const SchoolInfo& school() const { return m_school; }
@@ -540,6 +542,7 @@ private:
     ZooRangerInfo m_zooRanger;
     std::vector<SeaCaveInfo> m_seaCaves;
     DragonCaveInfo m_dragonCave;
+    DragonCaveInfo m_waterDragonCave;
     std::vector<CoralReefZone> m_coralReefZones;
     UndergroundBaseInfo m_undergroundBase;
     SchoolInfo m_school;

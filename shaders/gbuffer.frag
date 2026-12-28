@@ -688,11 +688,21 @@ void main() {
                     coat = 0.14 * (1.0 - roughness);
                 }
             } else {
-                // Non-fur animal parts (wrinkled elephant hide, penguin plumage, bird feathers, fish scales, eyes, noses, hooves, collars)
+                // Non-fur animal parts (wrinkled elephant hide, dragon scales/eyes/teeth/claws, bird feathers, fish scales)
                 texNormal = mapN;
                 normalStrength = 1.0;
-                // Organic subtle SSS wrap in outMaterial.a (gbufMatType = 7 FabricSkin); glossy eyes/noses stay crisp!
-                coat = (roughness < 0.24) ? 0.04 : 0.16;
+                if (roughness < 0.08) {
+                    // Wet-gloss glowing reptilian dragon iris (Dragon_Eye: rough ~ 0.045) -> crisp corneal glint + subtle glow!
+                    coat = 0.94;
+                    float peakC = max(albedo.r, max(albedo.g, albedo.b));
+                    emissive = max(emissive, 2.2 * smoothstep(0.12, 0.65, peakC));
+                } else if (roughness < 0.24) {
+                    // Glossy ivory dragon fangs / wet noses
+                    coat = 0.36;
+                } else {
+                    // Organic subtle SSS wrap in outMaterial.a (gbufMatType = 7 FabricSkin)
+                    coat = 0.16;
+                }
             }
         } else if (vAlbedoTint.a > 3.5) {
             // 100% Seamless World-Space Triplanar PBR + Ben Golus Whiteout Normal Mapping for Cliff Rocks & Talus!

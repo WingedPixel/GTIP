@@ -36,6 +36,7 @@ struct Vehicle {
     bool isJet = false;
     bool isHeli = false;
     bool isDragon = false;
+    bool isWaterDragon = false;
     bool sirenOn = false;
     bool playerControlled = false;
     bool occupiedByAI = true;
@@ -57,6 +58,11 @@ struct Vehicle {
     float rotorSpin = 0.0f;
     float wingFlapPhase = 0.0f;
     float prevWingFlapPhase = 0.0f;
+    float dragonModeBlend = 0.0f;     // Smoothly interpolated 0=Land, 1=Sea, 2=Air for Mode-7 tri-mode dragon skinning!
+    float prevDragonModeBlend = 0.0f;
+    float dragonAnimAmp = 0.0f;
+    float prevDragonAnimAmp = 0.0f;
+    uint8_t dragonMoveMode = 0;       // 0=Land, 1=Sea, 2=Air
     float fireBreathTimer = 0.0f;
     float cannonCooldown = 0.0f;
     int   missileSide = 0;
@@ -146,7 +152,7 @@ struct Projectile {
     float blastRadius = 0.0f;
     float yaw = 0.0f;
     float pitch = 0.0f;
-    uint8_t kind = 0; // 0=bullet, 1=RPG rocket, 2=120mm tank shell, 3=jet AGM missile, 4=helicopter bomb, 5=dragon fireball
+    uint8_t kind = 0; // 0=bullet, 1=RPG rocket, 2=120mm tank shell, 3=jet AGM missile, 4=helicopter bomb, 5=dragon fireball, 6=water dragon lightning bolt
     bool fromPlayer = true;
 };
 

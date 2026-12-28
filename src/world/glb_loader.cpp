@@ -798,7 +798,9 @@ bool meshIdFromName(const std::string& rawName, MeshID& outId) {
         {"cavebat", MeshID::CaveBat}, {"graveyardghost", MeshID::GraveyardGhost},
         {"slidingdoorpanel", MeshID::SlidingDoorPanel},
         {"cliffboulder", MeshID::CliffBoulder}, {"cliffdebriscluster", MeshID::CliffDebrisCluster},
-        {"dinotrex", MeshID::DinoTRex}, {"dinotriceratops", MeshID::DinoTriceratops}, {"dinobrachiosaurus", MeshID::DinoBrachiosaurus}
+        {"dinotrex", MeshID::DinoTRex}, {"dinotriceratops", MeshID::DinoTriceratops}, {"dinobrachiosaurus", MeshID::DinoBrachiosaurus},
+        {"animaltiger", MeshID::AnimalTiger}, {"waterdragonbody", MeshID::WaterDragonBody},
+        {"dragonwingmembrane", MeshID::DragonWingMembrane}, {"waterdragonwingmembrane", MeshID::WaterDragonWingMembrane}
     };
     auto it = kNames.find(key);
     if (it == kNames.end()) return false;
@@ -1735,12 +1737,23 @@ GlbLoadResult GlbLoader::loadGlbFile(const std::string& filePath,
 
             // C. Assign unified part IDs per welded vertex (priority: Body(0) wins shared seam ties,
             //    and hanging front-centerline elephant trunks are cleanly kept on Head(5), NEVER Leg_FL/FR!)
-            const int maxParts = (rigMode == GlbRigMode::Quadruped) ? 7 : 4;
+            const int maxParts = (rigMode == GlbRigMode::Dragon) ? 9
+                               : ((rigMode == GlbRigMode::Quadruped) ? 7 : 4);
             std::vector<int> weldPart(numWelds, -1);
             for (const auto& sp : nodeSpans) {
                 const std::string nm = toLowerCopy(sp.nodeName);
                 int pid = 0;
-                if (rigMode == GlbRigMode::Quadruped) {
+                if (rigMode == GlbRigMode::Dragon) {
+                    if      (startsWithAny(nm, {"wing_l"})) pid = 7;
+                    else if (startsWithAny(nm, {"wing_r"})) pid = 8;
+                    else if (startsWithAny(nm, {"leg_fl"})) pid = 1;
+                    else if (startsWithAny(nm, {"leg_fr"})) pid = 2;
+                    else if (startsWithAny(nm, {"leg_bl"})) pid = 3;
+                    else if (startsWithAny(nm, {"leg_br"})) pid = 4;
+                    else if (startsWithAny(nm, {"head", "neck", "jaw", "snout", "eye", "tooth", "horn"})) pid = 5;
+                    else if (startsWithAny(nm, {"tail"})) pid = 6;
+                    else pid = 0;
+                } else if (rigMode == GlbRigMode::Quadruped) {
                     if      (startsWithAny(nm, {"leg_fl", "flip_l"})) pid = 1;
                     else if (startsWithAny(nm, {"leg_fr", "flip_r"})) pid = 2;
                     else if (startsWithAny(nm, {"leg_bl", "foot_l"})) pid = 3;
@@ -1766,7 +1779,7 @@ GlbLoadResult GlbLoader::loadGlbFile(const std::string& filePath,
                 if (weldPart[w] < 0) weldPart[w] = 0;
             }
 
-            if (rigMode == GlbRigMode::Quadruped) {
+            if (rigMode == GlbRigMode::Quadruped || rigMode == GlbRigMode::Dragon) {
                 // Prevent hanging snouts / elephant trunk tips in front of front legs from being tagged as Leg_FL/FR!
                 for (size_t w = 0; w < numWelds; ++w) {
                     if (weldPart[w] == 1 || weldPart[w] == 2) {
@@ -1912,7 +1925,7 @@ GlbLoadResult GlbLoader::loadGlbFile(const std::string& filePath,
                     ? (seamSum[size_t(pid)] * (1.0f / static_cast<float>(seamCount[size_t(pid)])))
                     : Vec3{0.5f * (b.min.x + b.max.x), b.max.y, 0.5f * (b.min.z + b.max.z)};
 
-                if (rigMode == GlbRigMode::Quadruped) {
+                if (rigMode == GlbRigMode::Quadruped || rigMode == GlbRigMode::Dragon) {
                     if (pid >= 1 && pid <= 4) {
                         const float pivY = hasSeam ? seamCenter.y : (b.max.y - 0.04f * h);
                         const float pivZ = hasSeam ? seamCenter.z : (0.5f * (b.min.z + b.max.z));
@@ -1948,6 +1961,15 @@ GlbLoadResult GlbLoader::loadGlbFile(const std::string& filePath,
                             finalW = seamW * (0.35f + 0.65f * anatW);
                         }
                         weldBone[w] = {6.0f, pivY, pivZ, clampf(finalW, 0.0f, 1.0f)};
+                    } else if (rigMode == GlbRigMode::Dragon && (pid == 7 || pid == 8)) {
+                        // Deterministic shoulder pivot & span weight shared IDENTICALLY by opaque wing bones
+                        // AND separate translucent wing membranes (zero seam gap across Land/Sea/Air modes!)
+                        const float rootX = 1.50f;
+                        const float spanX = 5.40f;
+                        const float pivY  = 2.55f;
+                        const float pivZ  = 0.65f;
+                        const float finalW = smooth01((std::abs(p.x) - rootX) / spanX);
+                        weldBone[w] = {float(pid), pivY, pivZ, clampf(finalW, 0.0f, 1.0f)};
                     }
                 } else {
                     // GlbRigMode::Bird (Seagull, Cave Bat, Pigeon)
@@ -2098,6 +2120,7 @@ void GlbLoader::applyVehicleOverrides(std::vector<MeshData>& meshes, std::vector
                 if      (rl == "quadruped") rigMode = GlbRigMode::Quadruped;
                 else if (rl == "bird")      rigMode = GlbRigMode::Bird;
                 else if (rl == "fish")      rigMode = GlbRigMode::Fish;
+                else if (rl == "dragon")    rigMode = GlbRigMode::Dragon;
 
                 MeshID mid{};
                 if (!meshIdFromName(meshName, mid)) continue;
