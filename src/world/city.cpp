@@ -4799,42 +4799,48 @@ void CityWorld::generate(uint32_t seed) {
         auto emitZooEnclosure = [&](float ecx, float ecz, float ew, float ed, AnimalSpecies species, int count, float minScale, float maxScale) {
             float halfW = ew * 0.5f;
             float halfD = ed * 0.5f;
-            auto placeFenceSeg = [&](float fx, float fz, float yaw, float segLen) {
+            auto placeFenceSeg = [&](float fx, float fz, float yaw, float segLen) -> uint32_t {
                 float fy = getGroundHeight(fx, fz);
+                uint32_t instIdx = static_cast<uint32_t>(m_staticInstances.size());
                 m_staticInstances.push_back(makeStaticInst(
                     MeshID::ZooFence, Mat4::trs({fx, fy, fz}, yaw, 0.0f, 0.0f, {segLen, 1.0f, 1.0f}),
                     {0.86f, 0.78f, 0.64f}, MaterialType::WoodMetal, 0.68f, 0.22f, 0.0f, true));
+                return instIdx;
             };
-            // North & South fence walls (+ matching solid colliders leaving the 6m South keeper gateway open!)
+            // North & South fence walls (+ matching linked solid colliders leaving the 6m South keeper gateway open!)
             int nxSegs = std::max(2, int(std::round(ew / 6.0f)));
             float dxSeg = ew / float(nxSegs);
             for (int s = 0; s < nxSegs; ++s) {
                 float fx = ecx - halfW + (float(s) + 0.5f) * dxSeg;
-                placeFenceSeg(fx, ecz - halfD, 0.0f, dxSeg);
+                uint32_t nInst = placeFenceSeg(fx, ecz - halfD, 0.0f, dxSeg);
                 float fny = getGroundHeight(fx, ecz - halfD);
-                addCollider(AABB{{fx - dxSeg * 0.5f, fny - 1.0f, ecz - halfD - 0.22f},
-                                 {fx + dxSeg * 0.5f, fny + 2.4f, ecz - halfD + 0.22f}}, DistrictType::Zoo, false);
+                int32_t nCol = addCollider(AABB{{fx - dxSeg * 0.5f, fny - 1.0f, ecz - halfD - 0.22f},
+                                                {fx + dxSeg * 0.5f, fny + 2.4f, ecz - halfD + 0.22f}}, DistrictType::Zoo, false);
+                instanceToCollider[nInst] = nCol;
                 // Leave a clean 6m viewing/keeper gateway on the South side center
                 if (std::abs(fx - ecx) > 3.5f) {
-                    placeFenceSeg(fx, ecz + halfD, 0.0f, dxSeg);
+                    uint32_t sInst = placeFenceSeg(fx, ecz + halfD, 0.0f, dxSeg);
                     float fsy = getGroundHeight(fx, ecz + halfD);
-                    addCollider(AABB{{fx - dxSeg * 0.5f, fsy - 1.0f, ecz + halfD - 0.22f},
-                                     {fx + dxSeg * 0.5f, fsy + 2.4f, ecz + halfD + 0.22f}}, DistrictType::Zoo, false);
+                    int32_t sCol = addCollider(AABB{{fx - dxSeg * 0.5f, fsy - 1.0f, ecz + halfD - 0.22f},
+                                                    {fx + dxSeg * 0.5f, fsy + 2.4f, ecz + halfD + 0.22f}}, DistrictType::Zoo, false);
+                    instanceToCollider[sInst] = sCol;
                 }
             }
-            // West & East fence walls (+ solid colliders!)
+            // West & East fence walls (+ linked solid colliders!)
             int nzSegs = std::max(2, int(std::round(ed / 6.0f)));
             float dzSeg = ed / float(nzSegs);
             for (int s = 0; s < nzSegs; ++s) {
                 float fz = ecz - halfD + (float(s) + 0.5f) * dzSeg;
-                placeFenceSeg(ecx - halfW, fz, HALF_PI, dzSeg);
-                placeFenceSeg(ecx + halfW, fz, HALF_PI, dzSeg);
+                uint32_t wInst = placeFenceSeg(ecx - halfW, fz, HALF_PI, dzSeg);
+                uint32_t eInst = placeFenceSeg(ecx + halfW, fz, HALF_PI, dzSeg);
                 float fwy = getGroundHeight(ecx - halfW, fz);
                 float fey = getGroundHeight(ecx + halfW, fz);
-                addCollider(AABB{{ecx - halfW - 0.22f, fwy - 1.0f, fz - dzSeg * 0.5f},
-                                 {ecx - halfW + 0.22f, fwy + 2.4f, fz + dzSeg * 0.5f}}, DistrictType::Zoo, false);
-                addCollider(AABB{{ecx + halfW - 0.22f, fey - 1.0f, fz - dzSeg * 0.5f},
-                                 {ecx + halfW + 0.22f, fey + 2.4f, fz + dzSeg * 0.5f}}, DistrictType::Zoo, false);
+                int32_t wCol = addCollider(AABB{{ecx - halfW - 0.22f, fwy - 1.0f, fz - dzSeg * 0.5f},
+                                                {ecx - halfW + 0.22f, fwy + 2.4f, fz + dzSeg * 0.5f}}, DistrictType::Zoo, false);
+                int32_t eCol = addCollider(AABB{{ecx + halfW - 0.22f, fey - 1.0f, fz - dzSeg * 0.5f},
+                                                {ecx + halfW + 0.22f, fey + 2.4f, fz + dzSeg * 0.5f}}, DistrictType::Zoo, false);
+                instanceToCollider[wInst] = wCol;
+                instanceToCollider[eInst] = eCol;
             }
             // Spawn herd / pride of live animated animals inside this habitat!
             float roamR = std::min(halfW, halfD) - 3.8f;
@@ -5782,23 +5788,26 @@ void CityWorld::generate(uint32_t seed) {
         const float fHalfW = 45.0f;
         const float fHalfD = 37.5f;
         const Vec3 ironTint{0.16f, 0.17f, 0.19f};
-        auto placeIronFence = [&](float fx, float fz, float yaw, float segLen) {
+        auto placeIronFence = [&](float fx, float fz, float yaw, float segLen) -> uint32_t {
             float fy = getGroundHeight(fx, fz);
+            uint32_t instIdx = static_cast<uint32_t>(m_staticInstances.size());
             m_staticInstances.push_back(makeStaticInst(
                 MeshID::ZooFence,
                 Mat4::trs({fx, fy, fz}, yaw, 0.0f, 0.0f, {segLen, 1.0f, 1.0f}),
                 ironTint, MaterialType::WoodMetal, 0.44f, 0.76f, 0.0f, true
             ));
+            return instIdx;
         };
         // North wall (continuous 90m)
         constexpr int kNorthSegs = 15;
         const float northStep = (fHalfW * 2.0f) / float(kNorthSegs);
         for (int s = 0; s < kNorthSegs; ++s) {
             float fx = (gyCx - fHalfW) + (float(s) + 0.5f) * northStep;
-            placeIronFence(fx, gyCz - fHalfD, 0.0f, northStep);
+            uint32_t nInst = placeIronFence(fx, gyCz - fHalfD, 0.0f, northStep);
             float fny = getGroundHeight(fx, gyCz - fHalfD);
-            addCollider(AABB{{fx - northStep * 0.5f, fny - 1.0f, gyCz - fHalfD - 0.22f},
-                             {fx + northStep * 0.5f, fny + 2.4f, gyCz - fHalfD + 0.22f}}, DistrictType::Graveyard, false);
+            int32_t nCol = addCollider(AABB{{fx - northStep * 0.5f, fny - 1.0f, gyCz - fHalfD - 0.22f},
+                                            {fx + northStep * 0.5f, fny + 2.4f, gyCz - fHalfD + 0.22f}}, DistrictType::Graveyard, false);
+            instanceToCollider[nInst] = nCol;
         }
         // South wall (exact 8.0m entrance gap centered at gyCx: [-322..-314])
         constexpr int kSouthHalfSegs = 7;
@@ -5807,28 +5816,32 @@ void CityWorld::generate(uint32_t seed) {
         for (int s = 0; s < kSouthHalfSegs; ++s) {
             float fxW = (gyCx - fHalfW) + (float(s) + 0.5f) * southStep;
             float fxE = (gyCx + 4.0f)   + (float(s) + 0.5f) * southStep;
-            placeIronFence(fxW, gyCz + fHalfD, 0.0f, southStep);
-            placeIronFence(fxE, gyCz + fHalfD, 0.0f, southStep);
+            uint32_t wInst = placeIronFence(fxW, gyCz + fHalfD, 0.0f, southStep);
+            uint32_t eInst = placeIronFence(fxE, gyCz + fHalfD, 0.0f, southStep);
             float fwy = getGroundHeight(fxW, gyCz + fHalfD);
             float fey = getGroundHeight(fxE, gyCz + fHalfD);
-            addCollider(AABB{{fxW - southStep * 0.5f, fwy - 1.0f, gyCz + fHalfD - 0.22f},
-                             {fxW + southStep * 0.5f, fwy + 2.4f, gyCz + fHalfD + 0.22f}}, DistrictType::Graveyard, false);
-            addCollider(AABB{{fxE - southStep * 0.5f, fey - 1.0f, gyCz + fHalfD - 0.22f},
-                             {fxE + southStep * 0.5f, fey + 2.4f, gyCz + fHalfD + 0.22f}}, DistrictType::Graveyard, false);
+            int32_t wCol = addCollider(AABB{{fxW - southStep * 0.5f, fwy - 1.0f, gyCz + fHalfD - 0.22f},
+                                            {fxW + southStep * 0.5f, fwy + 2.4f, gyCz + fHalfD + 0.22f}}, DistrictType::Graveyard, false);
+            int32_t eCol = addCollider(AABB{{fxE - southStep * 0.5f, fey - 1.0f, gyCz + fHalfD - 0.22f},
+                                            {fxE + southStep * 0.5f, fey + 2.4f, gyCz + fHalfD + 0.22f}}, DistrictType::Graveyard, false);
+            instanceToCollider[wInst] = wCol;
+            instanceToCollider[eInst] = eCol;
         }
         // West & East walls (continuous 75m)
         constexpr int kSideSegs = 12;
         const float sideStep = (fHalfD * 2.0f) / float(kSideSegs);
         for (int s = 0; s < kSideSegs; ++s) {
             float fz = (gyCz - fHalfD) + (float(s) + 0.5f) * sideStep;
-            placeIronFence(gyCx - fHalfW, fz, HALF_PI, sideStep);
-            placeIronFence(gyCx + fHalfW, fz, HALF_PI, sideStep);
+            uint32_t wInst = placeIronFence(gyCx - fHalfW, fz, HALF_PI, sideStep);
+            uint32_t eInst = placeIronFence(gyCx + fHalfW, fz, HALF_PI, sideStep);
             float fwy = getGroundHeight(gyCx - fHalfW, fz);
             float fey = getGroundHeight(gyCx + fHalfW, fz);
-            addCollider(AABB{{gyCx - fHalfW - 0.22f, fwy - 1.0f, fz - sideStep * 0.5f},
-                             {gyCx - fHalfW + 0.22f, fwy + 2.4f, fz + sideStep * 0.5f}}, DistrictType::Graveyard, false);
-            addCollider(AABB{{gyCx + fHalfW - 0.22f, fey - 1.0f, fz - sideStep * 0.5f},
-                             {gyCx + fHalfW + 0.22f, fey + 2.4f, fz + sideStep * 0.5f}}, DistrictType::Graveyard, false);
+            int32_t wCol = addCollider(AABB{{gyCx - fHalfW - 0.22f, fwy - 1.0f, fz - sideStep * 0.5f},
+                                            {gyCx - fHalfW + 0.22f, fwy + 2.4f, fz + sideStep * 0.5f}}, DistrictType::Graveyard, false);
+            int32_t eCol = addCollider(AABB{{gyCx + fHalfW - 0.22f, fey - 1.0f, fz - sideStep * 0.5f},
+                                            {gyCx + fHalfW + 0.22f, fey + 2.4f, fz + sideStep * 0.5f}}, DistrictType::Graveyard, false);
+            instanceToCollider[wInst] = wCol;
+            instanceToCollider[eInst] = eCol;
         }
 
         // 3. Ornate CemeteryGate right at the South entrance (-318, gPadY, -242) + twin stone pillar colliders (5.6m open arch!)
@@ -7017,9 +7030,11 @@ void CityWorld::generate(uint32_t seed) {
                 }
                 break;
             }
-            case MeshID::ZooFence:
-                dp.radius = 1.60f; dp.height = 1.8f; dp.health = 35.0f; dp.pointValue = 75;
+            case MeshID::ZooFence: {
+                float segLen = std::sqrt(inst.model.m[0] * inst.model.m[0] + inst.model.m[1] * inst.model.m[1] + inst.model.m[2] * inst.model.m[2]);
+                dp.radius = std::max(1.60f, segLen * 0.50f); dp.height = 2.4f; dp.health = 35.0f; dp.pointValue = 75;
                 break;
+            }
             case MeshID::Tombstone:
                 dp.radius = 0.55f; dp.height = 1.4f; dp.health = 22.0f; dp.pointValue = 50;
                 break;

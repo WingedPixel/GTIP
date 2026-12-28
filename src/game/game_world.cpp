@@ -4788,6 +4788,13 @@ void GameWorld::updateVehiclePhysics(Vehicle& v, float dt, float throttle, float
     // Integrate position
     v.pos += v.vel * dt;
 
+    // Smash roadside props & Zoo/Graveyard fences BEFORE solid collision so ramming knocks down
+    // the fence and disables its collider cleanly in the same frame instead of bouncing off!
+    const bool calmAiTraffic = (!v.playerControlled && !v.isPolice && (!v.isAmbulance || v.emsState == 0) && v.occupiedByAI && g_aux.threatTimer <= 0.0f);
+    if (!calmAiTraffic && std::abs(v.speed) > 4.5f) {
+        smashPropsAlongMotion(v.pos, v.vel, prof.collisionRadius + 0.45f, v.isTruck, v.playerControlled);
+    }
+
     // Building & closed automatic sliding door collision (bounce + slide)
     Vec2 posXZ{v.pos.x, v.pos.z};
     if (m_city) {
@@ -5051,13 +5058,6 @@ void GameWorld::updateVehiclePhysics(Vehicle& v, float dt, float throttle, float
         v.sirenOn = false;
         spawnExplosion(v.pos + Vec3{0.0f, 0.95f, 0.0f});
     }
-
-    // Smash roadside props (traffic lights, fire hydrants, mailboxes, benches, lamps, trash bins) when rammed!
-    // Skip for calm civilian AI traffic & idle patrolling ambulances cruising smoothly on roads.
-    const bool calmAiTraffic = (!v.playerControlled && !v.isPolice && (!v.isAmbulance || v.emsState == 0) && v.occupiedByAI && g_aux.threatTimer <= 0.0f);
-    if (!calmAiTraffic && std::abs(v.speed) > 4.5f) {
-        smashPropsAlongMotion(v.pos, v.vel, prof.collisionRadius + 0.45f, v.isTruck, v.playerControlled);
-    }
 }
 
 // ============================================================================
@@ -5106,6 +5106,11 @@ void GameWorld::updateTankPhysics(Vehicle& t, float dt, float throttle, float st
     Vec2 nextXZ{t.pos.x + t.vel.x * dt, t.pos.z + t.vel.z * dt};
     nextXZ.x = clampf(nextXZ.x, -kWorldOuterLimit + 20.0f, kWorldOuterLimit - 20.0f);
     nextXZ.y = clampf(nextXZ.y, -kWorldOuterLimit + 20.0f, kWorldOuterLimit - 20.0f);
+
+    // Tank effortlessly flattens ALL street props & Zoo/Graveyard fences BEFORE solid collision!
+    if (std::abs(t.speed) > 1.2f) {
+        smashPropsAlongMotion({nextXZ.x, t.pos.y, nextXZ.y}, t.vel, prof.collisionRadius + 0.85f, true, true);
+    }
 
     if (m_city) {
         Vec2 colN{};
@@ -5217,11 +5222,6 @@ void GameWorld::updateTankPhysics(Vehicle& t, float dt, float throttle, float st
                 }
             }
         });
-    }
-
-    // Tank effortlessly flattens ALL street props (traffic lights, street lamps, trees, hydrants, benches!)
-    if (std::abs(t.speed) > 1.2f) {
-        smashPropsAlongMotion(t.pos, t.vel, prof.collisionRadius + 0.85f, true, true);
     }
 
     // Ragdoll any pedestrians in the tank's path (with Y-height & cooldown guards via 64x64 spatial hash)
@@ -7752,7 +7752,8 @@ void GameWorld::smashPropsAlongMotion(const Vec3& pos, const Vec3& vel, float ra
     auto& statics = m_city->mutableStaticInstances();
 
     const float spd = std::sqrt(vel.x * vel.x + vel.z * vel.z);
-    m_city->queryDestructibleProps(pos.x, pos.z, radius + 2.5f, m_scratchPropIndices);
+    const auto& colliders = m_city->colliders();
+    m_city->queryDestructibleProps(pos.x, pos.z, radius + 3.8f, m_scratchPropIndices);
     for (uint32_t propIdx : m_scratchPropIndices) {
         if (propIdx >= props.size()) continue;
         auto& dp = props[propIdx];
@@ -7763,8 +7764,20 @@ void GameWorld::smashPropsAlongMotion(const Vec3& pos, const Vec3& vel, float ra
         }
         float dx = dp.worldPos.x - pos.x;
         float dz = dp.worldPos.z - pos.z;
-        float hitR = radius + dp.radius;
-        if (dx * dx + dz * dz > hitR * hitR) continue;
+        if (dp.mesh == MeshID::ZooFence && dp.colliderIdx >= 0 &&
+            static_cast<size_t>(dp.colliderIdx) < colliders.size()) {
+            // Exact circle-vs-AABB hit test along the full ~6m fence wall panel so hitting any point knocks it down cleanly!
+            const AABB& fb = colliders[static_cast<size_t>(dp.colliderIdx)].box;
+            float cx = clampf(pos.x, fb.min.x, fb.max.x);
+            float cz = clampf(pos.z, fb.min.z, fb.max.z);
+            float fdx = pos.x - cx;
+            float fdz = pos.z - cz;
+            float hitR = radius + 0.35f;
+            if (fdx * fdx + fdz * fdz > hitR * hitR) continue;
+        } else {
+            float hitR = radius + dp.radius;
+            if (dx * dx + dz * dz > hitR * hitR) continue;
+        }
         if (std::abs(dp.worldPos.y - pos.y) > dp.height + 2.5f) continue;
 
         dp.destroyed = true;
@@ -7846,6 +7859,7 @@ void GameWorld::smashPropsAlongMotion(const Vec3& pos, const Vec3& vel, float ra
             else if (dp.mesh == MeshID::FireHydrant)  pName = "FIRE HYDRANT BUSTED";
             else if (dp.mesh == MeshID::BusStop)      pName = "BUS STOP DEMOLISHED";
             else if (isHeavyProp(dp.mesh) && dp.mesh != MeshID::CrateProp) pName = "TREE KNOCKED DOWN";
+            else if (dp.mesh == MeshID::ZooFence)     pName = "FENCE SMASHED";
             else if (dp.mesh == MeshID::Mailbox)      pName = "MAILBOX SMASHED";
             m_hud.statusBanner = std::string(pName) + "  +" + std::to_string(dp.pointValue) + " PTS";
             m_bannerTimer = 2.0f;

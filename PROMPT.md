@@ -2848,6 +2848,38 @@ Cleaned up the buried beach/cliff geometry, reshaped the island into a natural c
 
 ---
 
+### Prompt #83 — Fix Knocked-Down Zoo & Graveyard Wall Colliders Staying Active
+- **Timestamp (Start)**: `2026-12-27T22:53:30-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-27T22:59:00-05:00`
+- **Duration**: `~5m 30s` (Linked all Zoo habitat & Graveyard perimeter `ZooFence` static instances to their solid colliders in `instanceToCollider`; upgraded `smashPropsAlongMotion` to use exact circle-vs-AABB testing across full ~6m fence panels; moved prop/fence smashing ahead of `resolveCircleCollision` in vehicle & tank physics so ramming disables the collider cleanly in the same frame; rebuilt Release x64 with 0 warnings/errors, passed 6/6 headless Vulkan 1.4 validation scenarios, logged in `PROMPT.md`, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `52 chars` / `8 words` (`~13 est. input tokens`)
+
+#### Exact Prompt
+```text
+knocking down zoo walls does not disable collision
+```
+
+#### Assistant Response
+```text
+Fixed the bug where knocking down Zoo enclosure walls (and Graveyard perimeter fences) left invisible solid colliders behind. Rebuilt Release x64 `GTIP.exe` (`0` warnings, `0` errors), passed **6/6 headless Vulkan 1.4 validation scenarios** (`ValErrors=0`, `ValWarnings=0`), logged in `PROMPT.md`, and pushed to `origin main`.
+
+### Root Cause & Fixes
+1. **Linked Fence Colliders to Destructible Props (`src/world/city.cpp`)**:
+   - In `emitZooEnclosure` (all 6 Zoo habitats) and Graveyard `placeIronFence`, every `MeshID::ZooFence` panel called `addCollider(...)` without registering `instanceToCollider[instIdx] = colIdx`, leaving `dp.colliderIdx = -1` on every fence prop so `disableCollider()` was never called on knockdown.
+   - Updated both helpers to return the static instance index and record every fence segment in `instanceToCollider`, and scaled `ZooFence` prop `radius` from the panel's actual length (`~3.0m` half-length, `2.4m` height).
+2. **Exact Panel Hit Test & Same-Frame Ram Breakthrough (`src/game/game_world.cpp`)**:
+   - Updated `smashPropsAlongMotion` to test circle-vs-AABB against the fence panel's collider `AABB` (with expanded `radius + 3.8f` spatial query) so ramming, shooting, blasting, or charging any point along a `6m` Zoo/Graveyard wall panel knocks it down and disables both physical collision (`resolveCircleCollision`) and raycasts (`raycastBuildings`) immediately.
+   - Moved `smashPropsAlongMotion` ahead of `resolveCircleCollision` in `updateVehiclePhysics` and `updateTankPhysics` so cars, trucks, and tanks smash straight through Zoo walls in a single fluid impact without bouncing off first.
+   - Added a `"FENCE SMASHED"` score banner when knocking down `MeshID::ZooFence` panels.
+
+### Verification
+- Rebuilt all 47 shaders + Release x64 `GTIP.exe` (`0` warnings, `0` errors).
+- Passed **6/6 headless Vulkan 1.4 validation scenarios** (`city_clear` `106.9 FPS`, `ocean_waves` `213.3 FPS`, `rainy_city` `126.9 FPS`, `wire_overlay` `185.2 FPS`, `rvt_pages` `128.3 FPS`, `debug_dropdown` `129.7 FPS`; **`ValErrors=0`**, **`ValWarnings=0`**).
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build
