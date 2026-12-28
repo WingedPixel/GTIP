@@ -505,9 +505,9 @@ void applyHumanSkinning(inout vec3 pos, inout vec3 nrm, vec4 boneData, vec4 anim
         return;
     }
 
-    // Mode 8 (animParams.w >= 7.5): East Asian Serpentine Sea Lung Tri-Mode Skinning (Land / Sea / Sky-Serpent Air!)
-    //   Continuous coordinate-based serpentine undulation moves opaque scales & translucent dorsal/tail fins
-    //   bit-identically with ZERO gaps across Land pacing, Sea swimming, and graceful undulating Sky-Dragon flight!
+    // Mode 8 (animParams.w >= 7.5): East Asian Serpentine Sea Lung Tri-Mode Skinning (Land / Sea / Snake-Like Stretched Air!)
+    //   As the Sea Lung launches into Air or glides into Sea, its arched torso & coiled tail smoothly uncoil and
+    //   stretch out long like a flying Chinese sky-serpent with a traveling sinusoidal S-wave across body & fins!
     if (animParams.w >= 7.5) {
         int part      = int(boneData.x + 0.5);
         float pivotY  = boneData.y;
@@ -522,33 +522,66 @@ void applyHumanSkinning(inout vec3 pos, inout vec3 nrm, vec4 boneData, vec4 anim
 
         if (w > 0.001) {
             if (part >= 1 && part <= 4) {
+                // Land quadruped stride <-> sleekly tucked serpentine flight/swim limbs against belly!
                 float diagSign = (part == 1 || part == 4) ? 1.0 : -1.0;
                 float landAng  = sin(phase) * 0.42 * amp * diagSign;
-                float seaAng   = -0.68 + sin(phase * 1.45 + diagSign * 1.2) * 0.16 * max(amp, 0.35);
-                float airAng   = -0.74 + sin(phase * 1.10 + diagSign * 0.8) * 0.14 * max(amp, 0.35);
+                float seaAng   = -1.08 + sin(phase * 1.65 + diagSign * 1.2) * 0.12 * max(amp, 0.35);
+                float airAng   = -1.18 + sin(phase * 1.25 + diagSign * 0.8) * 0.10 * max(amp, 0.35);
                 float legAng   = (landAng * wLand + seaAng * wSea + airAng * wAir) * w;
                 vec3 pivot     = vec3(pos.x, pivotY, pivotZ);
                 pos = rotXAround(pos, pivot, legAng);
                 nrm = normalize(rotXDir(nrm, legAng));
             } else if (part == 5) {
                 vec3 pivot   = vec3(0.0, pivotY, pivotZ);
+                // Pitch neck & head gently forward into aerodynamic snake-gliding streamline in Air/Sea!
+                float neckStream = (0.28 * wAir + 0.20 * wSea);
                 float nod    = (sin(phase * 0.7) * 0.06 * wLand
-                             + sin(phase * 1.35) * 0.08 * wSea
-                             + cos(phase * 1.15) * 0.09 * max(amp, 0.4) * wAir) * w;
+                             + sin(phase * 1.55) * 0.08 * wSea
+                             + cos(phase * 1.50) * 0.08 * max(amp, 0.4) * wAir + neckStream) * w;
                 float yawSw  = (sin(phase * 0.5) * 0.08 * wLand
-                             - sin(phase * 1.45) * 0.18 * max(amp, 0.4) * wSea
-                             - sin(phase * 1.15) * 0.14 * max(amp, 0.4) * wAir) * w;
+                             - sin(phase * 1.85) * 0.18 * max(amp, 0.45) * wSea
+                             - sin(phase * 1.85) * 0.16 * max(amp, 0.45) * wAir) * w;
                 pos = rotYAround(rotXAround(pos, pivot, nod), pivot, yawSw);
                 nrm = normalize(rotYDir(rotXDir(nrm, nod), yawSw));
             }
         }
-        // Continuous sinuous East Asian Lung body + tail wave (0 at chest/front, sweeping smoothly back to tail fan!)
-        float tailRamp = smoothstep(3.2, -5.8, pos.z);
-        float activeWave = max(amp, 0.42);
-        float latWave  = sin(phase * 1.35 + pos.z * 0.46) * (0.14 * wLand * max(amp, 0.25) + 0.54 * activeWave * wSea + 0.48 * activeWave * wAir) * (0.18 + 0.82 * tailRamp);
-        float vertWave = cos(phase * 1.20 + pos.z * 0.42) * (0.10 * activeWave * wSea + 0.32 * activeWave * wAir) * tailRamp;
+
+        // 1. Uncoil & stretch arched spine + coiled tail out into a long sleek flying/swimming snake!
+        float stretchK = clamp(wSea * 0.74 + wAir * 1.0, 0.0, 1.0);
+        float backT    = smoothstep(2.9, -6.4, pos.z);      // 0 at chest/head -> 1 at sweeping tail fan
+        float tailTipT = smoothstep(-2.0, -6.6, pos.z);     // Extra uncoil on the curled rear tail loop
+        if (stretchK > 0.001) {
+            // Elongate torso & tail smoothly backward (+3.8m total stretch into ~17.3m flying serpent!)
+            pos.z -= (backT * 2.55 + tailTipT * 1.35) * stretchK;
+            // Smoothly uncoil the standing U-arch & high-curled tail toward sleek horizontal centerline y ~ 2.55
+            float spineMidY = 2.55;
+            float flattenW  = clamp((backT * 0.58 + tailTipT * 0.34) * stretchK, 0.0, 0.88);
+            pos.y = mix(pos.y, spineMidY + (pos.y - spineMidY) * 0.38, flattenW);
+        }
+
+        // 2. Traveling snake-like sinusoidal S-wave propagating from head -> torso -> streaming tail tip!
+        float activeWave = max(amp, 0.55);
+        float zCoord     = pos.z;
+        float kFreqX     = 0.48;
+        float waveArgX   = phase * 2.10 + zCoord * kFreqX;
+        float envX       = 0.10 + 1.28 * backT + 0.35 * tailTipT;
+        float latScale   = (0.14 * wLand * max(amp, 0.25) + 0.88 * activeWave * wSea + 0.96 * activeWave * wAir);
+        float latWave    = sin(waveArgX) * latScale * envX;
+        float latSlope   = cos(waveArgX) * kFreqX * latScale * envX;
+
+        // Traveling vertical sky-serpent undulation (graceful swimming/soaring Chinese dragon motion!)
+        float kFreqY     = 0.42;
+        float waveArgY   = phase * 1.55 + zCoord * kFreqY;
+        float vertScale  = (0.12 * activeWave * wSea + 0.50 * activeWave * wAir) * backT;
+        float vertWave   = cos(waveArgY) * vertScale;
+        float vertSlope  = -sin(waveArgY) * kFreqY * vertScale;
+
         pos.x += latWave;
         pos.y += vertWave;
+        // Bend shading normals smoothly with traveling snake wave so carp scales shimmer as it slithers!
+        nrm = normalize(vec3(nrm.x - nrm.z * clamp(latSlope * 0.45, -0.55, 0.55),
+                             nrm.y - nrm.z * clamp(vertSlope * 0.45, -0.45, 0.45),
+                             nrm.z));
         return;
     }
 
@@ -974,7 +1007,7 @@ vec3 evalRagdollBonePosOnly(int boneId, vec3 p, float flailPhase, float flailAmp
 vec3 applyHumanSkinningPosOnly(vec3 pos, vec4 boneData, vec4 animParams) {
     if (animParams.w < 0.5) return pos;
 
-    // Mode 8: East Asian Serpentine Sea Lung (Land / Sea / Sky-Serpent Air!)
+    // Mode 8: East Asian Serpentine Sea Lung (Land / Sea / Snake-Like Stretched Air!)
     if (animParams.w >= 7.5) {
         int part     = int(boneData.x + 0.5);
         float pivotY = boneData.y;
@@ -991,20 +1024,31 @@ vec3 applyHumanSkinningPosOnly(vec3 pos, vec4 boneData, vec4 animParams) {
             if (part >= 1 && part <= 4) {
                 float diagSign = (part == 1 || part == 4) ? 1.0 : -1.0;
                 float landAng  = sin(phase) * 0.42 * amp * diagSign;
-                float seaAng   = -0.68 + sin(phase * 1.45 + diagSign * 1.2) * 0.16 * max(amp, 0.35);
-                float airAng   = -0.74 + sin(phase * 1.10 + diagSign * 0.8) * 0.14 * max(amp, 0.35);
+                float seaAng   = -1.08 + sin(phase * 1.65 + diagSign * 1.2) * 0.12 * max(amp, 0.35);
+                float airAng   = -1.18 + sin(phase * 1.25 + diagSign * 0.8) * 0.10 * max(amp, 0.35);
                 pos = rotXAround(pos, vec3(pos.x, pivotY, pivotZ), (landAng * wLand + seaAng * wSea + airAng * wAir) * w);
             } else if (part == 5) {
                 vec3 pivot  = vec3(0.0, pivotY, pivotZ);
-                float nod   = (sin(phase * 0.7) * 0.06 * wLand + sin(phase * 1.35) * 0.08 * wSea + cos(phase * 1.15) * 0.09 * max(amp, 0.4) * wAir) * w;
-                float yawSw = (sin(phase * 0.5) * 0.08 * wLand - sin(phase * 1.45) * 0.18 * max(amp, 0.4) * wSea - sin(phase * 1.15) * 0.14 * max(amp, 0.4) * wAir) * w;
+                float neckStream = (0.28 * wAir + 0.20 * wSea);
+                float nod   = (sin(phase * 0.7) * 0.06 * wLand + sin(phase * 1.55) * 0.08 * wSea + cos(phase * 1.50) * 0.08 * max(amp, 0.4) * wAir + neckStream) * w;
+                float yawSw = (sin(phase * 0.5) * 0.08 * wLand - sin(phase * 1.85) * 0.18 * max(amp, 0.45) * wSea - sin(phase * 1.85) * 0.16 * max(amp, 0.45) * wAir) * w;
                 pos = rotYAround(rotXAround(pos, pivot, nod), pivot, yawSw);
             }
         }
-        float tailRamp   = smoothstep(3.2, -5.8, pos.z);
-        float activeWave = max(amp, 0.42);
-        pos.x += sin(phase * 1.35 + pos.z * 0.46) * (0.14 * wLand * max(amp, 0.25) + 0.54 * activeWave * wSea + 0.48 * activeWave * wAir) * (0.18 + 0.82 * tailRamp);
-        pos.y += cos(phase * 1.20 + pos.z * 0.42) * (0.10 * activeWave * wSea + 0.32 * activeWave * wAir) * tailRamp;
+        float stretchK = clamp(wSea * 0.74 + wAir * 1.0, 0.0, 1.0);
+        float backT    = smoothstep(2.9, -6.4, pos.z);
+        float tailTipT = smoothstep(-2.0, -6.6, pos.z);
+        if (stretchK > 0.001) {
+            pos.z -= (backT * 2.55 + tailTipT * 1.35) * stretchK;
+            float spineMidY = 2.55;
+            float flattenW  = clamp((backT * 0.58 + tailTipT * 0.34) * stretchK, 0.0, 0.88);
+            pos.y = mix(pos.y, spineMidY + (pos.y - spineMidY) * 0.38, flattenW);
+        }
+        float activeWave = max(amp, 0.55);
+        float envX       = 0.10 + 1.28 * backT + 0.35 * tailTipT;
+        float latScale   = (0.14 * wLand * max(amp, 0.25) + 0.88 * activeWave * wSea + 0.96 * activeWave * wAir);
+        pos.x += sin(phase * 2.10 + pos.z * 0.48) * latScale * envX;
+        pos.y += cos(phase * 1.55 + pos.z * 0.42) * (0.12 * activeWave * wSea + 0.50 * activeWave * wAir) * backT;
         return pos;
     }
 

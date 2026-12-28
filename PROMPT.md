@@ -23,7 +23,7 @@
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
 > **Token Measurement Note**: Exact per-turn API token counts (`input_tokens` uncached, `cache_read_tokens` prompt-cached, and `output_tokens` including reasoning & tool calls) are parsed directly from Antigravity's `transcript.jsonl` logs for the main coordinator and all spawned subagents via `tools/prompt_tokens.py`.
-> **Cumulative Exact API Usage (103 logged turns + 51 subagents, 3,071 API turns)**: **`799,280,251`** input (`29,507,906` uncached + `769,772,345` cached) / **`5,547,790`** output / **`804,828,041`** total tokens (Main coordinator: `715,783,039` in / `3,771,819` out; Subagents: `83,497,212` in / `1,775,971` out).
+> **Cumulative Exact API Usage (104 logged turns + 52 subagents, 3,143 API turns)**: **`813,860,378`** input (`29,820,272` uncached + `784,040,106` cached) / **`5,644,620`** output / **`819,504,998`** total tokens (Main coordinator: `730,343,852` in / `3,867,212` out; Subagents: `83,516,526` in / `1,777,408` out).
 
 ---
 
@@ -3406,7 +3406,7 @@ Locked in Option #2 (Classic Crimson & Gold Elder Dragon) for the Fire Dragon an
 - **Duration**: `~11m 55s` (Reconstructed Fire Dragon Option #2 Crimson & Gold Elder Dragon and Water Dragon Option #1 Imperial Azure East Asian Sea Lung at `16,000` tris / `octree=320` / `25 steps` in local Hunyuan3D-2; finalized both 5-material models in Blender 5.3.1 with packed `.blend` sources & 4-angle/head close-up EEVEE verification; added Mode-8 East Asian serpentine Land/Sea/Sky-Serpent GPU skinning in `shaders/common.glsl` & Mode-7/8 `applyHumanSkinningPosOnly` for crisp dragon CSM shadows & TAA motion vectors; rebuilt 53 shaders + Release x64, visually verified live Vulkan 1.4 close-ups, and passed 6/6 headless Vulkan 1.4 validation scenarios)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `29 chars` / `6 words` (`~8 est. input tokens`)
-- **Exact API Tokens**: `10,099,086` input (`83,775` uncached + `10,015,311` cached) / `37,006` output (`10,136,092` total across `24` API turns)
+- **Exact API Tokens**: `11,456,849` input (`90,899` uncached + `11,365,950` cached) / `38,625` output (`11,495,474` total across `27` API turns)
 
 #### Exact Prompt
 ```text
@@ -3432,6 +3432,50 @@ Rebuilt both dragons from your chosen studio concepts (**Fire Dragon Option #2 �
 - Compiled all **53/53 GLSL 460 shaders** + Release x64 `GTIP.exe` (`0` warnings, `0` errors).
 - Visually verified live Vulkan 1.4 close-ups: `build/validation/verify_fire_dragon_v2.png` (Crimson & Gold Elder Dragon w/ backlit amber wings) and `build/validation/verify_water_dragon_v2.png` (Imperial Azure Sea Lung w/ translucent aquamarine fins at `123 FPS`).
 - Passed **6/6 headless Vulkan 1.4 validation scenarios** (`city_clear` `127.9 FPS`, `ocean_waves` `214.0 FPS`, `rainy_city` `127.3 FPS`, `wire_overlay` `97.3 FPS`, `rvt_pages` `150.7 FPS`, `debug_dropdown` `147.0 FPS`; **`ValErrors=0`**, **`ValWarnings=0`**).
+```
+
+---
+
+### Prompt #97 — Water Dragon Snake-Stretch Flight, Attached Dragon Claws, High-Res AI Fire Dragon Head Graft & Seamless 3D Fire Dragon Belly
+- **Timestamp (Start)**: `2026-12-28T14:56:54-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-28T15:19:00-05:00`
+- **Duration**: `~22m 06s` (Upgraded Water Dragon Mode-8 GPU skinning in `shaders/common.glsl` so its arched torso and coiled tail uncoil and stretch `+3.9m` backward into a sleek ~17.3m flying sky-serpent with traveling horizontal & vertical sinusoidal S-waves and tucked limbs; removed all floating procedural claw cones on both dragons in `tools/blender/finalize_dragons_and_tiger.py` so real sculpted dark obsidian toe tips carry glossy `Dragon_Claw` PBR seamlessly; eliminated the Fire Dragon's chest/belly UV mirroring seam via 3D object-space chevron scute baking `paint_seamless_fire_belly()` in `tools/blender/dragon_head_sculpt.py`; generated a dedicated high-resolution Crimson & Gold Elder Dragon bust via `image-generator`, reconstructed it at `8,000` tris in local Hunyuan3D-2, and grafted it seamlessly onto the Fire Dragon's neck collar with dedicated `Dragon_Head`, pixel-aligned glowing `Dragon_Eye`, and sculpted ivory `Dragon_Tooth` PBR materials; recompiled all 53 shaders, visually verified Blender close-ups + live Vulkan 1.4 renders, passed 6/6 headless Vulkan 1.4 validation scenarios, logged exact API tokens, committed & pushed)
+- **Model**: Gemini Neon (High) (+ 1 `image-generator` subagent)
+- **Prompt Size**: `205 chars` / `38 words` (`~52 est. input tokens`)
+- **Exact API Tokens**: `13,222,364` input (`305,242` uncached + `12,917,122` cached) / `95,211` output (`13,317,575` total across `69` API turns; incl. `1` subagent(s): `19,314` in / `1,437` out)
+
+#### Exact Prompt
+```text
+the water dragon should animate more like a snake, with its body and tail stretching out as it flies.
+both dragon's claws are not attached to its feet properly
+the fire dragon's face looks odd
+the fire dragon's belly has odd uv mirroring artifacts
+```
+
+#### Assistant Response
+```text
+Fixed all four dragon animation and visual issues across both the **Fire Dragon (Crimson & Gold Elder Dragon)** and **Water Dragon (Imperial Azure East Asian Sea Lung)**, recompiled all 53 Vulkan shaders, visually verified both Blender 5.3.1 close-ups and live Vulkan 1.4 renders, and passed **6/6 headless Vulkan 1.4 validation scenarios** (`ValErrors=0`, `ValWarnings=0`).
+
+### 1. Water Dragon Snake-Like Uncoiling & Stretching Flight (`shaders/common.glsl`)
+- Upgraded **Mode 8** in both `applyHumanSkinning()` and `applyHumanSkinningPosOnly()` (keeping opaque scales, translucent dorsal/tail fins, CSM shadows, and TAA motion vectors bit-identical):
+  - As the Sea Lung launches into **Air** or glides in **Sea**, its coiled standing torso and curled upright tail smoothly **elongate backward along `-Z` (`+3.9 m` stretch)** and straighten toward a horizontal sky-serpent centerline (`~17.3 m` flying length!).
+  - Added a progressive traveling sinusoidal horizontal S-wave (`sin(phase * 2.10 + z * 0.48)`) paired with a gentle vertical sky-wave (`cos(phase * 1.55 + z * 0.42)`), analytic shading-normal wave rotation, and tightly tucked limbs (`-1.18 rad`).
+
+### 2. Attached Sculpted Claws on Both Dragons (`tools/blender/finalize_dragons_and_tiger.py`)
+- Removed all floating procedural `_add_curved_cone` claw cones from both dragons.
+- Retained the real organically sculpted Hunyuan3D-2 toes/talons and assigned glossy dark obsidian-keratin `Dragon_Claw` (`rough=0.22, metal=0.18`) strictly to sculpted dark outer toe tips (`c.z < 0.34, lum < 0.24`), visually verified attached across all four feet on both dragons in Blender and live Vulkan 1.4.
+
+### 3. Seamless 3D Fire Dragon Belly (`tools/blender/dragon_head_sculpt.py`)
+- Added `paint_seamless_fire_belly()` to rasterize continuous, symmetric 3D object-space overlapping burnished-gold chevron belly scutes directly into the `1024×1024` Fire Dragon albedo texture prior to Normal/ORM map synthesis, completely eliminating the diagonal Hunyuan3D-Paint UV mirroring seam down the chest and belly.
+
+### 4. High-Resolution AI-Sculpted Fire Dragon Head Graft (`tools/blender/dragon_head_sculpt.py`, `tools/blender/finalize_dragons_and_tiger.py`)
+- Generated a dedicated studio reference bust of the Crimson & Gold Elder Dragon head (`crimson_gold_elder_dragon_bust_1798488283301.jpg`), reconstructed & AI-painted it as a dedicated **`8,000`-tri** mesh in local **Hunyuan3D-2** (`25×` higher facial resolution than the full-body sculpt), and grafted it seamlessly onto the Fire Dragon's neck collar (`dragon_fire.glb`, `assets/models/source/dragon_fire.blend`).
+- Packed 5 opaque PBR materials (`Dragon_Skin`, dedicated `512×512` `Dragon_Head`, pixel-aligned wet-gloss glowing `Dragon_Eye`, glossy ivory `Dragon_Tooth`, and obsidian `Dragon_Claw`) plus `Dragon_WingMembrane` (`dragon_fire_membranes.glb`), fitting cleanly inside `GlbLoader`'s 2×2 `1024×1024` PBR atlas with zero dropped slots.
+
+### 5. Build & Verification
+- Recompiled all **53/53 GLSL 460 shaders** via `build_shaders.ps1` (`0` warnings, `0` errors).
+- Visually verified live Vulkan 1.4 close-ups (`build/validation/verify_fire_dragon_v4.png`, `verify_fire_face_v4.png`, `verify_water_dragon_v4.png`).
+- Passed **6/6 headless Vulkan 1.4 validation scenarios** (`city_clear` `92.6 FPS`, `ocean_waves` `221.8 FPS`, `rainy_city` `121.9 FPS`, `wire_overlay` `174.8 FPS`, `rvt_pages` `132.5 FPS`, `debug_dropdown` `135.6 FPS`; **`ValErrors=0`**, **`ValWarnings=0`**).
 ```
 
 ---

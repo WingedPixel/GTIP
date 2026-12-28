@@ -33,6 +33,9 @@ from pbr_kit import (
 from finalize_photo_animals import (
     _extract_image_f32, finalize_one_animal, OUT_GLB, OUT_BLEND
 )
+from dragon_head_sculpt import (
+    paint_seamless_fire_belly, graft_ai_fire_dragon_head
+)
 
 
 def _load_packed_img(name, path, colorspace):
@@ -96,6 +99,23 @@ def _make_pbr_mat(mat_name, alb_p, orm_p, nrm_p, alpha=1.0, transmission=0.0, em
     return mat
 
 
+def _make_solid_pbr_mat(mat_name, base_col, rough=0.22, metal=0.05):
+    """Untextured PBR material (maps into GlbLoader's whiteSlot without consuming a texture quadrant)."""
+    mat = bpy.data.materials.new(mat_name)
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out  = nt.nodes.new("ShaderNodeOutputMaterial")
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    bsdf.inputs["Base Color"].default_value = (*base_col, 1.0)
+    bsdf.inputs["Roughness"].default_value  = rough
+    bsdf.inputs["Metallic"].default_value   = metal
+    if "Sheen Weight" in bsdf.inputs:
+        bsdf.inputs["Sheen Weight"].default_value = 0.0
+    nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+    return mat
+
+
 def _build_skin_pbr_maps(tag, alb_px, is_water=False):
     """Build crisp scaly dragon skin PBR maps from Hunyuan3D-Paint albedo."""
     h, w, _ = alb_px.shape
@@ -126,7 +146,7 @@ def _build_skin_pbr_maps(tag, alb_px, is_water=False):
 
     gx = np.roll(lum, -1, axis=1) - np.roll(lum, 1, axis=1)
     gy = np.roll(lum, -1, axis=0) - np.roll(lum, 1, axis=0)
-    gain = 4.6
+    gain = 2.3
     nx = -gx * gain
     ny = -gy * gain
     nz = np.ones_like(lum)
@@ -245,38 +265,41 @@ def _build_tooth_pbr_maps(tag):
     return ap, op, np_
 
 
-def _build_claw_pbr_maps(tag, is_water=False):
-    """Build 512x512 dark curved keratin talon textures (rough=0.26, metal=0.16)."""
-    sz = 512
-    yy, xx = np.mgrid[0:sz, 0:sz].astype(np.float32) / float(sz)
-    ridge = 0.5 + 0.5 * np.sin(yy * 56.0 + np.sin(xx * 14.0) * 0.6)
-    groove = 0.5 + 0.5 * np.cos(xx * 44.0)
+def _build_claw_pbr_maps(tag, alb_px=None, is_water=False):
+    """
+    Build UV-compatible dark honed obsidian-keratin talon PBR maps (rough=0.22, metal=0.18).
+    Using the UV-aligned photographic albedo darkened cleanly to obsidian horn ensures ZERO
+    UV-boundary jump where sculpted toe scales transition into dark glossy claws!
+    """
+    if alb_px is not None:
+        h, w, _ = alb_px.shape
+        lum = 0.299 * alb_px[:, :, 0] + 0.587 * alb_px[:, :, 1] + 0.114 * alb_px[:, :, 2]
+        alb = np.zeros((h, w, 4), dtype=np.float32)
+        tint = np.array([0.28, 0.36, 0.44], dtype=np.float32) if is_water else np.array([0.34, 0.28, 0.24], dtype=np.float32)
+        alb[:, :, :3] = np.clip(alb_px[:, :, :3] * 0.42 + tint[None, None, :] * 0.18, 0.03, 0.38)
+        alb[:, :, 3] = 1.0
 
-    if is_water:
-        base_c = np.array([0.16, 0.22, 0.28], dtype=np.float32)
-        tip_c  = np.array([0.05, 0.07, 0.10], dtype=np.float32)
+        orm = np.zeros((h, w, 4), dtype=np.float32)
+        orm[:, :, 0] = np.clip(0.82 + (lum - 0.25) * 0.4, 0.55, 1.0)
+        orm[:, :, 1] = 0.22  # Glossy honed keratin claw tips!
+        orm[:, :, 2] = 0.18
+        orm[:, :, 3] = 1.0
+
+        gx = np.roll(lum, -1, axis=1) - np.roll(lum, 1, axis=1)
+        gy = np.roll(lum, -1, axis=0) - np.roll(lum, 1, axis=0)
+        nx = -gx * 2.4; ny = -gy * 2.4; nz = np.ones_like(lum)
+        inv_l = 1.0 / np.sqrt(nx * nx + ny * ny + nz * nz)
+        nrm = np.zeros((h, w, 4), dtype=np.float32)
+        nrm[:, :, 0] = nx * inv_l * 0.5 + 0.5
+        nrm[:, :, 1] = ny * inv_l * 0.5 + 0.5
+        nrm[:, :, 2] = nz * inv_l * 0.5 + 0.5
+        nrm[:, :, 3] = 1.0
     else:
-        base_c = np.array([0.24, 0.18, 0.14], dtype=np.float32)
-        tip_c  = np.array([0.06, 0.05, 0.05], dtype=np.float32)
-
-    t = np.clip(yy, 0.0, 1.0)[:, :, None]
-    alb = np.zeros((sz, sz, 4), dtype=np.float32)
-    alb[:, :, :3] = np.clip((base_c * (1.0 - t) + tip_c * t) * (0.86 + 0.14 * ridge[:, :, None]), 0.0, 1.0)
-    alb[:, :, 3] = 1.0
-
-    orm = np.zeros((sz, sz, 4), dtype=np.float32)
-    orm[:, :, 0] = 0.78 + 0.20 * groove
-    orm[:, :, 1] = 0.34 - 0.14 * t[:, :, 0]  # Sharp honed tips are glossy (0.20)
-    orm[:, :, 2] = 0.16
-    orm[:, :, 3] = 1.0
-
-    gx = np.sin(xx * 44.0) * 0.20
-    gy = np.cos(yy * 56.0) * 0.24
-    nrm = np.zeros((sz, sz, 4), dtype=np.float32)
-    nrm[:, :, 0] = np.clip(gx * 0.5 + 0.5, 0.0, 1.0)
-    nrm[:, :, 1] = np.clip(gy * 0.5 + 0.5, 0.0, 1.0)
-    nrm[:, :, 2] = 0.96
-    nrm[:, :, 3] = 1.0
+        sz = 512
+        yy, xx = np.mgrid[0:sz, 0:sz].astype(np.float32) / float(sz)
+        alb = np.full((sz, sz, 4), 0.10, dtype=np.float32); alb[:, :, 3] = 1.0
+        orm = np.zeros((sz, sz, 4), dtype=np.float32); orm[:, :, 0] = 0.88; orm[:, :, 1] = 0.22; orm[:, :, 2] = 0.18; orm[:, :, 3] = 1.0
+        nrm = np.zeros((sz, sz, 4), dtype=np.float32); nrm[:, :, 0] = 0.5; nrm[:, :, 1] = 0.5; nrm[:, :, 2] = 1.0; nrm[:, :, 3] = 1.0
 
     ap = os.path.join(TEX_CACHE, f"{tag}_claw_alb.png")
     op = os.path.join(TEX_CACHE, f"{tag}_claw_orm.png")
@@ -535,31 +558,11 @@ def finalize_dragon(
         v.co.z = (v.co.z - mz0) * scale
     obj.data.update()
 
-    # Extract photographic albedo and build all 5 distinct PBR materials!
+    # Convert to bmesh first so we can bake seamless 3D belly plates on Fire Dragon BEFORE synthesizing Normal/ORM!
     alb_px = _extract_image_f32(alb_img, max_dim=1024)
-    skin_ap, skin_op, skin_np = _build_skin_pbr_maps(asset_name, alb_px, is_water=is_water)
-    eye_ap,  eye_op,  eye_np  = _build_eye_pbr_maps(asset_name, is_water=is_water)
-    tth_ap,  tth_op,  tth_np  = _build_tooth_pbr_maps(asset_name)
-    clw_ap,  clw_op,  clw_np  = _build_claw_pbr_maps(asset_name, is_water=is_water)
-    mem_ap,  mem_op,  mem_np  = _build_membrane_pbr_maps(asset_name, alb_px, is_water=is_water)
-
-    mat_skin = _make_pbr_mat("Dragon_Skin",  skin_ap, skin_op, skin_np)
-    mat_eye  = _make_pbr_mat(
-        "Dragon_Eye", eye_ap, eye_op, eye_np,
-        emission_col=(0.06, 0.72, 0.95) if is_water else (0.95, 0.42, 0.04),
-        emission_str=0.45
-    )
-    mat_tooth = _make_pbr_mat("Dragon_Tooth", tth_ap, tth_op, tth_np)
-    mat_claw  = _make_pbr_mat("Dragon_Claw",  clw_ap, clw_op, clw_np)
-    mat_mem   = _make_pbr_mat(
-        "Dragon_WingMembrane", mem_ap, mem_op, mem_np,
-        alpha=0.64, transmission=0.42
-    )
-    opaque_mats = [mat_skin, mat_eye, mat_tooth, mat_claw]
-
-    # Convert to bmesh + BVHTree for geometric thickness & anatomical surface placement
     bm = bmesh.new()
     bm.from_mesh(obj.data)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts[:], dist=0.002)
     bmesh.ops.triangulate(bm, faces=bm.faces[:])
     uv_layer = bm.loops.layers.uv.verify()
     bm.faces.ensure_lookup_table()
@@ -567,6 +570,68 @@ def finalize_dragon(
     for f in bm.faces:
         f.smooth = True
         f.material_index = 0  # Default Dragon_Skin
+
+    if not is_water and not asian_lung:
+        # 100% eliminate Hunyuan3D-Paint UV mirroring/seam artifact on the Fire Dragon's golden chest & belly!
+        alb_px = paint_seamless_fire_belly(bm, uv_layer, alb_px)
+
+    # Check for dedicated high-resolution AI-sculpted Fire Dragon Head bust!
+    head_glb_path = os.path.join(os.path.dirname(src_glb), "dragon_fire_head_textured.glb")
+    use_ai_fire_head = (not is_water) and (not asian_lung) and os.path.isfile(head_glb_path)
+
+    # Build PBR materials:
+    #   - With AI Fire Head: 3 full 512x512 textured slots (Dragon_Skin, Dragon_Head, Dragon_Eye) +
+    #     2 untextured PBR materials (Dragon_Tooth, Dragon_Claw) sharing GlbLoader's whiteSlot cleanly!
+    #   - Without AI Fire Head (Water Dragon): 4 textured slots (Dragon_Skin, Dragon_Eye, Dragon_Tooth, Dragon_Claw)
+    skin_ap, skin_op, skin_np = _build_skin_pbr_maps(asset_name, alb_px, is_water=is_water)
+    mem_ap,  mem_op,  mem_np  = _build_membrane_pbr_maps(asset_name, alb_px, is_water=is_water)
+
+    mat_skin = _make_pbr_mat("Dragon_Skin", skin_ap, skin_op, skin_np)
+    mat_mem  = _make_pbr_mat(
+        "Dragon_WingMembrane", mem_ap, mem_op, mem_np,
+        alpha=0.64, transmission=0.42
+    )
+
+    if use_ai_fire_head:
+        # Graft dedicated 8,000-tri high-res AI Crimson & Gold Elder Dragon Head seamlessly onto the neck!
+        head_alb_px = graft_ai_fire_dragon_head(
+            bm, uv_layer, head_glb_path, _extract_image_f32,
+            mat_idx_head=1, mat_idx_eye=2, mat_idx_tooth=3,
+            yaw_deg=30.0, pitch_deg=-6.0, head_height=2.85,
+        )
+        head_ap, head_op, head_np = _build_skin_pbr_maps(f"{asset_name}_head", head_alb_px, is_water=False)
+        # Pixel-aligned wet-gloss glowing golden-amber eye PBR material reusing head_alb_px UVs!
+        eye_h, eye_w, _ = head_alb_px.shape
+        eye_orm = np.zeros((eye_h, eye_w, 4), dtype=np.float32)
+        eye_orm[:, :, 0] = 1.00  # Full bright AO
+        eye_orm[:, :, 1] = 0.045 # Wet glossy reptile cornea!
+        eye_orm[:, :, 2] = 0.02
+        eye_orm[:, :, 3] = 1.0
+        eye_op_h = os.path.join(TEX_CACHE, f"{asset_name}_head_eye_orm.png")
+        write_png_rgba8(eye_op_h, eye_orm)
+
+        mat_head  = _make_pbr_mat("Dragon_Head", head_ap, head_op, head_np)
+        mat_eye   = _make_pbr_mat(
+            "Dragon_Eye", head_ap, eye_op_h, head_np,
+            emission_col=(0.98, 0.56, 0.06), emission_str=0.72
+        )
+        mat_tooth = _make_solid_pbr_mat("Dragon_Tooth", (0.94, 0.90, 0.79), rough=0.14, metal=0.04)
+        mat_claw  = _make_solid_pbr_mat("Dragon_Claw",  (0.08, 0.06, 0.055), rough=0.22, metal=0.18)
+        opaque_mats = [mat_skin, mat_head, mat_eye, mat_tooth, mat_claw]
+        claw_mat_idx = 4
+    else:
+        eye_ap,  eye_op,  eye_np  = _build_eye_pbr_maps(asset_name, is_water=is_water)
+        tth_ap,  tth_op,  tth_np  = _build_tooth_pbr_maps(asset_name)
+        clw_ap,  clw_op,  clw_np  = _build_claw_pbr_maps(asset_name, alb_px=alb_px, is_water=is_water)
+        mat_eye  = _make_pbr_mat(
+            "Dragon_Eye", eye_ap, eye_op, eye_np,
+            emission_col=(0.06, 0.72, 0.95) if is_water else (0.95, 0.42, 0.04),
+            emission_str=0.45
+        )
+        mat_tooth = _make_pbr_mat("Dragon_Tooth", tth_ap, tth_op, tth_np)
+        mat_claw  = _make_pbr_mat("Dragon_Claw",  clw_ap, clw_op, clw_np)
+        opaque_mats = [mat_skin, mat_eye, mat_tooth, mat_claw]
+        claw_mat_idx = 3
 
     bvh = BVHTree.FromBMesh(bm)
     b_min = mathutils.Vector((min(v.co.x for v in bm.verts), min(v.co.y for v in bm.verts), min(v.co.z for v in bm.verts)))
@@ -640,11 +705,9 @@ def finalize_dragon(
                     continue
 
         # Native material classification on opaque body:
-        if abs(c.x) < paw_x_lim and nz < 0.048 and ny_core < 0.80:
-            f.material_index = 3  # Dragon_Claw
-        # Only tag tiny interior mouth teeth, NEVER pale golden chest/belly plates!
-        elif abs(c.x) < (sx * 0.10 if asian_lung else sx * 0.055) and ny_core < 0.12 and (0.58 < nz < 0.78) and lum > 0.58:
-            f.material_index = 2  # Dragon_Tooth
+        # Assign Dragon_Claw STRICTLY to the dark sculpted outer toe/claw tips (zero floating cones, zero flat sole patches!)
+        if f.material_index == 0 and abs(c.x) < paw_x_lim and c.z < 0.34 and ny_core < 0.80 and lum < 0.24:
+            f.material_index = claw_mat_idx  # Dragon_Claw (glossy dark keratin!)
 
     # Smooth membrane selection (1-ring majority fill to eliminate stray 1-tri pinholes inside membrane!)
     mem_add = set()
@@ -671,130 +734,110 @@ def finalize_dragon(
     membrane_faces |= mem_add
     membrane_faces -= mem_rem
 
-    # 2. Seat crisp multi-material 3D Reptilian Eyes (Dragon_Eye), Ivory Fangs (Dragon_Tooth), and Keratin Claws (Dragon_Claw)
-    #    using exact UPPER-SKULL & SNOUT vertex slices (ignores tall neck/chest AND wide curling whiskers!) + BVH snapping!
-    head_x_bound = sx * 0.30 if asian_lung else sx * 0.13
-    head_z_min_frac = 0.50 if (not asian_lung) else 0.46  # Strictly above chest/neck, right on the skull!
-    head_verts = [
-        (v.co.x, v.co.y, v.co.z) for v in bm.verts
-        if abs(v.co.x) < head_x_bound
-        and ((v.co.y - core_ymin) / core_sy) < (0.28 if asian_lung else 0.30)
-        and ((v.co.z - b_min.z) / sz) > head_z_min_frac
-    ]
-    if len(head_verts) > 30:
-        hp_all = np.array(head_verts, dtype=np.float64)
-        # Filter out wide-curling thin Asian whiskers (keep compact skull/snout core within 0.85m of head median X!)
-        h_med_x = float(np.median(hp_all[:, 0]))
-        hp = hp_all[np.abs(hp_all[:, 0] - h_med_x) < 0.85]
-        if len(hp) < 25:
-            hp = hp_all
-        h_ymin = float(hp[:, 1].min())
-        h_ymax = float(hp[:, 1].max())
-        h_len  = max(h_ymax - h_ymin, 0.6)
+    # 2. Multi-Material Eyes (Dragon_Eye) & Ivory Fangs (Dragon_Tooth):
+    #    - Fire Dragon: Already grafted our dedicated 8,000-tri high-res AI Crimson & Gold Elder Dragon Head
+    #      with pixel-aligned glowing Dragon_Eye & sculpted ivory Dragon_Tooth!
+    #    - Water Dragon (Asian Sea Lung): Keep the awesome sculpted Hunyuan3D-2 Asian Lung head/antlers/whiskers,
+    #      and place recessed glowing cyan eyes & cleanly tucked interior mouth fangs!
+    #    - BOTH Dragons: Zero floating procedural claw cones — 100% organically welded sculpted Hunyuan3D-2 claws!
+    if use_ai_fire_head:
+        pass
+    else:
+        head_x_bound = sx * 0.30 if asian_lung else sx * 0.13
+        head_z_min_frac = 0.46
+        head_verts = [
+            (v.co.x, v.co.y, v.co.z) for v in bm.verts
+            if abs(v.co.x) < head_x_bound
+            and ((v.co.y - core_ymin) / core_sy) < 0.28
+            and ((v.co.z - b_min.z) / sz) > head_z_min_frac
+        ]
+        if len(head_verts) > 30:
+            hp_all = np.array(head_verts, dtype=np.float64)
+            h_med_x = float(np.median(hp_all[:, 0]))
+            hp = hp_all[np.abs(hp_all[:, 0] - h_med_x) < 0.85]
+            if len(hp) < 25:
+                hp = hp_all
+            h_ymin = float(hp[:, 1].min())
+            h_ymax = float(hp[:, 1].max())
+            h_len  = max(h_ymax - h_ymin, 0.6)
 
-        # A. Eye socket slice: 30%..55% back from snout tip; recessed naturally under the armored brow ridge!
-        eye_slice = hp[(hp[:, 1] >= h_ymin + h_len * 0.28) & (hp[:, 1] <= h_ymin + h_len * 0.56)]
-        if len(eye_slice) < 12:
-            eye_slice = hp
-        skull_z_lo = float(np.percentile(eye_slice[:, 2], 14))
-        skull_z_hi = float(np.percentile(eye_slice[:, 2], 66))  # Brow line right below horns/antlers!
-        skull_h    = max(skull_z_hi - skull_z_lo, 0.50)
-        eye_y      = float(np.median(eye_slice[:, 1]))
-        eye_z      = skull_z_lo + skull_h * 0.66
-        eye_cx     = float(np.median(eye_slice[:, 0]))
-        eye_r      = clamp(skull_h * 0.088, 0.075, 0.115)
+            # Seat glowing cyan eyes forward inside the actual Asian Lung brow sockets (0.20..0.44 from snout tip)
+            eye_slice = hp[(hp[:, 1] >= h_ymin + h_len * 0.20) & (hp[:, 1] <= h_ymin + h_len * 0.44)]
+            if len(eye_slice) < 12:
+                eye_slice = hp
+            skull_z_lo = float(np.percentile(eye_slice[:, 2], 14))
+            skull_z_hi = float(np.percentile(eye_slice[:, 2], 66))
+            skull_h    = max(skull_z_hi - skull_z_lo, 0.50)
+            eye_y      = float(np.median(eye_slice[:, 1]))
+            eye_z      = skull_z_lo + skull_h * 0.68
+            eye_cx     = float(np.median(eye_slice[:, 0]))
+            eye_r      = clamp(skull_h * 0.085, 0.075, 0.11)
 
-        band = eye_slice[np.abs(eye_slice[:, 2] - eye_z) < skull_h * 0.26]
-        if len(band) < 6:
-            band = eye_slice
-        for side in (-1.0, 1.0):
-            side_pts = band[band[:, 0] < eye_cx] if side < 0 else band[band[:, 0] >= eye_cx]
-            if len(side_pts) > 0:
-                best_i = int(np.argmin(side_pts[:, 0]) if side < 0 else np.argmax(side_pts[:, 0]))
-                surf_p = mathutils.Vector(side_pts[best_i])
-            else:
-                surf_p = mathutils.Vector((eye_cx + side * 0.28, eye_y, eye_z))
-            ray_o = mathutils.Vector((surf_p.x + side * 1.2, surf_p.y, surf_p.z))
-            hit_loc, hit_n, _, _ = bvh.ray_cast(ray_o, mathutils.Vector((-side, 0.0, 0.0)), 2.4)
-            if hit_loc is not None:
-                n_out = hit_n.normalized()
-                eye_pos = hit_loc - n_out * (eye_r * 0.52)
-                look_v = (n_out * 0.68 + mathutils.Vector((0.0, -0.62, 0.04))).normalized()
-            else:
-                eye_pos = surf_p - mathutils.Vector((side * eye_r * 0.52, 0.0, 0.0))
-                look_v = mathutils.Vector((side * 0.70, -0.70, 0.04)).normalized()
-            _add_uv_sphere(bm, uv_layer, eye_pos, eye_r, mat_idx=1, segs=16, rings=12, look_dir=look_v)
-
-        # B. Snout jaw slice: front 5%..34% of skull (strictly excluding curling whiskers!) -> ivory fangs inside mouth!
-        snout_slice = hp[(hp[:, 1] >= h_ymin + h_len * 0.04) & (hp[:, 1] <= h_ymin + h_len * 0.34)]
-        if len(snout_slice) < 10:
-            snout_slice = hp[hp[:, 1] <= h_ymin + h_len * 0.42]
-        sn_cx = float(np.median(snout_slice[:, 0]))
-        snout_slice = snout_slice[np.abs(snout_slice[:, 0] - sn_cx) < 0.55]
-        if len(snout_slice) < 6:
-            snout_slice = hp[hp[:, 1] <= h_ymin + h_len * 0.40]
-        sn_z_lo = float(np.percentile(snout_slice[:, 2], 14))
-        sn_z_hi = float(np.percentile(snout_slice[:, 2], 74))
-        sn_mid_z = 0.50 * (sn_z_lo + sn_z_hi)
-        sn_h = max(sn_z_hi - sn_z_lo, 0.40)
-
-        for side in (-1.0, 1.0):
-            for fi in range(5):
-                fy = h_ymin + h_len * (0.07 + fi * 0.052)
-                local_band = snout_slice[np.abs(snout_slice[:, 1] - fy) < h_len * 0.08]
-                if len(local_band) > 0:
-                    loc_cx = float(np.median(local_band[:, 0]))
-                    s_pts = local_band[local_band[:, 0] < loc_cx] if side < 0 else local_band[local_band[:, 0] >= loc_cx]
-                    outer_x = float(np.percentile(s_pts[:, 0], 38 if side < 0 else 62)) if len(s_pts) > 0 else (loc_cx + side * 0.12)
-                    jaw_x   = loc_cx + clamp(outer_x - loc_cx, -0.32, 0.32) * 0.58
-                    jaw_z_u = float(np.percentile(local_band[:, 2], 46))
-                    jaw_z_l = float(np.percentile(local_band[:, 2], 24))
+            band = eye_slice[np.abs(eye_slice[:, 2] - eye_z) < skull_h * 0.24]
+            if len(band) < 6:
+                band = eye_slice
+            for side in (-1.0, 1.0):
+                side_pts = band[band[:, 0] < eye_cx] if side < 0 else band[band[:, 0] >= eye_cx]
+                if len(side_pts) > 0:
+                    best_i = int(np.argmin(side_pts[:, 0]) if side < 0 else np.argmax(side_pts[:, 0]))
+                    surf_p = mathutils.Vector(side_pts[best_i])
                 else:
-                    loc_cx  = sn_cx
-                    jaw_x   = sn_cx + side * (0.09 + fi * 0.018)
-                    jaw_z_u = sn_mid_z + sn_h * 0.05
-                    jaw_z_l = sn_mid_z - sn_h * 0.16
+                    surf_p = mathutils.Vector((eye_cx + side * 0.28, eye_y, eye_z))
+                ray_o = mathutils.Vector((surf_p.x + side * 1.2, surf_p.y, surf_p.z))
+                hit_loc, hit_n, _, _ = bvh.ray_cast(ray_o, mathutils.Vector((-side, 0.0, 0.0)), 2.4)
+                if hit_loc is not None:
+                    n_out = hit_n.normalized()
+                    eye_pos = hit_loc - n_out * (eye_r * 0.58)
+                    look_v = (n_out * 0.65 + mathutils.Vector((0.0, -0.68, 0.04))).normalized()
+                else:
+                    eye_pos = surf_p - mathutils.Vector((side * eye_r * 0.58, 0.0, 0.0))
+                    look_v = mathutils.Vector((side * 0.65, -0.75, 0.04)).normalized()
+                _add_uv_sphere(bm, uv_layer, eye_pos, eye_r, mat_idx=1, segs=16, rings=12, look_dir=look_v)
 
-                fang_len = (0.15 if fi <= 1 else 0.10) * clamp(sn_h / 0.85, 0.72, 1.12)
-                fang_rad = fang_len * 0.16
-                _add_curved_cone(
-                    bm, uv_layer,
-                    mathutils.Vector((jaw_x, fy, jaw_z_u + 0.03)),
-                    mathutils.Vector((-side * 0.15, 0.12, -1.0)),
-                    mathutils.Vector((0.0, 1.0, 0.0)),
-                    fang_len, fang_rad, mat_idx=2, segs=7, steps=3
-                )
-                _add_curved_cone(
-                    bm, uv_layer,
-                    mathutils.Vector((loc_cx + (jaw_x - loc_cx) * 0.85, fy + 0.03, jaw_z_l - 0.02)),
-                    mathutils.Vector((-side * 0.10, 0.10, 1.0)),
-                    mathutils.Vector((0.0, 1.0, 0.0)),
-                    fang_len * 0.72, fang_rad * 0.80, mat_idx=2, segs=7, steps=3
-                )
+            # Seat crisp ivory fangs strictly inside the Water Dragon's open mouth cleft (narrowed to inner jaw!)
+            snout_slice = hp[(hp[:, 1] >= h_ymin + h_len * 0.05) & (hp[:, 1] <= h_ymin + h_len * 0.28)]
+            if len(snout_slice) < 10:
+                snout_slice = hp[hp[:, 1] <= h_ymin + h_len * 0.35]
+            sn_cx = float(np.median(snout_slice[:, 0]))
+            snout_slice = snout_slice[np.abs(snout_slice[:, 0] - sn_cx) < 0.45]
+            if len(snout_slice) < 6:
+                snout_slice = hp[hp[:, 1] <= h_ymin + h_len * 0.35]
+            sn_z_lo = float(np.percentile(snout_slice[:, 2], 14))
+            sn_z_hi = float(np.percentile(snout_slice[:, 2], 74))
+            sn_mid_z = 0.50 * (sn_z_lo + sn_z_hi)
+            sn_h = max(sn_z_hi - sn_z_lo, 0.40)
 
-    # Dark curved keratin talons seated cleanly on all 4 dragon feet!
-    for pk, pts in paw_pts.items():
-        if len(pts) < 6:
-            continue
-        pa = np.array(pts, dtype=np.float64)
-        px_c = float(np.median(pa[:, 0]))
-        py_front = float(np.percentile(pa[:, 1], 12))
-        pz_g = float(np.percentile(pa[:, 2], 18))
-        for ti, dx_off in enumerate((-0.20, 0.0, 0.20)):
-            toe_x = px_c + dx_off
-            toe_y = py_front + abs(dx_off) * 0.35
-            ray_o = mathutils.Vector((toe_x, toe_y - 0.85, pz_g + 0.10))
-            hit_c, _, _, _ = bvh.ray_cast(ray_o, mathutils.Vector((0.0, 1.0, 0.0)), 1.5)
-            root_p = hit_c if hit_c is not None else mathutils.Vector((toe_x, toe_y, pz_g + 0.08))
-            _add_curved_cone(
-                bm, uv_layer,
-                root_p + mathutils.Vector((0.0, 0.08, 0.04)),
-                mathutils.Vector((dx_off * 0.55, -1.0, -0.22)),
-                mathutils.Vector((0.0, 0.0, -1.0)),
-                0.34 if ti == 1 else 0.28,
-                0.062 if ti == 1 else 0.052,
-                mat_idx=3, segs=7, steps=4
-            )
+            for side in (-1.0, 1.0):
+                for fi in range(4):
+                    fy = h_ymin + h_len * (0.07 + fi * 0.048)
+                    local_band = snout_slice[np.abs(snout_slice[:, 1] - fy) < h_len * 0.07]
+                    if len(local_band) > 0:
+                        loc_cx = float(np.median(local_band[:, 0]))
+                        jaw_x   = loc_cx + side * (0.11 + fi * 0.022)
+                        jaw_z_u = float(np.percentile(local_band[:, 2], 44))
+                        jaw_z_l = float(np.percentile(local_band[:, 2], 22))
+                    else:
+                        loc_cx  = sn_cx
+                        jaw_x   = sn_cx + side * (0.11 + fi * 0.022)
+                        jaw_z_u = sn_mid_z + sn_h * 0.04
+                        jaw_z_l = sn_mid_z - sn_h * 0.16
+
+                    fang_len = (0.15 if fi == 0 else 0.10) * clamp(sn_h / 0.85, 0.72, 1.10)
+                    fang_rad = fang_len * 0.16
+                    _add_curved_cone(
+                        bm, uv_layer,
+                        mathutils.Vector((jaw_x, fy, jaw_z_u + 0.02)),
+                        mathutils.Vector((-side * 0.14, 0.12, -1.0)),
+                        mathutils.Vector((0.0, 1.0, 0.0)),
+                        fang_len, fang_rad, mat_idx=2, segs=7, steps=3
+                    )
+                    _add_curved_cone(
+                        bm, uv_layer,
+                        mathutils.Vector((loc_cx + (jaw_x - loc_cx) * 0.85, fy + 0.03, jaw_z_l - 0.02)),
+                        mathutils.Vector((-side * 0.10, 0.10, 1.0)),
+                        mathutils.Vector((0.0, 1.0, 0.0)),
+                        fang_len * 0.72, fang_rad * 0.80, mat_idx=2, segs=7, steps=3
+                    )
 
     # CRITICAL: assign unique indices to all newly added eye/tooth/claw vertices before building part meshes!
     bm.verts.index_update()
@@ -823,6 +866,9 @@ def finalize_dragon(
 
         if (not asian_lung) and abs(c.x) > wing_root_x and nz > 0.24:
             part = "Wing_L" if c.x < 0.0 else "Wing_R"
+        elif use_ai_fire_head and f.material_index in (1, 2, 3):
+            # Grafted high-res AI head: upper neck & skull move smoothly as Head_Main; lower tucked collar blends with Body_Torso!
+            part = "Head_Main" if c.z >= 5.15 else "Body_Torso"
         elif nz < (0.34 if asian_lung else 0.30) and (asian_lung or abs(c.x) < sx * 0.26) and ny_core < 0.82:
             if ny_core < 0.48:
                 part = "Leg_FL" if c.x < 0.0 else "Leg_FR"
