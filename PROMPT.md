@@ -22,7 +22,8 @@
 | **Khronos Vulkan Validation** | **0 errors, 0 warnings** (30 frames) | **0 errors, 0 warnings** (30 frames) | **0 validation errors across all 13 render passes** |
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
-> **Token Measurement Note**: Antigravity does not expose exact server-side billed API prompt/thinking/cache token counts directly inside the agent runtime. All token counts below marked `~est` are deterministically computed from exact character counts using standard BPE approximation (`ceil(chars / 4)`) and cross-checked with word ratio (`ceil(words * 1.33)`).
+> **Token Measurement Note**: Exact per-turn API token counts (`input_tokens` uncached, `cache_read_tokens` prompt-cached, and `output_tokens` including reasoning & tool calls) are parsed directly from Antigravity's `transcript.jsonl` logs for the main coordinator and all spawned subagents via `tools/prompt_tokens.py`.
+> **Cumulative Exact API Usage (96 logged turns + 40 subagents, 2,844 API turns)**: **`734,687,173`** input (`28,078,213` uncached + `706,608,960` cached) / **`5,298,945`** output / **`739,986,118`** total tokens (Main coordinator: `651,473,146` in / `3,545,758` out; Subagents: `83,214,027` in / `1,753,187` out).
 
 ---
 
@@ -34,6 +35,7 @@
 - **Duration**: `1m 12s`
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `730 chars` / `137 words` (`~183 est. input tokens`)
+- **Exact API Tokens**: `68,747` input (`23,544` uncached + `45,203` cached) / `3,967` output (`72,714` total across `4` API turns)
 - **Response Size**: `460 chars` (`~115 est. output tokens` — interactive `ask_question` clarifying platform choice)
 
 #### Exact Prompt
@@ -81,6 +83,7 @@ Which target platform and graphics backend should the agent swarm build this gam
 - **Duration**: `20m 59s` *(toolchain check, shared contracts, 4-agent parallel swarm build, MSBuild/Vulkan integration, validation-layer debugging & zero-error re-verification)*
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `114 chars` / `21 words` (`~29 est. input tokens`)
+- **Exact API Tokens**: `7,859,773` input (`695,489` uncached + `7,164,284` cached) / `379,536` output (`8,239,309` total across `103` API turns; incl. `4` subagent(s): `5,348,064` in / `320,323` out)
 - **Output Artifacts Produced**: `15,035 lines` / `662,013 chars` (`~165,506 est. code+shader tokens`) + `2,950 chars` (`~738 est. reply tokens`)
 
 #### Exact Prompt
@@ -134,6 +137,7 @@ Launch c:\Projects\GTIP\build\bin\Release\GTIP.exe directly (or open GTIP.sln in
 - **Duration**: `2m 03s`
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `39 chars` / `7 words` (`~10 est. input tokens`)
+- **Exact API Tokens**: `1,428,782` input (`28,307` uncached + `1,400,475` cached) / `4,914` output (`1,433,696` total across `11` API turns)
 - **Response Size**: `612 chars` (`~153 est. reply tokens`)
 
 #### Exact Prompt
@@ -160,6 +164,7 @@ Created the public GitHub repository and uploaded the project:
 - **Duration**: `1m 41s`
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `98 chars` / `17 words` (`~25 est. input tokens`)
+- **Exact API Tokens**: `970,889` input (`19,344` uncached + `951,545` cached) / `2,812` output (`973,701` total across `7` API turns)
 - **Response Size**: `668 chars` (`~167 est. reply tokens`)
 
 #### Exact Prompt
@@ -185,6 +190,7 @@ Fixed everywhere and pushed to GitHub (622f573):
 - **Duration**: `20m 46s` *(4 parallel specialist v2 swarm agents + VS 2026 rebuild + Khronos Vulkan validation smoke test + GitHub push)*
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `690 chars` / `122 words` (`~173 est. input tokens`)
+- **Exact API Tokens**: `10,854,089` input (`802,869` uncached + `10,051,220` cached) / `351,571` output (`11,205,660` total across `79` API turns; incl. `4` subagent(s): `8,592,983` in / `318,488` out)
 - **Swarm Sprint #2 Brief Tokens**: `~4,420 est. tokens` *(4 specialist v2 briefs)*
 - **Overhaul Code Delta**: `20 files changed, +6,136 insertions / -2,085 deletions` (codebase now **18,878 lines / 858,032 chars / ~214,508 est. code+shader tokens**)
 - **Response Size**: `2,690 chars` (`~673 est. reply tokens`)
@@ -241,6 +247,7 @@ Verification (GTIP.exe --smoke-test + VK_LAYER_KHRONOS_validation):
 - **Duration**: `~1m 35s`
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `48 chars` / `8 words` (`~12 est. input tokens`)
+- **Exact API Tokens**: `784,625` input (`22,472` uncached + `762,153` cached) / `10,802` output (`795,427` total across `4` API turns)
 - **Response Size**: `~320 chars` (`~80 est. reply tokens`)
 
 #### Exact Prompt
@@ -261,6 +268,7 @@ Updated PROMPT.md to include verbatim Assistant Responses (alongside response ch
 - **Duration**: `~6m 05s`
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `365 chars` / `60 words` (`~92 est. input tokens`)
+- **Exact API Tokens**: `4,207,528` input (`329,312` uncached + `3,878,216` cached) / `49,009` output (`4,256,537` total across `15` API turns)
 - **Code Delta**: 12 files modified (interior mapping math & lighting, GTAO horizon sign & silhouette rejection + joint depth-normal blur, glare/flare cleanup, building Z-fighting fixes, 16-mode F12 debug visualizer)
 - **Verified Runtime & Validation**: **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **124.2 FPS @ 1600×900** under validation on NVIDIA GeForce RTX 3060 (`62,419` vertices, `246,606` indices)
 
@@ -294,6 +302,7 @@ Root Causes Fixed:
 - **Timestamp (Start)**: `2026-12-22T18:38:20-05:00`
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `128 chars` / `23 words` (`~32 est. input tokens`)
+- **Exact API Tokens**: `983,762` input (`8,118` uncached + `975,644` cached) / `4,336` output (`988,098` total across `3` API turns)
 
 #### Exact Prompt
 ```text
@@ -332,6 +341,7 @@ which SSAO technique are we using? is it using the normals?
 - **Duration**: `~6m 25s`
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `267 chars` / `48 words` (`~67 est. input tokens`)
+- **Exact API Tokens**: `5,731,169` input (`94,134` uncached + `5,637,035` cached) / `56,089` output (`5,787,258` total across `15` API turns)
 - **Verified Runtime & Validation**: **24/24 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **100.9 FPS @ 1600×900** under validation on NVIDIA GeForce RTX 3060 (`512×512×4×6` 10-mip Interior Cubemap Array, `4096×4096×4` SDSM CSM, 32-bit VBAO)
 
 #### Exact Prompt
@@ -377,6 +387,7 @@ All four upgrades have been implemented, built cleanly (24/24 SPIR-V shaders, 0 
 - **Duration**: `~2m 53s`
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `173 chars` / `28 words` (`~44 est. input tokens`)
+- **Exact API Tokens**: `4,916,231` input (`57,595` uncached + `4,858,636` cached) / `23,743` output (`4,939,974` total across `11` API turns)
 - **Verified Runtime & Validation**: **23/23 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **118.1 FPS @ 1600×900** under validation on NVIDIA GeForce RTX 3060 (`62,671` vertices, `246,960` indices)
 
 #### Exact Prompt
@@ -406,6 +417,7 @@ Restored solid underside geometry on all extruded/overhanging building parts, cl
 - **Timestamp (Start)**: `2026-12-22T20:50:31-05:00`
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `98 chars` / `16 words` (`~25 est. input tokens`)
+- **Exact API Tokens**: `1,392,562` input (`468,436` uncached + `924,126` cached) / `2,083` output (`1,394,645` total across `3` API turns)
 
 #### Exact Prompt
 ```text
@@ -434,6 +446,7 @@ Upgrade path: Increase ENV_PROBE_RESOLUTION to 256x256 (or 512x512) with 6 mip l
 - **Duration**: `~6m 05s`
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `114 chars` / `19 words` (`~29 est. input tokens`)
+- **Exact API Tokens**: `5,806,228` input (`157,580` uncached + `5,648,648` cached) / `48,165` output (`5,854,393` total across `23` API turns)
 - **Verified Runtime & Validation**: **27/27 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **91.6 FPS @ 1600×900** Release (**87.3 FPS** under `VK_LAYER_KHRONOS_validation`) on NVIDIA GeForce RTX 3060
 
 #### Exact Prompt
@@ -469,6 +482,7 @@ Upgraded the reflection probe pipeline to a 512x512 x 6-face, 6-mip live 3D-capt
 - **Duration**: `~12m 57s`
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `172 chars` / `30 words` (`~43 est. input tokens`)
+- **Exact API Tokens**: `6,534,560` input (`258,685` uncached + `6,275,875` cached) / `92,673` output (`6,627,233` total across `34` API turns)
 - **Verified Runtime & Validation**: **32/32 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **101.2 FPS @ 1600×900** Release (**88.8 FPS** under `VK_LAYER_KHRONOS_validation`) on NVIDIA GeForce RTX 3060 (`1024×1024` RGBA16F heightmap, `424` carved flat building pads, `7,546` static instances, `63,028` verts / `248,880` indices)
 
 #### Exact Prompt
@@ -507,6 +521,7 @@ Replaced the flat slab city floor with a 1024x1024 heightmap-based CDLOD Quadtre
 - **Duration**: `~7m 05s`
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `227 chars` / `40 words` (`~57 est. input tokens`)
+- **Exact API Tokens**: `4,316,215` input (`341,943` uncached + `3,974,272` cached) / `61,091` output (`4,377,306` total across `14` API turns)
 - **Verified Runtime & Validation**: **32/32 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **97.9 FPS @ 1600×900** Release (**92.4 FPS** under `VK_LAYER_KHRONOS_validation`, full startup + 30 frames in `3.28s`) on NVIDIA GeForce RTX 3060 (`4096×4096` RGBA16F heightmap, `0.39m` texel & LOD-7 quad spacing, `424` carved flat pads, `12,136` static instances)
 
 #### Exact Prompt
@@ -542,6 +557,7 @@ Eliminated road-terrain clipping, upgraded the heightmap 16x to 4096x4096 (0.39m
 - **Duration**: `~3m 01s`
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `161 chars` / `25 words` (`~41 est. input tokens`)
+- **Exact API Tokens**: `4,972,269` input (`61,334` uncached + `4,910,935` cached) / `21,263` output (`4,993,532` total across `14` API turns)
 - **Verified Runtime & Validation**: **32/32 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **86.3 FPS @ 1600×900** Release (**80.3 FPS** under `VK_LAYER_KHRONOS_validation`) on NVIDIA GeForce RTX 3060 (`16× AF` across PBR arrays, interior cubemap array & 13-mip `4096×4096` heightmap)
 
 #### Exact Prompt
@@ -588,6 +604,7 @@ Fixed the ground, road, and sidewalk texturing artifacts, enabled 16x Anisotropi
 - **Duration**: `~5m 27s`
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `71 chars` / `14 words` (`~18 est. input tokens`)
+- **Exact API Tokens**: `9,530,382` input (`88,850` uncached + `9,441,532` cached) / `44,257` output (`9,574,639` total across `23` API turns)
 - **Verified Runtime & Validation**: **35/35 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **84.6–88.4 FPS @ 1600×900** on NVIDIA GeForce RTX 3060 (Pass 3b hardware-blended Deferred Decals writing all 6 PBR G-Buffer channels with 0 extra render-target copies)
 
 #### Exact Prompt
@@ -632,6 +649,7 @@ Ready to build Option 2 (Runtime Virtual Texturing with 4096x4096 physical tile 
 - **Duration**: `~4m 21s`
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `20 chars` / `4 words` (`~5 est. input tokens`)
+- **Exact API Tokens**: `6,052,098` input (`53,198` uncached + `5,998,900` cached) / `30,653` output (`6,082,751` total across `13` API turns)
 - **Verified Runtime & Validation**: **36/36 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **95.6 FPS @ 1600×900** Release (**+11 FPS speedup** over non-RVT terrain splatting; **84.7 FPS** under `VK_LAYER_KHRONOS_validation`) on NVIDIA GeForce RTX 3060 (`64K` virtual domain, `256×256` Page Table, `2× 4096×4096` physical tile caches = `256` `256²` tiles w/ `4px` `16× AF` gutter)
 
 #### Exact Prompt
@@ -667,6 +685,7 @@ Implemented Option 2 — a full GPU Runtime Virtual Texturing (RVT) system for G
 - **Duration**: `~3m 51s`
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `94 chars` / `16 words` (`~23 est. input tokens`)
+- **Exact API Tokens**: `5,751,967` input (`95,013` uncached + `5,656,954` cached) / `27,201` output (`5,779,168` total across `19` API turns)
 - **Verified Runtime & Validation**: **36/36 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **94.6 FPS @ 1600×900** Release on NVIDIA GeForce RTX 3060 (`Peds=232 | Police=21`, zero disappearing bodies, articulated 10-bone GPU ragdoll across G-Buffer, CSM shadows, and 512² live reflection probes)
 
 #### Exact Prompt
@@ -701,6 +720,7 @@ Implemented persistent bodies and full 3D rigid-body + 10-bone articulated GPU r
 - **Duration**: `~5m 54s`
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `70 chars` / `13 words` (`~17 est. input tokens`)
+- **Exact API Tokens**: `2,553,488` input (`135,310` uncached + `2,418,178` cached) / `42,612` output (`2,596,100` total across `22` API turns)
 - **Verified Runtime & Validation**: **36/36 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **95.7 FPS @ 1600×900** Release on NVIDIA GeForce RTX 3060 (`StaticInst=12144`, smooth driveable ramps & 9.2m arch decks, elevated guardrails, under-bridge boating & crossroad clearance preserved)
 
 #### Exact Prompt
@@ -739,6 +759,7 @@ Changes Implemented:
 - **Duration**: `~8m active implementation`
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `261 chars` / `45 words` (`~65 est. input tokens`)
+- **Exact API Tokens**: `11,199,426` input (`458,818` uncached + `10,740,608` cached) / `75,485` output (`11,274,911` total across `37` API turns)
 - **Verified Runtime & Validation**: **39/39 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **99.8 FPS @ 1600×900** Release (**+4.1 FPS faster** than the previous brute-force cloud march!) on NVIDIA GeForce RTX 3060 (`128³` Perlin-Worley + `64³` Worley/Curl + `512²` Synoptic Weather LUTs, `1024²` Heightmap-Derived World-Space Wetness Map, half-res temporal cloud reprojection + bilateral upsampling, `F4` Weather Cycling, `18` `F12` Debug Views)
 
 #### Exact Prompt
@@ -779,6 +800,7 @@ Upgraded GTIP's cloud renderer to a state-of-the-art SIGGRAPH volumetric pipelin
 - **Duration**: `~30s`
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `94 chars` / `16 words` (`~24 est. input tokens`)
+- **Exact API Tokens**: `2,239,721` input (`14,999` uncached + `2,224,722` cached) / `1,448` output (`2,241,169` total across `6` API turns)
 
 #### Exact Prompt
 ```text
@@ -798,6 +820,7 @@ Removed all 20 unfilled **Exact API Tokens (In / Out / Thinking)** placeholder l
 - **Duration**: `~9m 33s`
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `108 chars` / `20 words` (`~27 est. input tokens`)
+- **Exact API Tokens**: `3,873,021` input (`33,021` uncached + `3,840,000` cached) / `12,892` output (`3,885,913` total across `10` API turns)
 - **Verified Runtime & Validation**: **39/39 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **109.3 FPS @ 1600×900** Release on NVIDIA GeForce RTX 3060
 
 #### Exact Prompt
@@ -831,6 +854,7 @@ Upgraded GTIP's rain visuals with thicker distance-compensated 3D rain streaks, 
 - **Duration**: `~3m active implementation`
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `197 chars` / `35 words` (`~50 est. input tokens`)
+- **Exact API Tokens**: `2,035,871` input (`27,162` uncached + `2,008,709` cached) / `14,133` output (`2,050,004` total across `5` API turns)
 - **Verified Runtime & Validation**: **39/39 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **102.5 FPS @ 1600×900** Release on NVIDIA GeForce RTX 3060
 
 #### Exact Prompt
@@ -864,6 +888,7 @@ Fixed all three visual issues, rebuilt all 39 shaders + Release x64 GTIP.exe (0 
 - **Duration**: `~48s`
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `7 chars` / `1 word` (`~2 est. input tokens`)
+- **Exact API Tokens**: `3,762,691` input (`434,472` uncached + `3,328,219` cached) / `3,018` output (`3,765,709` total across `9` API turns)
 - **Verified Runtime & Validation**: **39/39 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **102.5 FPS @ 1600×900** Release on NVIDIA GeForce RTX 3060
 
 #### Exact Prompt
@@ -884,6 +909,7 @@ Rebuilt all 39 GLSL 460 shaders and linked Release x64 GTIP.exe cleanly (0 warni
 - **Duration**: `~3m 43s`
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `147 chars` / `29 words` (`~37 est. input tokens`)
+- **Exact API Tokens**: `8,051,793` input (`60,578` uncached + `7,991,215` cached) / `17,483` output (`8,069,276` total across `18` API turns)
 - **Verified Runtime & Validation**: **43/43 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors**, **97.6 FPS @ 1600×900** Release on NVIDIA GeForce RTX 3060 (`fillModeNonSolid` enabled, Pass 12b unjittered depth-tested wireframe across CDLOD terrain, instanced meshes, GPU-skinned humans/ragdolls, and Gerstner water, toggled with `Z`)
 
 #### Exact Prompt
@@ -913,6 +939,7 @@ Added a 2-mode World Wireframe View (Pure Wireframe and Dark Magenta Overlay —
 - **Duration**: `~18m 37s`
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `214 chars` / `38 words` (`~54 est. input tokens`)
+- **Exact API Tokens**: `18,665,346` input (`453,302` uncached + `18,212,044` cached) / `122,542` output (`18,787,888` total across `70` API turns)
 - **Verified Runtime & Validation**: **47/47 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors (stdout & stderr completely clean)**, **93.0 FPS @ 1600×900** Release on NVIDIA GeForce RTX 3060 (`256×256` Claes Johanson screen-space projected grid ocean mesh, 3-cascade `128×128×3` shared-memory GPU radix-2 2D IFFT wave simulation across `260m / 47m / 11.3m` scales with choppy displacement + analytical slopes + Jacobian folding whitecaps, and `256×256` camera-anchored 2D wave-equation PDE dynamic height field driven by up to 64 live world interactors)
 
 #### Exact Prompt
@@ -948,6 +975,7 @@ Upgraded GTIP's ocean to a full AAA Screen-Space Projected Grid + Multi-Cascade 
 - **Duration**: `~3m 15s`
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `39 chars` / `8 words` (`~10 est. input tokens`)
+- **Exact API Tokens**: `4,263,831` input (`52,578` uncached + `4,211,253` cached) / `25,971` output (`4,289,802` total across `13` API turns)
 - **Verified Runtime & Validation**: **47/47 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors (stdout & stderr clean)**, **86.0 FPS @ 1600×900** Release on NVIDIA GeForce RTX 3060 (3-cascade `1024×1024×3` `RGBA16F` GPU radix-2 shared-memory 2D IFFT across `320m / 67m / 13.7m` patch scales + 5-level `1024 -> 64` hardware trilinear normal/Jacobian mipmaps)
 
 #### Exact Prompt
@@ -981,6 +1009,7 @@ Upgraded all 3 cascades of the GPU 2D FFT ocean wave simulation from 128x128 to 
 - **Duration**: `~2m 25s`
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `180 chars` / `35 words` (`~45 est. input tokens`)
+- **Exact API Tokens**: `4,278,895` input (`43,441` uncached + `4,235,454` cached) / `18,018` output (`4,296,913` total across `12` API turns)
 - **Verified Runtime & Validation**: **47/47 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors (stdout & stderr clean)**, **82.9 FPS @ 1600×900** Release on NVIDIA GeForce RTX 3060 (`420m / 135m / 34m` directional coastal ocean cascades, tightened Jacobian whitecap threshold, and soft-saturated `[-0.36m, +0.36m]` boat/object height-field wakes)
 
 #### Exact Prompt
@@ -1010,6 +1039,7 @@ Retuned the 1024x1024x3 FFT ocean wave spectrum and the 256x256 dynamic object h
 - **Duration**: `~5m 48s`
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `75 chars` / `13 words` (`~19 est. input tokens`)
+- **Exact API Tokens**: `9,093,137` input (`89,654` uncached + `9,003,483` cached) / `35,899` output (`9,129,036` total across `22` API turns)
 - **Verified Runtime & Validation**: **47/47 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors & 0 warnings** across all 4 headless 1280×720 offscreen scenarios (`city_clear` 102.1 FPS, `ocean_waves` 114.1 FPS, `rainy_city` 95.7 FPS, `wire_overlay` 102.2 FPS — all 4 exited `0` with verified non-black PNG captures)
 
 #### Exact Prompt
@@ -1049,6 +1079,7 @@ Added a pure headless offscreen Vulkan 1.4 validation mode (`--headless`), in-pr
 - **Duration**: `~5m 42s`
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `147 chars` / `29 words` (`~37 est. input tokens`)
+- **Exact API Tokens**: `9,991,035` input (`513,144` uncached + `9,477,891` cached) / `28,562` output (`10,019,597` total across `21` API turns)
 - **Verified Runtime & Validation**: **47/47 SPIR-V shaders**, **0 MSVC warnings/errors**, **0 Khronos Vulkan Validation errors & 0 warnings** across all 6 headless 1280×720 offscreen validation scenarios (`city_clear`, `ocean_waves`, `rainy_city`, `wire_overlay`, `rvt_pages` @ 103.8 FPS, `debug_dropdown` @ 102.8 FPS — visually verified via captured headless PNG screenshots)
 
 #### Exact Prompt
@@ -1081,6 +1112,7 @@ Replaced the linear F12 debug-mode cycling with a full interactive top-center Dr
 - **Duration**: `~59s` (advisory / architectural recommendation)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `101 chars` / `19 words` (`~26 est. input tokens`)
+- **Exact API Tokens**: `2,007,014` input (`10,236` uncached + `1,996,778` cached) / `3,634` output (`2,010,648` total across `4` API turns)
 
 #### Exact Prompt
 ```text
@@ -1117,6 +1149,7 @@ Recommendation:
 - **Duration**: `~11m 20s` (implementation, shader/renderer integration, end-to-end GLB + WIC texture test, full 6-scenario headless Vulkan validation, commit & push)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `42 chars` / `9 words` (`~11 est. input tokens`)
+- **Exact API Tokens**: `6,749,336` input (`241,803` uncached + `6,507,533` cached) / `68,967` output (`6,818,303` total across `41` API turns)
 
 #### Exact Prompt
 ```text
@@ -1157,6 +1190,7 @@ Implemented a zero-dependency C++20 glTF 2.0 Binary (`.glb`) mesh & embedded PBR
 - **Duration**: `~5m 42s` (root-cause fix for 60° sideways rain axis, sparse sliding refractive drop post-FX redesign, rebuild, visual frame inspection & full 6-scenario headless Vulkan validation, commit & push)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `144 chars` / `26 words` (`~34 est. input tokens`)
+- **Exact API Tokens**: `5,005,951` input (`80,239` uncached + `4,925,712` cached) / `24,538` output (`5,030,489` total across `21` API turns)
 
 #### Exact Prompt
 ```text
@@ -1192,6 +1226,7 @@ Fixed the sideways 3D falling rain orientation and replaced the dense multi-laye
 - **Duration**: `~2m 26s` (teardrop stretch-fade math, wetness rate tuning, full shader/C++ rebuild, 6-scenario headless Vulkan validation, visual verification, commit & push)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `129 chars` / `25 words` (`~32 est. input tokens`)
+- **Exact API Tokens**: `3,520,919` input (`39,968` uncached + `3,480,951` cached) / `8,278` output (`3,529,197` total across `13` API turns)
 
 #### Exact Prompt
 ```text
@@ -1222,6 +1257,7 @@ Updated the camera-lens raindrop post-process so sliding drops progressively str
 - **Duration**: `~7m 20s` (full geometry + shader root-cause audit, 3-part fix across `gbuffer.vert`, `gbuffer.frag`, and all 7 building meshes in `mesh_generator.cpp`, rebuild, visual before/after verification, 6-scenario headless Vulkan validation, commit & push)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `76 chars` / `14 words` (`~19 est. input tokens`)
+- **Exact API Tokens**: `6,561,708` input (`406,358` uncached + `6,155,350` cached) / `50,665` output (`6,612,373` total across `18` API turns)
 
 #### Exact Prompt
 ```text
@@ -1255,6 +1291,7 @@ Identified and fixed all three root causes of buildings flickering between inter
 - **Duration**: `~5m 25s` (windowed Vulkan swapchain screenshot readback, BGRA->RGBA swizzle, 2-frame bug-report state machine with raycast target & nearby buildings, `--cam-pos`/`--cam-angles`/`--bug-report` CLI replay flags, end-to-end verification, full 6-scenario headless validation, commit & push)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `149 chars` / `28 words` (`~34 est. input tokens`)
+- **Exact API Tokens**: `9,013,540` input (`470,770` uncached + `8,542,770` cached) / `27,806` output (`9,041,346` total across `21` API turns)
 
 #### Exact Prompt
 ```text
@@ -1297,6 +1334,7 @@ Added a one-key in-game Antigravity Bug Reporter (`[B]` or `[PrintScreen]`) with
 - **Duration**: `~12m 13s` (2-frame bug-report pixel diff & zoomed inspection, headless G-Buffer pass isolation at exact camera coordinates, fixing both `vModelOrigin` interpolation/rounding discontinuity and stochastic SSR reflection popping, full 47-shader rebuild, exact bug-viewpoint verification, 6-scenario headless Vulkan validation, commit & push)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `37 chars` / `7 words` (`~10 est. input tokens`)
+- **Exact API Tokens**: `12,314,999` input (`247,080` uncached + `12,067,919` cached) / `58,338` output (`12,373,337` total across `47` API turns)
 
 #### Exact Prompt
 ```text
@@ -1345,6 +1383,7 @@ Using the bug report's exact headless replay viewpoint (`--cam-pos -0.094,16.253
 - **Duration**: `~41s` (code & commit inspection)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `86 chars` / `16 words` (`~22 est. input tokens`)
+- **Exact API Tokens**: `643,880` input (`170,355` uncached + `473,525` cached) / `2,290` output (`646,170` total across `4` API turns)
 
 #### Exact Prompt
 ```text
@@ -1373,6 +1412,7 @@ Would you like me to remove `solidTrimBone()` from those ground-floor lobby tier
 - **Duration**: `~1m 50s` (mesh updates in `mesh_generator.cpp`, Release x64 rebuild, 6-scenario headless Vulkan validation, street-level visual verification, commit & push)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `3 chars` / `1 word` (`~1 est. input token`)
+- **Exact API Tokens**: `1,917,863` input (`28,387` uncached + `1,889,476` cached) / `5,925` output (`1,923,788` total across `11` API turns)
 
 #### Exact Prompt
 ```text
@@ -1403,6 +1443,7 @@ Restored glass facades with parallax cubemap interiors on the ground-floor lobby
 - **Duration**: `~6m 23s` (bug report inspection, complete non-overlapping `buildBridgeDeck()` rebuild + flush ramp/parapet/abutment alignment, San Francisco-style hillier terrain topography + deeper retaining plinths/sidewalks/GI volume, Release x64 build, exact bridge & hills visual verification, 6-scenario headless Vulkan validation, commit & push)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `80 chars` / `14 words` (`~20 est. input tokens`)
+- **Exact API Tokens**: `5,525,959` input (`113,868` uncached + `5,412,091` cached) / `39,281` output (`5,565,240` total across `23` API turns)
 
 #### Exact Prompt
 ```text
@@ -1444,6 +1485,7 @@ Inspection of `bug_20261224_174140/screenshot.png` (`BridgeDeck` instance `12135
 - **Duration**: `~23m 39s` (6 new procedural PBR meshes, destructible building seismic collapse + rubble + knock-over rigid-body street props & scoring, AT-4 Rocket Launcher, drivable M1A2 Battle Tank with independent mouse-aimed 120mm turret, pilotable F-22 Strike Jet with twin underwing AGM missiles & 20mm autocannon, custom audio synthesis, HUD reticles & minimap blips, Release x64 build, Tank/Jet visual verification, 6-scenario headless Vulkan validation, commit & push)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `173 chars` / `32 words` (`~44 est. input tokens`)
+- **Exact API Tokens**: `16,292,865` input (`231,371` uncached + `16,061,494` cached) / `91,132` output (`16,383,997` total across `41` API turns)
 
 #### Exact Prompt
 ```text
@@ -1495,6 +1537,7 @@ Added a full destructible city environment (collapsible buildings + knock-over s
 - **Duration**: `~17m 21s` (13 new procedural PBR meshes, pilotable AH-64 attack helicopter with aerial demolition bombs + 20mm chin gun + rotor-chop/bomb-whistle audio, 4 walk-in enterable guarded halls with split 5-wall colliders + armed interior guards + interior vault heists, 500+ living city pedestrians, ~65% larger island with Emerald Central Park + Whispering Pines Forest + Grand Theft City Zoo with 94 live animated animals across 7 species, Release x64 build, close-up visual verification of all 4 zones, 6-scenario headless Vulkan validation, commit & push)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `189 chars` / `36 words` (`~48 est. input tokens`)
+- **Exact API Tokens**: `16,142,929` input (`809,632` uncached + `15,333,297` cached) / `128,284` output (`16,271,213` total across `47` API turns)
 
 #### Exact Prompt
 ```text
@@ -1545,6 +1588,7 @@ Added pilotable bomb-dropping AH-64 attack helicopters, 4 walk-in enterable guar
 - **Duration**: `~2m 25s` (Noclip 3D free-flight camera toggle on `[N]`, variable scroll-wheel speed + Shift turbo / Alt precision slow, invulnerability & safe ground exit clamping, cyan Debug Fly telemetry HUD & bottom control strip, Release x64 build, 6-scenario headless Vulkan validation, commit & push)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `20 chars` / `5 words` (`~5 est. input tokens`)
+- **Exact API Tokens**: `4,254,764` input (`444,376` uncached + `3,810,388` cached) / `12,541` output (`4,267,305` total across `10` API turns)
 
 #### Exact Prompt
 ```text
@@ -1583,6 +1627,7 @@ Added a full 3D noclip **Debug Fly Mode** toggled with **`[N]`**, complete with 
 - **Duration**: `~15m 29s` (GPU quadruped 4-leg trot + grazing + tail-swish & avian wing-flap/tuck/peck vertex skinning in `shaders/common.glsl`, organic sculpted multi-ellipsoid PBR meshes for all 7 animal species + City Pigeons + Coastal Seagulls, 828 living city people with sidewalk-corridor navigation + crosswalk crossings + curb guard, 96 urban pigeons + 64 soaring seagulls, Release x64 build, close-up visual verification, 6-scenario headless Vulkan validation, commit & push)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `117 chars` / `22 words` (`~26 est. input tokens`)
+- **Exact API Tokens**: `7,744,233` input (`673,785` uncached + `7,070,448` cached) / `73,349` output (`7,817,582` total across `50` API turns; incl. 1 continuation turn)
 
 #### Exact Prompt
 ```text
@@ -1630,6 +1675,7 @@ Upgraded the living world with **organic sculpted GPU-animated animals**, expand
 - **Duration**: `~17m 12s` (Hybrid road architecture restricting the orthogonal grid to Central Downtown, 7 smooth Catmull-Rom winding outskirts routes, 2 sparse forest mountain roads, 6 terrain-graded RVT packed-earth forest dirt trails with artifact-free 5-band biome shader, organic curve-aligned roadside villas/apartments/warehouses, dense trail-clear Whispering Pines groves, generalized `O(1)` feature-mask road/sidewalk/trail queries, smooth curved AI traffic & live minimap road/trail rendering, Release x64 build, aerial/forest visual verification & refinement pass, 6-scenario headless Vulkan validation, commit & push)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `150 chars` / `28 words` (`~34 est. input tokens`)
+- **Exact API Tokens**: `13,951,974` input (`374,028` uncached + `13,577,946` cached) / `95,455` output (`14,047,429` total across `53` API turns)
 
 #### Exact Prompt
 ```text
@@ -1674,6 +1720,7 @@ Redesigned the open-world city layout into a **hybrid Los Santos–style road an
 - **Duration**: `~2h 27m` (Diagnosed and fixed all 3 bug reports `bug_20261225_095923`, `bug_20261225_095945`, and `bug_20261225_100023`; eliminated full-house emissive glow on forest cabins; isolated and fixed NVIDIA FMA float-hash discontinuity in `rvtNoise2D` plus Nyquist band-limiting, RVT gradient/streaming upgrades, and Catmull-Rom bicubic heightmap upsampling; preserved crisp individual lit skyscraper windows at 700m+ distance; rebuilt `WarehouseBuilding` mesh and Industrial Warehouse District with straight freight avenues & open paved concrete logistics yards; replayed all 3 bug reports visually, ran 6-scenario headless Vulkan validation, updated `PROMPT.md`, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `293 chars` / `50 words` (`~74 est. input tokens`)
+- **Exact API Tokens**: `25,730,575` input (`989,979` uncached + `24,740,596` cached) / `171,272` output (`25,901,847` total across `101` API turns)
 
 #### Exact Prompt
 ```text
@@ -1718,6 +1765,7 @@ Fixed all three issues captured in the latest bug reports (`bug_20261225_095923`
 - **Duration**: `~2h 32m` (Includes user pause to close running `GTIP.exe` for `LNK1104`; built 21 new procedural PBR meshes, Sunset Pier Beachfront Amusement Park near the Warehouse District with 4 live rides + 54 animated seated riders + 36 strolling visitors, Downtown Police Precinct HQ with rooftop `H` helipad + 36-officer wave swarm + rooftop Police Helicopter, ~75 tree-climbing squirrels, ~45 hanging bee hives with pursuing/stinging angry bee swarms + synthesized buzz audio, and 4 new destructible tree variations — Weeping Willow, Silver/Golden Birch, Mediterranean Cypress, and Sakura/Jacaranda/Maple Blossom; visually verified Amusement Park, riders, Police HQ & trees in headless captures)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `325 chars` / `61 words` (`~82 est. input tokens`)
+- **Exact API Tokens**: `20,180,624` input (`1,012,658` uncached + `19,167,966` cached) / `100,836` output (`20,281,460` total across `50` API turns)
 
 #### Exact Prompt
 ```text
@@ -1737,6 +1785,7 @@ Implemented the beachfront **Sunset Pier Amusement Park** near the Warehouse Dis
 - **Duration**: `~8m 30s` (Removed all machine gun / cannon / bomb weapons from the Police Pursuit Helicopter in both AI pursuit and player-hijack flight so it strictly tracks the player with a bright aerial searchlight spotlight; fixed Police HQ rooftop helicopter physics exclusion in `updateTrafficAI`, raised Police HQ plaza pad to eliminate side trench and snapped parked HQ cruisers to `getGroundHeight()`; rebuilt Release x64 with 0 warnings/errors, visually verified `v3_police_hq.png`, passed 6/6 headless Vulkan validation scenarios, updated `PROMPT.md`, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `72 chars` / `13 words` (`~18 est. input tokens`)
+- **Exact API Tokens**: `6,556,833` input (`174,732` uncached + `6,382,101` cached) / `31,048` output (`6,587,881` total across `34` API turns)
 
 #### Exact Prompt
 ```text
@@ -1773,6 +1822,7 @@ Removed all weapons from the **Police Pursuit Helicopter** so it strictly orbits
 - **Duration**: `~11m 07s` (Dispatched 4 parallel specialist `research` subagents auditing all 20 C++20 files under `src/` and all 47 GLSL 460 shaders under `shaders/` at commit `26afdd3`; verified 86 total concrete findings across all 4 tracks and synthesized a unified review artifact `code_review_report.md` with cross-cutting implementation roadmap)
 - **Model**: Gemini Neon (High) (Coordinator + 4 parallel specialist `research` subagents)
 - **Prompt Size**: `171 chars` / `24 words` (`~42 est. input tokens`)
+- **Exact API Tokens**: `13,475,006` input (`1,577,616` uncached + `11,897,390` cached) / `92,215` output (`13,567,221` total across `75` API turns; incl. `4` subagent(s): `11,482,182` in / `66,805` out)
 
 #### Exact Prompt
 ```text
@@ -1803,6 +1853,7 @@ Asked the user which track or prioritized bundle they would like to tackle first
 - **Duration**: `~1m 15s` (Added canonical Apache License 2.0 `LICENSE` file for `Copyright 2026 Andrew Ellem (WingedPixel)`, documented the license in `README.md`, logged Prompt #50 in `PROMPT.md`, committed & pushed to `origin main`)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `46 chars` / `8 words` (`~11 est. input tokens`)
+- **Exact API Tokens**: `10,142,165` input (`564,919` uncached + `9,577,246` cached) / `79,490` output (`10,221,655` total across `39` API turns; incl. `4` subagent(s): `8,387,781` in / `74,738` out)
 
 #### Exact Prompt
 ```text
@@ -1822,6 +1873,7 @@ Added the **Apache License 2.0** to the repository (`LICENSE`), updated `README.
 - **Duration**: `~22s` (Advised on Apache 2.0 per-file header best practices: recommended compact 2-line SPDX headers vs 13-line Appendix boilerplate across C++, GLSL shaders with `#version 460` preserved on line 1, and PowerShell scripts)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `50 chars` / `9 words` (`~12 est. input tokens`)
+- **Exact API Tokens**: `197,896` input (`197,896` uncached + `0` cached) / `1,102` output (`198,998` total across `1` API turns)
 
 #### Exact Prompt
 ```text
@@ -1841,6 +1893,7 @@ Explained that while the root `LICENSE` file legally covers the repository, addi
 - **Duration**: `~2m 43s` (Added 2-line Apache-2.0 SPDX headers to all 72 files: 20 C++ headers/sources, 49 GLSL shaders/includes with `#version 460` kept on line 1, and 3 PowerShell scripts; verified 47/47 shader builds + Release x64 `GTIP.exe` with 0 warnings/errors + headless Vulkan validation `ValErrors=0`; logged Prompts #51 & #52 in `PROMPT.md`, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `1 char` / `1 word` (`~1 est. input token`)
+- **Exact API Tokens**: `2,249,377` input (`223,229` uncached + `2,026,148` cached) / `4,561` output (`2,253,938` total across `11` API turns)
 
 #### Exact Prompt
 ```text
@@ -1868,6 +1921,7 @@ Verified everything builds and runs cleanly:
 - **Duration**: `~53m 54s` (Locked shared C++/GLSL contract headers & `common.glsl`, dispatched 4 parallel specialist write subagents across 49 modified files with zero overlap — World & Assets Engineer, Gameplay & Audio Engineer, Vulkan 1.4 Renderer Architect, AAA Shader Artist — fixed single-pass decal AO write mask & AgX double-gamma calibration, achieved 0-warning/0-error Release x64 build + 6/6 headless Vulkan validation PASS with `ValErrors=0`/`ValWarnings=0` and **2.25×–3.08× FPS uplift** on RTX 3060, visually verified golden-hour city, ocean, rain, wireframe, Police HQ & 23:00 night scenes, updated `PROMPT.md`, committed & pushed)
 - **Model**: Gemini Neon (High) (Coordinator + 4 parallel specialist write subagents)
 - **Prompt Size**: `77 chars` / `15 words` (`~19 est. input tokens`)
+- **Exact API Tokens**: `34,433,179` input (`1,569,301` uncached + `32,863,878` cached) / `559,553` output (`34,992,732` total across `143` API turns; incl. `4` subagent(s): `24,850,502` in / `509,540` out)
 
 #### Exact Prompt
 ```text
@@ -1911,6 +1965,7 @@ Fixed the full set of issues identified across all four tracks of the code revie
 - **Duration**: `~3h 24m` (Includes server-restart gap; locked shared contracts & indoor-dryness shader tagging, dispatched 4 parallel specialist swarm agents across 9 modified files — Procedural Mesh Sculptor, City World Architect, Gameplay & Simulation Engineer, UI & Host Integrator — built 10 new procedural PBR meshes + upgraded all 9 existing building meshes with open walk-in ground-floor interiors & OBB 5-wall colliders, relocated Beach Bar to natural shoreline after visual inspection, verified 0-warning/0-error Release x64 build + 6/6 headless Vulkan validation PASS at `184.9–279.4 FPS` with `ValErrors=0`/`ValWarnings=0`, visually verified Hospital/Ambulances, Graveyard, Shoreline Tiki Beach Bar/Umbrellas/Swimmers & Rain Umbrellas, updated `PROMPT.md`, committed & pushed)
 - **Model**: Gemini Neon (High) (Coordinator + 4 parallel specialist write subagents)
 - **Prompt Size**: `267 chars` / `48 words` (`~67 est. input tokens`)
+- **Exact API Tokens**: `29,600,153` input (`3,102,806` uncached + `26,497,347` cached) / `293,418` output (`29,893,571` total across `124` API turns; incl. `4` subagent(s): `14,799,374` in / `253,318` out)
 
 #### Exact Prompt
 ```text
@@ -1954,6 +2009,7 @@ Implemented every requested living-city landmark and simulation feature using a 
 - **Duration**: `~24m 35s` (Locked shared contracts across `types.h`, `city.h`, `game_world.h`, dispatched 4 parallel specialist swarm agents — Procedural Mesh Sculptor, City World Architect, Gameplay & Simulation Engineer, UI & Host Integrator — built 6 new PBR meshes `HotelCasino`, `SlotMachine`, `CasinoTable`, `DeliveryKiosk`, `DeliveryPackage`, `RangerKiosk`, placed the Grand Royal Hotel & Casino on Downtown North Ave `(-36, -181.5)`, GTIP Express Delivery Depot near spawn `(13.8, 14.0)`, and Zoo Ranger Station `(239.5, -84.0)`, implemented strictly player-initiated `[E]` opt-in loops for Delivery, Zoo Rescue, and 3 playable Casino games with centered HUD overlays, visually verified Hotel & Casino interior/marquee and passed Release x64 build + 6/6 headless Vulkan validation with `ValErrors=0`/`ValWarnings=0`)
 - **Model**: Gemini Neon (High) (Coordinator + 4 parallel specialist write subagents)
 - **Prompt Size**: `196 chars` / `38 words` (`~49 est. input tokens`)
+- **Exact API Tokens**: `9,174,030` input (`521,082` uncached + `8,652,948` cached) / `167,390` output (`9,341,420` total across `70` API turns; incl. `4` subagent(s): `4,530,700` in / `147,871` out)
 
 #### Exact Prompt
 ```text
@@ -1989,6 +2045,7 @@ Implemented the **Grand Royal Hotel & Casino** (with 3 playable casino games) pl
 - **Duration**: `~16m 27s` (Added `MeshID::SeaCave` with arched coastal cliff rock vault, stalactites, stalagmites, smuggler crates, gold-banded treasure chest & twin iron wall torches; carved 4 walk-in waterfront cliff caves along South Beach & West Coast with 5-wall OBB colliders, dry sandy floors, flickering warm torch lights, depth prepass & minimap cave-arch icons; visually inspected & refined cave rock material to seamless organic rock + sealed lower side walls; gated building guard aggression & weapon-aiming strictly behind `m_wantedLevel > 0`; expanded house pets from `70` -> `160` and house residents from `40` houses (`~60` peds) -> `105` houses (`~245` peds, zero guards); verified 0-warning Release x64 build + 6/6 headless Vulkan validation PASS at `178.7–277.0 FPS` with `ValErrors=0`/`ValWarnings=0`, updated `PROMPT.md`, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `117 chars` / `24 words` (`~29 est. input tokens`)
+- **Exact API Tokens**: `8,868,456` input (`241,436` uncached + `8,627,020` cached) / `46,942` output (`8,915,398` total across `57` API turns; incl. `2` subagent(s): `258,959` in / `8,466` out)
 
 #### Exact Prompt
 ```text
@@ -2021,6 +2078,7 @@ Implemented all three additions, visually verified the coastal sea caves and Hot
 - **Duration**: `~5m 30s` (Added full player boarding, live seated kinematics, 1st-person POV & 3rd-person orbit cameras with speed-driven thrill FOV and 3D coaster pitch tracking, single-seat NPC eviction so there is zero clipping, and safe boardwalk exit on `[E]`/`[F]` for all 4 beachfront Amusement Park rides in `game_world.h` & `game_world.cpp`; verified 0-warning/0-error Release x64 build + 6/6 headless Vulkan validation PASS at `182.8–263.6 FPS` with `ValErrors=0`/`ValWarnings=0`, updated `PROMPT.md`, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `56 chars` / `11 words` (`~14 est. input tokens`)
+- **Exact API Tokens**: `10,104,451` input (`347,233` uncached + `9,757,218` cached) / `68,746` output (`10,173,197` total across `58` API turns; incl. `4` subagent(s): `4,642,405` in / `31,319` out)
 
 #### Exact Prompt
 ```text
@@ -2055,6 +2113,7 @@ Made all **4 beachfront Amusement Park / Fairground rides** fully usable and rid
 - **Duration**: `~13m 10s` (Upgraded Zoo Rescue mini-game with 92m–115m sky-piercing glowing emerald columns of light, pulsing locator orbs, rising shimmer motes & dynamic point lights visible up to 1,200m away; expanded Grand Royal Hotel & Casino to a true 2-story walk-in interior with an 18-step crimson-carpeted marble staircase, brushed-gold balustrades, analytical walkable stair/2nd-floor surface in `sampleSupportSurface()`, and 4 furnished luxury hotel guest suites with sculpted king-size beds, pillows, duvets, nightstands & lamps; built procedural `CoralReefCluster` & GPU-swishing `Fish` meshes with Mode 5 sinusoidal tail undulation in `common.glsl`, enhanced coastal water clarity in `water.frag`, placed ~100 coral reef clusters across South Beach, West Coast & Harbor Marina shoals, and spawned 120 schooling tropical fish; verified 0-warning/0-error Release x64 build + 6/6 headless Vulkan validation PASS with `ValErrors=0`/`ValWarnings=0`, updated `PROMPT.md`, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `197 chars` / `40 words` (`~49 est. input tokens`)
+- **Exact API Tokens**: `9,965,841` input (`374,471` uncached + `9,591,370` cached) / `48,237` output (`10,014,078` total across `32` API turns; incl. 1 continuation turn)
 
 #### Exact Prompt
 ```text
@@ -2088,6 +2147,7 @@ Implemented all three features across 9 source & shader files, verified with a *
 - **Duration**: `~13m 11s` (Fixed ocean fog reception in `shaders/common.glsl` & `shaders/water.frag` with coastal sea-surface mist boost, full horizon dissolve & foggy/rainy sun-glitter/reflection attenuation; added Mode 6 prone human freestyle swimming & flutter-kick skeletal animation in `shaders/common.glsl` wired to both player & swimming pedestrians; built `ParkElevatorPavilion`, animated `ParkElevatorCabin` & massive `54m × 10.2m × 44m` subterranean `UndergroundBase` beneath Emerald Central Park with holo-map, server racks, ops consoles, 6 staff & working `[E]` elevator; built sculpted `AnimalSloth` mesh + 22 wandering city sloths; built walk-in `SchoolBuilding` with rooftop bell cupola, furnished classrooms with desks & chalkboards, playground swing-set, school bus & ~46 playful kids; visually verified `ocean_foggy.png`, `academy_school.png` & `park_elevator.png`, passed Release x64 build + 6/6 headless Vulkan validation at `172.3–270.7 FPS` with `ValErrors=0`/`ValWarnings=0`)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `205 chars` / `40 words` (`~51 est. input tokens`)
+- **Exact API Tokens**: `8,934,087` input (`114,660` uncached + `8,819,427` cached) / `50,975` output (`8,985,062` total across `23` API turns; incl. 2 continuation turns)
 
 #### Exact Prompt
 ```text
@@ -2124,6 +2184,7 @@ Implemented all five requested features across 9 source & shader files, verified
 - **Duration**: `~4m 03s` (Added `WeaponType::LaserGun` on slot `[5]` & 5-weapon mouse-wheel cycle, sculpted sci-fi `MeshID::WeaponLaserGun` with copper cooling rings & glowing cyan plasma coils, implemented instant 240m hitscan cyan-plasma 3D beam + dynamic impact flash lights + plasma sparks/scorches + humane stun on escaped zoo animals, added procedural downward-sweep sci-fi `SoundKind::LaserZap` synthesizer in `audio_engine.cpp`, and updated top-right HUD label in electric cyan; verified 0-warning/0-error Release x64 build + 6/6 headless Vulkan validation PASS at `172.3–270.7 FPS` with `ValErrors=0`/`ValWarnings=0`, updated `PROMPT.md`, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `26 chars` / `6 words` (`~7 est. input tokens`)
+- **Exact API Tokens**: `9,212,688` input (`66,078` uncached + `9,146,610` cached) / `22,801` output (`9,235,489` total across `20` API turns)
 
 #### Exact Prompt
 ```text
@@ -2147,6 +2208,7 @@ Added a **Sci-Fi Pulse Laser Gun** on weapon slot **`[5]`** (also selectable via
 - **Duration**: `~3m 30s` (Relocated Grand Theft City Academy School, its playground swing-set, flagpole, yellow school bus, framing blossom/oak trees, ~20 school kids & schoolyard sloth from Downtown North Ave `bx=-2, bz=-3` to the heart of the South Beach suburban island at `(384, 466)` nestled cleanly inside the winding island loop road across the Twin Coastal Arch Bridges; restored the Downtown North Ave block to regular skyline buildings; verified 0-warning/0-error Release x64 build, 6/6 headless Vulkan validation PASS with `ValErrors=0`/`ValWarnings=0`, visually verified `island_school.png`, updated `PROMPT.md`, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `43 chars` / `9 words` (`~11 est. input tokens`)
+- **Exact API Tokens**: `7,351,751` input (`516,277` uncached + `6,835,474` cached) / `8,523` output (`7,360,274` total across `15` API turns)
 
 #### Exact Prompt
 ```text
@@ -2170,6 +2232,7 @@ Moved **Grand Theft City Academy School** out of Downtown and into the heart of 
 - **Duration**: `~14m 54s` (Audited every building, interior room, doorway, furniture fixture, landmark, cave, fence, and ride mesh in `src/world/mesh_generator.cpp` against all collision & floor support logic in `src/world/city.h` / `src/world/city.cpp`; replaced generic `[-0.5,+0.5]` walk-in bounds with a per-`MeshID` exact `BuildingCollisionSpec` table matching visual exterior & interior wall faces 1:1; added 6th doorway lintel colliders sealing Hotel Floor 2 & upper stories; aligned all indoor floor slabs & `sampleSupportSurface()` so feet/props never sink; added exact interior furniture/counter/partition/bed/stair-railing/column colliders across all 14 building types, EnterableHalls, UndergroundBase & BeachBar; removed 3 phantom invisible walls at the open-air BeachBar; fixed SeaCave rock walls from `±0.50` to `±0.31`; added Zoo & Graveyard fence/gate colliders and oriented CarnivalBooth / split FerrisWheel & DropTower colliders; upgraded `resolveCircleCollision()` to 2-pass iterative resolution; verified 0-warning/0-error Release x64 build & 6/6 headless Vulkan validation PASS with `ValErrors=0`/`ValWarnings=0`, updated `PROMPT.md`, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `90 chars` / `16 words` (`~23 est. input tokens`)
+- **Exact API Tokens**: `9,200,713` input (`324,054` uncached + `8,876,659` cached) / `79,592` output (`9,280,305` total across `38` API turns)
 
 #### Exact Prompt
 ```text
@@ -2205,6 +2268,7 @@ Audited all procedural building/landmark meshes in `src/world/mesh_generator.cpp
 - **Duration**: `~12m 14s` (Added a giant 34m×19m×34m Forest Edge Dragon's Lair Cave at `(-116, -376)` on the southern rim of Whispering Pines Forest with twin blazing entrance braziers, inner cavern torches, carved grassy takeoff clearing & volcanic cave minimap icon; sculpted 4 new procedural meshes in `src/world/mesh_generator.cpp` — `DragonBody`, articulated `DragonWingL`/`DragonWingR` with ~17m wingspan, and `Fireball`; implemented `GameWorld::updateDragonPhysics()` with jet-like supersonic flight, VTOL cave lift-off, dynamic wingbeat flapping, `[LMB]` explosive blazing Fireballs & `[RMB]` continuous Dragon Flame Breath, fiery Dragon HUD/reticle & city-wide minimap blip; fixed destroyed buildings leaving behind lighted neon signs by tracking every attached sign/beacon/lamp/interior prop in `DestructibleBuilding::attachedInstanceIndices` and extinguishing/collapsing/hiding them in `updateDestructibles()`; verified 0-warning/0-error Release x64 build, 6/6 headless Vulkan validation PASS with `ValErrors=0`/`ValWarnings=0`, visually verified `dragon_cave.png`, updated `PROMPT.md`, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `225 chars` / `40 words` (`~56 est. input tokens`)
+- **Exact API Tokens**: `17,395,201` input (`201,950` uncached + `17,193,251` cached) / `72,343` output (`17,467,544` total across `46` API turns)
 
 #### Exact Prompt
 ```text
@@ -2237,6 +2301,7 @@ Added the **Forest Edge Dragon Cave**, a **rideable fire-breathing Dragon** with
 - **Duration**: `~25m 17s` (Upgraded GTIP's glTF 2.0 `.glb` loader, Vulkan 1.4 renderer, and G-Buffer shader from basic 2-channel textures to full 4-map PBR — 1024×1024 embedded BaseColor, Linear Roughness, Sobel Tangent-Space Normal Map, Linear Metallic, Baked AO, dual-lobe automotive clearcoat + metallic paint micro-flake + selective fleet paint tinting via Set 0 binding 28 `uAssetNormalArray`; expanded `kVehicleSlots` from 9 to 12 slots including `ambulance.glb`, `car_wheel.glb`, and `truck_wheel.glb` with axle-origin preservation; built standalone zero-dependency C++20 glTF 2.0 generator `tools/generate_glb_vehicles.cpp` emitting all 12 physically sculpted bicubic Catmull-Rom `.glb` vehicles & hollow-rim 5-twin-spoke PBR wheels into `assets/vehicles/` plus `assets/vehicles/vehicles.cfg`; wired live spinning/steering PBR GLB wheels & per-car fleet paint tinting in `game_world.cpp`; visually inspected street & harbor screenshots, fixed outward triangle winding and hollow concave wheel rims, rebuilt Release x64 with 0 warnings/errors, verified 6/6 headless Vulkan validation PASS at `165.9–260.7 FPS` with `ValErrors=0`/`ValWarnings=0`, updated `PROMPT.md`, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `125 chars` / `19 words` (`~31 est. input tokens`)
+- **Exact API Tokens**: `8,456,775` input (`432,197` uncached + `8,024,578` cached) / `97,725` output (`8,554,500` total across `50` API turns)
 
 #### Exact Prompt
 ```text
@@ -2272,6 +2337,7 @@ Upgraded GTIP's `.glb` pipeline to **full 4-map PBR** and built a complete **12-
 - **Duration**: `~1m 13s` (advisory / asset-generation pipeline recommendations)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `63 chars` / `12 words` (`~16 est. input tokens`)
+- **Exact API Tokens**: `1,064,730` input (`19,015` uncached + `1,045,715` cached) / `5,769` output (`1,070,499` total across `8` API turns)
 
 #### Exact Prompt
 ```text
@@ -2316,6 +2382,7 @@ If you'd like to try either of the integrated workflows directly inside Antigrav
 - **Duration**: `~59s` (advisory technical comparison tailored to RTX 3060 12 GB + Apache-2.0 GTIP repo)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `56 chars` / `8 words` (`~14 est. input tokens`)
+- **Exact API Tokens**: `984,010` input (`19,377` uncached + `964,633` cached) / `3,154` output (`987,164` total across `7` API turns)
 
 #### Exact Prompt
 ```text
@@ -2347,6 +2414,7 @@ Both **Tencent Hunyuan3D-2 (2.0 / 2.1)** and **Microsoft TRELLIS (v1 / TRELLIS.2
 - **Duration**: `~11m active setup` (Installed Python 3.11.9, created `tools/hunyuan3d/.venv`, cloned `Tencent-Hunyuan/Hunyuan3D-2`, installed PyTorch `2.5.1+cu124` + `torchvision 0.20.1+cu124` + `torchaudio 2.5.1+cu124` + `hy3dgen 2.0.2` + `diffusers 0.32.2` + `transformers 4.49.0` + `accelerate 1.3.0` + prebuilt Windows `custom_rasterizer-0.1.0+torch251.cuda124-cp311`, compiled `differentiable_renderer/mesh_processor.cp311-win_amd64.pyd` with Visual Studio 2026 C++ with 0 warnings/errors, verified full CUDA RTX 3060 + Shape + Paint + Rasterizer + Mesh Processor stack, added `tools/hunyuan3d/generate_asset.py`, `tools/hunyuan3d/setup_hunyuan3d.ps1`, `tools/hunyuan3d/README.md` & `.gitignore` entries, and provided official Blender Lab MCP connection instructions)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `46 chars` / `8 words` (`~12 est. input tokens`)
+- **Exact API Tokens**: `6,087,115` input (`565,627` uncached + `5,521,488` cached) / `22,399` output (`6,109,514` total across `36` API turns)
 
 #### Exact Prompt
 ```text
@@ -2382,6 +2450,7 @@ Blender is not currently connected. To finish connecting it:
 - **Duration**: `~17m` (Added `MeshID::CaveBat` with scalloped double-sided leathery bat wings, pointed ears, glowing amber eyes & GPU wing-flap skinning; spawned roosting & swirling cave bat colonies in all Coastal Sea Caves and the Forest Edge Dragon Cave with ceiling roosting, swirling cavern figure-8 flight, and player/gunfire startle bursts; upgraded 34 city sloths with a full vertical building-facade & tree-trunk climbing AI state machine including safe drop on building destruction and upright wall/trunk clinging posture; added clickable top-bar `RESET WORLD` button, clickable `[F12]` dropdown `RESET ENTIRE WORLD [CTRL+R / HOME]` button, `[Ctrl+R]`/`[Home]` instant hotkey, and full `VulkanRenderer::onWorldReset(city)` GPU static bucket + TAA/cloud history reset; verified 0-warning/0-error Release x64 build, 6/6 headless Vulkan validation PASS, and visually verified `debug_dropdown.png`)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `84 chars` / `17 words` (`~21 est. input tokens`)
+- **Exact API Tokens**: `5,259,344` input (`96,940` uncached + `5,162,404` cached) / `35,426` output (`5,294,770` total across `22` API turns)
 
 #### Exact Prompt
 ```text
@@ -2411,6 +2480,7 @@ Added **Cave Bats** across all caves, a clickable **Reset World** button (plus h
 - **Duration**: `~2m 30s` (Increased Zoo Animal Rescue mini-game base timer from 180s to 360s [6 minutes] plus +45s bonus time awarded per captured animal on both `[E]` net capture and tranquilizer shot capture; redesigned the escaped-animal locator light column in `src/game/game_world.cpp` to be 4× slimmer [0.13m/0.09m radius], lower height [62m/46m], softer sage-emerald emissive glow [2.4/1.55 instead of 11.5/8.5], smaller hovering orb, gentler rising motes, and a softer 14m/6.5-intensity point light; built Release x64 with 0 warnings/0 errors, verified 6/6 headless Vulkan validation PASS at `162.9–264.2 FPS` with `ValErrors=0`/`ValWarnings=0`, visually verified `debug_dropdown.png`, updated `PROMPT.md`, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `64 chars` / `12 words` (`~16 est. input tokens`)
+- **Exact API Tokens**: `4,926,689` input (`49,510` uncached + `4,877,179` cached) / `11,084` output (`4,937,773` total across `17` API turns)
 
 #### Exact Prompt
 ```text
@@ -2440,6 +2510,7 @@ Extended the **Zoo Animal Rescue** timer and toned down the locator light column
 - **Duration**: `~5m 51s` (Recorded all 40 carved tombstone positions in `CityWorld::GraveyardInfo::tombstonePositions`; sculpted `MeshID::GraveyardGhost` [`buildGraveyardGhost()`] with billowing double-sided scalloped spectral shroud, hooded head, hollow dark eyes & outstretched floating arms; added 20 nocturnal `GraveyardZombie` entities anchored directly to real tombstones that stagger-crawl up out of the dirt at night [`timeOfDay < 6.0 || >= 19.0`] with soil bursts, shamble/pursue the player, can be shot/banished for `+$150`, and ignite in roaring HDR flames/ash smoke + dynamic fire lights to burn away in daylight; added 12 floating `GraveyardGhost` phantoms that smoothly materialize at night with pale-cyan ectoplasmic glow, trailing wisps & soft cyan point lights and gently rise/fade away at dawn; restored Zoo Animal Rescue base timer to `180s` while retaining the `+45s` bonus per captured animal; built Release x64 with 0 warnings/0 errors, passed 6/6 headless Vulkan validation at `168.4–268.8 FPS` with `ValErrors=0`/`ValWarnings=0`, visually verified `graveyard_night.png`, updated `PROMPT.md`, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `196 chars` / `35 words` (`~49 est. input tokens`)
+- **Exact API Tokens**: `6,835,323` input (`68,558` uncached + `6,766,765` cached) / `22,474` output (`6,857,797` total across `21` API turns)
 
 #### Exact Prompt
 ```text
@@ -2473,6 +2544,7 @@ Added **nocturnal Graveyard Zombies** (crawling out of gravestones at night & bu
 - **Duration**: `~45s active verification` (Verified live Blender Lab MCP connection via `get_objects_summary` and `execute_blender_code`: Blender `5.3.1`, `BLENDER_EEVEE`, glTF 2.0 `.glb` import & export active, paired with verified local Hunyuan3D-2 on NVIDIA GeForce RTX 3060 12 GB)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `37 chars` / `7 words` (`~9 est. input tokens`)
+- **Exact API Tokens**: `2,717,723` input (`20,203` uncached + `2,697,520` cached) / `2,541` output (`2,720,264` total across `8` API turns)
 
 #### Exact Prompt
 ```text
@@ -2500,6 +2572,7 @@ What would you like to generate and upgrade first? A few great starting picks:
 - **Duration**: `~15m` (Implemented player mounting & riding for all Zoo/City Giraffes and Elephants via `[F]` with `m_activeAnimalIdx`, `findNearestRideableAnimal()`, `tryMountOrDismountAnimal()`, and `updateMountedAnimal()`: Elephant stampede `[Shift]` smashing street props + seismic stomp `[Space]` with radial dust shockwave, Giraffe agile gallop `[Shift]` + high leap `[Space]`, seated rider character rendering + towering 1st/3rd-person POV camera & safe dismount; added a glowing titanium Prototype Laser Gun Armory Pedestal inside the Secret Underground Command Base with hovering rotating `MeshID::WeaponLaserGun`, cyan plasma sparks, pulsing dynamic point light & `[E]` pickup equipping the Laser Gun with overcharged plasma cells; verified 0-warning/0-error Release x64 build & 6/6 headless Vulkan validation PASS at `165.4–271.5 FPS` with `ValErrors=0`/`ValWarnings=0`, updated `PROMPT.md`, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `84 chars` / `15 words` (`~21 est. input tokens`)
+- **Exact API Tokens**: `8,595,381` input (`76,551` uncached + `8,518,830` cached) / `22,236` output (`8,617,617` total across `23` API turns)
 
 #### Exact Prompt
 ```text
@@ -2531,6 +2604,7 @@ Added **rideable Giraffes & Elephants** and a **Prototype Laser Gun armory pedes
 - **Duration**: `~37m` (including first-time ~12 GB Hunyuan3D-2 HuggingFace weight download & caching; subsequent runs take ~4m per model!) — Generated a studio 3/4 reference render of a metallic Ferrari crimson mid-engine exotic supercar via Nano Banana (`image-generator`); routed `custom_rasterizer` in `tools/hunyuan3d/generate_asset.py` through its bit-exact native C++ CPU kernel (`sm_86` RTX 3060 safe) plus `enable_model_cpu_offload()` for 12 GB VRAM; synthesized a 26,000-triangle multi-view textured `.glb` locally on RTX 3060 (`Stage 1: 187.9s`, `Stage 2: 70.8s`); imported into **Blender 5.3.1** via MCP, welded 4,906 split UV-seam vertices into a watertight manifold mesh (`12,921` verts / `25,994` tris), leveled all 4 tires to `Z=0`, scaled to realistic supercar dimensions (`2.10m W × 4.57m L × 1.24m H`), oriented nose strictly to glTF `+Z` forward, applied smooth manifold bodywork normals, synthesized a smooth 2048×2048 PBR ORM (AO/Roughness/Metallic) map + clearcoat (`0.85`), neutralized cyan wheel tint, and exported directly to `assets/vehicles/sports_car.glb`; updated `assets/vehicles/vehicles.cfg` (`keep_wheels = 0`, `y_offset = 0.00`) and `src/game/game_world.cpp` (preserve full-color AI-painted textures without double-tinting); built Release x64 with 0 warnings/0 errors, verified live in GTIP (`glb_hero_spawn.png`) and passed 6/6 headless Vulkan validation at `164.6–253.1 FPS` with `ValErrors=0`/`ValWarnings=0`, logged Prompt #73, committed & pushed
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `22 chars` / `4 words` (`~6 est. input tokens`)
+- **Exact API Tokens**: `18,173,777` input (`139,837` uncached + `18,033,940` cached) / `31,506` output (`18,205,283` total across `46` API turns; incl. `1` subagent(s): `30,030` in / `2,221` out)
 
 #### Exact Prompt
 ```text
@@ -2562,6 +2636,7 @@ Generated, polished, and integrated the **Hero Sports Car** (`assets/vehicles/sp
 - **Duration**: `~3m 50s` (Diagnosed root cause in Blender 5.3.1: `import_scene.gltf` parent transform left the car's long axis along X before non-uniform X/Y scaling, squishing length into width and leaving it rotated 90°/skewed; fixed by baking world matrix directly into mesh vertices & unparenting cleanly, running exact 2D PCA alignment onto Blender Y [`+269.45°`], verifying the lower aerodynamic front nose points strictly to Blender `-Y` [= glTF `+Z` forward, `0.437m` nose mean Z vs `0.554m` tail mean Z], applying 100% uniform scaling to `4.60m` length [`2.566m × 4.596m × 1.261m`], leveling all 4 tires flat to `Z=0`, and re-exporting `assets/vehicles/sports_car.glb`; visually verified both the Front 3/4 Blender render `blender_sports_car_verified.png` and live GTIP street screenshot `glb_hero_spawn.png`, passed 6/6 headless Vulkan validation with `ValErrors=0`/`ValWarnings=0`, updated `PROMPT.md`, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `47 chars` / `8 words` (`~12 est. input tokens`)
+- **Exact API Tokens**: `6,308,864` input (`43,104` uncached + `6,265,760` cached) / `14,135` output (`6,322,999` total across `13` API turns)
 
 #### Exact Prompt
 ```text
@@ -2590,6 +2665,7 @@ Fixed both the squished proportions and orientation on [sports_car.glb](file:///
 - **Duration**: `~15m 45s` (Replaced the monolithic single-material Hunyuan3D-2 `assets/vehicles/sports_car.glb` with a true multi-object, 10-material parametric exotic supercar built directly in live **Blender 5.3.1** via `blender_blender` MCP: smooth C²-continuous sculpted coachwork with exact Boolean-cut circular wheel arches (`R = 0.406m`) & matte wheel-well liners aligned to GTIP's exact `kSports` live hubs (`±0.88, 0.35, ±1.35`), ZERO attached wheels so GTIP's 4 separate `car_wheel.glb` wheels rotate & steer dynamically via `vehicles.cfg` (`sports_car.glb 0 1.00 0.14 1`), a true separate `Hood_Bonnet` object with 10mm beveled shut-lines, dark recessed seam backing & honeycomb extractor vent, 100% mathematically smooth dent-free `Rear_Engine_Glass` between sculpted flying buttresses over a twin-plenum Red-Crackle V8 engine with 8 brushed-chrome runners, recessed front/rear equilateral honeycomb grilles, flush boomerang LED headlights, razor twin-bar crimson LED taillights, 2×2 twill carbon fiber splitter/skirts/6-strake diffuser/swan-neck rear wing, and quad brushed-chrome exhausts; baked a shared 1024×1024 3-map full-PBR atlas [Albedo + ORM + Sobel Normal] with distinct per-material clearcoat/roughness/metallic/emissive factors calibrated for GTIP's selective fleet paint tinting; iterated through 5 visual EEVEE studio Front 3/4 & Rear 3/4 inspections in Blender and verified live in GTIP `glb_hero_spawn_v5.png` [`23,944` verts, `25,162` tris, `10 mats`, `embedded 1024x1024 PBR tex layer 0`, `procedural wheels kept`]; passed 6/6 headless Vulkan validation scenarios at `162–267 FPS` with `ValErrors=0` and `ValWarnings=0`, updated `PROMPT.md`, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `228 chars` / `43 words` (`~57 est. input tokens`)
+- **Exact API Tokens**: `6,983,272` input (`252,237` uncached + `6,731,035` cached) / `116,069` output (`7,099,341` total across `46` API turns)
 
 #### Exact Prompt
 ```text
@@ -2628,6 +2704,7 @@ Rebuilt the **Hero Sports Car** ([sports_car.glb](file:///c:/Projects/GTIP/asset
 - **Duration**: `~10m 17s` (Added `MeshID::SlidingDoorPanel` commercial bi-parting architectural glass door leaf in `src/world/mesh_generator.cpp` with 4 per-part PBR materials via `MaterialType::CarPaint` — anodized metallic frame tinted per venue, mirror-gloss reflective tinted safety glass, matte black neoprene weather-strip edge gaskets, and brushed chrome push-bars/handles/roller rail; added `AutomaticDoorInfo` in `src/world/city.h` & `src/world/city.cpp` registering millimeter-accurate pocket sliding doors across all 12 stores [Banks, Jewelry Stores, Corner Stores], Grand Royal Hotel & Casino, Enterable Bank Vault Halls, Hospital ER, Police HQ, and School; implemented oriented proximity motion-sensor detection for the player, pedestrians, guards, casino guests, and police officers, smooth S-curve bi-parting wall-pocket retraction with TAA `prevModel` motion vectors, overhead infrared sensor housing with live amber-to-green LED status indicator, closed-door OBB collision, and building-collapse linkage in `src/game/game_world.h` & `src/game/game_world.cpp`; synthesized pneumatic rail glide + soft retail chime audio in `src/audio/audio_engine.h` & `src/audio/audio_engine.cpp`; built Release x64 with 0 warnings/0 errors, visually verified close-ups of both Federal IP Reserve Bank and Grand Royal Hotel & Casino entrances, passed 6/6 headless Vulkan validation at `169.3–252.3 FPS` with `ValErrors=0` / `ValWarnings=0`, updated `PROMPT.md`, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `72 chars` / `12 words` (`~18 est. input tokens`)
+- **Exact API Tokens**: `13,753,121` input (`177,967` uncached + `13,575,154` cached) / `40,051` output (`13,793,172` total across `51` API turns)
 
 #### Exact Prompt
 ```text
@@ -2662,6 +2739,7 @@ Added physical, motion-sensor **automatic bi-parting sliding glass doors** acros
 - **Duration**: `~2m 49s` (Diagnosed the exact cause of the side door window misalignment & A-pillar corner gap in `assets/vehicles/sports_car.glb`: `cabin_half_width` narrowed to `0.71m` at the windshield base while the door shoulder sat at `0.85m`, and `Side_Window_L/R` used independent boundary equations from `APillar`, `Roof_Panel`, and `BPillar`; fixed in live **Blender 5.3.1** by widening the windshield cowl base to `0.825m` directly onto the sculpted door beltline and generating `Side_Window_L/R` as an exact mathematical **Coons boundary-blended surface patch** sharing identical edge curves with `APillar_L/R`, `Roof_Panel`, `BPillar_L/R`, and `Body_Chassis`'s door beltline; added matte-black `Door_WindowSill_L/R` weatherstrip trim and triangular `Mirror_Sail_L/R` A-pillar mirror gussets with wing mirror stalks mounted cleanly into the sails, sealed the B-pillar-to-buttress seam, visually verified Front 3/4, Direct Side Profile, and Rear 3/4 EEVEE PBR renders in Blender and verified live in GTIP [`25,446` verts, `27,058` tris, `10 mats`, `203.4 FPS`, `ValErrors=0`, `ValWarnings=0`], updated `PROMPT.md`, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `50 chars` / `9 words` (`~13 est. input tokens`)
+- **Exact API Tokens**: `4,583,036` input (`47,665` uncached + `4,535,371` cached) / `15,190` output (`4,598,226` total across `14` API turns)
 
 #### Exact Prompt
 ```text
@@ -2690,6 +2768,7 @@ Aligned both side door windows on [sports_car.glb](file:///c:/Projects/GTIP/asse
 - **Duration**: `~32s` (Checked `c:\Projects\GTIP` for `.blend` files and confirmed none have been saved to the repository yet — only the exported runtime `assets/vehicles/sports_car.glb` and the scratch generator script exist; offered to save `assets/vehicles/source/sports_car.blend` with packed textures from the live Blender 5.3.1 scene and add `tools/blender/build_supercar.py` to the repo; updated `PROMPT.md`)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `30 chars` / `6 words` (`~8 est. input tokens`)
+- **Exact API Tokens**: `1,008,163` input (`340,867` uncached + `667,296` cached) / `1,412` output (`1,009,575` total across `3` API turns)
 
 #### Exact Prompt
 ```text
@@ -2713,6 +2792,7 @@ The full multi-part supercar scene with all packed 1024×1024 PBR textures is st
 - **Duration**: `~1m 05s` (Packed all 15 textures and saved the live Blender 5.3.1 supercar project compressed to `assets/vehicles/source/sports_car.blend` [`4.25 MB`, `124` objects, `27` materials]; added the reproducible Apache-2.0 parametric Blender generator script at `tools/blender/build_supercar.py` with clean repo-relative paths and automatic `.blend` saving alongside `.glb` export; updated `PROMPT.md`, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `3 chars` / `1 word` (`~1 est. input token`)
+- **Exact API Tokens**: `3,107,131` input (`25,762` uncached + `3,081,369` cached) / `4,409` output (`3,111,540` total across `9` API turns)
 
 #### Exact Prompt
 ```text
@@ -2736,6 +2816,7 @@ Saved both the packed Blender source project and the reproducible generator scri
 - **Duration**: `~15m 02s` (Generalized `GlbLoader` & `VulkanRenderer` [`src/world/glb_loader.h`, `src/world/glb_loader.cpp`, `src/renderer/vulkan_renderer.cpp`] to support universal `.glb` full-PBR overrides for ANY `MeshID` in both static and dynamic rendering passes via `assets/vehicles/vehicles.cfg` + `assets/models/models.cfg`; built a reusable Apache-2.0 Blender 5.3.1 PBR Studio Toolkit [`tools/blender/pbr_kit.py`] featuring a shared 1024×1024 4×4 square-tile 3-map PBR atlas [Albedo/ORM/Sobel Normal, 16 established physical materials], Coons-patch airtight glass builder, 36-segment EXACT Boolean wheel-arch cutter, strict GTIP `-Y -> +Z` orientation contract, automatic packed `.blend` saving, and automated 4-angle EEVEE studio verification contact sheets [`Front 3/4`, `Direct Side`, `Rear 3/4`, `Top 3/4`]; authored, 4-angle visually inspected, fixed all visual defects, and exported **29 new Blender PBR assets** alongside `sports_car.glb` = **30 total Blender full-PBR `.glb` + packed `.blend` source assets**: all 12 vehicles & wheels [`tools/blender/build_vehicles_fleet.py`: `car_wheel`, `truck_wheel`, `sedan`, `muscle_car`, `suv`, `police_car`, `pickup_truck`, `box_truck`, `ambulance`, `speedboat`, `patrol_boat` + `sports_car`], 8 military/aircraft/weapons [`tools/blender/build_military_weapons.py`: `tank_hull`, `tank_turret`, `fighter_jet`, `helicopter_body`, `helicopter_rotor`, `weapon_rifle`, `weapon_rocket_launcher`, `weapon_laser_gun`], and 10 urban street props & venue decor [`tools/blender/build_street_props.py`: `fire_hydrant`, `mailbox`, `bench_prop`, `trash_bin`, `bus_stop`, `tombstone`, `slot_machine`, `casino_table`, `delivery_package`, `beach_umbrella`]; built Release x64 with 0 warnings/0 errors, verified all 30 assets load as `1024x1024x30` 11-mip 16× AF full-PBR Texture2DArrays in live GTIP renders `city_clear.png` & `street_fleet_check.png`, passed 6/6 headless Vulkan validation at `124.3–229.1 FPS` with `ValErrors=0` / `ValWarnings=0`, updated `PROMPT.md`, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `281 chars` / `50 words` (`~70 est. input tokens`)
+- **Exact API Tokens**: `14,259,587` input (`238,936` uncached + `14,020,651` cached) / `96,355` output (`14,355,942` total across `37` API turns)
 
 #### Exact Prompt
 ```text
@@ -2774,6 +2855,7 @@ Built the universal **Blender 5.3.1 → GTIP Full-PBR Asset Pipeline** and compl
 - **Duration**: `~23m 32s` (Added `MaterialType::Fur = 12` in `src/core/types.h`; upgraded `GlbLoader` [`src/world/glb_loader.h`, `src/world/glb_loader.cpp`] with automatic anatomical GPU skinning from glTF node names [`quadruped`, `bird`, `fish` rig modes computed after orientation/scaling with smooth joint weights] + per-model `furStrength` config in `assets/models/models.cfg`; wired selective fur/coat-tint packing in `src/renderer/vulkan_renderer.cpp`; implemented a dedicated real-time **PBR Fur Shader** across `shaders/common.glsl` [wet-fur clumping without mirror clearcoat], `shaders/gbuffer.frag` [per-pixel fur mask keeping eyes/noses/hooves/antlers/collars/tags crisp non-fur, tangent-space parallax micro-strand synthesis, cross-strand bump & root-to-tip AO], and `shaders/deferred_lighting.frag` [Marschner/Kajiya-Kay-inspired multi-scatter wrapped hair diffuse, chroma-enriched subsurface fiber scatter, soft dual-lobe cuticle/internal sheen, backlit velvet grazing silhouette halo & ambient grazing fur sheen IBL]; built Blender 5.3.1 organic sculpting & biological PBR toolkit [`tools/blender/animal_kit.py`] with a 1024×1024 4×4 biological PBR atlas, Bishop rotation-minimizing parallel-transport Catmull-Rom lofting, 3-ring hemispherical dome caps, articulated vertebrate limbs, cambered avian wings, packed `.blend` saving, and 4-angle EEVEE verification contact sheets; sculpted, 4-angle inspected, refined, and exported all **15 real-world animals** [`tools/blender/build_animals_mammals.py`, `tools/blender/build_animals_pets_birds_fish.py`: `animal_lion`, `animal_bear`, `animal_elephant`, `animal_giraffe`, `animal_zebra`, `animal_deer`, `animal_sloth`, `animal_squirrel`, `animal_dog`, `animal_cat`, `animal_penguin`, `bird_pigeon`, `bird_gull`, `cave_bat`, `fish`]; optimized mesh density 4× after live Zoo inspection [`26 FPS` -> `147–181 FPS` in Zoo enclosures]; verified Release x64 build with 0 warnings/0 errors, `45/45` GLB assets loaded [`1024×1024×45`], 6/6 headless Vulkan 1.4 validation PASS at `140.3–231.1 FPS` with `ValErrors=0`/`ValWarnings=0`, visually verified live Zoo Lions, Bears, Elephants & Giraffes renders, updated `PROMPT.md`, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `94 chars` / `17 words` (`~24 est. input tokens`)
+- **Exact API Tokens**: `16,502,134` input (`387,026` uncached + `16,115,108` cached) / `122,197` output (`16,624,331` total across `56` API turns)
 
 #### Exact Prompt
 ```text
@@ -2816,6 +2898,7 @@ Upgraded all **15 game animals** with properly sculpted, multi-part, 4-angle-ver
 - **Duration**: `~26m 32s` (Replaced boxy rectangular landmass/harbor SDF with natural curved superellipse + multi-octave coves/headlands coastline & rounded/flared harbor channels; eliminated buried Sunset Pier under the beach dune with a carved boardwalk approach + walkable 46m elevated Sunset Ocean Pier; tucked Sea Caves deep into curved coastal cliffs so zero rectangular cave shells peek out; sculpted & 4-angle EEVEE verified 2 Blender 5.3.1 Full-PBR cliff rock debris assets with packed `.blend` sources; implemented two-zone slope-driven coastal & inland cliff-base talus scatter; rebuilt Release x64 with 0 warnings/errors, visually verified aerial/pier/cliff captures, passed 6/6 headless Vulkan 1.4 validation scenarios, logged in `PROMPT.md`, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `180 chars` / `33 words` (`~45 est. input tokens`)
+- **Exact API Tokens**: `11,551,364` input (`285,020` uncached + `11,266,344` cached) / `72,245` output (`11,623,609` total across `48` API turns)
 
 #### Exact Prompt
 ```text
@@ -2854,6 +2937,7 @@ Cleaned up the buried beach/cliff geometry, reshaped the island into a natural c
 - **Duration**: `~5m 30s` (Linked all Zoo habitat & Graveyard perimeter `ZooFence` static instances to their solid colliders in `instanceToCollider`; upgraded `smashPropsAlongMotion` to use exact circle-vs-AABB testing across full ~6m fence panels; moved prop/fence smashing ahead of `resolveCircleCollision` in vehicle & tank physics so ramming disables the collider cleanly in the same frame; rebuilt Release x64 with 0 warnings/errors, passed 6/6 headless Vulkan 1.4 validation scenarios, logged in `PROMPT.md`, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `52 chars` / `8 words` (`~13 est. input tokens`)
+- **Exact API Tokens**: `3,879,105` input (`89,156` uncached + `3,789,949` cached) / `17,800` output (`3,896,905` total across `26` API turns)
 
 #### Exact Prompt
 ```text
@@ -2886,6 +2970,7 @@ Fixed the bug where knocking down Zoo enclosure walls (and Graveyard perimeter f
 - **Duration**: `~12m 33s` (Rebuilt cliff rock PBR atlas with strictly periodic Voronoi rock fissures & integer-harmonic strata, removed hard EdgeSplit/box-UV cuts & re-exported seamless Blender `.glb` + `.blend` sources; implemented World-Space Triplanar PBR + Ben Golus Whiteout Normal Mapping in `gbuffer.frag` and upgraded Zoo/Forest boulders to `CliffBoulder`; built dedicated LOD-friendly 16/8/4-shell volumetric fur pass (`fur_shell.vert`, `fur_shell.frag`, `pipeFurShell`) with GPU-skinned gravity/wind droop, rest-pose 3D clumped tapered Voronoi hair strands, matte-velvet fur BRDF tuning, and 1-draw-call-per-animal instancing; compiled all 49 shaders + Release x64 with 0 warnings/errors, visually verified close-up rocks & Lion/Bear fur, passed 6/6 headless Vulkan 1.4 validation scenarios, logged in `PROMPT.md`, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `121 chars` / `23 words` (`~31 est. input tokens`)
+- **Exact API Tokens**: `11,591,863` input (`170,327` uncached + `11,421,536` cached) / `55,774` output (`11,647,637` total across `45` API turns)
 
 #### Exact Prompt
 ```text
@@ -2932,6 +3017,7 @@ Eliminated every UV seam across all rocks in the world with **World-Space Tripla
 - **Duration**: `~13m 50s` (Sculpted 3 Full-PBR GPU-rigged dinosaurs in Blender 5.3.1 — Tyrannosaurus Rex, Triceratops, and Brachiosaurus — with a dedicated `1024×1024` 4×4 periodic Voronoi reptile scale/horn/eye PBR atlas, packed `.blend` sources & 4-angle EEVEE verification sheets; carved a secluded Dinosaur Zoo Sanctuary at the very back of Whispering Pines Forest `(-24, -600)` with a torch-lit Jurassic archway, 3 destructible fenced paddocks, prehistoric watering pond, boulders, palms, visitors & jungle-green/gold `D` minimap badge; made all 10 dinosaurs 100% ridable with `[F]` including species-unique seismic stomps, Triceratops armored horn charge, fence/prop smash-through, car shoving & bridge traversal; rebuilt Release x64 with 0 warnings/errors, visually verified golden-hour Dinosaur Zoo renders, passed 6/6 headless Vulkan 1.4 validation scenarios, logged in `PROMPT.md`, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `82 chars` / `16 words` (`~21 est. input tokens`)
+- **Exact API Tokens**: `14,392,539` input (`151,426` uncached + `14,241,113` cached) / `65,449` output (`14,457,988` total across `38` API turns; incl. 1 continuation turn)
 
 #### Exact Prompt
 ```text
@@ -2977,6 +3063,7 @@ Added a secluded **Prehistoric Dinosaur Zoo Sanctuary** at the very back of **Wh
 - **Duration**: `~1m 17s` (Fixed inverted `+ steer` -> `- steer` yaw sign in `GameWorld::updateMountedAnimal` to match vehicle/tank steering convention; rebuilt Release x64 with 0 warnings/errors, passed 6/6 headless Vulkan 1.4 validation scenarios, logged in `PROMPT.md`, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `49 chars` / `8 words` (`~12 est. input tokens`)
+- **Exact API Tokens**: `3,852,810` input (`23,210` uncached + `3,829,600` cached) / `2,789` output (`3,855,599` total across `9` API turns)
 
 #### Exact Prompt
 ```text
@@ -3003,6 +3090,7 @@ Fixed the inverted left/right steering when riding animals and dinosaurs (**Gira
 - **Duration**: `~44m 01s` (Expanded automatic bi-parting sliding doors from 20 landmarks to all 216 walk-in buildings across the city including Stores, Banks, Hotel & Casino, Hospital, Police HQ, School, Downtown Skyscrapers, Glass Towers, Midrises, Warehouses & Residential Villas; added true alpha-blended Fresnel translucent glass shader & post-TAA `pipeDoorGlass` forward pass + industrial corrugated-steel warehouse freight doors with vehicle-radar triggering; rebuilt 51 shaders & Release x64 `GTIP.exe`, visually verified live close-ups, and passed 6/6 headless Vulkan 1.4 validation scenarios)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `52 chars` / `9 words` (`~13 est. input tokens`)
+- **Exact API Tokens**: `11,634,849` input (`485,226` uncached + `11,149,623` cached) / `62,293` output (`11,697,142` total across `69` API turns)
 
 #### Exact Prompt
 ```text
@@ -3049,6 +3137,7 @@ Expanded automatic bi-parting sliding doors across **all 216 walk-in stores and 
 - **Duration**: `~18m 58s` active finalization after Blender reconnect (Generated 15 wildlife studio reference photographs, reconstructed and AI-painted all 15 3D wildlife models locally via Hunyuan3D-2, regenerated `animal_squirrel` cleanly at 12,000 tris, finalized all 15 species in Blender 5.3.1 with real-world scale, photographic Sobel Normal + ORM maps, verified forward orientation, anatomical GPU bone segmentation, and packed `.blend` sources; upgraded GPU fur pipeline to LOD-friendly 24/12/6-shell clumped & combed volumetric fur; visually verified all 15 4-angle EEVEE sheets and live Vulkan close-ups; passed 6/6 headless Vulkan 1.4 validation scenarios)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `84 chars` / `17 words` (`~21 est. input tokens`) + follow-up `22 chars` / `4 words` (`~6 est. input tokens`)
+- **Exact API Tokens**: `24,413,472` input (`923,854` uncached + `23,489,618` cached) / `97,082` output (`24,510,554` total across `113` API turns; incl. `15` subagent(s): `291,047` in / `20,098` out; incl. 1 continuation turn)
 
 #### Exact Prompt
 ```text
@@ -3076,6 +3165,72 @@ Rebuilt all **15 wildlife species** directly from **real wildlife reference phot
 ### 3. Visual Verification & Vulkan 1.4 Validation
 - Visually inspected all 15 4-angle EEVEE contact sheets (`build/validation/blender_sheets/photo_*_4view.png`) and live Vulkan close-ups (`build/validation/photo_zoo_lions_close.png` `94 FPS`, `photo_zoo_bears_close.png` `104 FPS`, `photo_zoo_zebras.png` `171 FPS`), confirming photographic anatomy, correct orientation, and thick volumetric shaggy fur.
 - Passed **6/6 headless Vulkan 1.4 validation scenarios** (`city_clear` `148.1 FPS`, `ocean_waves` `217.2 FPS`, `rainy_city` `131.1 FPS`, `wire_overlay` `181.2 FPS`, `rvt_pages` `147.1 FPS`, `debug_dropdown` `143.1 FPS`; **`ValErrors=0`**, **`ValWarnings=0`**).
+```
+
+---
+
+### Prompt #89 — Audio Architecture Review & Upgrade Proposals
+- **Timestamp (Start)**: `2026-12-28T11:06:19-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-28T11:06:45-05:00`
+- **Duration**: `~26s` (Audited existing Win32 `waveOut` oscillator synth in `src/audio/audio_engine.h` and `src/audio/audio_engine.cpp` and presented a 5-pillar upgrade roadmap covering `miniaudio` WASAPI 3D spatialization, local AI SFX generation, acoustic zones/reverb/occlusion, multi-RPM engine layering, and biome/wildlife soundscapes)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `74 chars` / `12 words` (`~18 est. input tokens`)
+- **Exact API Tokens**: `599,166` input (`7,424` uncached + `591,742` cached) / `2,553` output (`601,719` total across `2` API turns)
+
+#### Exact Prompt
+```text
+sounds are pretty limited and artificial, suggest ways to improve the audio
+```
+
+#### Assistant Response
+```text
+Audited `src/audio/audio_engine.h` and `src/audio/audio_engine.cpp` (100% oscillator/noise synth over Win32 `waveOut` with 14 one-shots, 5 loops, no 3D spatialization, and no reverb) and outlined a 5-pillar upgrade plan:
+1. Replace `waveOut` with single-header `miniaudio` (`WASAPI`, 3D spatialization, Doppler, WAV/OGG decoding & node DSP graphs).
+2. Generate real multi-variation `.wav` banks locally on RTX 3060 via AI SFX models (TangoFlux / Stable Audio Open) or CC0 libraries.
+3. Add 3D listener tracking, distance attenuation, Doppler shift, and zone-aware reverb + indoor/cave/underwater low-pass occlusion.
+4. Implement multi-RPM crossfaded engine loops and layered foley.
+5. Populate biome ambient beds, surface-aware footsteps, vehicle horns/doors, and 3D wildlife/dinosaur/dragon vocalizations.
+```
+
+---
+
+### Prompt #90 — miniaudio WASAPI 3D Spatial Audio Engine, Real-Time Reverb/Occlusion DSP & 61-Clip TangoFlux AI SFX Pack
+- **Timestamp (Start)**: `2026-12-28T11:32:01-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-28T11:50:00-05:00`
+- **Duration**: `~17m 59s` (Integrated official single-header `miniaudio.h` WASAPI 3D spatial engine with custom real-time stereo Schroeder reverb + downtown canyon slapback + underwater LPF + outdoor ambient occlusion DSP; set up local `declare-lab/TangoFlux` 44.1 kHz AI SFX generator on RTX 3060 and generated 61 mastered studio WAV clips across 55 banks; wired 3D listener, 6 acoustic zones, 8 crossfading biome/weather beds, multi-RPM engine crossfading, 3D Doppler sirens/bees, surface-aware footsteps/splashes, vehicle horns/doors, casino/elevator/fireball foley, and 3D wildlife/dinosaur/dragon vocalizations; verified live WASAPI init, 0 silent/corrupt WAVs, and 6/6 headless Vulkan 1.4 validation)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `44 chars` / `8 words` (`~11 est. input tokens`)
+- **Exact API Tokens**: `16,574,739` input (`555,856` uncached + `16,018,883` cached) / `57,073` output (`16,631,812` total across `46` API turns)
+
+#### Exact Prompt
+```text
+lets implement this, use the AI sfx generator
+```
+
+#### Assistant Response
+```text
+Replaced the synthetic Win32 `waveOut` oscillator audio with a **native `miniaudio` WASAPI 3D spatial audio & acoustic DSP engine** powered by a **61-clip AI-generated SFX & ambience pack** synthesized locally on your RTX 3060 using **TangoFlux** (`declare-lab/TangoFlux`, 44.1 kHz stereo). Built Release x64 `GTIP.exe` (`0` warnings, `0` errors), verified all 61 WAV clips (`12.51 MB` total, `0` silent/corrupt) and live WASAPI initialization (`55` banks, `61` samples), passed **6/6 headless Vulkan 1.4 validation scenarios** (`ValErrors=0`, `ValWarnings=0`), logged in `PROMPT.md`, and pushed to `origin main`.
+
+### 1. Local AI Sound Effects Generator & 61-Clip Studio Pack (`tools/audio_gen/generate_sfx.py`, `assets/audio/`)
+- Created `tools/audio_gen/generate_sfx.py` running `declare-lab/TangoFlux` locally on CUDA with automatic DC high-pass filtering, attack-transient silence trimming for zero-lag one-shots, equal-power `cos/sin` overlap-add loop crossfading for click-free infinite loops, and peak normalization.
+- Generated **61 studio-mastered WAV files** across **55 banks** (`assets/audio/audio.cfg`, `12.51 MB` total):
+  - **Seamless Multi-RPM Engines & Loops**: V8 idle rumble, V8 high-RPM roar, speedboat outboard, armored tank diesel & tracks, fighter jet afterburner, helicopter rotor chop, police wail siren, tire drift screech, and bee swarm buzz.
+  - **8 Seamless Stereo Biome & Weather Beds**: Downtown urban hum, Pine Forest wind & birds, Ocean coastal surf, Heavy city rainfall, Hotel & Casino lounge/slots, Amusement Park carnival, Graveyard midnight wind, and Sea Cave / Underground drips.
+  - **Multi-Variation Combat & Destruction**: Pistol (×2), Rifle (×2), Shotgun (×2), RPG rocket, Tank cannon, Jet missile, Bomb whistle, Laser zap, Explosions (×2), Building collapse, Thunder (×2), Metal crash, and Wood fence smash.
+  - **Foley, Footsteps & Living Wildlife**: Surface-aware footsteps (asphalt ×2, grass/dirt, beach sand, indoor marble, shallow water), ocean splash, car horn, car door, electric sliding doors (open/close), elevator ding, casino jackpot win, dragon fireball, Lion roar, Bear growl, Elephant trumpet, Dog bark, Cat meow, Seagull cry, Pigeon coo, Cave Bat screech, T-Rex roar, Herbivore dino bellow, Dragon roar, and Civilian panic shout.
+
+### 2. miniaudio WASAPI 3D Spatial & Acoustic DSP Engine (`src/third_party/miniaudio.h`, `src/audio/audio_engine.h`, `src/audio/audio_engine.cpp`, `src/main.cpp`)
+- Integrated single-header `miniaudio.h` (WASAPI native mixing, 3D spatialization, inverse-distance rolloff, Doppler shift, and preloaded zero-stutter in-memory float32 sample pools with a 36-voice anti-repetition randomized one-shot pool).
+- Built a custom real-time stereo `AcousticDspNode` (4-comb damped Schroeder reverb + 2-stage allpass diffusion + Downtown skyscraper canyon slapback delay + 2-pole underwater 450 Hz LPF + soft-clip limiter) and a separate `ma_lpf_node` outdoor ambience occlusion bus that smoothly muffles exterior rain and traffic (`760 Hz`, `-7.5 dB`) whenever you step inside a building, cave, or underground base.
+
+### 3. Living World 3D Spatial Wiring (`src/game/game_world.h`, `src/game/game_world.cpp`)
+- Updated per-frame 3D camera listener position/orientation/velocity and real-time `AcousticZone` classification (`OpenOutdoor`, `DowntownCanyon`, `IndoorRoom`, `SeaCave`, `Underground`, `Underwater`) plus smooth 8-biome ambient bed crossfading.
+- Added true 3D Doppler positioning to active police/EMS sirens and bee swarms, `[H]` dual-tone vehicle horn, car door open/close foley, surface-aware footsteps & swimming splashes, 3D explosions/collapses/sliding doors, elevator arrival chimes, casino jackpot chimes, dragon fireball blasts, explosion panic shouts, and periodic 3D spatial vocalizations from nearby Zoo animals, pets, birds, cave bats, dinosaurs, and the dragon.
+
+### 4. Verification & Vulkan 1.4 Validation
+- Audited all **61/61 WAVs** (`12.51 MB`, `0` silent/corrupt); live `--smoke-test` verified `miniaudio WASAPI 3D Spatial Audio initialized (55 banks, 61 AI-generated SFX samples)` with clean shutdown.
+- Compiled all 51 shaders + Release x64 `GTIP.exe` (`0` warnings, `0` errors).
+- Passed **6/6 headless Vulkan 1.4 validation scenarios** (`city_clear` `148.5 FPS`, `ocean_waves` `212.2 FPS`, `rainy_city` `127.0 FPS`, `wire_overlay` `110.4 FPS`, `rvt_pages` `122.2 FPS`, `debug_dropdown` `135.7 FPS`; **`ValErrors=0`**, **`ValWarnings=0`**).
 ```
 
 ---

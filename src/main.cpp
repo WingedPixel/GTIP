@@ -1230,7 +1230,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR /*lp
     gtip::AudioEngine audio;
     const bool audioOk = (!headless) && audio.init();
     logApp(headless ? "AudioEngine bypassed in headless validation mode."
-                    : (audioOk ? "Procedural real-time AudioEngine initialized." : "AudioEngine unavailable (continuing muted)."));
+                    : (audioOk ? ("miniaudio WASAPI 3D Spatial Audio initialized (" +
+                                  std::to_string(audio.loadedBankCount()) + " banks, " +
+                                  std::to_string(audio.loadedSampleCount()) + " AI-generated SFX samples).")
+                               : "AudioEngine unavailable (continuing muted)."));
 
     gtip::GameWorld game;
     game.init(&city, audioOk ? &audio : nullptr);

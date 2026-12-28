@@ -1,5 +1,13 @@
 // Copyright 2026 Andrew Ellem (WingedPixel)
 // SPDX-License-Identifier: Apache-2.0
+//
+// GTIP AAA 3D Spatial Audio Engine powered by miniaudio (WASAPI) + AI-Generated SFX Banks:
+//   - Native low-latency WASAPI mixing, true 3D listener spatialization, distance rolloff & Doppler shift
+//   - Preloaded in-memory multi-variation WAV banks (assets/audio/audio.cfg) with zero-stutter playback
+//   - Custom real-time stereo Schroeder Reverb + Downtown Canyon Slapback + Underwater LPF + Limiter DSP node
+//   - Real-time Outdoor Ambience Occlusion LPF (muffles exterior rain/traffic smoothly when indoors or underwater)
+//   - Multi-RPM crossfaded vehicle engine loops + 8 crossfading biome/weather stereo ambient beds
+
 #include "audio/audio_engine.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -9,7 +17,19 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-#include <mmsystem.h>
+
+#define MINIAUDIO_IMPLEMENTATION
+#define MA_NO_FLAC
+#define MA_NO_MP3
+#define MA_NO_ENCODING
+#define MA_NO_GENERATION
+#ifdef _MSC_VER
+#pragma warning(push, 0)
+#endif
+#include "third_party/miniaudio.h"
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
 
 #include <algorithm>
 #include <array>
@@ -17,777 +37,566 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
-#include <thread>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <unordered_map>
+#include <vector>
 
 namespace gtip {
 
 namespace {
 
-constexpr uint32_t kSampleRate = 44100;
-constexpr uint32_t kChannels = 2;
-constexpr uint32_t kBufferFrames = 1024;
-constexpr uint32_t kNumBuffers = 3;
-constexpr size_t kMaxVoices = 24;
-constexpr size_t kEventQueueSize = 64; // power of two
-constexpr float kTwoPi = 6.28318530717958647692f;
-constexpr float kInvSampleRate = 1.0f / static_cast<float>(kSampleRate);
+constexpr size_t kMaxOneShotVoices = 36;
+constexpr size_t kNumCombFilters   = 4;
+constexpr size_t kNumAllpass       = 2;
+constexpr float  kPi               = 3.14159265358979323846f;
 
-enum class SoundKind : uint8_t {
-    Pistol = 0,
-    Rifle = 1,
-    Shotgun = 2,
-    Impact = 3,
-    Explosion = 4,
-    Thunder = 5,
-    RocketLaunch = 6,
-    TankCannon = 7,
-    MissileLaunch = 8,
-    BuildingCollapse = 9,
-    BombDrop = 10,
-    LaserZap = 11,
-    SlidingDoorOpen = 12,
-    SlidingDoorClose = 13
-};
-
-struct SoundEvent {
-    SoundKind kind = SoundKind::Pistol;
-    float intensity = 1.0f;
-};
-
-struct Voice {
-    bool active = false;
-    SoundKind kind = SoundKind::Pistol;
-    float time = 0.0f;
-    float duration = 0.25f;
-    float intensity = 1.0f;
-    float phaseA = 0.0f;
-    float phaseB = 0.0f;
-    float lpState = 0.0f;
-    float bpLow = 0.0f;
-    float bpBand = 0.0f;
-    float pan = 0.0f; // -1..+1
-};
-
-inline float clampfAudio(float v, float lo, float hi) {
+inline float clampAudio(float v, float lo, float hi) {
     return (v < lo) ? lo : ((v > hi) ? hi : v);
 }
 
-inline float softClip(float x) {
-    const float cx = clampfAudio(x, -3.0f, 3.0f);
+inline float softLimit(float x) {
+    const float cx = clampAudio(x, -2.5f, 2.5f);
     const float x2 = cx * cx;
     return cx * (27.0f + x2) / (27.0f + 9.0f * x2);
 }
 
-inline float nextWhiteNoise(uint32_t& rng) {
-    rng ^= rng << 13;
-    rng ^= rng >> 17;
-    rng ^= rng << 5;
-    return static_cast<float>(static_cast<int32_t>(rng)) * (1.0f / 2147483648.0f);
+inline float rand01(uint32_t& s) {
+    s ^= s << 13;
+    s ^= s >> 17;
+    s ^= s << 5;
+    return static_cast<float>(s & 0x00FFFFFFu) * (1.0f / 16777216.0f);
+}
+
+inline std::string trimStr(const std::string& s) {
+    size_t a = 0;
+    while (a < s.size() && (s[a] == ' ' || s[a] == '\t' || s[a] == '\r' || s[a] == '\n')) ++a;
+    size_t b = s.size();
+    while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\r' || s[b - 1] == '\n')) --b;
+    return s.substr(a, b - a);
+}
+
+// ============================================================================
+// Custom Real-Time Stereo Acoustic DSP Node (Schroeder Reverb + Canyon Slapback + Underwater LPF)
+// ============================================================================
+struct AcousticDspNode {
+    ma_node_base base{};
+    uint32_t sampleRate = 48000;
+
+    // Lock-free acoustic targets written by main thread
+    std::atomic<float> targetWet{0.08f};
+    std::atomic<float> targetDecay{0.42f};
+    std::atomic<float> targetSlap{0.0f};
+    std::atomic<float> targetLpfAlpha{1.0f}; // 1.0 = full bandwidth, ~0.06 = underwater 450Hz
+
+    // Audio-thread smoothed parameters
+    float smWet   = 0.08f;
+    float smDecay = 0.42f;
+    float smSlap  = 0.0f;
+    float smAlpha = 1.0f;
+
+    // Stereo Schroeder comb buffers + damping states
+    std::array<std::vector<float>, kNumCombFilters> combL;
+    std::array<std::vector<float>, kNumCombFilters> combR;
+    std::array<size_t, kNumCombFilters> combIdxL{};
+    std::array<size_t, kNumCombFilters> combIdxR{};
+    std::array<float, kNumCombFilters> combDampL{};
+    std::array<float, kNumCombFilters> combDampR{};
+
+    // Stereo allpass diffusers
+    std::array<std::vector<float>, kNumAllpass> apL;
+    std::array<std::vector<float>, kNumAllpass> apR;
+    std::array<size_t, kNumAllpass> apIdxL{};
+    std::array<size_t, kNumAllpass> apIdxR{};
+
+    // Urban canyon slapback delay line (~115ms L / ~132ms R)
+    std::vector<float> slapL;
+    std::vector<float> slapR;
+    size_t slapIdxL = 0;
+    size_t slapIdxR = 0;
+
+    // 2-pole cascaded underwater / occlusion LPF state
+    float lp1L = 0.0f, lp2L = 0.0f;
+    float lp1R = 0.0f, lp2R = 0.0f;
+
+    void allocate(uint32_t sr) {
+        sampleRate = (sr > 8000u) ? sr : 48000u;
+        const float scale = static_cast<float>(sampleRate) / 44100.0f;
+        constexpr uint32_t kCombBase[kNumCombFilters] = {1557, 1617, 1491, 1422};
+        constexpr uint32_t kApBase[kNumAllpass]       = {225, 556};
+        for (size_t i = 0; i < kNumCombFilters; ++i) {
+            combL[i].assign(static_cast<size_t>(kCombBase[i] * scale) + 1u, 0.0f);
+            combR[i].assign(static_cast<size_t>((kCombBase[i] + 23u) * scale) + 1u, 0.0f);
+            combIdxL[i] = combIdxR[i] = 0;
+            combDampL[i] = combDampR[i] = 0.0f;
+        }
+        for (size_t i = 0; i < kNumAllpass; ++i) {
+            apL[i].assign(static_cast<size_t>(kApBase[i] * scale) + 1u, 0.0f);
+            apR[i].assign(static_cast<size_t>((kApBase[i] + 17u) * scale) + 1u, 0.0f);
+            apIdxL[i] = apIdxR[i] = 0;
+        }
+        slapL.assign(static_cast<size_t>(0.112f * sampleRate) + 1u, 0.0f);
+        slapR.assign(static_cast<size_t>(0.131f * sampleRate) + 1u, 0.0f);
+        slapIdxL = slapIdxR = 0;
+    }
+};
+
+void acousticDspProcess(ma_node* pNode, const float** ppFramesIn, ma_uint32* pFrameCountIn,
+                        float** ppFramesOut, ma_uint32* pFrameCountOut) {
+    auto* dsp = reinterpret_cast<AcousticDspNode*>(pNode);
+    const ma_uint32 frames = *pFrameCountOut;
+    const float* in = (ppFramesIn && ppFramesIn[0]) ? ppFramesIn[0] : nullptr;
+    float* out = ppFramesOut[0];
+    if (pFrameCountIn) {
+        *pFrameCountIn = frames;
+    }
+
+    const float tWet   = dsp->targetWet.load(std::memory_order_relaxed);
+    const float tDecay = dsp->targetDecay.load(std::memory_order_relaxed);
+    const float tSlap  = dsp->targetSlap.load(std::memory_order_relaxed);
+    const float tAlpha = dsp->targetLpfAlpha.load(std::memory_order_relaxed);
+    constexpr float kSmooth = 0.0012f;
+
+    for (ma_uint32 f = 0; f < frames; ++f) {
+        dsp->smWet   += (tWet   - dsp->smWet)   * kSmooth;
+        dsp->smDecay += (tDecay - dsp->smDecay) * kSmooth;
+        dsp->smSlap  += (tSlap  - dsp->smSlap)  * kSmooth;
+        dsp->smAlpha += (tAlpha - dsp->smAlpha) * kSmooth;
+
+        const float dryL = in ? in[f * 2 + 0] : 0.0f;
+        const float dryR = in ? in[f * 2 + 1] : 0.0f;
+        const float monoIn = 0.5f * (dryL + dryR);
+
+        // 4 parallel stereo damped comb filters
+        float revL = 0.0f;
+        float revR = 0.0f;
+        const float fb = clampAudio(dsp->smDecay, 0.15f, 0.88f);
+        constexpr float damp = 0.32f;
+        for (size_t i = 0; i < kNumCombFilters; ++i) {
+            auto& bL = dsp->combL[i];
+            auto& bR = dsp->combR[i];
+            const size_t iL = dsp->combIdxL[i];
+            const size_t iR = dsp->combIdxR[i];
+            const float yL = bL[iL];
+            const float yR = bR[iR];
+            dsp->combDampL[i] = yL * (1.0f - damp) + dsp->combDampL[i] * damp;
+            dsp->combDampR[i] = yR * (1.0f - damp) + dsp->combDampR[i] * damp;
+            bL[iL] = monoIn * 0.28f + dsp->combDampL[i] * fb;
+            bR[iR] = monoIn * 0.28f + dsp->combDampR[i] * fb;
+            dsp->combIdxL[i] = (iL + 1u < bL.size()) ? (iL + 1u) : 0u;
+            dsp->combIdxR[i] = (iR + 1u < bR.size()) ? (iR + 1u) : 0u;
+            revL += yL;
+            revR += yR;
+        }
+
+        // 2 cascaded allpass diffusers
+        for (size_t i = 0; i < kNumAllpass; ++i) {
+            auto& aL = dsp->apL[i];
+            auto& aR = dsp->apR[i];
+            const size_t iL = dsp->apIdxL[i];
+            const size_t iR = dsp->apIdxR[i];
+            const float bufL = aL[iL];
+            const float bufR = aR[iR];
+            const float outL = -revL + bufL;
+            const float outR = -revR + bufR;
+            aL[iL] = revL + bufL * 0.5f;
+            aR[iR] = revR + bufR * 0.5f;
+            dsp->apIdxL[i] = (iL + 1u < aL.size()) ? (iL + 1u) : 0u;
+            dsp->apIdxR[i] = (iR + 1u < aR.size()) ? (iR + 1u) : 0u;
+            revL = outL;
+            revR = outR;
+        }
+
+        // Downtown skyscraper canyon slapback echo
+        const float slL = dsp->slapL[dsp->slapIdxL];
+        const float slR = dsp->slapR[dsp->slapIdxR];
+        dsp->slapL[dsp->slapIdxL] = dryR * 0.45f + slL * 0.22f;
+        dsp->slapR[dsp->slapIdxR] = dryL * 0.45f + slR * 0.22f;
+        dsp->slapIdxL = (dsp->slapIdxL + 1u < dsp->slapL.size()) ? (dsp->slapIdxL + 1u) : 0u;
+        dsp->slapIdxR = (dsp->slapIdxR + 1u < dsp->slapR.size()) ? (dsp->slapIdxR + 1u) : 0u;
+
+        float mixL = dryL + revL * dsp->smWet + slL * dsp->smSlap;
+        float mixR = dryR + revR * dsp->smWet + slR * dsp->smSlap;
+
+        // Smooth 2-pole underwater low-pass filter (bypassed when smAlpha >= 0.995)
+        if (dsp->smAlpha < 0.995f) {
+            const float a = clampAudio(dsp->smAlpha, 0.03f, 1.0f);
+            dsp->lp1L += (mixL - dsp->lp1L) * a;
+            dsp->lp2L += (dsp->lp1L - dsp->lp2L) * a;
+            dsp->lp1R += (mixR - dsp->lp1R) * a;
+            dsp->lp2R += (dsp->lp1R - dsp->lp2R) * a;
+            mixL = dsp->lp2L;
+            mixR = dsp->lp2R;
+        } else {
+            dsp->lp1L = dsp->lp2L = mixL;
+            dsp->lp1R = dsp->lp2R = mixR;
+        }
+
+        out[f * 2 + 0] = softLimit(mixL);
+        out[f * 2 + 1] = softLimit(mixR);
+    }
+}
+
+ma_node_vtable g_acousticDspVtable = {
+    acousticDspProcess,
+    nullptr,
+    1, // 1 stereo input bus
+    1, // 1 stereo output bus
+    MA_NODE_FLAG_ALLOW_NULL_INPUT
+};
+
+// ============================================================================
+// Preloaded In-Memory PCM Sample & Bank Structures
+// ============================================================================
+struct SampleAsset {
+    std::vector<float> pcm;
+    ma_uint32 channels   = 1;
+    ma_uint32 sampleRate = 48000;
+    ma_uint64 frameCount = 0;
+};
+
+struct SoundBank {
+    std::vector<std::unique_ptr<SampleAsset>> variations;
+    int lastPlayedIdx = -1;
+};
+
+struct LoopingVoice {
+    bool initialized = false;
+    ma_audio_buffer buf{};
+    ma_sound sound{};
+    float currentVol = 0.0f;
+    float currentPitch = 1.0f;
+};
+
+struct OneShotVoice {
+    bool initialized = false;
+    uint64_t stamp = 0;
+    ma_audio_buffer buf{};
+    ma_sound sound{};
+};
+
+std::filesystem::path findAudioDirectory() {
+    namespace fs = std::filesystem;
+    const std::vector<fs::path> candidates = {
+        fs::path("assets/audio"),
+        fs::path("../../../assets/audio"),
+        fs::path("../../assets/audio"),
+        fs::path("../assets/audio")
+    };
+    for (const auto& c : candidates) {
+        if (fs::exists(c / "audio.cfg")) return c;
+    }
+    char exePath[MAX_PATH] = {};
+    if (GetModuleFileNameA(nullptr, exePath, MAX_PATH) > 0) {
+        fs::path base = fs::path(exePath).parent_path();
+        for (int up = 0; up < 5; ++up) {
+            if (fs::exists(base / "assets/audio/audio.cfg")) {
+                return base / "assets/audio";
+            }
+            if (!base.has_parent_path()) break;
+            base = base.parent_path();
+        }
+    }
+    return fs::path("assets/audio");
 }
 
 } // namespace
 
+// ============================================================================
+// AudioEngine::Impl
+// ============================================================================
 struct AudioEngine::Impl {
-    // Win32 waveOut resources
-    HWAVEOUT hWaveOut = nullptr;
-    HANDLE hEvent = nullptr;
-    std::array<WAVEHDR, kNumBuffers> headers{};
-    std::array<std::array<int16_t, kBufferFrames * kChannels>, kNumBuffers> buffers{};
-    std::array<bool, kNumBuffers> headerPrepared{};
-    std::atomic<bool> running{false};
-    bool deviceOpen = false;
-    std::thread workerThread;
+    bool initialized = false;
+    ma_engine engine{};
+    ma_sound_group sfxGroup{};
+    ma_sound_group outdoorAmbGroup{};
+    ma_sound_group indoorAmbGroup{};
+    ma_lpf_node outdoorLpf{};
+    bool outdoorLpfInit = false;
+    AcousticDspNode acousticDsp{};
+    bool acousticDspInit = false;
 
-    // Lock-free continuous parameters written by main thread, read by audio thread
-    std::atomic<bool> engineActive{false};
-    std::atomic<float> engineRpm{0.0f};
-    std::atomic<bool> engineIsBoat{false};
-    std::atomic<float> engineSpeed{0.0f};
-    std::atomic<int> engineMode{0};
+    uint32_t sampleRate = 48000;
+    uint32_t rng = 0x7A4C9135u;
+    uint64_t voiceStamp = 0;
+    AcousticZone currentZone = AcousticZone::OpenOutdoor;
+    float lastOutdoorCutoff = 20000.0f;
 
-    std::atomic<bool> sirenActive{false};
-    std::atomic<float> sirenProximity{0.0f};
+    std::unordered_map<std::string, SoundBank> banks;
+    uint32_t totalLoadedSamples = 0;
 
-    std::atomic<float> oceanProximity{0.0f};
-    std::atomic<float> rainIntensity{0.0f};
-    std::atomic<float> beeBuzzIntensity{0.0f};
+    // Continuous looping voices (engines, sirens, screech, bees, 8 biome/weather beds)
+    LoopingVoice loopV8Idle;
+    LoopingVoice loopV8High;
+    LoopingVoice loopBoat;
+    LoopingVoice loopTank;
+    LoopingVoice loopJet;
+    LoopingVoice loopHeli;
+    LoopingVoice loopSiren;
+    LoopingVoice loopScreech;
+    LoopingVoice loopBees;
 
-    std::atomic<float> screechIntensity{0.0f};
-    std::atomic<uint32_t> screechTriggerStamp{0};
+    LoopingVoice loopAmbDowntown;
+    LoopingVoice loopAmbForest;
+    LoopingVoice loopAmbOcean;
+    LoopingVoice loopAmbRain;
+    LoopingVoice loopAmbCasino;
+    LoopingVoice loopAmbAmusement;
+    LoopingVoice loopAmbGraveyard;
+    LoopingVoice loopAmbCave;
 
-    // Lock-free SPSC queue for one-shot sound events
-    std::array<SoundEvent, kEventQueueSize> eventQueue{};
-    std::atomic<uint32_t> eventWrite{0};
-    std::atomic<uint32_t> eventRead{0};
-
-    // Audio-thread exclusive DSP state
-    uint32_t rng = 0x9E3779B9u;
-    std::array<Voice, kMaxVoices> voices{};
-
-    // Smoothed continuous parameters
-    float smEngineAmp = 0.0f;
-    float smEngineRpm = 0.0f;
-    float smBoatMix = 0.0f;
-    float smEngineSpeed = 0.0f;
-    float smSirenAmp = 0.0f;
-    float smOceanAmp = 0.0f;
-    float smRainAmp = 0.0f;
-    float smBeeBuzzAmp = 0.0f;
-    double beePhaseA = 0.0;
-    double beePhaseB = 0.0;
-    double beePhaseC = 0.0;
-    double beeLfo = 0.0;
-    float smScreechAmp = 0.0f;
     float screechHoldTimer = 0.0f;
-    uint32_t lastScreechStamp = 0;
+    float screechTargetVol = 0.0f;
+    AmbientMixState currentAmbMix{};
 
-    // Engine oscillators & filters
-    double engPhase = 0.0;
-    double engSubPhase = 0.0;
-    double rotorPhase = 0.0;
-    double turbinePhase = 0.0;
-    float engNoiseLp = 0.0f;
-    float engSprayLp = 0.0f;
-    float engWindLp = 0.0f;
+    // Pre-allocated pool of one-shot 3D/2D voices
+    std::array<OneShotVoice, kMaxOneShotVoices> oneShots{};
 
-    // Siren oscillators
-    double sirenPhase = 0.0;
-    double sirenLfoTime = 0.0;
-
-    // Ocean pink-noise state (L/R slightly decorrelated) & control-rate LFO cache
-    float pinkL0 = 0.0f, pinkL1 = 0.0f, pinkL2 = 0.0f;
-    float pinkR0 = 0.0f, pinkR1 = 0.0f, pinkR2 = 0.0f;
-    float oceanLpL = 0.0f, oceanLpR = 0.0f;
-    float rainLpL = 0.0f, rainLpR = 0.0f;
-    float rainHpL = 0.0f, rainHpR = 0.0f;
-    double oceanTime = 0.0;
-    float oceanSwellL = 0.5f;
-    float oceanSwellR = 0.5f;
-    float oceanCutL = 0.055f;
-    float oceanCutR = 0.055f;
-
-    // Tire screech dual-resonant state-variable filter & control-rate coefficients
-    float screechLow1 = 0.0f, screechBand1 = 0.0f;
-    float screechLow2 = 0.0f, screechBand2 = 0.0f;
-    double screechFmPhase = 0.0;
-    float screechF1 = 0.1295f;
-    float screechF2 = 0.2076f;
-
-    void pushEvent(SoundKind kind, float intensity) {
-        const uint32_t w = eventWrite.load(std::memory_order_relaxed);
-        const uint32_t r = eventRead.load(std::memory_order_acquire);
-        if ((w - r) >= kEventQueueSize) {
-            return; // queue full, drop oldest/newest safely
+    std::unique_ptr<SampleAsset> decodeWavToMemory(const std::filesystem::path& filePath) {
+        ma_decoder_config decCfg = ma_decoder_config_init(ma_format_f32, 0, sampleRate);
+        ma_decoder dec{};
+        if (ma_decoder_init_file(filePath.string().c_str(), &decCfg, &dec) != MA_SUCCESS) {
+            return nullptr;
         }
-        eventQueue[w & (kEventQueueSize - 1)] = SoundEvent{kind, clampfAudio(intensity, 0.05f, 2.0f)};
-        eventWrite.store(w + 1, std::memory_order_release);
-    }
+        auto asset = std::make_unique<SampleAsset>();
+        asset->channels   = dec.outputChannels;
+        asset->sampleRate = dec.outputSampleRate;
 
-    void drainEvents() {
-        uint32_t r = eventRead.load(std::memory_order_relaxed);
-        const uint32_t w = eventWrite.load(std::memory_order_acquire);
-        while (r != w) {
-            const SoundEvent ev = eventQueue[r & (kEventQueueSize - 1)];
-            spawnVoice(ev);
-            ++r;
-        }
-        eventRead.store(r, std::memory_order_release);
-    }
-
-    void spawnVoice(const SoundEvent& ev) {
-        // Find free slot, or steal oldest voice
-        size_t chosen = 0;
-        float oldestAge = -1.0f;
-        bool foundFree = false;
-        for (size_t i = 0; i < kMaxVoices; ++i) {
-            if (!voices[i].active) {
-                chosen = i;
-                foundFree = true;
+        constexpr ma_uint64 kChunkFrames = 4096;
+        std::vector<float> chunk(static_cast<size_t>(kChunkFrames * asset->channels));
+        while (true) {
+            ma_uint64 framesRead = 0;
+            ma_result r = ma_decoder_read_pcm_frames(&dec, chunk.data(), kChunkFrames, &framesRead);
+            if (framesRead > 0) {
+                asset->pcm.insert(asset->pcm.end(), chunk.begin(),
+                                  chunk.begin() + static_cast<size_t>(framesRead * asset->channels));
+                asset->frameCount += framesRead;
+            }
+            if (r != MA_SUCCESS || framesRead < kChunkFrames) {
                 break;
             }
-            const float progress = voices[i].time / std::max(voices[i].duration, 0.01f);
-            if (progress > oldestAge) {
-                oldestAge = progress;
-                chosen = i;
-            }
         }
-        (void)foundFree;
+        ma_decoder_uninit(&dec);
+        if (asset->frameCount == 0) {
+            return nullptr;
+        }
+        return asset;
+    }
 
-        Voice& v = voices[chosen];
-        v = Voice{};
-        v.active = true;
-        v.kind = ev.kind;
-        v.intensity = ev.intensity;
-        v.pan = nextWhiteNoise(rng) * 0.22f;
+    void loadAllBanks() {
+        const auto audioDir = findAudioDirectory();
+        const auto cfgPath  = audioDir / "audio.cfg";
+        std::ifstream ifs(cfgPath);
+        if (!ifs.is_open()) {
+            return;
+        }
+        std::string line;
+        while (std::getline(ifs, line)) {
+            const auto hash = line.find('#');
+            if (hash != std::string::npos) line = line.substr(0, hash);
+            line = trimStr(line);
+            if (line.empty()) continue;
+            const auto eq = line.find('=');
+            if (eq == std::string::npos) continue;
+            const std::string bankName = trimStr(line.substr(0, eq));
+            const std::string fileList = trimStr(line.substr(eq + 1));
+            if (bankName.empty() || fileList.empty()) continue;
 
-        switch (ev.kind) {
-            case SoundKind::Pistol:
-                v.duration = 0.26f;
-                break;
-            case SoundKind::Rifle:
-                v.duration = 0.22f;
-                break;
-            case SoundKind::Shotgun:
-                v.duration = 0.52f;
-                break;
-            case SoundKind::Impact:
-                v.duration = 0.17f;
-                v.pan = nextWhiteNoise(rng) * 0.45f;
-                break;
-            case SoundKind::Explosion:
-                v.duration = 1.65f;
-                v.pan = nextWhiteNoise(rng) * 0.15f;
-                break;
-            case SoundKind::Thunder:
-                v.duration = 2.85f;
-                v.pan = nextWhiteNoise(rng) * 0.30f;
-                break;
-            case SoundKind::RocketLaunch:
-                v.duration = 0.95f;
-                break;
-            case SoundKind::TankCannon:
-                v.duration = 1.45f;
-                break;
-            case SoundKind::MissileLaunch:
-                v.duration = 0.72f;
-                break;
-            case SoundKind::BuildingCollapse:
-                v.duration = 2.90f;
-                v.pan = nextWhiteNoise(rng) * 0.12f;
-                break;
-            case SoundKind::BombDrop:
-                v.duration = 1.15f;
-                break;
-            case SoundKind::LaserZap:
-                v.duration = 0.24f;
-                break;
-            case SoundKind::SlidingDoorOpen:
-                v.duration = 0.42f;
-                break;
-            case SoundKind::SlidingDoorClose:
-                v.duration = 0.34f;
-                break;
+            SoundBank& bank = banks[bankName];
+            std::stringstream ss(fileList);
+            std::string item;
+            while (std::getline(ss, item, ',')) {
+                const std::string fn = trimStr(item);
+                if (fn.empty()) continue;
+                auto sample = decodeWavToMemory(audioDir / fn);
+                if (sample) {
+                    bank.variations.push_back(std::move(sample));
+                    ++totalLoadedSamples;
+                }
+            }
         }
     }
 
-    void mixVoice(Voice& v, float& outL, float& outR) {
-        const float t = v.time;
-        v.time += kInvSampleRate;
-        if (v.time >= v.duration) {
-            v.active = false;
+    bool initLoopVoice(LoopingVoice& lv, const char* bankName, ma_sound_group* group, bool spatial) {
+        auto it = banks.find(bankName);
+        if (it == banks.end() || it->second.variations.empty()) {
+            return false;
+        }
+        const SampleAsset& asset = *it->second.variations[0];
+        ma_audio_buffer_config bcfg = ma_audio_buffer_config_init(
+            ma_format_f32, asset.channels, asset.frameCount, asset.pcm.data(), nullptr);
+        bcfg.sampleRate = asset.sampleRate;
+        if (ma_audio_buffer_init(&bcfg, &lv.buf) != MA_SUCCESS) {
+            return false;
+        }
+        ma_uint32 flags = spatial ? 0u : MA_SOUND_FLAG_NO_SPATIALIZATION;
+        if (ma_sound_init_from_data_source(&engine, &lv.buf, flags, group, &lv.sound) != MA_SUCCESS) {
+            ma_audio_buffer_uninit(&lv.buf);
+            return false;
+        }
+        ma_sound_set_looping(&lv.sound, MA_TRUE);
+        ma_sound_set_volume(&lv.sound, 0.0f);
+        if (spatial) {
+            ma_sound_set_min_distance(&lv.sound, 4.5f);
+            ma_sound_set_max_distance(&lv.sound, 160.0f);
+            ma_sound_set_rolloff(&lv.sound, 1.15f);
+            ma_sound_set_doppler_factor(&lv.sound, 1.0f);
+        }
+        ma_sound_start(&lv.sound);
+        lv.initialized = true;
+        return true;
+    }
+
+    void uninitLoopVoice(LoopingVoice& lv) {
+        if (!lv.initialized) return;
+        ma_sound_uninit(&lv.sound);
+        ma_audio_buffer_uninit(&lv.buf);
+        lv.initialized = false;
+    }
+
+    void setLoopVolumePitch(LoopingVoice& lv, float targetVol, float targetPitch, float smooth = 0.22f) {
+        if (!lv.initialized) return;
+        lv.currentVol   += (clampAudio(targetVol, 0.0f, 1.5f) - lv.currentVol) * smooth;
+        lv.currentPitch += (clampAudio(targetPitch, 0.35f, 2.25f) - lv.currentPitch) * smooth;
+        ma_sound_set_volume(&lv.sound, lv.currentVol);
+        ma_sound_set_pitch(&lv.sound, lv.currentPitch);
+    }
+
+    void playBankOneShot(const char* bankName, float volume, float pitchCenter, float pitchJitter,
+                         const Vec3& pos, bool spatial, float minDist = 4.0f, float maxDist = 140.0f,
+                         bool routeToIndoorClean = false) {
+        if (!initialized) return;
+        auto it = banks.find(bankName);
+        if (it == banks.end() || it->second.variations.empty()) return;
+
+        SoundBank& bank = it->second;
+        int chosenIdx = 0;
+        if (bank.variations.size() > 1) {
+            chosenIdx = static_cast<int>(rand01(rng) * static_cast<float>(bank.variations.size())) %
+                        static_cast<int>(bank.variations.size());
+            if (chosenIdx == bank.lastPlayedIdx) {
+                chosenIdx = (chosenIdx + 1) % static_cast<int>(bank.variations.size());
+            }
+        }
+        bank.lastPlayedIdx = chosenIdx;
+        const SampleAsset& asset = *bank.variations[static_cast<size_t>(chosenIdx)];
+
+        // Pick a finished slot, or steal the oldest playing voice
+        size_t slot = 0;
+        uint64_t oldestStamp = UINT64_MAX;
+        for (size_t i = 0; i < kMaxOneShotVoices; ++i) {
+            if (!oneShots[i].initialized || !ma_sound_is_playing(&oneShots[i].sound)) {
+                slot = i;
+                break;
+            }
+            if (oneShots[i].stamp < oldestStamp) {
+                oldestStamp = oneShots[i].stamp;
+                slot = i;
+            }
+        }
+
+        OneShotVoice& v = oneShots[slot];
+        if (v.initialized) {
+            ma_sound_uninit(&v.sound);
+            ma_audio_buffer_uninit(&v.buf);
+            v.initialized = false;
+        }
+
+        ma_audio_buffer_config bcfg = ma_audio_buffer_config_init(
+            ma_format_f32, asset.channels, asset.frameCount, asset.pcm.data(), nullptr);
+        bcfg.sampleRate = asset.sampleRate;
+        if (ma_audio_buffer_init(&bcfg, &v.buf) != MA_SUCCESS) {
             return;
         }
 
-        const float n = nextWhiteNoise(rng);
-        float s = 0.0f;
-
-        switch (v.kind) {
-            case SoundKind::Pistol: {
-                // Crisp crack + punchy low-mid pop + brief tail
-                const float transient = std::exp(-t * 320.0f) * n * 1.15f;
-                const float freq = 62.0f + 220.0f * std::exp(-t * 48.0f);
-                v.phaseA += freq * kInvSampleRate;
-                if (v.phaseA >= 1.0f) v.phaseA -= 1.0f;
-                const float punch = std::sin(v.phaseA * kTwoPi) * std::exp(-t * 36.0f) * 0.75f;
-
-                v.lpState += 0.38f * (n - v.lpState);
-                const float crack = (n - v.lpState * 0.55f) * std::exp(-t * 21.0f) * 0.72f;
-                s = softClip((transient + punch + crack) * 1.35f) * 0.52f;
-                break;
-            }
-            case SoundKind::Rifle: {
-                // Aggressive sharp bark with mid-range punch
-                const float transient = std::exp(-t * 280.0f) * n * 1.3f;
-                const float freq = 55.0f + 165.0f * std::exp(-t * 40.0f);
-                v.phaseA += freq * kInvSampleRate;
-                if (v.phaseA >= 1.0f) v.phaseA -= 1.0f;
-                const float body = std::sin(v.phaseA * kTwoPi) * std::exp(-t * 28.0f) * 0.85f;
-
-                // Resonant bark bandpass around ~1200 Hz
-                const float f = 0.17f;
-                const float q = 0.65f;
-                v.bpLow += f * v.bpBand;
-                const float high = n - v.bpLow - q * v.bpBand;
-                v.bpBand += f * high;
-                const float bark = (v.bpBand * 1.15f + n * 0.35f) * std::exp(-t * 24.0f);
-                s = softClip((transient + body + bark) * 1.45f) * 0.50f;
-                break;
-            }
-            case SoundKind::Shotgun: {
-                // Thunderous low-end boom + wide roar + street echo slap
-                const float freq = 34.0f + 115.0f * std::exp(-t * 16.0f);
-                v.phaseA += freq * kInvSampleRate;
-                if (v.phaseA >= 1.0f) v.phaseA -= 1.0f;
-                const float boom = std::sin(v.phaseA * kTwoPi) * std::exp(-t * 11.5f) * 1.25f;
-
-                const float cutoff = clampfAudio(0.45f * std::exp(-t * 6.0f) + 0.06f, 0.04f, 0.6f);
-                v.lpState += cutoff * (n - v.lpState);
-                const float blast = (v.lpState * 1.35f + n * 0.45f * std::exp(-t * 22.0f)) * std::exp(-t * 9.5f);
-
-                // Short urban echo tail around 95ms
-                float echo = 0.0f;
-                if (t > 0.085f) {
-                    const float te = t - 0.085f;
-                    echo = v.lpState * std::exp(-te * 10.0f) * 0.35f;
-                }
-                s = softClip((boom + blast + echo) * 1.5f) * 0.68f;
-                break;
-            }
-            case SoundKind::Impact: {
-                // Metallic ricochet chirp + concrete thud
-                const float fChirp = 780.0f + 1900.0f * std::exp(-t * 28.0f);
-                v.phaseA += fChirp * kInvSampleRate;
-                if (v.phaseA >= 1.0f) v.phaseA -= 1.0f;
-                const float chirp = std::sin(v.phaseA * kTwoPi) * std::exp(-t * 32.0f) * 0.32f;
-
-                const float fThud = 52.0f + 140.0f * std::exp(-t * 42.0f);
-                v.phaseB += fThud * kInvSampleRate;
-                if (v.phaseB >= 1.0f) v.phaseB -= 1.0f;
-                const float thud = std::sin(v.phaseB * kTwoPi) * std::exp(-t * 35.0f) * 0.55f;
-
-                v.lpState += 0.25f * (n - v.lpState);
-                const float grit = v.lpState * std::exp(-t * 30.0f) * 0.55f;
-                s = softClip((chirp + thud + grit) * 1.3f) * 0.40f;
-                break;
-            }
-            case SoundKind::Explosion: {
-                // Deep cinematic sub-boom + filtered roar + debris crackle
-                const float subFreq = 24.0f + 78.0f * std::exp(-t * 5.2f);
-                v.phaseA += subFreq * kInvSampleRate;
-                if (v.phaseA >= 1.0f) v.phaseA -= 1.0f;
-                const float sub = std::sin(v.phaseA * kTwoPi) * std::exp(-t * 2.6f) * 1.35f;
-
-                const float cutoff = clampfAudio(0.32f * std::exp(-t * 3.0f) + 0.025f, 0.02f, 0.45f);
-                v.lpState += cutoff * (n - v.lpState);
-                const float roar = v.lpState * std::exp(-t * 2.1f) * 1.65f;
-
-                // Sharp initial shockwave crack
-                const float shock = n * std::exp(-t * 42.0f) * 1.1f;
-
-                // Debris crackle impulses during tail
-                float crackle = 0.0f;
-                if (t > 0.12f && t < 1.25f && std::abs(n) > 0.965f) {
-                    crackle = n * std::exp(-(t - 0.12f) * 2.4f) * 0.85f;
-                }
-
-                s = softClip((sub + roar + shock + crackle) * 1.45f) * 0.85f;
-                break;
-            }
-            case SoundKind::Thunder: {
-                const float swell = clampfAudio(t * 2.4f, 0.0f, 1.0f);
-                const float rumbleEnv = swell * std::exp(-t * 0.92f) * (0.72f + 0.28f * std::sin(t * 7.2f));
-                const float crackEnv = std::exp(-t * 6.5f);
-                v.phaseA += (30.0f + 18.0f * crackEnv) * kInvSampleRate;
-                if (v.phaseA >= 1.0f) v.phaseA -= 1.0f;
-                const float sub = std::sin(v.phaseA * kTwoPi) * rumbleEnv * 0.56f;
-                v.lpState += (0.018f + 0.055f * crackEnv) * (n - v.lpState);
-                s = softClip((sub + v.lpState * rumbleEnv * 1.95f) * 0.95f) * 0.56f;
-                break;
-            }
-            case SoundKind::RocketLaunch: {
-                // RPG ignition thump + pressurized rocket whoosh tail
-                const float thump = std::sin(t * 95.0f * kTwoPi) * std::exp(-t * 18.0f) * 0.95f;
-                const float cutoff = clampfAudio(0.08f + 0.28f * std::exp(-t * 2.2f), 0.04f, 0.38f);
-                v.lpState += cutoff * (n - v.lpState);
-                const float whoosh = (v.lpState * 1.5f + n * 0.28f) * clampfAudio(t * 18.0f, 0.0f, 1.0f) * std::exp(-t * 2.6f);
-                s = softClip((thump + whoosh) * 1.35f) * 0.68f;
-                break;
-            }
-            case SoundKind::TankCannon: {
-                // Massive 120mm smoothbore concussive boom + metallic breech ring
-                const float fSub = 28.0f + 110.0f * std::exp(-t * 9.5f);
-                v.phaseA += fSub * kInvSampleRate;
-                if (v.phaseA >= 1.0f) v.phaseA -= 1.0f;
-                const float boom = std::sin(v.phaseA * kTwoPi) * std::exp(-t * 3.4f) * 1.55f;
-                const float crack = n * std::exp(-t * 52.0f) * 1.35f;
-                v.lpState += (0.28f * std::exp(-t * 3.2f) + 0.03f) * (n - v.lpState);
-                const float blast = v.lpState * std::exp(-t * 2.4f) * 1.55f;
-                s = softClip((boom + crack + blast) * 1.45f) * 0.88f;
-                break;
-            }
-            case SoundKind::MissileLaunch: {
-                // Sharp rail-launch hiss + high-velocity rocket ignition whoosh
-                const float fWhine = 920.0f + 680.0f * std::exp(-t * 6.0f);
-                v.phaseA += fWhine * kInvSampleRate;
-                if (v.phaseA >= 1.0f) v.phaseA -= 1.0f;
-                const float whine = std::sin(v.phaseA * kTwoPi) * std::exp(-t * 9.0f) * 0.24f;
-                v.lpState += 0.26f * (n - v.lpState);
-                const float hiss = (n * 0.55f + v.lpState * 1.25f) * std::exp(-t * 3.6f);
-                s = softClip((whine + hiss) * 1.30f) * 0.62f;
-                break;
-            }
-            case SoundKind::BuildingCollapse: {
-                // Massive seismic concrete demolition roar + cascading rubble crashes
-                const float env = clampfAudio(t * 4.0f, 0.0f, 1.0f) * std::exp(-t * 0.82f);
-                v.phaseA += (22.0f + 16.0f * std::sin(t * 5.0f)) * kInvSampleRate;
-                if (v.phaseA >= 1.0f) v.phaseA -= 1.0f;
-                const float rumble = std::sin(v.phaseA * kTwoPi) * env * 1.15f;
-                v.lpState += 0.055f * (n - v.lpState);
-                const float roar = v.lpState * env * 2.25f;
-                float crash = (std::abs(n) > 0.94f) ? (n * env * 0.95f) : 0.0f;
-                s = softClip((rumble + roar + crash) * 1.25f) * 0.85f;
-                break;
-            }
-            case SoundKind::BombDrop: {
-                // Metallic pylon release clunk + classic descending aerial bomb whistle!
-                const float clunk = std::sin(t * 165.0f * kTwoPi) * std::exp(-t * 48.0f) * 0.65f;
-                const float fWhistle = 760.0f * std::exp(-t * 0.95f) + 190.0f;
-                v.phaseA += fWhistle * kInvSampleRate;
-                if (v.phaseA >= 1.0f) v.phaseA -= 1.0f;
-                const float env = clampfAudio(t * 10.0f, 0.0f, 1.0f) * std::exp(-t * 1.45f);
-                const float whistle = (std::sin(v.phaseA * kTwoPi) + 0.18f * std::sin(v.phaseA * kTwoPi * 2.0f)) * env * 0.28f;
-                s = softClip((clunk + whistle) * 1.25f) * 0.58f;
-                break;
-            }
-            case SoundKind::LaserZap: {
-                // Classic crisp sci-fi plasma laser zap: rapid exponential downward frequency sweep + electric shimmer!
-                const float freq = 195.0f + 2150.0f * std::exp(-t * 24.0f);
-                v.phaseA += freq * kInvSampleRate;
-                if (v.phaseA >= 1.0f) v.phaseA -= 1.0f;
-                v.phaseB += (freq * 1.503f) * kInvSampleRate;
-                if (v.phaseB >= 1.0f) v.phaseB -= 1.0f;
-                const float env = clampfAudio(t * 260.0f, 0.0f, 1.0f) * std::exp(-t * 15.5f);
-                const float core = std::sin(v.phaseA * kTwoPi) * 0.72f + std::sin(v.phaseB * kTwoPi) * 0.34f;
-                const float crack = n * std::exp(-t * 95.0f) * 0.42f;
-                s = softClip((core * env + crack) * 1.35f) * 0.54f;
-                break;
-            }
-            case SoundKind::SlidingDoorOpen: {
-                // Smooth commercial automatic glass door pneumatic rail glide + gentle subtle chime
-                const float env = clampfAudio(t * 16.0f, 0.0f, 1.0f) * std::exp(-std::max(0.0f, t - 0.14f) * 8.5f);
-                const float fc = 0.055f + 0.045f * clampfAudio(t / 0.35f, 0.0f, 1.0f);
-                v.bpLow  += fc * v.bpBand;
-                const float hp = n - v.bpLow - 0.42f * v.bpBand;
-                v.bpBand += fc * hp;
-                // Gentle electric track hum + soft retail chime ping
-                v.phaseA += 145.0f * kInvSampleRate;
-                if (v.phaseA >= 1.0f) v.phaseA -= 1.0f;
-                v.phaseB += ((t < 0.09f) ? 880.0f : 1174.66f) * kInvSampleRate;
-                if (v.phaseB >= 1.0f) v.phaseB -= 1.0f;
-                const float chimeEnv = std::exp(-t * 14.0f) * 0.11f;
-                const float glide = (v.bpBand * 0.48f + std::sin(v.phaseA * kTwoPi) * 0.09f) * env;
-                s = (glide + std::sin(v.phaseB * kTwoPi) * chimeEnv) * 0.42f;
-                break;
-            }
-            case SoundKind::SlidingDoorClose: {
-                // Quiet damped pneumatic rail closing glide (no chime)
-                const float env = clampfAudio(t * 14.0f, 0.0f, 1.0f) * std::exp(-std::max(0.0f, t - 0.10f) * 9.5f);
-                const float fc = 0.080f - 0.035f * clampfAudio(t / 0.32f, 0.0f, 1.0f);
-                v.bpLow  += fc * v.bpBand;
-                const float hp = n - v.bpLow - 0.45f * v.bpBand;
-                v.bpBand += fc * hp;
-                v.phaseA += 120.0f * kInvSampleRate;
-                if (v.phaseA >= 1.0f) v.phaseA -= 1.0f;
-                s = (v.bpBand * 0.42f + std::sin(v.phaseA * kTwoPi) * 0.07f) * env * 0.36f;
-                break;
-            }
+        ma_uint32 flags = spatial ? 0u : MA_SOUND_FLAG_NO_SPATIALIZATION;
+        ma_sound_group* grp = routeToIndoorClean ? &indoorAmbGroup : &sfxGroup;
+        if (ma_sound_init_from_data_source(&engine, &v.buf, flags, grp, &v.sound) != MA_SUCCESS) {
+            ma_audio_buffer_uninit(&v.buf);
+            return;
         }
 
-        s *= v.intensity;
-        const float gainL = 1.0f - std::max(0.0f, v.pan);
-        const float gainR = 1.0f + std::min(0.0f, v.pan);
-        outL += s * gainL;
-        outR += s * gainR;
+        const float gainJit = 1.0f + (rand01(rng) - 0.5f) * 0.12f;
+        const float pitJit  = 1.0f + (rand01(rng) - 0.5f) * 2.0f * pitchJitter;
+        ma_sound_set_volume(&v.sound, clampAudio(volume * gainJit, 0.01f, 1.8f));
+        ma_sound_set_pitch(&v.sound, clampAudio(pitchCenter * pitJit, 0.45f, 2.0f));
+
+        if (spatial) {
+            ma_sound_set_position(&v.sound, pos.x, pos.y, pos.z);
+            ma_sound_set_min_distance(&v.sound, minDist);
+            ma_sound_set_max_distance(&v.sound, maxDist);
+            ma_sound_set_rolloff(&v.sound, 1.05f);
+            ma_sound_set_doppler_factor(&v.sound, 0.65f);
+        }
+
+        ma_sound_start(&v.sound);
+        v.stamp = ++voiceStamp;
+        v.initialized = true;
     }
 
-    void synthesizeBlock(int16_t* dst, uint32_t frames) {
-        drainEvents();
-
-        // Snapshot atomics once per block
-        const float targetEngAmp = engineActive.load(std::memory_order_relaxed) ? 1.0f : 0.0f;
-        const float targetRpm = clampfAudio(engineRpm.load(std::memory_order_relaxed), 0.0f, 1.25f);
-        const float targetBoat = engineIsBoat.load(std::memory_order_relaxed) ? 1.0f : 0.0f;
-        const float targetSpeed = clampfAudio(engineSpeed.load(std::memory_order_relaxed), 0.0f, 1.5f);
-        const int curEngMode = engineMode.load(std::memory_order_relaxed);
-
-        const float targetSiren = sirenActive.load(std::memory_order_relaxed)
-            ? clampfAudio(sirenProximity.load(std::memory_order_relaxed), 0.0f, 1.0f)
-            : 0.0f;
-        const float targetOcean = clampfAudio(oceanProximity.load(std::memory_order_relaxed), 0.0f, 1.0f);
-        const float targetRain  = clampfAudio(rainIntensity.load(std::memory_order_relaxed), 0.0f, 1.0f);
-        const float targetBee   = clampfAudio(beeBuzzIntensity.load(std::memory_order_relaxed), 0.0f, 1.0f);
-
-        const uint32_t stamp = screechTriggerStamp.load(std::memory_order_acquire);
-        if (stamp != lastScreechStamp) {
-            lastScreechStamp = stamp;
-            screechHoldTimer = 0.14f;
+    void updateOutdoorFilterForZone(AcousticZone zone) {
+        if (!outdoorLpfInit) return;
+        float targetCutoff = 20000.0f;
+        float outdoorGain  = 1.0f;
+        switch (zone) {
+            case AcousticZone::OpenOutdoor:
+                targetCutoff = 20000.0f; outdoorGain = 1.00f;
+                acousticDsp.targetWet.store(0.06f, std::memory_order_relaxed);
+                acousticDsp.targetDecay.store(0.36f, std::memory_order_relaxed);
+                acousticDsp.targetSlap.store(0.00f, std::memory_order_relaxed);
+                acousticDsp.targetLpfAlpha.store(1.00f, std::memory_order_relaxed);
+                break;
+            case AcousticZone::DowntownCanyon:
+                targetCutoff = 20000.0f; outdoorGain = 1.00f;
+                acousticDsp.targetWet.store(0.14f, std::memory_order_relaxed);
+                acousticDsp.targetDecay.store(0.54f, std::memory_order_relaxed);
+                acousticDsp.targetSlap.store(0.18f, std::memory_order_relaxed);
+                acousticDsp.targetLpfAlpha.store(1.00f, std::memory_order_relaxed);
+                break;
+            case AcousticZone::IndoorRoom:
+                targetCutoff = 760.0f; outdoorGain = 0.42f;
+                acousticDsp.targetWet.store(0.24f, std::memory_order_relaxed);
+                acousticDsp.targetDecay.store(0.58f, std::memory_order_relaxed);
+                acousticDsp.targetSlap.store(0.04f, std::memory_order_relaxed);
+                acousticDsp.targetLpfAlpha.store(1.00f, std::memory_order_relaxed);
+                break;
+            case AcousticZone::SeaCave:
+                targetCutoff = 520.0f; outdoorGain = 0.34f;
+                acousticDsp.targetWet.store(0.46f, std::memory_order_relaxed);
+                acousticDsp.targetDecay.store(0.80f, std::memory_order_relaxed);
+                acousticDsp.targetSlap.store(0.22f, std::memory_order_relaxed);
+                acousticDsp.targetLpfAlpha.store(1.00f, std::memory_order_relaxed);
+                break;
+            case AcousticZone::Underground:
+                targetCutoff = 320.0f; outdoorGain = 0.16f;
+                acousticDsp.targetWet.store(0.34f, std::memory_order_relaxed);
+                acousticDsp.targetDecay.store(0.70f, std::memory_order_relaxed);
+                acousticDsp.targetSlap.store(0.12f, std::memory_order_relaxed);
+                acousticDsp.targetLpfAlpha.store(1.00f, std::memory_order_relaxed);
+                break;
+            case AcousticZone::Underwater:
+                targetCutoff = 360.0f; outdoorGain = 0.38f;
+                acousticDsp.targetWet.store(0.32f, std::memory_order_relaxed);
+                acousticDsp.targetDecay.store(0.68f, std::memory_order_relaxed);
+                acousticDsp.targetSlap.store(0.00f, std::memory_order_relaxed);
+                acousticDsp.targetLpfAlpha.store(0.075f, std::memory_order_relaxed);
+                break;
         }
-        const float rawScreech = (screechHoldTimer > 0.0f)
-            ? clampfAudio(screechIntensity.load(std::memory_order_relaxed), 0.0f, 1.0f)
-            : 0.0f;
-
-        const float smoothFast = 0.0018f;
-        const float smoothMed = 0.0008f;
-
-        for (uint32_t i = 0; i < frames; ++i) {
-            // Smooth continuous targets to eliminate zipper noise / clicks
-            smEngineAmp += smoothFast * (targetEngAmp - smEngineAmp);
-            smEngineRpm += smoothFast * (targetRpm - smEngineRpm);
-            smBoatMix += smoothMed * (targetBoat - smBoatMix);
-            smEngineSpeed += smoothMed * (targetSpeed - smEngineSpeed);
-            smSirenAmp += smoothFast * (targetSiren - smSirenAmp);
-            smOceanAmp += smoothMed * (targetOcean - smOceanAmp);
-            smRainAmp  += smoothMed * (targetRain  - smRainAmp);
-            smBeeBuzzAmp += smoothFast * (targetBee - smBeeBuzzAmp);
-
-            if (screechHoldTimer > 0.0f) {
-                screechHoldTimer = std::max(0.0f, screechHoldTimer - kInvSampleRate);
-            }
-            const float targetScreech = (screechHoldTimer > 0.0f) ? rawScreech : 0.0f;
-            smScreechAmp += 0.0045f * (targetScreech - smScreechAmp);
-
-            float outL = 0.0f;
-            float outR = 0.0f;
-
-            const float wNoise = nextWhiteNoise(rng);
-
-            // 1. Continuous Vehicle / Boat / Tank / Jet / Helicopter Engine Synthesizer
-            if (smEngineAmp > 0.001f) {
-                engNoiseLp += 0.08f * (wNoise - engNoiseLp);
-
-                float engTotal = 0.0f;
-                if (curEngMode == 4) {
-                    // Attack Helicopter 4-blade rhythmic main rotor chop-chop + turboshaft turbine hum
-                    const float bladeFreq = 11.5f + smEngineRpm * 6.5f;
-                    rotorPhase += static_cast<double>(bladeFreq) * static_cast<double>(kInvSampleRate);
-                    if (rotorPhase >= 1.0) rotorPhase -= 1.0;
-                    const float rp = static_cast<float>(rotorPhase) * kTwoPi;
-                    const float halfSin = 0.5f + 0.5f * std::sin(rp);
-                    const float bladePulse = halfSin * halfSin * halfSin;
-
-                    const float shaftFreq = 140.0f + smEngineRpm * 420.0f;
-                    turbinePhase += static_cast<double>(shaftFreq) * static_cast<double>(kInvSampleRate);
-                    if (turbinePhase >= 1.0) turbinePhase -= 1.0;
-
-                    engWindLp += (0.045f + 0.085f * bladePulse) * (wNoise - engWindLp);
-                    const float chop = engWindLp * (0.65f + 2.35f * bladePulse);
-                    const float subThump = std::sin(rp * 2.0f) * 0.22f * bladePulse;
-                    const float turb = std::sin(static_cast<float>(turbinePhase) * kTwoPi) * 0.06f;
-                    engTotal = softClip((chop + subThump + turb) * 1.35f) * 0.34f * smEngineAmp;
-                } else if (curEngMode == 3) {
-                    // Supersonic Fighter Jet turbine whine + roaring afterburner jetwash
-                    const float turbFreq = 420.0f + smEngineRpm * 980.0f;
-                    turbinePhase += static_cast<double>(turbFreq) * static_cast<double>(kInvSampleRate);
-                    if (turbinePhase >= 1.0) turbinePhase -= 1.0;
-                    const float whine = std::sin(static_cast<float>(turbinePhase) * kTwoPi) * (0.08f + 0.10f * smEngineRpm);
-                    engWindLp += (0.07f + 0.18f * smEngineRpm) * (wNoise - engWindLp);
-                    const float jetRoar = softClip(engWindLp * (1.8f + smEngineRpm * 2.4f) + wNoise * 0.18f * smEngineRpm) * 0.34f;
-                    engTotal = (whine + jetRoar) * smEngineAmp;
-                } else if (curEngMode == 2) {
-                    // Heavy Main Battle Tank turbine-diesel rumble + armored track clatter
-                    const float tankFreq = 36.0f + smEngineRpm * 158.0f;
-                    engPhase += static_cast<double>(tankFreq) * static_cast<double>(kInvSampleRate);
-                    if (engPhase >= 1.0) engPhase -= 1.0;
-                    engSubPhase += static_cast<double>(tankFreq * 0.5f) * static_cast<double>(kInvSampleRate);
-                    if (engSubPhase >= 1.0) engSubPhase -= 1.0;
-                    const float p = static_cast<float>(engPhase) * kTwoPi;
-                    const float ps = static_cast<float>(engSubPhase) * kTwoPi;
-                    const float tankBase = std::sin(ps * 0.65f) * 0.58f + std::sin(p * 0.72f) * 0.36f;
-                    const float trackClack = (std::sin(p * 3.5f) > 0.75f ? 0.14f : 0.0f) * clampfAudio(smEngineSpeed * 2.0f, 0.0f, 1.0f);
-                    engTotal = (softClip((tankBase + engNoiseLp * 0.42f) * 1.55f) * 0.28f + trackClack) * smEngineAmp;
-                } else {
-                    const float carFreq = 36.0f + smEngineRpm * 158.0f;
-                    const float boatFreq = 26.0f + smEngineRpm * 92.0f;
-                    const float baseFreq = carFreq * (1.0f - smBoatMix) + boatFreq * smBoatMix;
-
-                    engPhase += static_cast<double>(baseFreq) * static_cast<double>(kInvSampleRate);
-                    if (engPhase >= 1.0) engPhase -= 1.0;
-                    engSubPhase += static_cast<double>(baseFreq * 0.5f) * static_cast<double>(kInvSampleRate);
-                    if (engSubPhase >= 1.0) engSubPhase -= 1.0;
-
-                    const float p = static_cast<float>(engPhase) * kTwoPi;
-                    const float ps = static_cast<float>(engSubPhase) * kTwoPi;
-
-                    float carSig = 0.0f;
-                    if (smBoatMix < 0.999f) {
-                        // Car V8 harmonic stack + exhaust grit + tire/wind rush
-                        const float carSub = std::sin(ps) * 0.36f;
-                        const float carH1 = std::sin(p) * 0.42f;
-                        const float carH2 = std::sin(p * 2.0f + 0.3f) * (0.24f + 0.16f * smEngineRpm);
-                        const float carH3 = std::sin(p * 3.0f) * (0.12f + 0.18f * smEngineRpm);
-                        const float carH4 = std::sin(p * 4.0f) * (0.04f + 0.14f * smEngineRpm * smEngineRpm);
-                        const float carExhaust = softClip((carSub + carH1 + carH2 + carH3 + carH4) * (1.25f + smEngineRpm * 0.7f) + engNoiseLp * 0.25f);
-                        engWindLp += 0.05f * (wNoise - engWindLp);
-                        const float carWind = engWindLp * smEngineSpeed * 0.16f;
-                        carSig = carExhaust * 0.24f + carWind;
-                    }
-
-                    float boatSig = 0.0f;
-                    if (smBoatMix > 0.001f) {
-                        // Boat outboard/marine burble + hull water spray
-                        const float boatSub = std::sin(ps) * 0.52f;
-                        const float boatH1 = std::sin(p) * 0.35f;
-                        const float boatH2 = std::sin(p * 2.0f) * 0.18f;
-                        const float burbleMod = 0.72f + 0.28f * std::sin(ps * 0.5f + engNoiseLp * 3.0f);
-                        const float boatMotor = softClip((boatSub + boatH1 + boatH2) * burbleMod * 1.55f) * 0.25f;
-                        engSprayLp += (0.04f + 0.12f * smEngineSpeed) * (wNoise - engSprayLp);
-                        const float boatSpray = engSprayLp * (0.06f + 0.28f * smEngineSpeed);
-                        boatSig = boatMotor + boatSpray;
-                    }
-
-                    engTotal = (carSig * (1.0f - smBoatMix) + boatSig * smBoatMix) * smEngineAmp;
-                }
-                // Subtle stereo width
-                outL += engTotal * 0.96f + engNoiseLp * 0.015f * smEngineAmp;
-                outR += engTotal * 1.04f - engNoiseLp * 0.015f * smEngineAmp;
-            }
-
-            // 2. Continuous Police Siren Synthesizer (classic dual-mode Wail + Yelp)
-            if (smSirenAmp > 0.001f) {
-                sirenLfoTime += static_cast<double>(kInvSampleRate);
-                const float cycle = static_cast<float>(std::fmod(sirenLfoTime, 8.0));
-                float mod01 = 0.0f;
-                if (cycle < 5.0f) {
-                    // Classic Wail
-                    mod01 = 0.5f - 0.5f * std::cos(cycle * kTwoPi * 0.22f);
-                } else {
-                    // Urgent Yelp
-                    mod01 = 0.5f - 0.5f * std::cos((cycle - 5.0f) * kTwoPi * 1.95f);
-                }
-                const float sirenFreq = 640.0f + mod01 * 840.0f;
-                sirenPhase += static_cast<double>(sirenFreq) * static_cast<double>(kInvSampleRate);
-                if (sirenPhase >= 1.0) sirenPhase -= 1.0;
-
-                const float sp = static_cast<float>(sirenPhase) * kTwoPi;
-                const float horn = softClip((std::sin(sp) + 0.28f * std::sin(sp * 2.0f) + 0.14f * std::sin(sp * 3.0f)) * 1.25f);
-                const float sirenGain = smSirenAmp * smSirenAmp * 0.22f;
-                // Slight stereo pan sweep so siren feels alive
-                const float panMod = 0.14f * std::sin(static_cast<float>(sirenLfoTime) * 1.1f);
-                outL += horn * sirenGain * (1.0f - panMod);
-                outR += horn * sirenGain * (1.0f + panMod);
-            }
-
-            // 3. Continuous Ocean Waves Ambient (filtered pink noise + control-rate wave swell LFOs)
-            if (smOceanAmp > 0.001f) {
-                oceanTime += static_cast<double>(kInvSampleRate);
-                const float nL = nextWhiteNoise(rng);
-                const float nR = nextWhiteNoise(rng);
-
-                // Lightweight 3-pole pinking approximation
-                pinkL0 = 0.99765f * pinkL0 + nL * 0.0990460f;
-                pinkL1 = 0.96300f * pinkL1 + nL * 0.2965164f;
-                pinkL2 = 0.57000f * pinkL2 + nL * 1.0526913f;
-                const float pinkL = (pinkL0 + pinkL1 + pinkL2 + nL * 0.1848f) * 0.14f;
-
-                pinkR0 = 0.99765f * pinkR0 + nR * 0.0990460f;
-                pinkR1 = 0.96300f * pinkR1 + nR * 0.2965164f;
-                pinkR2 = 0.57000f * pinkR2 + nR * 1.0526913f;
-                const float pinkR = (pinkR0 + pinkR1 + pinkR2 + nR * 0.1848f) * 0.14f;
-
-                if ((i & 31u) == 0u) {
-                    const float ot = static_cast<float>(oceanTime);
-                    oceanSwellL = 0.5f + 0.5f * std::sin(ot * 0.85f);
-                    oceanSwellR = 0.5f + 0.5f * std::sin(ot * 0.85f + 1.1f);
-                    const float surf = 0.5f + 0.5f * std::sin(ot * 0.42f + 0.4f);
-                    oceanCutL = 0.028f + 0.11f * oceanSwellL * surf;
-                    oceanCutR = 0.028f + 0.11f * oceanSwellR * surf;
-                }
-
-                oceanLpL += oceanCutL * (pinkL - oceanLpL);
-                oceanLpR += oceanCutR * (pinkR - oceanLpR);
-
-                const float oceanGain = smOceanAmp * 0.30f;
-                outL += oceanLpL * oceanGain * (0.65f + 0.55f * oceanSwellL);
-                outR += oceanLpR * oceanGain * (0.65f + 0.55f * oceanSwellR);
-            }
-
-            // 3b. Continuous Stereo Rain Ambience (band-passed patter + crisp droplet hiss)
-            if (smRainAmp > 0.002f) {
-                const float rL = nextWhiteNoise(rng);
-                const float rR = nextWhiteNoise(rng);
-                rainLpL += 0.24f * (rL - rainLpL);
-                rainLpR += 0.24f * (rR - rainLpR);
-                rainHpL += 0.035f * (rainLpL - rainHpL);
-                rainHpR += 0.035f * (rainLpR - rainHpR);
-                const float patL = rainLpL - rainHpL * 0.72f;
-                const float patR = rainLpR - rainHpR * 0.72f;
-                const float rainGain = smRainAmp * 0.20f;
-                outL += (patL * 0.85f + rL * 0.08f) * rainGain;
-                outR += (patR * 0.85f + rR * 0.08f) * rainGain;
-            }
-
-            // 4. Tire Screech (dual high-Q resonant bandpass noise, control-rate SVF coefficients)
-            if (smScreechAmp > 0.002f) {
-                screechFmPhase += 19.0 * static_cast<double>(kInvSampleRate);
-                if (screechFmPhase >= 1.0) screechFmPhase -= 1.0;
-
-                if ((i & 31u) == 0u) {
-                    const float wob = std::sin(static_cast<float>(screechFmPhase) * kTwoPi);
-                    screechF1 = 2.0f * std::sin(3.14159265f * (910.0f + wob * 45.0f) * kInvSampleRate);
-                    screechF2 = 2.0f * std::sin(3.14159265f * (1460.0f - wob * 60.0f) * kInvSampleRate);
-                }
-                const float q = 0.095f;
-
-                screechLow1 += screechF1 * screechBand1;
-                const float h1 = wNoise - screechLow1 - q * screechBand1;
-                screechBand1 += screechF1 * h1;
-
-                screechLow2 += screechF2 * screechBand2;
-                const float h2 = wNoise - screechLow2 - q * screechBand2;
-                screechBand2 += screechF2 * h2;
-
-                const float squeal = softClip((screechBand1 * 0.7f + screechBand2 * 0.55f) * 0.85f) * smScreechAmp * 0.24f;
-                outL += squeal * 0.95f;
-                outR += squeal * 1.05f;
-            }
-
-            // 4b. Angry Bee Swarm Buzz (3 detuned stereo buzzing sawtooth-harmonics around 185-245 Hz!)
-            if (smBeeBuzzAmp > 0.003f) {
-                beeLfo += 5.4 * static_cast<double>(kInvSampleRate);
-                if (beeLfo >= 1.0) beeLfo -= 1.0;
-                const float fm = std::sin(static_cast<float>(beeLfo) * kTwoPi);
-                beePhaseA += (192.0 + fm * 14.0) * static_cast<double>(kInvSampleRate);
-                beePhaseB += (214.0 - fm * 11.0) * static_cast<double>(kInvSampleRate);
-                beePhaseC += (238.0 + fm * 18.0) * static_cast<double>(kInvSampleRate);
-                if (beePhaseA >= 1.0) beePhaseA -= 1.0;
-                if (beePhaseB >= 1.0) beePhaseB -= 1.0;
-                if (beePhaseC >= 1.0) beePhaseC -= 1.0;
-                const float sawA = static_cast<float>(beePhaseA) * 2.0f - 1.0f;
-                const float sawB = static_cast<float>(beePhaseB) * 2.0f - 1.0f;
-                const float sawC = static_cast<float>(beePhaseC) * 2.0f - 1.0f;
-                const float buzzL = softClip((sawA * 0.65f + sawB * 0.55f + sawC * 0.35f) * 1.25f) * smBeeBuzzAmp * 0.16f;
-                const float buzzR = softClip((sawB * 0.65f + sawC * 0.55f + sawA * 0.35f) * 1.25f) * smBeeBuzzAmp * 0.16f;
-                outL += buzzL;
-                outR += buzzR;
-            }
-
-            // 5. Polyphonic One-Shot Sound Voices
-            for (auto& v : voices) {
-                if (v.active) {
-                    mixVoice(v, outL, outR);
-                }
-            }
-
-            // Master soft-clipping limiter -> 16-bit signed PCM
-            const float masterL = softClip(outL * 0.90f);
-            const float masterR = softClip(outR * 0.90f);
-
-            dst[i * 2 + 0] = static_cast<int16_t>(clampfAudio(masterL * 32767.0f, -32767.0f, 32767.0f));
-            dst[i * 2 + 1] = static_cast<int16_t>(clampfAudio(masterR * 32767.0f, -32767.0f, 32767.0f));
-        }
-    }
-
-    void workerLoop() {
-        while (running.load(std::memory_order_acquire)) {
-            bool queuedAny = false;
-            for (uint32_t i = 0; i < kNumBuffers; ++i) {
-                if (!running.load(std::memory_order_acquire)) {
-                    break;
-                }
-                if ((headers[i].dwFlags & WHDR_INQUEUE) == 0) {
-                    synthesizeBlock(buffers[i].data(), kBufferFrames);
-                    if (waveOutWrite(hWaveOut, &headers[i], sizeof(WAVEHDR)) == MMSYSERR_NOERROR) {
-                        queuedAny = true;
-                    }
-                }
-            }
-            if (!queuedAny) {
-                WaitForSingleObject(hEvent, 15);
-            }
+        ma_sound_group_set_volume(&outdoorAmbGroup, outdoorGain);
+        if (std::abs(targetCutoff - lastOutdoorCutoff) > 25.0f) {
+            ma_lpf_config lcfg = ma_lpf_config_init(ma_format_f32, 2, sampleRate, targetCutoff, 2);
+            ma_lpf_node_reinit(&lcfg, &outdoorLpf);
+            lastOutdoorCutoff = targetCutoff;
         }
     }
 };
 
+// ============================================================================
+// Public AudioEngine Implementation
+// ============================================================================
 AudioEngine::AudioEngine() : m_impl(new Impl()) {}
 
 AudioEngine::~AudioEngine() {
@@ -797,177 +606,368 @@ AudioEngine::~AudioEngine() {
 }
 
 bool AudioEngine::init() {
-    if (!m_impl) {
-        return false;
-    }
-    if (m_impl->deviceOpen) {
-        return true;
-    }
+    if (!m_impl) return false;
+    if (m_impl->initialized) return true;
 
-    // Gracefully handle headless / sandboxed machines with no audio device
-    if (waveOutGetNumDevs() == 0) {
-        return false;
-    }
-
-    m_impl->hEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    if (!m_impl->hEvent) {
+    ma_engine_config ecfg = ma_engine_config_init();
+    ecfg.channels = 2;
+    ecfg.listenerCount = 1;
+    if (ma_engine_init(&ecfg, &m_impl->engine) != MA_SUCCESS) {
         return false;
     }
 
-    WAVEFORMATEX wfx{};
-    wfx.wFormatTag = WAVE_FORMAT_PCM;
-    wfx.nChannels = static_cast<WORD>(kChannels);
-    wfx.nSamplesPerSec = kSampleRate;
-    wfx.wBitsPerSample = 16;
-    wfx.nBlockAlign = static_cast<WORD>((wfx.nChannels * wfx.wBitsPerSample) / 8);
-    wfx.nAvgBytesPerSec = wfx.nSamplesPerSec * wfx.nBlockAlign;
-    wfx.cbSize = 0;
+    m_impl->sampleRate = ma_engine_get_sample_rate(&m_impl->engine);
+    ma_node_graph* graph = ma_engine_get_node_graph(&m_impl->engine);
+    ma_node* endpoint    = ma_engine_get_endpoint(&m_impl->engine);
 
-    MMRESULT res = waveOutOpen(
-        &m_impl->hWaveOut,
-        WAVE_MAPPER,
-        &wfx,
-        reinterpret_cast<DWORD_PTR>(m_impl->hEvent),
-        0,
-        CALLBACK_EVENT
-    );
-
-    if (res != MMSYSERR_NOERROR || !m_impl->hWaveOut) {
-        CloseHandle(m_impl->hEvent);
-        m_impl->hEvent = nullptr;
-        m_impl->hWaveOut = nullptr;
-        return false;
+    // 1. Custom stereo Reverb + Slapback + Underwater LPF DSP node -> Engine Endpoint
+    m_impl->acousticDsp.allocate(m_impl->sampleRate);
+    const ma_uint32 ch2 = 2;
+    ma_node_config ncfg = ma_node_config_init();
+    ncfg.vtable          = &g_acousticDspVtable;
+    ncfg.pInputChannels  = &ch2;
+    ncfg.pOutputChannels = &ch2;
+    if (ma_node_init(graph, &ncfg, nullptr, &m_impl->acousticDsp.base) == MA_SUCCESS) {
+        ma_node_attach_output_bus(&m_impl->acousticDsp.base, 0, endpoint, 0);
+        m_impl->acousticDspInit = true;
     }
 
-    for (uint32_t i = 0; i < kNumBuffers; ++i) {
-        std::memset(m_impl->buffers[i].data(), 0, m_impl->buffers[i].size() * sizeof(int16_t));
-        WAVEHDR& hdr = m_impl->headers[i];
-        std::memset(&hdr, 0, sizeof(WAVEHDR));
-        hdr.lpData = reinterpret_cast<LPSTR>(m_impl->buffers[i].data());
-        hdr.dwBufferLength = static_cast<DWORD>(m_impl->buffers[i].size() * sizeof(int16_t));
-        if (waveOutPrepareHeader(m_impl->hWaveOut, &hdr, sizeof(WAVEHDR)) == MMSYSERR_NOERROR) {
-            m_impl->headerPrepared[i] = true;
-        } else {
-            m_impl->headerPrepared[i] = false;
-            shutdown();
-            return false;
-        }
+    // 2. Outdoor Ambience Occlusion LPF node -> Engine Endpoint
+    ma_lpf_node_config lcfg = ma_lpf_node_config_init(2, m_impl->sampleRate, 20000.0, 2);
+    if (ma_lpf_node_init(graph, &lcfg, nullptr, &m_impl->outdoorLpf) == MA_SUCCESS) {
+        ma_node_attach_output_bus(&m_impl->outdoorLpf, 0, endpoint, 0);
+        m_impl->outdoorLpfInit = true;
     }
 
-    m_impl->deviceOpen = true;
-    m_impl->running.store(true, std::memory_order_release);
-    m_impl->workerThread = std::thread([this]() {
-        m_impl->workerLoop();
-    });
+    // 3. Sound Groups (SFX -> Acoustic DSP, Outdoor Ambience -> Occlusion LPF, Indoor Ambience -> Endpoint)
+    ma_sound_group_init(&m_impl->engine, 0, nullptr, &m_impl->sfxGroup);
+    if (m_impl->acousticDspInit) {
+        ma_node_attach_output_bus(&m_impl->sfxGroup, 0, &m_impl->acousticDsp.base, 0);
+    }
+    ma_sound_group_init(&m_impl->engine, 0, nullptr, &m_impl->outdoorAmbGroup);
+    if (m_impl->outdoorLpfInit) {
+        ma_node_attach_output_bus(&m_impl->outdoorAmbGroup, 0, &m_impl->outdoorLpf, 0);
+    }
+    ma_sound_group_init(&m_impl->engine, 0, nullptr, &m_impl->indoorAmbGroup);
+
+    // 4. Load all AI-generated WAV sample banks into RAM
+    m_impl->loadAllBanks();
+
+    // 5. Start seamless continuous looping beds (volume 0 until driven by GameWorld)
+    m_impl->initLoopVoice(m_impl->loopV8Idle,       "engine_v8_idle", &m_impl->sfxGroup, false);
+    m_impl->initLoopVoice(m_impl->loopV8High,       "engine_v8_high", &m_impl->sfxGroup, false);
+    m_impl->initLoopVoice(m_impl->loopBoat,         "engine_boat",    &m_impl->sfxGroup, false);
+    m_impl->initLoopVoice(m_impl->loopTank,         "engine_tank",    &m_impl->sfxGroup, false);
+    m_impl->initLoopVoice(m_impl->loopJet,          "engine_jet",     &m_impl->sfxGroup, false);
+    m_impl->initLoopVoice(m_impl->loopHeli,         "engine_heli",    &m_impl->sfxGroup, false);
+    m_impl->initLoopVoice(m_impl->loopSiren,        "siren_police",   &m_impl->sfxGroup, true);
+    m_impl->initLoopVoice(m_impl->loopScreech,      "tire_screech",   &m_impl->sfxGroup, false);
+    m_impl->initLoopVoice(m_impl->loopBees,         "amb_bees",       &m_impl->sfxGroup, true);
+
+    m_impl->initLoopVoice(m_impl->loopAmbDowntown,  "amb_downtown",   &m_impl->outdoorAmbGroup, false);
+    m_impl->initLoopVoice(m_impl->loopAmbForest,    "amb_forest",     &m_impl->outdoorAmbGroup, false);
+    m_impl->initLoopVoice(m_impl->loopAmbOcean,     "amb_ocean",      &m_impl->outdoorAmbGroup, false);
+    m_impl->initLoopVoice(m_impl->loopAmbRain,      "amb_rain",       &m_impl->outdoorAmbGroup, false);
+    m_impl->initLoopVoice(m_impl->loopAmbAmusement, "amb_amusement",  &m_impl->outdoorAmbGroup, false);
+    m_impl->initLoopVoice(m_impl->loopAmbGraveyard, "amb_graveyard",  &m_impl->outdoorAmbGroup, false);
+    m_impl->initLoopVoice(m_impl->loopAmbCasino,    "amb_casino",     &m_impl->indoorAmbGroup,  false);
+    m_impl->initLoopVoice(m_impl->loopAmbCave,      "amb_cave",       &m_impl->indoorAmbGroup,  false);
+
+    ma_engine_set_volume(&m_impl->engine, 0.88f);
+    m_impl->initialized = true;
     return true;
 }
 
 void AudioEngine::shutdown() {
-    if (!m_impl) {
-        return;
-    }
+    if (!m_impl || !m_impl->initialized) return;
 
-    m_impl->running.store(false, std::memory_order_release);
-    if (m_impl->hEvent) {
-        SetEvent(m_impl->hEvent);
-    }
-
-    if (m_impl->workerThread.joinable()) {
-        m_impl->workerThread.join();
-    }
-
-    if (m_impl->hWaveOut) {
-        waveOutReset(m_impl->hWaveOut);
-        for (uint32_t i = 0; i < kNumBuffers; ++i) {
-            if (m_impl->headerPrepared[i]) {
-                waveOutUnprepareHeader(m_impl->hWaveOut, &m_impl->headers[i], sizeof(WAVEHDR));
-                m_impl->headerPrepared[i] = false;
-            }
+    for (auto& v : m_impl->oneShots) {
+        if (v.initialized) {
+            ma_sound_uninit(&v.sound);
+            ma_audio_buffer_uninit(&v.buf);
+            v.initialized = false;
         }
-        waveOutClose(m_impl->hWaveOut);
-        m_impl->hWaveOut = nullptr;
     }
 
-    if (m_impl->hEvent) {
-        CloseHandle(m_impl->hEvent);
-        m_impl->hEvent = nullptr;
+    m_impl->uninitLoopVoice(m_impl->loopV8Idle);
+    m_impl->uninitLoopVoice(m_impl->loopV8High);
+    m_impl->uninitLoopVoice(m_impl->loopBoat);
+    m_impl->uninitLoopVoice(m_impl->loopTank);
+    m_impl->uninitLoopVoice(m_impl->loopJet);
+    m_impl->uninitLoopVoice(m_impl->loopHeli);
+    m_impl->uninitLoopVoice(m_impl->loopSiren);
+    m_impl->uninitLoopVoice(m_impl->loopScreech);
+    m_impl->uninitLoopVoice(m_impl->loopBees);
+    m_impl->uninitLoopVoice(m_impl->loopAmbDowntown);
+    m_impl->uninitLoopVoice(m_impl->loopAmbForest);
+    m_impl->uninitLoopVoice(m_impl->loopAmbOcean);
+    m_impl->uninitLoopVoice(m_impl->loopAmbRain);
+    m_impl->uninitLoopVoice(m_impl->loopAmbCasino);
+    m_impl->uninitLoopVoice(m_impl->loopAmbAmusement);
+    m_impl->uninitLoopVoice(m_impl->loopAmbGraveyard);
+    m_impl->uninitLoopVoice(m_impl->loopAmbCave);
+
+    ma_sound_group_uninit(&m_impl->sfxGroup);
+    ma_sound_group_uninit(&m_impl->outdoorAmbGroup);
+    ma_sound_group_uninit(&m_impl->indoorAmbGroup);
+
+    if (m_impl->outdoorLpfInit) {
+        ma_lpf_node_uninit(&m_impl->outdoorLpf, nullptr);
+        m_impl->outdoorLpfInit = false;
+    }
+    if (m_impl->acousticDspInit) {
+        ma_node_uninit(&m_impl->acousticDsp.base, nullptr);
+        m_impl->acousticDspInit = false;
     }
 
-    m_impl->deviceOpen = false;
+    ma_engine_uninit(&m_impl->engine);
+    m_impl->banks.clear();
+    m_impl->totalLoadedSamples = 0;
+    m_impl->initialized = false;
+}
+
+uint32_t AudioEngine::loadedBankCount() const {
+    return m_impl ? static_cast<uint32_t>(m_impl->banks.size()) : 0u;
+}
+
+uint32_t AudioEngine::loadedSampleCount() const {
+    return m_impl ? m_impl->totalLoadedSamples : 0u;
+}
+
+void AudioEngine::updateListener(const Vec3& pos, const Vec3& forward, const Vec3& up,
+                                 const Vec3& velocity, AcousticZone zone) {
+    if (!m_impl || !m_impl->initialized) return;
+
+    ma_engine_listener_set_position(&m_impl->engine, 0, pos.x, pos.y, pos.z);
+    ma_engine_listener_set_direction(&m_impl->engine, 0, forward.x, forward.y, forward.z);
+    ma_engine_listener_set_world_up(&m_impl->engine, 0, up.x, up.y, up.z);
+    ma_engine_listener_set_velocity(&m_impl->engine, 0, velocity.x, velocity.y, velocity.z);
+
+    if (zone != m_impl->currentZone) {
+        m_impl->currentZone = zone;
+        m_impl->updateOutdoorFilterForZone(zone);
+    }
+
+    // Decay transient tire screech smoothly
+    if (m_impl->screechHoldTimer > 0.0f) {
+        m_impl->screechHoldTimer -= 0.016f;
+    } else {
+        m_impl->screechTargetVol = 0.0f;
+    }
+    m_impl->setLoopVolumePitch(m_impl->loopScreech, m_impl->screechTargetVol,
+                               0.92f + m_impl->screechTargetVol * 0.28f, 0.25f);
+}
+
+void AudioEngine::setAmbientMix(const AmbientMixState& mix) {
+    if (!m_impl || !m_impl->initialized) return;
+    m_impl->currentAmbMix = mix;
+    m_impl->setLoopVolumePitch(m_impl->loopAmbDowntown,  mix.downtown  * 0.34f, 1.0f, 0.08f);
+    m_impl->setLoopVolumePitch(m_impl->loopAmbForest,    mix.forest    * 0.42f, 1.0f, 0.08f);
+    m_impl->setLoopVolumePitch(m_impl->loopAmbOcean,     mix.ocean     * 0.48f, 1.0f, 0.08f);
+    m_impl->setLoopVolumePitch(m_impl->loopAmbRain,      mix.rain      * 0.56f, 1.0f, 0.08f);
+    m_impl->setLoopVolumePitch(m_impl->loopAmbCasino,    mix.casino    * 0.46f, 1.0f, 0.10f);
+    m_impl->setLoopVolumePitch(m_impl->loopAmbAmusement, mix.amusement * 0.40f, 1.0f, 0.08f);
+    m_impl->setLoopVolumePitch(m_impl->loopAmbGraveyard, mix.graveyard * 0.42f, 1.0f, 0.08f);
+    m_impl->setLoopVolumePitch(m_impl->loopAmbCave,      mix.cave      * 0.52f, 1.0f, 0.10f);
 }
 
 void AudioEngine::setEngineState(bool active, float rpmNorm, bool isBoat, float speedNorm, int engineMode) {
-    if (!m_impl) return;
-    m_impl->engineActive.store(active, std::memory_order_relaxed);
-    m_impl->engineRpm.store(clampfAudio(rpmNorm, 0.0f, 1.25f), std::memory_order_relaxed);
-    m_impl->engineIsBoat.store(isBoat, std::memory_order_relaxed);
-    m_impl->engineSpeed.store(clampfAudio(speedNorm, 0.0f, 1.5f), std::memory_order_relaxed);
-    m_impl->engineMode.store(engineMode, std::memory_order_relaxed);
+    if (!m_impl || !m_impl->initialized) return;
+    const float rpm = clampAudio(rpmNorm, 0.0f, 1.3f);
+    const float spd = clampAudio(speedNorm, 0.0f, 1.4f);
+    const int mode  = isBoat ? 1 : engineMode;
+
+    float vIdle = 0.0f, vHigh = 0.0f, vBoat = 0.0f, vTank = 0.0f, vJet = 0.0f, vHeli = 0.0f;
+    if (active) {
+        if (mode == 0) {
+            // Smooth multi-RPM V8 crossfade: idle rumble -> aggressive high-RPM exotic roar!
+            const float highBlend = clampAudio((rpm - 0.24f) / 0.65f, 0.0f, 1.0f);
+            vIdle = (1.0f - highBlend * 0.68f) * 0.46f;
+            vHigh = highBlend * (0.36f + spd * 0.24f);
+        } else if (mode == 1) {
+            vBoat = 0.34f + rpm * 0.32f;
+        } else if (mode == 2) {
+            vTank = 0.42f + rpm * 0.34f;
+        } else if (mode == 3) {
+            vJet  = 0.34f + rpm * 0.42f;
+        } else if (mode == 4) {
+            vHeli = 0.44f + rpm * 0.30f;
+        }
+    }
+
+    m_impl->setLoopVolumePitch(m_impl->loopV8Idle, vIdle, 0.80f + rpm * 0.55f, 0.16f);
+    m_impl->setLoopVolumePitch(m_impl->loopV8High, vHigh, 0.72f + rpm * 0.68f, 0.16f);
+    m_impl->setLoopVolumePitch(m_impl->loopBoat,   vBoat, 0.78f + rpm * 0.65f, 0.16f);
+    m_impl->setLoopVolumePitch(m_impl->loopTank,   vTank, 0.76f + rpm * 0.48f, 0.14f);
+    m_impl->setLoopVolumePitch(m_impl->loopJet,    vJet,  0.75f + rpm * 0.72f, 0.14f);
+    m_impl->setLoopVolumePitch(m_impl->loopHeli,   vHeli, 0.86f + rpm * 0.26f, 0.14f);
 }
 
-void AudioEngine::setSirenState(bool active, float proximity01) {
-    if (!m_impl) return;
-    m_impl->sirenActive.store(active, std::memory_order_relaxed);
-    m_impl->sirenProximity.store(clampfAudio(proximity01, 0.0f, 1.0f), std::memory_order_relaxed);
+void AudioEngine::setSirenState(bool active, float proximity01, const Vec3& sourcePos,
+                                const Vec3& sourceVel, bool hasPos) {
+    if (!m_impl || !m_impl->initialized || !m_impl->loopSiren.initialized) return;
+    if (hasPos) {
+        ma_sound_set_spatialization_enabled(&m_impl->loopSiren.sound, MA_TRUE);
+        ma_sound_set_position(&m_impl->loopSiren.sound, sourcePos.x, sourcePos.y, sourcePos.z);
+        ma_sound_set_velocity(&m_impl->loopSiren.sound, sourceVel.x, sourceVel.y, sourceVel.z);
+        m_impl->setLoopVolumePitch(m_impl->loopSiren, active ? 0.68f : 0.0f, 1.0f, 0.15f);
+    } else {
+        ma_sound_set_spatialization_enabled(&m_impl->loopSiren.sound, MA_FALSE);
+        m_impl->setLoopVolumePitch(m_impl->loopSiren, active ? clampAudio(proximity01, 0.0f, 1.0f) * 0.48f : 0.0f, 1.0f, 0.15f);
+    }
 }
 
 void AudioEngine::setOceanState(float proximity01) {
-    if (!m_impl) return;
-    m_impl->oceanProximity.store(clampfAudio(proximity01, 0.0f, 1.0f), std::memory_order_relaxed);
+    if (!m_impl || !m_impl->initialized) return;
+    m_impl->currentAmbMix.ocean = clampAudio(proximity01, 0.0f, 1.0f);
+    m_impl->setLoopVolumePitch(m_impl->loopAmbOcean, m_impl->currentAmbMix.ocean * 0.48f, 1.0f, 0.08f);
 }
 
 void AudioEngine::setWeatherState(float rainIntensity01) {
-    if (!m_impl) return;
-    m_impl->rainIntensity.store(clampfAudio(rainIntensity01, 0.0f, 1.0f), std::memory_order_relaxed);
+    if (!m_impl || !m_impl->initialized) return;
+    m_impl->currentAmbMix.rain = clampAudio(rainIntensity01, 0.0f, 1.0f);
+    m_impl->setLoopVolumePitch(m_impl->loopAmbRain, m_impl->currentAmbMix.rain * 0.56f, 1.0f, 0.08f);
 }
 
-void AudioEngine::setBeeBuzzState(float intensity01) {
-    if (!m_impl) return;
-    m_impl->beeBuzzIntensity.store(clampfAudio(intensity01, 0.0f, 1.0f), std::memory_order_relaxed);
+void AudioEngine::setBeeBuzzState(float intensity01, const Vec3& sourcePos, bool hasPos) {
+    if (!m_impl || !m_impl->initialized || !m_impl->loopBees.initialized) return;
+    if (hasPos) {
+        ma_sound_set_spatialization_enabled(&m_impl->loopBees.sound, MA_TRUE);
+        ma_sound_set_position(&m_impl->loopBees.sound, sourcePos.x, sourcePos.y, sourcePos.z);
+        m_impl->setLoopVolumePitch(m_impl->loopBees, (intensity01 > 0.02f) ? 0.62f : 0.0f, 1.0f, 0.18f);
+    } else {
+        ma_sound_set_spatialization_enabled(&m_impl->loopBees.sound, MA_FALSE);
+        m_impl->setLoopVolumePitch(m_impl->loopBees, clampAudio(intensity01, 0.0f, 1.0f) * 0.48f, 1.0f, 0.18f);
+    }
 }
 
-void AudioEngine::playGunshot(int weaponType) {
-    if (!m_impl || !m_impl->deviceOpen) return;
-    SoundKind kind = SoundKind::Rifle;
-    if (weaponType == 0) kind = SoundKind::Pistol;
-    else if (weaponType == 2) kind = SoundKind::Shotgun;
-    else if (weaponType == 3) kind = SoundKind::RocketLaunch;
-    else if (weaponType == 4) kind = SoundKind::TankCannon;
-    else if (weaponType == 5) kind = SoundKind::MissileLaunch;
-    else if (weaponType == 6) kind = SoundKind::BombDrop;
-    else if (weaponType == 7) kind = SoundKind::LaserZap;
-    m_impl->pushEvent(kind, 1.0f);
+void AudioEngine::playGunshot(int weaponType, const Vec3& pos, bool spatial) {
+    if (!m_impl || !m_impl->initialized) return;
+    const char* bank = "wpn_rifle";
+    float vol = 0.92f;
+    float maxD = 160.0f;
+    switch (weaponType) {
+        case 0: bank = "wpn_pistol";  vol = 0.85f; maxD = 120.0f; break;
+        case 1: bank = "wpn_rifle";   vol = 0.92f; maxD = 155.0f; break;
+        case 2: bank = "wpn_shotgun"; vol = 1.05f; maxD = 165.0f; break;
+        case 3: bank = "wpn_rocket";  vol = 1.08f; maxD = 200.0f; break;
+        case 4: bank = "wpn_tank";    vol = 1.20f; maxD = 260.0f; break;
+        case 5: bank = "wpn_missile"; vol = 1.05f; maxD = 220.0f; break;
+        case 6: bank = "wpn_bomb";    vol = 0.85f; maxD = 200.0f; break;
+        case 7: bank = "wpn_laser";   vol = 0.88f; maxD = 135.0f; break;
+        default: break;
+    }
+    m_impl->playBankOneShot(bank, vol, 1.0f, 0.06f, pos, spatial, 8.0f, maxD);
 }
 
-void AudioEngine::playImpact(float intensity) {
-    if (!m_impl || !m_impl->deviceOpen) return;
-    m_impl->pushEvent(SoundKind::Impact, intensity);
+void AudioEngine::playImpact(float intensity, const Vec3& pos, bool spatial) {
+    if (!m_impl || !m_impl->initialized) return;
+    const float vol = clampAudio(intensity, 0.15f, 1.4f) * 0.82f;
+    m_impl->playBankOneShot("sfx_impact", vol, 1.0f, 0.09f, pos, spatial, 5.0f, 95.0f);
 }
 
-void AudioEngine::playExplosion() {
-    if (!m_impl || !m_impl->deviceOpen) return;
-    m_impl->pushEvent(SoundKind::Explosion, 1.15f);
+void AudioEngine::playWoodSmash(float intensity, const Vec3& pos, bool spatial) {
+    if (!m_impl || !m_impl->initialized) return;
+    const float vol = clampAudio(intensity, 0.20f, 1.4f) * 0.85f;
+    m_impl->playBankOneShot("sfx_wood_smash", vol, 1.0f, 0.10f, pos, spatial, 5.0f, 85.0f);
 }
 
-void AudioEngine::playBuildingCollapse() {
-    if (!m_impl || !m_impl->deviceOpen) return;
-    m_impl->pushEvent(SoundKind::BuildingCollapse, 1.25f);
+void AudioEngine::playExplosion(const Vec3& pos, bool spatial) {
+    if (!m_impl || !m_impl->initialized) return;
+    m_impl->playBankOneShot("sfx_explosion", 1.25f, 1.0f, 0.08f, pos, spatial, 18.0f, 320.0f);
+}
+
+void AudioEngine::playBuildingCollapse(const Vec3& pos, bool spatial) {
+    if (!m_impl || !m_impl->initialized) return;
+    m_impl->playBankOneShot("sfx_collapse", 1.22f, 1.0f, 0.05f, pos, spatial, 22.0f, 340.0f);
 }
 
 void AudioEngine::playTireScreech(float intensity) {
-    if (!m_impl || !m_impl->deviceOpen) return;
-    m_impl->screechIntensity.store(clampfAudio(intensity, 0.0f, 1.0f), std::memory_order_relaxed);
-    m_impl->screechTriggerStamp.fetch_add(1, std::memory_order_release);
+    if (!m_impl || !m_impl->initialized) return;
+    m_impl->screechTargetVol = clampAudio(intensity, 0.0f, 1.0f) * 0.42f;
+    m_impl->screechHoldTimer = 0.14f;
 }
 
 void AudioEngine::playThunder(float intensity) {
-    if (!m_impl || !m_impl->deviceOpen) return;
-    m_impl->pushEvent(SoundKind::Thunder, intensity);
+    if (!m_impl || !m_impl->initialized) return;
+    m_impl->playBankOneShot("sfx_thunder", clampAudio(intensity, 0.3f, 1.3f) * 0.90f, 1.0f, 0.08f, {}, false);
 }
 
-void AudioEngine::playSlidingDoor(bool opening) {
-    if (!m_impl || !m_impl->deviceOpen) return;
-    m_impl->pushEvent(opening ? SoundKind::SlidingDoorOpen : SoundKind::SlidingDoorClose, opening ? 0.85f : 0.72f);
+void AudioEngine::playSlidingDoor(bool opening, const Vec3& pos, bool spatial) {
+    if (!m_impl || !m_impl->initialized) return;
+    m_impl->playBankOneShot(opening ? "sfx_door_open" : "sfx_door_close",
+                            opening ? 0.58f : 0.48f, 1.0f, 0.04f, pos, spatial, 3.0f, 36.0f);
+}
+
+void AudioEngine::playFootstep(SurfaceAudioType surface, const Vec3& pos, bool sprinting) {
+    if (!m_impl || !m_impl->initialized) return;
+    const char* bank = "step_asphalt";
+    switch (surface) {
+        case SurfaceAudioType::Asphalt: bank = "step_asphalt"; break;
+        case SurfaceAudioType::Grass:   bank = "step_grass";   break;
+        case SurfaceAudioType::Sand:    bank = "step_sand";    break;
+        case SurfaceAudioType::Marble:  bank = "step_marble";  break;
+        case SurfaceAudioType::Water:   bank = "step_water";   break;
+    }
+    const float vol = sprinting ? 0.44f : 0.28f;
+    const float pit = sprinting ? 1.07f : 0.98f;
+    m_impl->playBankOneShot(bank, vol, pit, 0.10f, pos, true, 2.5f, 26.0f);
+}
+
+void AudioEngine::playSplash(const Vec3& pos, float intensity) {
+    if (!m_impl || !m_impl->initialized) return;
+    m_impl->playBankOneShot("sfx_splash", clampAudio(intensity, 0.2f, 1.3f) * 0.72f, 1.0f, 0.09f, pos, true, 4.0f, 55.0f);
+}
+
+void AudioEngine::playCarHorn(const Vec3& pos, float intensity) {
+    if (!m_impl || !m_impl->initialized) return;
+    m_impl->playBankOneShot("sfx_car_horn", clampAudio(intensity, 0.2f, 1.2f) * 0.72f, 1.0f, 0.07f, pos, true, 6.0f, 85.0f);
+}
+
+void AudioEngine::playCarDoor(const Vec3& pos) {
+    if (!m_impl || !m_impl->initialized) return;
+    m_impl->playBankOneShot("sfx_car_door", 0.72f, 1.0f, 0.05f, pos, true, 3.0f, 32.0f);
+}
+
+void AudioEngine::playElevatorDing(const Vec3& pos) {
+    if (!m_impl || !m_impl->initialized) return;
+    m_impl->playBankOneShot("sfx_elevator", 0.78f, 1.0f, 0.02f, pos, true, 4.0f, 40.0f, true);
+}
+
+void AudioEngine::playCasinoWin(const Vec3& pos) {
+    if (!m_impl || !m_impl->initialized) return;
+    m_impl->playBankOneShot("sfx_casino_win", 0.82f, 1.0f, 0.04f, pos, true, 4.0f, 38.0f, true);
+}
+
+void AudioEngine::playFireball(const Vec3& pos) {
+    if (!m_impl || !m_impl->initialized) return;
+    m_impl->playBankOneShot("sfx_fireball", 1.10f, 1.0f, 0.07f, pos, true, 12.0f, 220.0f);
+}
+
+void AudioEngine::playAnimalCall(int speciesIdx, const Vec3& pos, float intensity) {
+    if (!m_impl || !m_impl->initialized) return;
+    const char* bank = "ani_lion";
+    float minD = 7.0f, maxD = 120.0f;
+    switch (speciesIdx) {
+        case 0:  bank = "ani_lion";      minD = 10.0f; maxD = 150.0f; break;
+        case 1:  bank = "ani_bear";      minD = 8.0f;  maxD = 120.0f; break;
+        case 2:  bank = "ani_elephant";  minD = 12.0f; maxD = 165.0f; break;
+        case 3:  bank = "ani_dog";       minD = 5.0f;  maxD = 70.0f;  break;
+        case 4:  bank = "ani_cat";       minD = 3.5f;  maxD = 42.0f;  break;
+        case 5:  bank = "ani_gull";      minD = 10.0f; maxD = 130.0f; break;
+        case 6:  bank = "ani_pigeon";    minD = 3.5f;  maxD = 40.0f;  break;
+        case 7:  bank = "ani_bat";       minD = 5.0f;  maxD = 65.0f;  break;
+        case 8:  bank = "ani_trex";      minD = 18.0f; maxD = 240.0f; break;
+        case 9:  bank = "ani_dino_call"; minD = 14.0f; maxD = 200.0f; break;
+        case 10: bank = "ani_dragon";    minD = 20.0f; maxD = 260.0f; break;
+        default: return;
+    }
+    m_impl->playBankOneShot(bank, clampAudio(intensity, 0.15f, 1.3f) * 0.78f, 1.0f, 0.08f, pos, true, minD, maxD);
+}
+
+void AudioEngine::playPedScream(const Vec3& pos, float intensity) {
+    if (!m_impl || !m_impl->initialized) return;
+    m_impl->playBankOneShot("ped_scream", clampAudio(intensity, 0.2f, 1.2f) * 0.68f, 1.0f, 0.12f, pos, true, 5.0f, 75.0f);
 }
 
 } // namespace gtip

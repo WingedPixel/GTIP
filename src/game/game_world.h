@@ -520,10 +520,16 @@ private:
     float m_rainAccum = 0.0f;
     float m_splatAccum = 0.0f;
 
-    // Frame counter & throttled audio proximity cache
+    // Frame counter & throttled audio proximity / foley cadence cache
     uint32_t m_frameCounter = 0;
     float m_oceanAudioTimer = 0.0f;
     float m_cachedOceanProx = 0.0f;
+    float m_footstepPhaseLast = 0.0f;
+    float m_wildlifeAudioTimer = 2.5f;
+    float m_screamCooldown = 0.0f;
+    float m_hornCooldown = 0.0f;
+    bool  m_wasSwimming = false;
+    Vec3  m_prevCamPos{};
 
     // Heist & Robbery state
     int m_playerCash = 500;

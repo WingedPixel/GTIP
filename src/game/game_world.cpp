@@ -3254,9 +3254,78 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
     // ---- Camera Update ----
     updateCamera(dt, input);
 
-    // ---- Real-time Procedural Audio Update ----
+    // ---- Real-time 3D Spatial Audio, Acoustic Zones, Biome Beds & Living Wildlife Soundscape ----
     if (m_audio) {
-        // Engine audio
+        const float safeDt = std::max(dt, 0.001f);
+        Vec3 camVel = (m_prevCamPos.lengthSq() > 1e-4f) ? ((m_camera.position - m_prevCamPos) * (1.0f / safeDt)) : Vec3{0.0f, 0.0f, 0.0f};
+        if (camVel.lengthSq() > 160.0f * 160.0f) camVel = {0.0f, 0.0f, 0.0f}; // ignore teleports
+        m_prevCamPos = m_camera.position;
+
+        // 1. Determine real-time AcousticZone (Underwater, Underground, SeaCave, IndoorRoom, DowntownCanyon, OpenOutdoor)
+        AcousticZone zone = AcousticZone::OpenOutdoor;
+        bool inCave = false;
+        bool inCasino = false;
+        bool inIndoor = false;
+        const Vec3 camP = m_camera.position;
+        if (m_city) {
+            const float waterH = sampleOceanWaveHeight(camP.x, camP.z, m_simTime);
+            const bool isWaterCol = m_city->isWater(camP.x, camP.z);
+            if (m_city->isInsideUndergroundBase(camP)) {
+                zone = AcousticZone::Underground;
+                inCave = true;
+                inIndoor = true;
+            } else if (isWaterCol && camP.y < waterH - 0.15f) {
+                zone = AcousticZone::Underwater;
+            } else {
+                for (const auto& sc : m_city->seaCaves()) {
+                    if (distanceXZ(camP, sc.center) < std::max(sc.halfW, sc.halfD) * 0.95f &&
+                        camP.y >= sc.floorY - 1.5f && camP.y <= sc.floorY + 11.0f) {
+                        inCave = true;
+                        inIndoor = true;
+                        zone = AcousticZone::SeaCave;
+                        break;
+                    }
+                }
+                if (!inIndoor && m_city->hotelCasino().valid) {
+                    const auto& hc = m_city->hotelCasino();
+                    if (std::abs(camP.x - hc.center.x) < hc.halfW * 0.94f &&
+                        std::abs(camP.z - hc.center.z) < hc.halfD * 0.94f &&
+                        camP.y >= hc.padY - 0.5f && camP.y <= hc.padY + 12.5f) {
+                        inCasino = true;
+                        inIndoor = true;
+                        zone = AcousticZone::IndoorRoom;
+                    }
+                }
+                if (!inIndoor) {
+                    for (const auto& eb : m_city->enterableBuildings()) {
+                        if (std::abs(camP.x - eb.center.x) < eb.interiorHalfW + 1.2f &&
+                            std::abs(camP.z - eb.center.z) < eb.interiorHalfD + 1.2f &&
+                            camP.y >= eb.floorY - 1.0f && camP.y <= eb.floorY + 9.0f) {
+                            inIndoor = true;
+                            zone = AcousticZone::IndoorRoom;
+                            break;
+                        }
+                    }
+                }
+                if (!inIndoor) {
+                    for (const auto& h : m_city->houses()) {
+                        if (distanceXZ(camP, h.center) < std::max(h.halfW, h.halfD) * 0.95f &&
+                            camP.y >= h.floorY - 0.8f && camP.y <= h.floorY + 4.5f) {
+                            inIndoor = true;
+                            zone = AcousticZone::IndoorRoom;
+                            break;
+                        }
+                    }
+                }
+                if (!inIndoor && m_city->getDistrict(camP.x, camP.z) == DistrictType::Downtown) {
+                    zone = AcousticZone::DowntownCanyon;
+                }
+            }
+        }
+        m_audio->updateListener(camP, m_camera.forward, m_camera.up, camVel, zone);
+
+        // 2. Multi-RPM Vehicle Engine & [H] Realistic Dual-Tone Horn
+        m_hornCooldown = std::max(0.0f, m_hornCooldown - dt);
         if (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) {
             const Vehicle& v = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
             float maxSpd = v.isBoat ? 32.0f : getVehicleProfile(v.bodyMesh).maxFwdSpeed;
@@ -3282,19 +3351,31 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
                 if (g_aux.playerBoosting) baseRpm += 0.22f;
                 if (input.isDown('W')) baseRpm += 0.10f;
                 rpmNorm = clampf(baseRpm, 0.10f, 1.15f);
+                if (input.wasPressed('H') && m_hornCooldown <= 0.0f) {
+                    m_audio->playCarHorn(v.pos, 0.90f);
+                    m_hornCooldown = 0.65f;
+                }
             }
             m_audio->setEngineState(true, rpmNorm, v.isBoat, spdNorm, engMode);
         } else {
             m_audio->setEngineState(false, 0.0f, false, 0.0f, 0);
         }
 
-        // Nearest active police/EMS siren or blaring store heist alarm
+        // 3. Nearest active 3D Doppler police/EMS siren or blaring store heist alarm
         float bestSirenProx = 0.0f;
+        Vec3 bestSirenPos{};
+        Vec3 bestSirenVel{};
+        bool hasSirenPos = false;
         for (const auto& v : m_vehicles) {
             if ((v.isPolice || v.isAmbulance) && v.sirenOn && !v.wrecked) {
                 float d = distance(v.pos, m_playerPos);
-                float prox = clampf(1.0f - d / 150.0f, 0.0f, 1.0f);
-                if (prox > bestSirenProx) bestSirenProx = prox;
+                float prox = clampf(1.0f - d / 160.0f, 0.0f, 1.0f);
+                if (prox > bestSirenProx) {
+                    bestSirenProx = prox;
+                    bestSirenPos = v.pos;
+                    bestSirenVel = v.vel;
+                    hasSirenPos = true;
+                }
             }
         }
         if (m_city) {
@@ -3303,26 +3384,37 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
                 if (m_storeAlarmTimers[i] > 0.0f) {
                     float d = distance(stores[i].alarmPos, m_playerPos);
                     float prox = clampf(1.0f - d / 95.0f, 0.0f, 1.0f) * 0.85f;
-                    if (prox > bestSirenProx) bestSirenProx = prox;
+                    if (prox > bestSirenProx) {
+                        bestSirenProx = prox;
+                        bestSirenPos = stores[i].alarmPos;
+                        bestSirenVel = {0.0f, 0.0f, 0.0f};
+                        hasSirenPos = true;
+                    }
                 }
             }
         }
-        m_audio->setSirenState(bestSirenProx > 0.01f, bestSirenProx);
+        m_audio->setSirenState(bestSirenProx > 0.01f, bestSirenProx, bestSirenPos, bestSirenVel, hasSirenPos);
 
-        // Angry Bee Swarm Buzz proximity audio
+        // 4. 3D Angry Bee Swarm Buzz proximity audio
         float bestBeeBuzz = 0.0f;
+        Vec3 bestBeePos{};
+        bool hasBeePos = false;
         for (const auto& bh : m_beeHives) {
             if (bh.angry) {
                 float d = distance(bh.swarmPos, m_playerPos);
-                bestBeeBuzz = std::max(bestBeeBuzz, clampf(1.0f - d / 26.0f, 0.0f, 1.0f));
+                float prox = clampf(1.0f - d / 26.0f, 0.0f, 1.0f);
+                if (prox > bestBeeBuzz) { bestBeeBuzz = prox; bestBeePos = bh.swarmPos; hasBeePos = true; }
             } else if (bh.intact) {
                 float d = distance(bh.hiveCenter, m_playerPos);
-                if (d < 8.0f) bestBeeBuzz = std::max(bestBeeBuzz, clampf(1.0f - d / 8.0f, 0.0f, 1.0f) * 0.25f);
+                if (d < 8.0f) {
+                    float prox = clampf(1.0f - d / 8.0f, 0.0f, 1.0f) * 0.25f;
+                    if (prox > bestBeeBuzz) { bestBeeBuzz = prox; bestBeePos = bh.hiveCenter; hasBeePos = true; }
+                }
             }
         }
-        m_audio->setBeeBuzzState(bestBeeBuzz);
+        m_audio->setBeeBuzzState(bestBeeBuzz, bestBeePos, hasBeePos);
 
-        // Ocean wave proximity (throttled to ~5 Hz)
+        // 5. Crossfading 8-Biome & Weather Stereo Ambient Beds (throttled proximity query)
         m_oceanAudioTimer -= dt;
         if (m_oceanAudioTimer <= 0.0f) {
             m_oceanAudioTimer = 0.20f;
@@ -3347,8 +3439,80 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
             }
             m_cachedOceanProx = oceanProx;
         }
-        m_audio->setOceanState(m_cachedOceanProx);
-        m_audio->setWeatherState(gfx.rainIntensity);
+        AmbientMixState amb{};
+        amb.ocean = m_cachedOceanProx;
+        amb.rain  = gfx.rainIntensity;
+        if (m_city) {
+            const DistrictType d = m_city->getDistrict(m_playerPos.x, m_playerPos.z);
+            if (d == DistrictType::Downtown || d == DistrictType::Midtown || d == DistrictType::IndustrialDocks || d == DistrictType::Hospital) {
+                amb.downtown = 0.85f;
+            } else if (d == DistrictType::ResidentialHills || d == DistrictType::HarborMarina) {
+                amb.downtown = 0.35f;
+            }
+            if (d == DistrictType::PineForest || d == DistrictType::CentralPark || d == DistrictType::Zoo) {
+                amb.forest = (d == DistrictType::PineForest) ? 1.0f : 0.72f;
+            }
+            if (inCasino) {
+                amb.casino = 1.0f;
+            } else if (m_city->hotelCasino().valid) {
+                float dh = distanceXZ(m_playerPos, m_city->hotelCasino().doorPos);
+                amb.casino = clampf(1.0f - dh / 24.0f, 0.0f, 1.0f) * 0.45f;
+            }
+            if (m_city->amusementPark().valid) {
+                float da = distanceXZ(m_playerPos, m_city->amusementPark().center);
+                amb.amusement = clampf(1.0f - da / 115.0f, 0.0f, 1.0f);
+            }
+            if (m_city->graveyard().valid) {
+                float dg = distanceXZ(m_playerPos, m_city->graveyard().center);
+                const bool isNight = (gfx.timeOfDay < 6.0f || gfx.timeOfDay >= 20.0f);
+                amb.graveyard = clampf(1.0f - dg / 78.0f, 0.0f, 1.0f) * (isNight ? 1.0f : 0.42f);
+            }
+            if (inCave) {
+                amb.cave = 1.0f;
+            }
+        }
+        m_audio->setAmbientMix(amb);
+
+        // 6. Living 3D Spatial Wildlife, Dinosaur, Bird, Bat & Dragon Vocalizations!
+        m_screamCooldown = std::max(0.0f, m_screamCooldown - dt);
+        m_wildlifeAudioTimer -= dt;
+        if (m_wildlifeAudioTimer <= 0.0f) {
+            m_wildlifeAudioTimer = randRange(2.4f, 5.2f);
+            int bestSpec = -1;
+            Vec3 callPos{};
+            float bestScore = 0.0f;
+            const auto consider = [&](int sp, const Vec3& p, float maxR, float weight) {
+                float d = distance(p, m_camera.position);
+                if (d < 3.0f || d > maxR) return;
+                float sc = (1.0f - d / maxR) * weight * randRange(0.45f, 1.25f);
+                if (sc > bestScore) { bestScore = sc; bestSpec = sp; callPos = p; }
+            };
+            for (const auto& a : m_animals) {
+                switch (a.species) {
+                    case AnimalSpecies::Lion:              consider(0, a.pos, 110.0f, 1.15f); break;
+                    case AnimalSpecies::Bear:              consider(1, a.pos,  90.0f, 1.00f); break;
+                    case AnimalSpecies::Elephant:          consider(2, a.pos, 125.0f, 1.10f); break;
+                    case AnimalSpecies::Dog:               consider(3, a.pos,  52.0f, 0.85f); break;
+                    case AnimalSpecies::Cat:               consider(4, a.pos,  34.0f, 0.65f); break;
+                    case AnimalSpecies::DinoTRex:          consider(8, a.pos, 185.0f, 1.45f); break;
+                    case AnimalSpecies::DinoTriceratops:
+                    case AnimalSpecies::DinoBrachiosaurus: consider(9, a.pos, 165.0f, 1.20f); break;
+                    default: break;
+                }
+            }
+            for (const auto& b : m_birds) {
+                consider(b.isPigeon ? 6 : 5, b.pos, b.isPigeon ? 32.0f : 95.0f, b.isPigeon ? 0.55f : 0.72f);
+            }
+            for (const auto& cb : m_caveBats) {
+                consider(7, cb.pos, 48.0f, 0.95f);
+            }
+            for (const auto& v : m_vehicles) {
+                if (v.isDragon && !v.wrecked) consider(10, v.pos, 180.0f, 1.35f);
+            }
+            if (bestSpec >= 0) {
+                m_audio->playAnimalCall(bestSpec, callPos, clampf(0.55f + bestScore * 0.45f, 0.45f, 1.15f));
+            }
+        }
     }
 
     // ---- Update Interact Prompt (Active Ride > Store Robbery > Opt-In Mini-Games/Casino/Animal Capture > Fairground Ride > Vehicle Entry) ----
@@ -4008,7 +4172,7 @@ void GameWorld::updateCasinoSession(float dt, const InputState& input) {
                         m_casinoStatus = "PAIR MATCH! 2X WIN +$" + std::to_string(payout) + "!";
                         spawnCasinoWinSparks(12);
                     }
-                    if (m_audio) m_audio->playImpact(mult >= 12 ? 1.15f : 0.85f);
+                    if (m_audio) m_audio->playCasinoWin(m_playerPos);
                 } else {
                     m_casinoStatus = "NO MATCH - SPIN AGAIN!";
                     if (m_audio) m_audio->playImpact(0.32f);
@@ -4043,7 +4207,7 @@ void GameWorld::updateCasinoSession(float dt, const InputState& input) {
                     ? ("DEALER BUST! YOU WIN +$" + std::to_string(payout) + "!")
                     : ("YOU WIN! +$" + std::to_string(payout) + "!");
                 spawnCasinoWinSparks(18);
-                if (m_audio) m_audio->playImpact(0.95f);
+                if (m_audio) m_audio->playCasinoWin(m_playerPos);
             } else if (pScore == dScore) {
                 m_playerCash += wager;
                 m_casinoLastPayout = wager;
@@ -4084,7 +4248,7 @@ void GameWorld::updateCasinoSession(float dt, const InputState& input) {
                     m_casinoPhase = 2;
                     m_casinoStatus = "BLACKJACK 21! 3:2 PAYOUT +$" + std::to_string(payout) + "!";
                     spawnCasinoWinSparks(28);
-                    if (m_audio) m_audio->playImpact(1.10f);
+                    if (m_audio) m_audio->playCasinoWin(m_playerPos);
                 } else {
                     m_casinoStatus = (m_playerCash >= m_casinoBet)
                         ? "[H] HIT   [S] STAND   [D] DOUBLE DOWN"
@@ -4638,12 +4802,48 @@ void GameWorld::updatePlayerOnFoot(float dt, const InputState& input) {
     m_playerStrideAmp = lerpf(m_playerStrideAmp, targetStride, clampf(dt * 11.0f, 0.0f, 1.0f));
     if (g_aux.playerSwimming) {
         // Continuous rhythmic freestyle arm strokes & flutter kicks in the water (even when gently treading!)
+        if (!m_wasSwimming && m_audio) {
+            m_audio->playSplash(m_playerPos, 1.0f);
+        }
         m_playerWalkPhase += std::max(horizSpeed * 1.45f, 1.80f) * dt * 2.15f;
-        if (m_playerWalkPhase > TWO_PI * 100.0f) m_playerWalkPhase -= TWO_PI * 100.0f;
+        if (m_playerWalkPhase - m_footstepPhaseLast >= PI * 1.45f) {
+            m_footstepPhaseLast = m_playerWalkPhase;
+            if (m_audio && horizSpeed > 0.6f) m_audio->playSplash(m_playerPos, 0.55f);
+        }
+        if (m_playerWalkPhase > TWO_PI * 100.0f) {
+            m_playerWalkPhase -= TWO_PI * 100.0f;
+            m_footstepPhaseLast = m_playerWalkPhase;
+        }
     } else if (horizSpeed > 0.20f) {
         m_playerWalkPhase += horizSpeed * dt * 2.15f;
-        if (m_playerWalkPhase > TWO_PI * 100.0f) m_playerWalkPhase -= TWO_PI * 100.0f;
+        if (m_playerGrounded && (m_playerWalkPhase - m_footstepPhaseLast >= PI)) {
+            m_footstepPhaseLast = m_playerWalkPhase;
+            if (m_audio) {
+                SurfaceAudioType surf = SurfaceAudioType::Asphalt;
+                if (m_city) {
+                    const DistrictType dist = m_city->getDistrict(m_playerPos.x, m_playerPos.z);
+                    if (m_city->isInsideUndergroundBase(m_playerPos) ||
+                        (m_city->hotelCasino().valid && distanceXZ(m_playerPos, m_city->hotelCasino().center) < m_city->hotelCasino().halfW)) {
+                        surf = SurfaceAudioType::Marble;
+                    } else if (dist == DistrictType::BeachCoast) {
+                        surf = SurfaceAudioType::Sand;
+                    } else if (dist == DistrictType::PineForest || dist == DistrictType::CentralPark ||
+                               dist == DistrictType::Zoo || dist == DistrictType::Graveyard) {
+                        surf = SurfaceAudioType::Grass;
+                    } else if (m_playerPos.y <= sampleOceanWaveHeight(m_playerPos.x, m_playerPos.z, m_simTime) + 0.35f &&
+                               m_city->isWater(m_playerPos.x, m_playerPos.z)) {
+                        surf = SurfaceAudioType::Water;
+                    }
+                }
+                m_audio->playFootstep(surf, m_playerPos, sprinting);
+            }
+        }
+        if (m_playerWalkPhase > TWO_PI * 100.0f) {
+            m_playerWalkPhase -= TWO_PI * 100.0f;
+            m_footstepPhaseLast = m_playerWalkPhase;
+        }
     }
+    m_wasSwimming = g_aux.playerSwimming;
 }
 
 // ============================================================================
@@ -5690,7 +5890,7 @@ void GameWorld::updateDragonPhysics(Vehicle& d, float dt, const InputState& inpu
 
         d.cannonCooldown = 0.28f;
         d.fireBreathTimer = 0.35f;
-        if (m_audio) m_audio->playGunshot(5);
+        if (m_audio) m_audio->playFireball(jawPos);
         // Fiery jaw eruption burst!
         for (int s = 0; s < 14; ++s) {
             spawnParticle(
@@ -6786,7 +6986,7 @@ void GameWorld::updateBeeHives(float dt) {
                 bh.stingTimer = 0.25f;
                 m_hud.statusBanner = "BEE SWARM! YOU TOUCHED A BEE HIVE - RUN OR JUMP IN WATER!";
                 m_bannerTimer = 4.2f;
-                if (m_audio) m_audio->playImpact(0.75f);
+                if (m_audio) m_audio->playElevatorDing(m_playerPos);
             }
         }
 
@@ -6926,7 +7126,7 @@ void GameWorld::updateParkElevator(float dt, const InputState& input) {
                     ? "ARRIVED AT SECRET UNDERGROUND COMMAND BASE!  |  [E] AT ELEVATOR TO RETURN"
                     : "ARRIVED AT EMERALD CENTRAL PARK!";
                 m_bannerTimer = 4.2f;
-                if (m_audio) m_audio->playImpact(0.75f);
+                if (m_audio) m_audio->playElevatorDing(m_playerPos);
             }
         }
         return;
@@ -7099,7 +7299,7 @@ void GameWorld::updateAutomaticDoors(float dt) {
         const float playerDistSq = distanceSqXZ(m_playerPos, door.center);
         if (triggered) {
             if (!st.sensorActive && st.openAmount < 0.20f && st.soundCooldown <= 0.0f && playerDistSq < 18.0f * 18.0f) {
-                if (m_audio) m_audio->playSlidingDoor(true);
+                if (m_audio) m_audio->playSlidingDoor(true, door.center, true);
                 st.soundCooldown = 0.75f;
             }
             st.sensorActive = true;
@@ -7114,7 +7314,7 @@ void GameWorld::updateAutomaticDoors(float dt) {
                 }
             } else {
                 if (st.openAmount > 0.88f && st.soundCooldown <= 0.0f && playerDistSq < 16.0f * 16.0f) {
-                    if (m_audio) m_audio->playSlidingDoor(false);
+                    if (m_audio) m_audio->playSlidingDoor(false, door.center, true);
                     st.soundCooldown = 0.75f;
                 }
                 st.openAmount = std::max(0.0f, st.openAmount - dt * 1.50f);
@@ -7958,7 +8158,7 @@ void GameWorld::damageEnvironmentAt(const Vec3& pos, float radius, float maxDama
             db.collapseProgress = 0.0f;
             db.collapseTiltYaw  = std::atan2(db.center.x - pos.x, db.center.z - pos.z);
             db.smokeTimer       = 0.0f;
-            if (m_audio) m_audio->playBuildingCollapse();
+            if (m_audio) m_audio->playBuildingCollapse(db.center, true);
 
             // Immediate blast chunks & base demolition ring
             spawnBuildingRubble(db.center, db.scale, 18, false);
@@ -11360,6 +11560,7 @@ void GameWorld::tryEnterOrExitVehicle() {
                 }
             }
             m_playerPos = exitPos;
+        if (m_audio) m_audio->playCarDoor(v.pos);
             m_playerVel = {v.vel.x * 0.25f, 4.5f, v.vel.z * 0.25f};
             m_playerPrevPos = m_playerPos;
             v.throttleLevel = 0.0f;
@@ -11382,6 +11583,7 @@ void GameWorld::tryEnterOrExitVehicle() {
                 }
             }
             m_playerPos = exitPos;
+        if (m_audio) m_audio->playCarDoor(v.pos);
         }
         m_playerPrevPos = m_playerPos;
         m_playerVel = v.vel * 0.25f;
@@ -11409,6 +11611,10 @@ void GameWorld::tryEnterOrExitVehicle() {
         m_activeVehicleIdx = bestIdx;
         g_aux.playerSwimming = false;
         m_reloadTimer = 0.0f;
+        if (m_audio) {
+            if (v.isDragon) m_audio->playAnimalCall(10, v.pos, 1.05f);
+            else if (!v.isBoat && !v.isJet && !v.isHeli) m_audio->playCarDoor(v.pos);
+        }
 
         if (v.isAmbulance) {
             // Pause EMS rescue AI cleanly and release any claimed/loaded patient
@@ -11583,7 +11789,16 @@ void GameWorld::spawnDynamicDecal(
 
 void GameWorld::spawnExplosion(const Vec3& pos, float scale, bool fromPlayer) {
     if (m_audio) {
-        m_audio->playExplosion();
+        m_audio->playExplosion(pos, true);
+        if (m_screamCooldown <= 0.0f) {
+            for (const auto& p : m_peds) {
+                if (p.alive && distanceXZ(p.pos, pos) < 38.0f) {
+                    m_audio->playPedScream(p.pos, 0.80f);
+                    m_screamCooldown = 3.5f;
+                    break;
+                }
+            }
+        }
     }
     if (m_city) {
         float craterY = 0.0f;
