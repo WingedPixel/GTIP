@@ -3566,7 +3566,7 @@ struct VulkanRenderer::Impl {
             d.blendMode = GraphicsPipeDesc::BlendMode::Alpha;
             if (!createGraphicsPipeline(d, pipeDoorGlass)) return false;
         }
-        // 7a2. Backlit Translucent Dragon Wing Membranes (Rendered AFTER TAA onto taaHistory B10G11R11!)
+        // 7a2. Opaque High-Scattering Subsurface Scattering (SSS) Dragon Wing Membranes (depth-writing, zero see-through!)
         {
             GraphicsPipeDesc d;
             d.vertName = "dragon_wing.vert";
@@ -3575,10 +3575,10 @@ struct VulkanRenderer::Impl {
             d.colorFormats = {VK_FORMAT_B10G11R11_UFLOAT_PACK32};
             d.depthFormat = VK_FORMAT_D32_SFLOAT;
             d.depthTest = true;
-            d.depthWrite = false;
+            d.depthWrite = true;
             d.cullMode = VK_CULL_MODE_NONE;
             d.vertexMode = GraphicsPipeDesc::VertexMode::Mesh3D;
-            d.blendMode = GraphicsPipeDesc::BlendMode::Alpha;
+            d.blendMode = GraphicsPipeDesc::BlendMode::Opaque;
             if (!createGraphicsPipeline(d, pipeDragonWing)) return false;
         }
         // 7b. HDR Billboard Particles (Rendered AFTER TAA onto taaHistory B10G11R11!)

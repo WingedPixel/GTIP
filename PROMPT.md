@@ -23,7 +23,7 @@
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
 > **Token Measurement Note**: Exact per-turn API token counts (`input_tokens` uncached, `cache_read_tokens` prompt-cached, and `output_tokens` including reasoning & tool calls) are parsed directly from Antigravity's `transcript.jsonl` logs for the main coordinator and all spawned subagents via `tools/prompt_tokens.py`.
-> **Cumulative Exact API Usage (105 logged turns + 53 subagents, 3,215 API turns)**: **`832,044,960`** input (`30,075,752` uncached + `801,969,208` cached) / **`5,715,066`** output / **`837,760,026`** total tokens (Main coordinator: `748,508,472` in / `3,935,755` out; Subagents: `83,536,488` in / `1,779,311` out).
+> **Cumulative Exact API Usage (106 logged turns + 53 subagents, 3,269 API turns)**: **`854,270,281`** input (`30,597,899` uncached + `823,672,382` cached) / **`5,786,561`** output / **`860,056,842`** total tokens (Main coordinator: `770,733,793` in / `4,007,250` out; Subagents: `83,536,488` in / `1,779,311` out).
 
 ---
 
@@ -3486,7 +3486,7 @@ Fixed all four dragon animation and visual issues across both the **Fire Dragon 
 - **Duration**: `~16m 22s` (Sculpted a bioluminescent armored `1.38 m` Ancient Kaiju Egg in a sea-rock cradle `kaiju_egg.glb` + `kaiju_egg.blend` in Blender 5.3.1; generated a studio concept of a Deep-Sea Atomic Ocean Kaiju via `image-generator`, reconstructed & AI-painted it at `16,000` tris / `octree=320` in local Hunyuan3D-2, and finalized it in Blender 5.3.1 as a towering `48.0 m` 3-material bone-segmented titan `kaiju_titan.glb` + `kaiju_titan.blend` with glowing electric-cyan crystalline dorsal plates, gills & eyes; placed the glowing egg inside the Pirate Sea Cave next to the smuggler crates & treasure chest with `[E]` pickup interaction, `+$5,000` bonus, glowing cyan cave light & minimap beacon `kind=31`; implemented Mode-9 bipedal Kaiju GPU skinning in `shaders/common.glsl`, scaled `GlbLoader` geodesic blend bands up to `6.5 m` for giant proportions, added Ocean Emergence with giant FFT ocean tsunami displacement & sea spray, Wading Ashore, City Rampage building smashing, `150 m` electric-cyan Atomic Plasma Breath demolishing skyscrapers, seismic footstep camera shake & vehicle tossing, full boss combat (`18,000 HP`, `+$50,000` bounty), non-overlapping top HUD Boss Health Bar & pulsing `K` minimap icon `kind=32`; rebuilt all 53 shaders + Release x64 `GTIP.exe`, visually verified live Vulkan 1.4 renders of the Pirate Cave Egg & 48m Ocean Kaiju emergence, passed 6/6 headless Vulkan 1.4 validation scenarios, logged exact API tokens, committed & pushed)
 - **Model**: Gemini Neon (High) (+ 1 `image-generator` subagent)
 - **Prompt Size**: `127 chars` / `25 words` (`~32 est. input tokens`)
-- **Exact API Tokens**: `16,990,232` input (`239,023` uncached + `16,751,209` cached) / `68,368` output (`17,058,600` total across `65` API turns; incl. `1` subagent(s): `19,962` in / `1,903` out)
+- **Exact API Tokens**: `19,059,934` input (`253,284` uncached + `18,806,650` cached) / `70,717` output (`19,130,651` total across `71` API turns; incl. `1` subagent(s): `19,962` in / `1,903` out)
 
 #### Exact Prompt
 ```text
@@ -3511,6 +3511,46 @@ Added a glowing **Ancient Sea-Titan Kaiju Egg** inside the **Pirate Sea Cave** t
 - Rebuilt all **53/53 GLSL 460 shaders** + Release x64 `GTIP.exe` via `build.ps1 -Config Release` (`0` warnings, `0` errors).
 - Visually verified live Vulkan 1.4 renders: `build/validation/verify_pirate_egg.png` (`107.5 FPS`), `verify_kaiju_ocean_v2.png` (smooth 48m Kaiju rising from golden-hour FFT ocean with Boss Bar & `K` minimap icon), and `verify_kaiju_city_v2.png`.
 - Passed **6/6 headless Vulkan 1.4 validation scenarios** (`city_clear` `148.6 FPS`, `ocean_waves` `214.7 FPS`, `rainy_city` `130.3 FPS`, `wire_overlay` `186.6 FPS`, `rvt_pages` `134.8 FPS`, `debug_dropdown` `129.1 FPS`; **`ValErrors=0`**, **`ValWarnings=0`**).
+```
+
+---
+
+### Prompt #99 — High-Scattering Opaque SSS Dragon Wings, Mouth-Exact Fireball/Lightning Launch & High-Detail Red Dragon Body
+- **Timestamp (Start)**: `2026-12-28T17:01:44-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-28T17:21:00-05:00`
+- **Duration**: `~19m 16s` (Converted `pipeDragonWing` in `src/renderer/vulkan_renderer.cpp` from alpha-blended translucency to depth-writing `BlendMode::Opaque` and rewrote `shaders/dragon_wing.frag` with a high-scattering dual-lobe thin-membrane Subsurface Scattering BRDF using Beer-Lambert chromatic extinction, wrap-diffuse terminator scatter `wrap=0.82`, strong backlit sun transmission, multi-bounce ambient scatter, live dynamic point-light SSS, and chromatic soft-compression so wings glow richly without see-through transparency or white highlight clipping; measured exact 3D tooth/jaw centroids in Blender and fixed Fire & Water Dragon fireball/flame/lightning launch + mouth glow light offsets in `src/game/game_world.cpp`; subdivided the Red Dragon body in Blender 5.3.1 to `69,197` opaque triangles with sculpted 3D dorsal spine ridges, 3D beveled golden belly scutes, and 3D object-space overlapping ruby-crimson shield scales matching `Dragon_Head` 1:1; rebuilt all 53 shaders + Release x64 `GTIP.exe`, visually verified live Vulkan 1.4 renders, passed 6/6 headless Vulkan 1.4 validation scenarios, logged exact API tokens, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `199 chars` / `35 words` (`~50 est. input tokens`)
+- **Exact API Tokens**: `20,155,619` input (`507,886` uncached + `19,647,733` cached) / `69,146` output (`20,224,765` total across `48` API turns)
+
+#### Exact Prompt
+```text
+instead of a translucnet wings, make them use a subsurface scattering model with high scattering. the fire balls no longer launch from the dragon's mouth. also the red dragon's head has more detail than the body, can you increase body detail.
+```
+
+#### Assistant Response
+```text
+Implemented all three dragon upgrades, recompiled all 53 shaders and Release x64 `GTIP.exe`, visually verified the updated Blender close-ups and live Vulkan 1.4 renders, and passed **6/6 headless Vulkan 1.4 validation scenarios** (`ValErrors=0`, `ValWarnings=0`).
+
+### 1. High-Scattering Opaque Subsurface Scattering (SSS) Dragon Wings (`shaders/dragon_wing.frag`, `src/renderer/vulkan_renderer.cpp`)
+- Switched `pipeDragonWing` from alpha-blended translucency to **100% solid opaque depth-writing (`BlendMode::Opaque`, `depthWrite = true`)**, eliminating see-through ghosting against sky and cave walls.
+- Rewrote `shaders/dragon_wing.frag` with a physically-based **high-scattering dual-lobe Thin-Membrane SSS BRDF**:
+  - **Beer-Lambert chromatic extinction** driven by membrane vein thickness so dark ligaments attenuate light while thin stretched wing panels transmit deep saturated crimson-amber (Fire Dragon) or aqua-cyan (Water Dragon) internal light.
+  - **High-scattering wrap-diffuse (`wrap = 0.82`)**, **strong Frostbite/Barré-Brisebois backlit sun transmission**, **multi-bounce ambient sky scatter**, and a **live dynamic point-light SSS loop** (`lights[]`) so cave braziers, fireball launches, and lightning illuminate the wings from within, with chromatic soft-compression preventing white highlight washout.
+
+### 2. Fixed Fireball & Lightning Launch from the Dragon's Mouth (`src/game/game_world.cpp`)
+- Measured the exact 3D open-jaw tooth centroids of the finalized `dragon_fire.glb` and `dragon_water.glb` meshes in Blender and replaced the legacy `{0.0, 3.35, 5.85}` offset (which was `2.3 m` too low and `2.6 m` too far forward on the new 14.2m Fire Dragon) in both `updateDragonPhysics()` and the jaw breath light:
+  - **Fire Dragon**: `{-0.18, 5.66, 3.28}` (launches fireballs, embers, flame breath, and fiery mouth glow directly out of the open roaring jaws).
+  - **Water Dragon**: `{0.85, 4.28 - 0.35 * modeBlend, 6.50}` (launches forked lightning bolts & chain-lightning straight from the Sea Lung's jaws across Land/Sea/Air).
+
+### 3. Increased Red Dragon Body Geometric & Scale Detail (`tools/blender/dragon_head_sculpt.py`, `tools/blender/finalize_dragons_and_tiger.py`, `assets/models/dragon_fire.glb`, `assets/models/source/dragon_fire.blend`)
+- **Geometry**: Added `enhance_fire_dragon_body_geometry()` applying Catmull-Clark smooth subdivision (`17.5k -> 69,197` opaque triangles, `4×` body density matching the high-res AI head), 3D beveled overlapping golden chevron belly ledges, and prominent 3D armored dorsal spine ridge plates down the back and tail.
+- **Textures & Normals**: Upgraded `paint_seamless_fire_belly()` to synthesize razor-sharp 3D object-space overlapping ruby-crimson shield scales (matched 1:1 in scale size, contrast, and ruby hue to `Dragon_Head`) across the entire body, shoulders, flanks, wing-arms, legs, and tail alongside smooth wide overlapping burnished-gold chevron chest/belly scutes, baked into crisp Normal & satin-specular ORM maps.
+
+### 4. Build & Verification
+- Compiled all **53/53 GLSL 460 shaders** and Release x64 `GTIP.exe` via `build.ps1 -Config Release` (`0` warnings, `0` errors).
+- Visually verified Blender close-ups (`v12_fire_body_detail.png`, `photo_dragon_fire_4view.png`) and live Vulkan 1.4 renders (`build/validation/verify_fire_dragon_sss_v2.png`, `verify_water_dragon_sss.png`).
+- Passed **6/6 headless Vulkan 1.4 validation scenarios** (`city_clear` `112.6 FPS`, `ocean_waves` `167.5 FPS`, `rainy_city` `109.5 FPS`, `wire_overlay` `121.0 FPS`, `rvt_pages` `104.0 FPS`, `debug_dropdown` `138.2 FPS`; **`ValErrors=0`**, **`ValWarnings=0`**).
 ```
 
 ---

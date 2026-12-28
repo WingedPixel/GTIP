@@ -34,7 +34,7 @@ from finalize_photo_animals import (
     _extract_image_f32, finalize_one_animal, OUT_GLB, OUT_BLEND
 )
 from dragon_head_sculpt import (
-    paint_seamless_fire_belly, graft_ai_fire_dragon_head
+    enhance_fire_dragon_body_geometry, paint_seamless_fire_belly, graft_ai_fire_dragon_head
 )
 
 
@@ -116,8 +116,8 @@ def _make_solid_pbr_mat(mat_name, base_col, rough=0.22, metal=0.05):
     return mat
 
 
-def _build_skin_pbr_maps(tag, alb_px, is_water=False):
-    """Build crisp scaly dragon skin PBR maps from Hunyuan3D-Paint albedo."""
+def _build_skin_pbr_maps(tag, alb_px, is_water=False, scale_height=None):
+    """Build crisp scaly dragon skin PBR maps from Hunyuan3D-Paint albedo + optional 3D scale heightmap."""
     h, w, _ = alb_px.shape
     lum = 0.299 * alb_px[:, :, 0] + 0.587 * alb_px[:, :, 1] + 0.114 * alb_px[:, :, 2]
 
@@ -128,15 +128,22 @@ def _build_skin_pbr_maps(tag, alb_px, is_water=False):
     blur /= 9.0
     detail = lum - blur
 
-    ao = np.clip(0.82 + detail * 1.65 + (lum - 0.30) * 0.16, 0.36, 1.0)
-    if is_water:
-        # Wet iridescent aquatic scales: sleek satin sheen (0.34..0.58) with subtle metallic pearl luster!
-        rough = np.clip(0.46 - detail * 0.45, 0.30, 0.68)
-        metal = np.clip(0.14 + np.maximum(detail, 0.0) * 0.45, 0.06, 0.32)
+    if scale_height is not None:
+        h_field = lum * 0.55 + scale_height * 0.65
+        ao = np.clip(0.76 + detail * 1.65 + (scale_height - 0.5) * 0.45, 0.34, 1.0)
+        rough = np.clip(0.54 - detail * 0.55 - (scale_height - 0.5) * 0.36, 0.28, 0.80)
+        metal = np.clip(0.10 + np.maximum(scale_height - 0.45, 0.0) * 0.28, 0.04, 0.26)
+        gain = 2.6
     else:
-        # Volcanic armored fire dragon scales: leathery satin plates (0.48..0.74) with faint bronze sheen
-        rough = np.clip(0.62 - detail * 0.48, 0.42, 0.80)
-        metal = np.clip(0.08 + np.maximum(detail, 0.0) * 0.35, 0.02, 0.22)
+        h_field = lum
+        ao = np.clip(0.82 + detail * 1.65 + (lum - 0.30) * 0.16, 0.36, 1.0)
+        if is_water:
+            rough = np.clip(0.46 - detail * 0.45, 0.30, 0.68)
+            metal = np.clip(0.14 + np.maximum(detail, 0.0) * 0.45, 0.06, 0.32)
+        else:
+            rough = np.clip(0.62 - detail * 0.48, 0.42, 0.80)
+            metal = np.clip(0.08 + np.maximum(detail, 0.0) * 0.35, 0.02, 0.22)
+        gain = 2.3
 
     orm = np.zeros((h, w, 4), dtype=np.float32)
     orm[:, :, 0] = ao
@@ -144,12 +151,11 @@ def _build_skin_pbr_maps(tag, alb_px, is_water=False):
     orm[:, :, 2] = metal
     orm[:, :, 3] = 1.0
 
-    gx = np.roll(lum, -1, axis=1) - np.roll(lum, 1, axis=1)
-    gy = np.roll(lum, -1, axis=0) - np.roll(lum, 1, axis=0)
-    gain = 2.3
+    gx = np.roll(h_field, -1, axis=1) - np.roll(h_field, 1, axis=1)
+    gy = np.roll(h_field, -1, axis=0) - np.roll(h_field, 1, axis=0)
     nx = -gx * gain
     ny = -gy * gain
-    nz = np.ones_like(lum)
+    nz = np.ones_like(h_field)
     inv_l = 1.0 / np.sqrt(nx * nx + ny * ny + nz * nz)
     nrm = np.zeros((h, w, 4), dtype=np.float32)
     nrm[:, :, 0] = nx * inv_l * 0.5 + 0.5
@@ -558,7 +564,11 @@ def finalize_dragon(
         v.co.z = (v.co.z - mz0) * scale
     obj.data.update()
 
-    # Convert to bmesh first so we can bake seamless 3D belly plates on Fire Dragon BEFORE synthesizing Normal/ORM!
+    if not is_water and not asian_lung:
+        # Subdivide & sculpt 3D dorsal spine plates, 3D belly scute ledges & armored scale relief on Red Dragon body!
+        enhance_fire_dragon_body_geometry(obj)
+
+    # Convert to bmesh first so we can bake seamless 3D belly plates + razor-sharp 3D body scales BEFORE Normal/ORM!
     alb_px = _extract_image_f32(alb_img, max_dim=1024)
     bm = bmesh.new()
     bm.from_mesh(obj.data)
@@ -571,9 +581,10 @@ def finalize_dragon(
         f.smooth = True
         f.material_index = 0  # Default Dragon_Skin
 
+    body_scale_h = None
     if not is_water and not asian_lung:
-        # 100% eliminate Hunyuan3D-Paint UV mirroring/seam artifact on the Fire Dragon's golden chest & belly!
-        alb_px = paint_seamless_fire_belly(bm, uv_layer, alb_px)
+        # Bake seamless 3D golden belly plates + razor-sharp 3D overlapping crimson body scales & heightfield!
+        alb_px, body_scale_h = paint_seamless_fire_belly(bm, uv_layer, alb_px)
 
     # Check for dedicated high-resolution AI-sculpted Fire Dragon Head bust!
     head_glb_path = os.path.join(os.path.dirname(src_glb), "dragon_fire_head_textured.glb")
@@ -583,14 +594,17 @@ def finalize_dragon(
     #   - With AI Fire Head: 3 full 512x512 textured slots (Dragon_Skin, Dragon_Head, Dragon_Eye) +
     #     2 untextured PBR materials (Dragon_Tooth, Dragon_Claw) sharing GlbLoader's whiteSlot cleanly!
     #   - Without AI Fire Head (Water Dragon): 4 textured slots (Dragon_Skin, Dragon_Eye, Dragon_Tooth, Dragon_Claw)
-    skin_ap, skin_op, skin_np = _build_skin_pbr_maps(asset_name, alb_px, is_water=is_water)
+    skin_ap, skin_op, skin_np = _build_skin_pbr_maps(asset_name, alb_px, is_water=is_water, scale_height=body_scale_h)
     mem_ap,  mem_op,  mem_np  = _build_membrane_pbr_maps(asset_name, alb_px, is_water=is_water)
 
     mat_skin = _make_pbr_mat("Dragon_Skin", skin_ap, skin_op, skin_np)
-    mat_mem  = _make_pbr_mat(
-        "Dragon_WingMembrane", mem_ap, mem_op, mem_np,
-        alpha=0.64, transmission=0.42
-    )
+    mat_mem  = _make_pbr_mat("Dragon_WingMembrane", mem_ap, mem_op, mem_np, alpha=1.0, transmission=0.0)
+    # High-scattering opaque Subsurface Scattering in Blender EEVEE matching dragon_wing.frag!
+    bsdf_m = mat_mem.node_tree.nodes.get("Principled BSDF")
+    if bsdf_m and "Subsurface Weight" in bsdf_m.inputs:
+        bsdf_m.inputs["Subsurface Weight"].default_value = 0.85
+    if bsdf_m and "Subsurface Scale" in bsdf_m.inputs:
+        bsdf_m.inputs["Subsurface Scale"].default_value = 0.35
 
     if use_ai_fire_head:
         # Graft dedicated 8,000-tri high-res AI Crimson & Gold Elder Dragon Head seamlessly onto the neck!

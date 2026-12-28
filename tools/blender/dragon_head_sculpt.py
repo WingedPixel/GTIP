@@ -21,26 +21,84 @@ def _smoothstep(edge0, edge1, x):
     return t * t * (3.0 - 2.0 * t)
 
 
+def enhance_fire_dragon_body_geometry(obj):
+    """
+    Increase geometric detail on the Red Dragon's body, muscular shoulders, legs, and tail
+    to match the high-res AI-sculpted head:
+      1. Catmull-Clark smooth subdivision (level 1 -> silky smooth high-density body matching head!)
+      2. Clean 3D beveled overlapping golden chevron belly scute ledges (NO pebbly distortion!)
+      3. Prominent 3D armored dorsal spine ridge plates running down the back & sweeping tail
+    """
+    mod = obj.modifiers.new(name="FireBodySubdiv", type='SUBSURF')
+    mod.levels = 1
+    mod.render_levels = 1
+    mod.subdivision_type = 'CATMULL_CLARK'
+    bpy.context.view_layer.objects.active = obj
+    obj.select_set(True)
+    bpy.ops.object.modifier_apply(modifier=mod.name)
+
+    me = obj.data
+    for v in me.vertices:
+        p = v.co
+        n = v.normal
+        # Skip thin outer wing membranes & replaced head zone
+        if abs(p.x) > 2.25 and p.z > 2.2:
+            continue
+        if abs(p.x) < 2.2 and p.y < -1.1 and p.z > 5.05:
+            continue
+
+        disp = 0.0
+        # 1. Clean 3D beveled overlapping golden chevron belly scute ledges!
+        if abs(p.x) < 1.15 and p.y < -0.75 and 1.25 <= p.z <= 5.40 and n.y < -0.22:
+            chest_t = max(0.0, min(1.0, (p.z - 1.4) / 4.0))
+            half_w = 0.42 + 0.34 * math.sin(chest_t * math.pi)
+            if abs(p.x) < half_w:
+                mx = 1.0 - max(0.0, min(1.0, (abs(p.x) - half_w * 0.55) / max(half_w * 0.45, 0.05)))
+                cz = p.z + 0.22 * (p.x * p.x)
+                ph = (cz / 0.26) % 1.0
+                ledge = (ph - 0.30) * 0.032 if ph > 0.14 else -0.018
+                disp += ledge * mx
+
+        # 2. Prominent 3D Armored Dorsal Spine Ridge Plates running down upper back & sweeping tail!
+        if abs(p.x) < 0.65 and p.y > -1.35 and p.z > 0.55 and n.z > 0.32:
+            spine_env = math.exp(-((p.x / 0.26) ** 2)) * max(0.0, min(1.0, (n.z - 0.32) / 0.45))
+            spine_wave = max(0.0, math.sin(p.y * 14.2 + p.z * 2.5)) ** 2.6
+            disp += (0.035 + 0.115 * spine_wave) * spine_env
+
+        if abs(disp) > 1e-5:
+            v.co = p + n * disp
+
+    me.update()
+
+
 def paint_seamless_fire_belly(bm, uv_layer, alb_px):
     """
-    Erase UV mirroring/seam artifacts on the Fire Dragon's throat, chest, and belly by baking
-    100% continuous, symmetric 3D object-space burnished-gold overlapping chevron belly plates
-    directly into alb_px (before Sobel normal & ORM synthesis!).
+    High-detail 3D object-space Fire Dragon Body Texture Synthesizer:
+      1. Bakes razor-sharp, flat-beveled overlapping diamond/shield crimson reptilian scales
+         (matched 1:1 in scale size, sleek facet relief, dark thin crevices & ruby hue to the
+         high-res AI-sculpted Dragon_Head!) across the entire body, shoulders, legs, wing-arms & tail.
+      2. Bakes 100% continuous, smooth wide overlapping burnished-gold chevron belly scutes
+         onto the throat, chest & belly (completely clean & separate from flank scales!).
+      Returns: (enhanced_alb_px, scale_height_map) for crisp Normal & ORM generation!
     """
     h, w, _ = alb_px.shape
     out = alb_px.copy()
+    scale_h = np.full((h, w), 0.5, dtype=np.float32)
 
-    # Rasterize every front-facing torso/chest triangle into UV texels via exact 3D barycentric coords
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.normal_update()
+
     for f in bm.faces:
         if len(f.verts) != 3:
             continue
         c = f.calc_center_median()
-        if c.y > -0.60 or c.z < 1.05 or c.z > 5.85 or abs(c.x) > 1.35:
+        # Skip ONLY the thin stretched outer wing membrane panels (keep wing-arms, hips & full curved tail!)
+        if abs(c.x) > 2.45 and c.z > 2.35 and c.y < 1.8:
             continue
-        n = f.normal.normalized()
-        if n.y > 0.15:  # Back-facing
+        if f.material_index != 0:
             continue
 
+        n = f.normal.normalized()
         p0 = np.array([f.verts[0].co.x, f.verts[0].co.y, f.verts[0].co.z], dtype=np.float32)
         p1 = np.array([f.verts[1].co.x, f.verts[1].co.y, f.verts[1].co.z], dtype=np.float32)
         p2 = np.array([f.verts[2].co.x, f.verts[2].co.y, f.verts[2].co.z], dtype=np.float32)
@@ -49,15 +107,15 @@ def paint_seamless_fire_belly(bm, uv_layer, alb_px):
         uv1 = f.loops[1][uv_layer].uv
         uv2 = f.loops[2][uv_layer].uv
 
-        x0, y0 = (uv0[0] % 1.0) * w, (uv0[1] % 1.0) * h
-        x1, y1 = (uv1[0] % 1.0) * w, (uv1[1] % 1.0) * h
-        x2, y2 = (uv2[0] % 1.0) * w, (uv2[1] % 1.0) * h
+        x0, y0 = float(uv0[0]) * w, float(uv0[1]) * h
+        x1, y1 = float(uv1[0]) * w, float(uv1[1]) * h
+        x2, y2 = float(uv2[0]) * w, float(uv2[1]) * h
 
         min_x = max(0, int(math.floor(min(x0, x1, x2))) - 1)
         max_x = min(w - 1, int(math.ceil(max(x0, x1, x2))) + 1)
         min_y = max(0, int(math.floor(min(y0, y1, y2))) - 1)
         max_y = min(h - 1, int(math.ceil(max(y0, y1, y2))) + 1)
-        if max_x < min_x or max_y < min_y or (max_x - min_x) > 220 or (max_y - min_y) > 220:
+        if max_x < min_x or max_y < min_y or (max_x - min_x) > 260 or (max_y - min_y) > 260:
             continue
 
         denom = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2)
@@ -82,42 +140,98 @@ def paint_seamless_fire_belly(bm, uv_layer, alb_px):
         wy = iw0 * p0[1] + iw1 * p1[1] + iw2 * p2[1]
         wz = iw0 * p0[2] + iw1 * p1[2] + iw2 * p2[2]
 
-        # Belly width tapers gracefully: wider across muscular chest (z~3.0), narrower up throat (z~5.2)
-        chest_t = np.clip((wz - 1.4) / 4.2, 0.0, 1.0)
-        half_w = 0.42 + 0.34 * np.sin(chest_t * math.pi)
-        mask_x = 1.0 - _smoothstep(half_w * 0.62, half_w * 1.08, np.abs(wx))
-        mask_z = _smoothstep(1.25, 1.80, wz) * (1.0 - _smoothstep(5.15, 5.75, wz))
-        mask_f = _smoothstep(-0.08, -0.45, float(n.y))
-        mask_y = _smoothstep(-0.85, -1.65, wy)
-        blend = np.clip(mask_x * mask_z * mask_f * mask_y, 0.0, 1.0)
-        if np.max(blend) < 0.01:
-            continue
-
-        # Continuous symmetric 3D overlapping burnished-gold chevron belly scutes!
-        chevron_z = wz + 0.22 * (wx * wx)
-        plate_phase = (chevron_z / 0.26) % 1.0
-        crevice = _smoothstep(0.0, 0.14, plate_phase) * (1.0 - 0.35 * _smoothstep(0.86, 1.0, plate_phase))
-        center_rib = 0.94 + 0.08 * np.exp(-((wx * 3.8) ** 2))
-        grain = 0.96 + 0.04 * np.sin(wx * 42.0 + wz * 18.0) * np.cos(wz * 37.0 - wx * 21.0)
-        edge_ao = 0.72 + 0.28 * mask_x
-
-        gold_hi  = np.array([0.84, 0.68, 0.42], dtype=np.float32)
-        gold_mid = np.array([0.66, 0.49, 0.27], dtype=np.float32)
-        gold_crv = np.array([0.24, 0.14, 0.08], dtype=np.float32)
-
-        plate_rgb = (
-            gold_crv[None, :] * (1.0 - np.clip(crevice, 0.0, 1.0))[:, None]
-            + (gold_mid[None, :] * (1.0 - plate_phase[:, None] * 0.55) + gold_hi[None, :] * (plate_phase[:, None] * 0.55))
-            * np.clip(crevice, 0.0, 1.0)[:, None]
-        ) * (center_rib * grain * edge_ao)[:, None]
-        plate_rgb = np.clip(plate_rgb, 0.0, 1.0)
-
         iy = gy[inside]; ix = gx[inside]
-        cur = out[iy, ix, :3]
-        b = blend[:, None]
-        out[iy, ix, :3] = cur * (1.0 - b) + plate_rgb * b
+        cur = out[iy, ix, :3].copy()
 
-    return out
+        # Compute exact smooth golden belly mask FIRST using 3D chest coordinates + original gold-plate color!
+        # (Ensures 100% of the entire chest & belly gets smooth wide golden chevron plates, ZERO scale overlap!)
+        chest_t = np.clip((wz - 1.35) / 4.25, 0.0, 1.0)
+        half_w = 0.54 + 0.42 * np.sin(chest_t * math.pi)
+        # Chest midline shifts gently from x=0 at neck (z=5.0) to x=+0.12 at lower chest (z=2.5)
+        cx_belly = 0.12 * (1.0 - chest_t)
+        b_x = 1.0 - _smoothstep(half_w * 0.74, half_w * 1.16, np.abs(wx - cx_belly))
+        b_z = _smoothstep(1.15, 1.70, wz) * (1.0 - _smoothstep(5.15, 5.75, wz))
+        b_y = 1.0 - _smoothstep(-1.55, -0.95, wy)
+        # Also include any remaining front-chest pixels that were painted gold in the original Hunyuan3D texture!
+        is_orig_gold = _smoothstep(0.32, 0.48, cur[:, 1]) * (1.0 - _smoothstep(0.18, 0.32, cur[:, 0] - cur[:, 1]))
+        b_gold_ext = is_orig_gold * (1.0 - _smoothstep(half_w * 1.05, half_w * 1.48, np.abs(wx - cx_belly)))
+        belly_blend = np.clip(np.maximum(b_x, b_gold_ext) * b_z * b_y, 0.0, 1.0)
+
+        # ---- A. Sleek Overlapping Diamond/Shield Crimson Dragon Scales (Matched 1:1 to Dragon_Head!) ----
+        anx, any_, anz = abs(float(n.x)), abs(float(n.y)), abs(float(n.z))
+        # Fine realistic dragon scale density (~9.5..11.5 scales/m) matching the neck scales on Dragon_Head!
+        freq = 11.4 if (c.z < 2.2 or c.y > 2.2) else 9.6
+        if anx >= any_ and anx >= anz:
+            su = wy * freq + np.sin(wz * 2.2) * 0.28
+            sv = wz * freq + np.cos(wy * 1.8) * 0.22
+        elif any_ >= anz:
+            su = wx * freq + np.sin(wz * 2.0) * 0.25
+            sv = wz * freq + np.cos(wx * 2.2) * 0.22
+        else:
+            su = wx * freq + np.sin(wy * 1.8) * 0.28
+            sv = wy * freq + np.cos(wx * 2.0) * 0.22
+
+        # Sharp overlapping pointed-shield / diamond dragon scales (flat beveled plates, thin crisp dark borders!)
+        row = np.floor(sv)
+        su_st = su + (row % 2.0) * 0.5
+        fu = su_st - np.floor(su_st) - 0.5   # [-0.5..0.5]
+        fv = sv - np.floor(sv) - 0.5          # [-0.5..0.5]
+        # Diamond/shield distance (pointed overlapping dragon scale silhouette, NOT round pebbles!)
+        d_shield = np.abs(fu) * 1.38 + np.maximum(0.0, -fv) * 1.15 + np.maximum(0.0, fv) * 0.72 + (fu * fu) * 0.55
+        # Flat beveled armored plate top (0.72..1.0 plateau) with razor-thin recessed dark crevice!
+        sc_plate   = 1.0 - _smoothstep(0.42, 0.66, d_shield)
+        sc_crevice = _smoothstep(0.05, 0.35, sc_plate)
+        # Subtle directional overlapping ramp (brighter toward raised lower lip of each overlapping scale)
+        sc_ramp    = 0.88 + 0.20 * np.clip(0.5 - fv, 0.0, 1.0) * sc_crevice
+        # Subtle per-scale hue/value variation so scales look naturally organic rather than uniform!
+        sc_id = np.sin(np.floor(su_st) * 12.9898 + row * 78.233) * 43758.5453
+        sc_var = 0.90 + 0.20 * (sc_id - np.floor(sc_id))
+        micro_gr = 0.95 + 0.05 * np.sin(wx * 64.0 + wy * 52.0) * np.cos(wz * 58.0 - wx * 41.0)
+
+        # Apply across ALL non-claw, non-belly body surfaces (full back, shoulders, flanks, legs, hips & entire curved tail!)
+        is_wing_mem_zone = _smoothstep(2.15, 2.55, np.abs(wx)) * _smoothstep(2.10, 2.55, wz) * (1.0 - _smoothstep(1.20, 2.00, wy))
+        flank_mask = _smoothstep(0.32, 0.58, wz) * (1.0 - is_wing_mem_zone) * (1.0 - belly_blend)
+        scale_shade = (0.44 + 0.64 * sc_crevice) * sc_ramp * sc_var * micro_gr
+        r_b = cur[:, 0]; g_b = cur[:, 1]; b_b = cur[:, 2]
+        scaled_rgb = np.stack([
+            np.clip(r_b * scale_shade * 1.10 + sc_plate * 0.035, 0.0, 1.0),
+            np.clip(g_b * scale_shade * 0.95 + sc_plate * 0.010, 0.0, 1.0),
+            np.clip(b_b * scale_shade * 0.86, 0.0, 1.0),
+        ], axis=1)
+        bm_v = (flank_mask * 0.78)[:, None]
+        cur = cur * (1.0 - bm_v) + scaled_rgb * bm_v
+        h_val = 0.5 + (sc_plate * sc_ramp - 0.45) * 0.58 * flank_mask
+
+        # ---- B. Seamless Smooth Wide Overlapping Burnished-Gold Chevron Belly Scutes! ----
+        if np.max(belly_blend) > 0.01:
+            dx_b = wx - cx_belly
+            chevron_z = wz + 0.22 * (dx_b * dx_b)
+            plate_phase = (chevron_z / 0.26) % 1.0
+            crevice = _smoothstep(0.0, 0.14, plate_phase) * (1.0 - 0.35 * _smoothstep(0.86, 1.0, plate_phase))
+            center_rib = 0.94 + 0.08 * np.exp(-((dx_b * 3.8) ** 2))
+            grain = 0.95 + 0.05 * np.sin(wx * 46.0 + wz * 22.0) * np.cos(wz * 41.0 - wx * 25.0)
+            edge_ao = 0.70 + 0.30 * b_x
+
+            gold_hi  = np.array([0.86, 0.70, 0.43], dtype=np.float32)
+            gold_mid = np.array([0.66, 0.49, 0.27], dtype=np.float32)
+            gold_crv = np.array([0.20, 0.12, 0.06], dtype=np.float32)
+
+            plate_rgb = (
+                gold_crv[None, :] * (1.0 - np.clip(crevice, 0.0, 1.0))[:, None]
+                + (gold_mid[None, :] * (1.0 - plate_phase[:, None] * 0.55) + gold_hi[None, :] * (plate_phase[:, None] * 0.55))
+                * np.clip(crevice, 0.0, 1.0)[:, None]
+            ) * (center_rib * grain * edge_ao)[:, None]
+            plate_rgb = np.clip(plate_rgb, 0.0, 1.0)
+
+            b_m = belly_blend[:, None]
+            cur = cur * (1.0 - b_m) + plate_rgb * b_m
+            belly_h = np.clip(0.20 + 0.72 * crevice * (0.68 + 0.32 * plate_phase), 0.0, 1.0)
+            h_val = h_val * (1.0 - belly_blend) + belly_h * belly_blend
+
+        out[iy, ix, :3] = cur
+        scale_h[iy, ix] = h_val
+
+    return out, scale_h
 
 
 def _sample_px_rgb(px, uv):

@@ -6053,9 +6053,14 @@ void GameWorld::updateDragonPhysics(Vehicle& d, float dt, const InputState& inpu
         std::cos(d.yaw) * std::cos(climbAngle)
     });
 
-    // Compute world-space Dragon Open Jaw position for Fireballs / Lightning Bolts & Breath!
+    // Compute exact world-space Dragon Open Mouth position matching the finalized AI-sculpted jaws!
+    //   - Fire Dragon (dragon_fire.glb):  roaring jaws at local (-0.18, 5.66, 3.28)
+    //   - Water Dragon (dragon_water.glb): sea-lung jaws at local (0.85, 4.28 - streamlineDip, 6.50)
     const Mat4 dRot = Mat4::rotateY(d.yaw) * Mat4::rotateX(d.pitch) * Mat4::rotateZ(d.roll);
-    const Vec3 jawPos = d.pos + dRot.transformPoint({0.0f, 3.35f, 5.85f});
+    const Vec3 localMouth = d.isWaterDragon
+        ? Vec3{0.85f, 4.28f - 0.35f * clampf(d.dragonModeBlend, 0.0f, 1.0f), 6.50f}
+        : Vec3{-0.18f, 5.66f, 3.28f};
+    const Vec3 jawPos = d.pos + dRot.transformPoint(localMouth);
 
     // Helper: spawn crackling jagged multi-segment 3D electric lightning arc from p0 -> p1!
     auto emitLightningArc = [&](const Vec3& p0, const Vec3& p1, int segs, float jitter, float dur) {
@@ -14531,7 +14536,10 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
             });
         } else if (pv.isDragon) {
             const Mat4 dRot = Mat4::rotateY(pv.yaw) * Mat4::rotateX(pv.pitch) * Mat4::rotateZ(pv.roll);
-            Vec3 jawL = pv.pos + dRot.transformPoint({0.0f, 3.35f, 5.85f});
+            const Vec3 localMouth = pv.isWaterDragon
+                ? Vec3{0.85f, 4.28f - 0.35f * clampf(pv.dragonModeBlend, 0.0f, 1.0f), 6.50f}
+                : Vec3{-0.18f, 5.66f, 3.28f};
+            Vec3 jawL = pv.pos + dRot.transformPoint(localMouth);
             float flare = (pv.fireBreathTimer > 0.0f) ? 52.0f : 14.0f;
             pushLight({
                 {jawL.x, jawL.y, jawL.z, (pv.fireBreathTimer > 0.0f) ? 48.0f : 22.0f},
