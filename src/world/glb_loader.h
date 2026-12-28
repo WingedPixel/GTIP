@@ -24,6 +24,7 @@ struct GlbLoadResult {
 struct GlbVehicleOverrideInfo {
     bool loaded = false;
     bool hasIntegratedWheels = true; // True for AI-generated / full-car GLBs (skips separate procedural wheels)
+    bool useFleetTint = false;       // True if instance albedoTint should selectively tint clearcoat body paint
     int32_t albedoTextureLayer = -1; // >= 0 indexes into uAssetAlbedoArray (Set 0 binding 27)
     float scaleApplied = 1.0f;
     float yawDegApplied = 0.0f;

@@ -1906,6 +1906,14 @@ struct VulkanRenderer::Impl {
             entry.gpu.pbrParams = inst.pbrParams;
             entry.gpu.animParams = inst.animParams;
             entry.gpu.prevAnimParams = inst.animParams; // Static instances: prevAnimParams = animParams
+            if (entry.gpu.pbrParams.w < 16.0f) {
+                const GlbVehicleOverrideInfo& glbOv = GlbLoader::getVehicleOverride(inst.mesh);
+                if (glbOv.loaded && glbOv.albedoTextureLayer >= 0) {
+                    entry.gpu.pbrParams.w = 16.0f + static_cast<float>(glbOv.albedoTextureLayer);
+                    if (!glbOv.useFleetTint) entry.gpu.albedoTint = {1.0f, 1.0f, 1.0f, 0.0f};
+                    else                     entry.gpu.albedoTint.w = 1.0f;
+                }
+            }
             entry.castShadow = inst.castShadow;
             computeInstanceSphere(m, inst.model, entry.worldCenter, entry.worldRadius, entry.active);
             const uint32_t slotIdx = static_cast<uint32_t>(staticMeshBuckets[m].size());
@@ -4526,6 +4534,14 @@ struct VulkanRenderer::Impl {
                     dst.gpu.pbrParams = inst.pbrParams;
                     dst.gpu.animParams = inst.animParams;
                     dst.gpu.prevAnimParams = inst.animParams;
+                    if (dst.gpu.pbrParams.w < 16.0f) {
+                        const GlbVehicleOverrideInfo& glbOv = GlbLoader::getVehicleOverride(inst.mesh);
+                        if (glbOv.loaded && glbOv.albedoTextureLayer >= 0) {
+                            dst.gpu.pbrParams.w = 16.0f + static_cast<float>(glbOv.albedoTextureLayer);
+                            if (!glbOv.useFleetTint) dst.gpu.albedoTint = {1.0f, 1.0f, 1.0f, 0.0f};
+                            else                     dst.gpu.albedoTint.w = 1.0f;
+                        }
+                    }
                     dst.castShadow = inst.castShadow;
                     computeInstanceSphere(ref.meshIdx, inst.model, dst.worldCenter, dst.worldRadius, dst.active);
                 }
@@ -4624,6 +4640,14 @@ struct VulkanRenderer::Impl {
                     const bool inCam = sphereInFrustum(wc, cullR);
                     GpuInstanceData gpu{inst->model, inst->prevModel, inst->albedoTint,
                                         inst->pbrParams, inst->animParams, inst->prevAnimParams};
+                    if (gpu.pbrParams.w < 16.0f) {
+                        const GlbVehicleOverrideInfo& glbOv = GlbLoader::getVehicleOverride(inst->mesh);
+                        if (glbOv.loaded && glbOv.albedoTextureLayer >= 0) {
+                            gpu.pbrParams.w = 16.0f + static_cast<float>(glbOv.albedoTextureLayer);
+                            if (!glbOv.useFleetTint) gpu.albedoTint = {1.0f, 1.0f, 1.0f, 0.0f};
+                            else                     gpu.albedoTint.w = 1.0f;
+                        }
+                    }
                     if (inCam) {
                         if (inst->castShadow) tmpCamShadow.push_back(gpu);
                         else                  tmpCamNonShadow.push_back(gpu);

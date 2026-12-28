@@ -711,17 +711,17 @@ std::string getExecutableDir() {
     return p.parent_path().string();
 }
 
-std::string findVehiclesAssetDir() {
+std::string findAssetSubDir(const char* subDir) {
     const std::string exeDir = getExecutableDir();
     const std::vector<std::filesystem::path> candidates = {
-        std::filesystem::path("assets/vehicles"),
-        std::filesystem::path("../assets/vehicles"),
-        std::filesystem::path("../../assets/vehicles"),
-        std::filesystem::path("../../../assets/vehicles"),
-        std::filesystem::path(exeDir) / "assets/vehicles",
-        std::filesystem::path(exeDir) / "../assets/vehicles",
-        std::filesystem::path(exeDir) / "../../assets/vehicles",
-        std::filesystem::path(exeDir) / "../../../assets/vehicles"
+        std::filesystem::path("assets") / subDir,
+        std::filesystem::path("../assets") / subDir,
+        std::filesystem::path("../../assets") / subDir,
+        std::filesystem::path("../../../assets") / subDir,
+        std::filesystem::path(exeDir) / "assets" / subDir,
+        std::filesystem::path(exeDir) / "../assets" / subDir,
+        std::filesystem::path(exeDir) / "../../assets" / subDir,
+        std::filesystem::path(exeDir) / "../../../assets" / subDir
     };
     for (const auto& c : candidates) {
         std::error_code ec;
@@ -730,6 +730,78 @@ std::string findVehiclesAssetDir() {
         }
     }
     return {};
+}
+
+std::string findVehiclesAssetDir() {
+    return findAssetSubDir("vehicles");
+}
+
+bool meshIdFromName(const std::string& rawName, MeshID& outId) {
+    std::string key = rawName;
+    for (char& c : key) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    static const std::unordered_map<std::string, MeshID> kNames = {
+        {"groundquad", MeshID::GroundQuad}, {"roadsegment", MeshID::RoadSegment},
+        {"sidewalkblock", MeshID::SidewalkBlock}, {"skyscrapertower", MeshID::SkyscraperTower},
+        {"skyscraperglass", MeshID::SkyscraperGlass}, {"midrisebuilding", MeshID::MidriseBuilding},
+        {"villabuilding", MeshID::VillaBuilding}, {"warehousebuilding", MeshID::WarehouseBuilding},
+        {"bankbuilding", MeshID::BankBuilding}, {"jewelrystore", MeshID::JewelryStore},
+        {"cornerstore", MeshID::CornerStore}, {"bridgedeck", MeshID::BridgeDeck},
+        {"pierwood", MeshID::PierWood}, {"streetlamp", MeshID::StreetLamp},
+        {"trafficlight", MeshID::TrafficLight}, {"trafficsignalbulb", MeshID::TrafficSignalBulb},
+        {"treetrunk", MeshID::TreeTrunk}, {"treecanopy", MeshID::TreeCanopy},
+        {"palmtrunk", MeshID::PalmTrunk}, {"palmfronds", MeshID::PalmFronds},
+        {"bushcluster", MeshID::BushCluster}, {"firehydrant", MeshID::FireHydrant},
+        {"mailbox", MeshID::Mailbox}, {"busstop", MeshID::BusStop},
+        {"benchprop", MeshID::BenchProp}, {"trashbin", MeshID::TrashBin},
+        {"crateprop", MeshID::CrateProp}, {"sportscarbody", MeshID::SportsCarBody},
+        {"sedanbody", MeshID::SedanBody}, {"musclecarbody", MeshID::MuscleCarBody},
+        {"suvbody", MeshID::SUVBody}, {"pickuptruckbody", MeshID::PickupTruckBody},
+        {"semiboxtruckbody", MeshID::SemiBoxTruckBody}, {"policecarbody", MeshID::PoliceCarBody},
+        {"carwheel", MeshID::CarWheel}, {"truckwheel", MeshID::TruckWheel},
+        {"speedboathull", MeshID::SpeedBoatHull}, {"patrolboathull", MeshID::PatrolBoatHull},
+        {"weaponrifle", MeshID::WeaponRifle}, {"weaponrocketlauncher", MeshID::WeaponRocketLauncher},
+        {"weaponlasergun", MeshID::WeaponLaserGun}, {"tankhull", MeshID::TankHull},
+        {"tankturret", MeshID::TankTurret}, {"fighterjet", MeshID::FighterJet},
+        {"helicopterbody", MeshID::HelicopterBody}, {"helicopterrotor", MeshID::HelicopterRotor},
+        {"bomb", MeshID::Bomb}, {"missile", MeshID::Missile}, {"rubblechunk", MeshID::RubbleChunk},
+        {"enterablehall", MeshID::EnterableHall}, {"pinetrunk", MeshID::PineTrunk},
+        {"pinecanopy", MeshID::PineCanopy}, {"willowtrunk", MeshID::WillowTrunk},
+        {"willowcanopy", MeshID::WillowCanopy}, {"birchtrunk", MeshID::BirchTrunk},
+        {"birchcanopy", MeshID::BirchCanopy}, {"cypresstrunk", MeshID::CypressTrunk},
+        {"cypresscanopy", MeshID::CypressCanopy}, {"blossomtrunk", MeshID::BlossomTrunk},
+        {"blossomcanopy", MeshID::BlossomCanopy}, {"policestation", MeshID::PoliceStation},
+        {"ferriswheelframe", MeshID::FerrisWheelFrame}, {"ferriswheelrim", MeshID::FerrisWheelRim},
+        {"ferrisgondola", MeshID::FerrisGondola}, {"carouselcanopy", MeshID::CarouselCanopy},
+        {"carouselhorse", MeshID::CarouselHorse}, {"coasterpillar", MeshID::CoasterPillar},
+        {"coastercar", MeshID::CoasterCar}, {"droptowermast", MeshID::DropTowerMast},
+        {"droptowerring", MeshID::DropTowerRing}, {"carnivalbooth", MeshID::CarnivalBooth},
+        {"animalsquirrel", MeshID::AnimalSquirrel}, {"beehive", MeshID::BeeHive},
+        {"zoofence", MeshID::ZooFence}, {"animalelephant", MeshID::AnimalElephant},
+        {"animalgiraffe", MeshID::AnimalGiraffe}, {"animallion", MeshID::AnimalLion},
+        {"animalbear", MeshID::AnimalBear}, {"animalzebra", MeshID::AnimalZebra},
+        {"animalpenguin", MeshID::AnimalPenguin}, {"animaldeer", MeshID::AnimalDeer},
+        {"birdpigeon", MeshID::BirdPigeon}, {"birdgull", MeshID::BirdGull},
+        {"hospital", MeshID::Hospital}, {"ambulancebody", MeshID::AmbulanceBody},
+        {"tombstone", MeshID::Tombstone}, {"gravemausoleum", MeshID::GraveMausoleum},
+        {"cemeterygate", MeshID::CemeteryGate}, {"beachbar", MeshID::BeachBar},
+        {"beachumbrella", MeshID::BeachUmbrella}, {"rainumbrella", MeshID::RainUmbrella},
+        {"animaldog", MeshID::AnimalDog}, {"animalcat", MeshID::AnimalCat},
+        {"hotelcasino", MeshID::HotelCasino}, {"slotmachine", MeshID::SlotMachine},
+        {"casinotable", MeshID::CasinoTable}, {"deliverykiosk", MeshID::DeliveryKiosk},
+        {"deliverypackage", MeshID::DeliveryPackage}, {"rangerkiosk", MeshID::RangerKiosk},
+        {"seacave", MeshID::SeaCave}, {"coralreefcluster", MeshID::CoralReefCluster},
+        {"fish", MeshID::Fish}, {"parkelevatorpavilion", MeshID::ParkElevatorPavilion},
+        {"parkelevatorcabin", MeshID::ParkElevatorCabin}, {"undergroundbase", MeshID::UndergroundBase},
+        {"animalsloth", MeshID::AnimalSloth}, {"schoolbuilding", MeshID::SchoolBuilding},
+        {"dragonbody", MeshID::DragonBody}, {"dragonwingl", MeshID::DragonWingL},
+        {"dragonwingr", MeshID::DragonWingR}, {"fireball", MeshID::Fireball},
+        {"cavebat", MeshID::CaveBat}, {"graveyardghost", MeshID::GraveyardGhost},
+        {"slidingdoorpanel", MeshID::SlidingDoorPanel}
+    };
+    auto it = kNames.find(key);
+    if (it == kNames.end()) return false;
+    outId = it->second;
+    return true;
 }
 
 std::string toLowerCopy(std::string s) {
@@ -1612,6 +1684,7 @@ void GlbLoader::applyVehicleOverrides(std::vector<MeshData>& meshes, std::vector
         GlbVehicleOverrideInfo info{};
         info.loaded = true;
         info.hasIntegratedWheels = !cfg.keepProceduralWheels;
+        info.useFleetTint = cfg.keepProceduralWheels && !isWheelSlot;
         info.vertexCount = static_cast<uint32_t>(meshes[idx].vertices.size());
         info.triangleCount = static_cast<uint32_t>(meshes[idx].indices.size() / 3u);
         info.sourcePath = glbPath.string();
@@ -1638,6 +1711,108 @@ void GlbLoader::applyVehicleOverrides(std::vector<MeshData>& meshes, std::vector
                         : "vertex/material colors")
                 << ", " << (info.hasIntegratedWheels ? "integrated wheels" : "procedural wheels kept") << ").";
             outLogs->push_back(oss.str());
+        }
+    }
+
+    // Also scan universal assets/models/models.cfg for Blender-authored props, military/aircraft, weapons, animals, etc.!
+    const std::string modelsDirStr = findAssetSubDir("models");
+    if (!modelsDirStr.empty()) {
+        const std::filesystem::path modelsDir(modelsDirStr);
+        std::ifstream mf(modelsDir / "models.cfg");
+        if (mf.is_open()) {
+            std::string line;
+            while (std::getline(mf, line)) {
+                const size_t hashPos = line.find('#');
+                if (hashPos != std::string::npos) line.resize(hashPos);
+                std::istringstream iss(line);
+                std::string meshName, filename, fitMode = "none";
+                float yawDeg = 0.0f, sc = 1.0f, yOff = 0.0f;
+                int tintFlag = 0;
+                if (!(iss >> meshName >> filename) || meshName.empty() || filename.empty()) continue;
+                iss >> fitMode >> yawDeg >> sc >> yOff >> tintFlag;
+
+                MeshID mid{};
+                if (!meshIdFromName(meshName, mid)) continue;
+                const size_t idx = static_cast<size_t>(mid);
+                if (idx >= meshes.size()) continue;
+
+                const std::filesystem::path glbPath = modelsDir / filename;
+                std::error_code ec;
+                if (!std::filesystem::exists(glbPath, ec) || !std::filesystem::is_regular_file(glbPath, ec)) {
+                    continue;
+                }
+
+                // Preserve exact native coordinates & pivots (fitMode=="none") or auto-match original mesh height
+                float targetLen = 0.0f;
+                bool matchHeight = (toLowerCopy(fitMode) == "height");
+                if (toLowerCopy(fitMode) == "length" && !meshes[idx].vertices.empty()) {
+                    float zMin = 1e9f, zMax = -1e9f;
+                    for (const auto& v : meshes[idx].vertices) {
+                        zMin = std::min(zMin, v.pos.z);
+                        zMax = std::max(zMax, v.pos.z);
+                    }
+                    targetLen = std::max(zMax - zMin, 0.1f);
+                }
+
+                GlbLoadResult r = loadGlbFile(glbPath.string(), targetLen, (targetLen > 0.0f) ? yOff : 0.0f,
+                                              false, yawDeg, (matchHeight ? 1.0f : sc), true);
+                if (!r.success) {
+                    if (outLogs) {
+                        outLogs->push_back("WARNING: GLB model load failed for " + glbPath.string() + " -> " + r.error);
+                    }
+                    continue;
+                }
+
+                if (matchHeight && !meshes[idx].vertices.empty() && !r.mesh.vertices.empty()) {
+                    float oMinY = 1e9f, oMaxY = -1e9f;
+                    for (const auto& v : meshes[idx].vertices) {
+                        oMinY = std::min(oMinY, v.pos.y);
+                        oMaxY = std::max(oMaxY, v.pos.y);
+                    }
+                    float gMinY = 1e9f, gMaxY = -1e9f;
+                    for (const auto& v : r.mesh.vertices) {
+                        gMinY = std::min(gMinY, v.pos.y);
+                        gMaxY = std::max(gMaxY, v.pos.y);
+                    }
+                    const float hScale = (std::max(oMaxY - oMinY, 0.05f) / std::max(gMaxY - gMinY, 0.05f)) * sc;
+                    for (auto& v : r.mesh.vertices) {
+                        v.pos.x *= hScale;
+                        v.pos.y = (v.pos.y - gMinY) * hScale + oMinY + yOff;
+                        v.pos.z *= hScale;
+                    }
+                } else if (targetLen <= 0.0f && std::abs(yOff) > 1e-4f) {
+                    for (auto& v : r.mesh.vertices) v.pos.y += yOff;
+                }
+
+                meshes[idx] = std::move(r.mesh);
+                GlbVehicleOverrideInfo info{};
+                info.loaded = true;
+                info.hasIntegratedWheels = true;
+                info.useFleetTint = (tintFlag != 0);
+                info.vertexCount = static_cast<uint32_t>(meshes[idx].vertices.size());
+                info.triangleCount = static_cast<uint32_t>(meshes[idx].indices.size() / 3u);
+                info.sourcePath = glbPath.string();
+                info.yawDegApplied = yawDeg;
+                info.scaleApplied = sc;
+                if (r.hasEmbeddedTexture && !r.albedoRoughnessTex.rgba.empty()) {
+                    info.albedoTextureLayer = static_cast<int32_t>(reg.albedoLayers.size());
+                    reg.albedoLayers.push_back(std::move(r.albedoRoughnessTex));
+                    reg.normalLayers.push_back(std::move(r.normalMetalAoTex));
+                }
+                reg.overrides[idx] = info;
+                reg.anyLoaded = true;
+                ++loadedCount;
+                if (outLogs) {
+                    std::ostringstream oss;
+                    oss << "GLB Model Override [" << meshName << "]: loaded " << filename
+                        << " (" << info.vertexCount << " verts, " << info.triangleCount << " tris, "
+                        << r.materialCount << " mats, "
+                        << (info.albedoTextureLayer >= 0
+                                ? ("PBR tex layer " + std::to_string(info.albedoTextureLayer))
+                                : "vertex colors") << ").";
+                    outLogs->push_back(oss.str());
+                }
+            }
         }
     }
 

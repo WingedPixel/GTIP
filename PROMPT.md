@@ -2730,6 +2730,44 @@ Saved both the packed Blender source project and the reproducible generator scri
 
 ---
 
+### Prompt #80 — Scale Multi-Part, Multi-Material, 4-Angle Verified Blender 5.3.1 Full-PBR Asset Pipeline Across Game Vehicles, Military, Aircraft, Weapons & Street Props (30 Assets)
+- **Timestamp (Start)**: `2026-12-27T21:35:58-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-27T21:51:00-05:00`
+- **Duration**: `~15m 02s` (Generalized `GlbLoader` & `VulkanRenderer` [`src/world/glb_loader.h`, `src/world/glb_loader.cpp`, `src/renderer/vulkan_renderer.cpp`] to support universal `.glb` full-PBR overrides for ANY `MeshID` in both static and dynamic rendering passes via `assets/vehicles/vehicles.cfg` + `assets/models/models.cfg`; built a reusable Apache-2.0 Blender 5.3.1 PBR Studio Toolkit [`tools/blender/pbr_kit.py`] featuring a shared 1024×1024 4×4 square-tile 3-map PBR atlas [Albedo/ORM/Sobel Normal, 16 established physical materials], Coons-patch airtight glass builder, 36-segment EXACT Boolean wheel-arch cutter, strict GTIP `-Y -> +Z` orientation contract, automatic packed `.blend` saving, and automated 4-angle EEVEE studio verification contact sheets [`Front 3/4`, `Direct Side`, `Rear 3/4`, `Top 3/4`]; authored, 4-angle visually inspected, fixed all visual defects, and exported **29 new Blender PBR assets** alongside `sports_car.glb` = **30 total Blender full-PBR `.glb` + packed `.blend` source assets**: all 12 vehicles & wheels [`tools/blender/build_vehicles_fleet.py`: `car_wheel`, `truck_wheel`, `sedan`, `muscle_car`, `suv`, `police_car`, `pickup_truck`, `box_truck`, `ambulance`, `speedboat`, `patrol_boat` + `sports_car`], 8 military/aircraft/weapons [`tools/blender/build_military_weapons.py`: `tank_hull`, `tank_turret`, `fighter_jet`, `helicopter_body`, `helicopter_rotor`, `weapon_rifle`, `weapon_rocket_launcher`, `weapon_laser_gun`], and 10 urban street props & venue decor [`tools/blender/build_street_props.py`: `fire_hydrant`, `mailbox`, `bench_prop`, `trash_bin`, `bus_stop`, `tombstone`, `slot_machine`, `casino_table`, `delivery_package`, `beach_umbrella`]; built Release x64 with 0 warnings/0 errors, verified all 30 assets load as `1024x1024x30` 11-mip 16× AF full-PBR Texture2DArrays in live GTIP renders `city_clear.png` & `street_fleet_check.png`, passed 6/6 headless Vulkan validation at `124.3–229.1 FPS` with `ValErrors=0` / `ValWarnings=0`, updated `PROMPT.md`, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `281 chars` / `50 words` (`~70 est. input tokens`)
+
+#### Exact Prompt
+```text
+lets repeat this process of blender generated models for each object in the game:
+1) ensure we have the correct number of angles to generate from
+2) use materials and mesh parts to get the correct visuals
+3) make sure we orient objects properly after exporting into the game
+4) realism is still our goal while using established PBR models
+```
+
+#### Assistant Response
+```text
+Built the universal **Blender 5.3.1 → GTIP Full-PBR Asset Pipeline** and completed **30 multi-part, multi-material, 4-angle verified Blender models** (all exported to `.glb` with packed `.blend` source files saved in the repo):
+
+1. **Universal Engine Support for Any `MeshID`** ([glb_loader.h](file:///c:/Projects/GTIP/src/world/glb_loader.h), [glb_loader.cpp](file:///c:/Projects/GTIP/src/world/glb_loader.cpp), [vulkan_renderer.cpp](file:///c:/Projects/GTIP/src/renderer/vulkan_renderer.cpp), [models.cfg](file:///c:/Projects/GTIP/assets/models/models.cfg)):
+   - Generalized `GlbLoader` beyond the original 12 vehicle slots to scan `assets/models/models.cfg` for **any `MeshID`** in the game (preserving native pivots & orientation or optional height/length matching), and wired `VulkanRenderer` so both static world props and dynamic entities automatically bind their embedded 1024×1024 4-map full-PBR Texture2DArray layers (`1024×1024×30`, 11 GPU mipmaps, 16× AF).
+2. **Shared Blender 5.3.1 PBR Studio & 4-Angle Verification Toolkit** ([pbr_kit.py](file:///c:/Projects/GTIP/tools/blender/pbr_kit.py)):
+   - **4-Angle Verification Sheets**: Every generated model renders **4 standardized EEVEE PBR angles** (`Front 3/4`, `Direct Side Profile`, `Rear 3/4`, `Elevated Top 3/4`) stitched into a 2×2 contact sheet under `build/validation/blender_sheets/<name>_4view.png` for visual inspection before acceptance (catching and fixing sloped hood shut-line poking, the box truck wind fairing angle, and tapered boat bow stripes in-loop).
+   - **16 Established Physical PBR Materials**: Shared 1024×1024 4×4 square-tile 3-map atlas (sRGB Albedo, ORM [AO/Roughness/Metallic], Sobel Tangent Normal) with clearcoat paint (selective GTIP fleet tinting), dark reflective glass, equilateral honeycomb grille, 2×2 twill carbon fiber, brushed chrome, matte rubber, 5 colored emissive LED optics, gloss black/white/red liveries, NATO olive armor, gunmetal steel, planked teak wood, pebbled cast iron, granite stone, and postal blue enamel.
+   - **Strict GTIP Orientation & Packed Sources**: Every model adheres to Blender `-Y` → glTF `+Z` forward, exact `game_world.cpp` wheel hubs/turret rings/rotor masts/grips, and automatically saves its packed `.blend` source under `assets/vehicles/source/` or `assets/models/source/`.
+3. **30 Completed Blender Full-PBR Assets** (`12/12` Vehicles & Wheels + `8` Military/Aircraft/Weapons + `10` Urban Street Props):
+   - **Vehicles & Wheels** ([build_vehicles_fleet.py](file:///c:/Projects/GTIP/tools/blender/build_vehicles_fleet.py), [vehicles.cfg](file:///c:/Projects/GTIP/assets/vehicles/vehicles.cfg)): `sports_car`, `sedan`, `muscle_car` (separate shaker-scoop hood + fastback + quad exhausts), `suv` (3-row greenhouse + roof rails + running boards), `police_car` (black-and-white livery + RAM push-bumper + red/white/blue LED lightbar), `pickup_truck` (open ribbed rubber cargo bed + bull-bar), `box_truck` (6-wheel cab-over + swept wind fairing + ribbed box + rear shutter), `ambulance` (EMS red stripes & crosses + wrap-around strobes), `speedboat` (chined V-hull + teak cockpit + twin outboards), `patrol_boat` (armored wheelhouse + strobe bar + radar dome), `car_wheel` (forged 5-twin-spoke + red caliper + cross-drilled rotor), and `truck_wheel` (heavy 8-lug all-terrain).
+   - **Military, Aircraft & Weapons** ([build_military_weapons.py](file:///c:/Projects/GTIP/tools/blender/build_military_weapons.py)): `tank_hull`, `tank_turret` (120 mm barrel, bore evacuator, CITV optic, .50-cal MG, smoke launchers), `fighter_jet` (F-22 stealth fuselage, gold bubble canopy, twin afterburners, 4 slung missiles), `helicopter_body`, `helicopter_rotor`, `weapon_rifle`, `weapon_rocket_launcher`, and `weapon_laser_gun` (glowing cyan plasma coils).
+   - **Urban Street Props & Venue Decor** ([build_street_props.py](file:///c:/Projects/GTIP/tools/blender/build_street_props.py)): `fire_hydrant`, `mailbox`, `bench_prop`, `trash_bin`, `bus_stop`, `tombstone`, `slot_machine`, `casino_table`, `delivery_package`, and `beach_umbrella`.
+4. **Live Engine & Vulkan 1.4 Verification**:
+   - Compiled Release x64 (**0 warnings / 0 errors**) and visually verified live in-game Downtown renders ([city_clear.png](file:///c:/Projects/GTIP/build/validation/city_clear.png), [street_fleet_check.png](file:///c:/Projects/GTIP/build/validation/street_fleet_check.png)) showing proper orientation, ground contact, separate rotating wheels, and PBR materials across the sports car, tank, pickup truck, muscle car, helicopter, mailboxes, hydrants, benches, and bus stops.
+   - Passed **6/6 headless offscreen Vulkan validation scenarios** (`city_clear` `160.2 FPS`, `ocean_waves` `229.1 FPS`, `rainy_city` `124.3 FPS`, `wire_overlay` `175.3 FPS`, `rvt_pages` `147.2 FPS`, `debug_dropdown` `146.2 FPS`; `ValErrors=0`, `ValWarnings=0`, `1024×1024×30` PBR layers).
+5. **Next Asset Batches Ready to Continue**: Because the universal `assets/models/models.cfg` loader and `pbr_kit.py` are now live, we can immediately continue the exact same 4-angle Blender PBR workflow for the remaining categories (**Wildlife/Animals**, **Vegetation/Trees**, and **Buildings/Fairground Rides** — or use `/goal` to run through all remaining categories autonomously).
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build
