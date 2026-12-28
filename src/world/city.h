@@ -283,7 +283,7 @@ struct AutomaticDoorInfo {
     float sensorOffsetZ = 0.35f;    // Distance from door centerline to exterior facade lintel
     Vec3 frameColor{0.82f, 0.85f, 0.88f};
     int32_t destructibleIdx = -1;   // Linked DestructibleBuilding index (-1 if indestructible)
-    uint8_t style = 0;              // 0=Store, 1=Bank/Vault, 2=Hotel, 3=Hospital, 4=Police/School
+    uint8_t style = 0;              // 0=Store/Midrise, 1=Bank/Vault/OfficeTower, 2=Hotel/GlassTower, 3=Hospital, 4=Police/School, 5=WarehouseBay, 6=Residential
 };
 
 struct TrafficSignalMount {

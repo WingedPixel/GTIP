@@ -140,6 +140,7 @@ enum class MeshID : uint32_t {
     CaveBat,
     GraveyardGhost,
     SlidingDoorPanel,
+    SlidingDoorGlass,
     CliffBoulder,
     CliffDebrisCluster,
     DinoTRex,

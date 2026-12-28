@@ -745,6 +745,7 @@ struct VulkanRenderer::Impl {
     VkPipeline pipeVolumetricClouds = VK_NULL_HANDLE;
     VkPipeline pipeVolumetricSkyFog = VK_NULL_HANDLE;
     VkPipeline pipeWater = VK_NULL_HANDLE;
+    VkPipeline pipeDoorGlass = VK_NULL_HANDLE;
     VkPipeline pipeParticles = VK_NULL_HANDLE;
     VkPipeline pipeTaa = VK_NULL_HANDLE;
     VkPipeline pipeBloomDown = VK_NULL_HANDLE;
@@ -3549,7 +3550,22 @@ struct VulkanRenderer::Impl {
             d.customBlends = {baWaterCol, baWaterVel};
             if (!createGraphicsPipeline(d, pipeWater)) return false;
         }
-        // 7. HDR Billboard Particles (Rendered AFTER TAA onto taaHistory B10G11R11!)
+        // 7a. Translucent Architectural Sliding Glass Doors (Rendered AFTER TAA onto taaHistory B10G11R11!)
+        {
+            GraphicsPipeDesc d;
+            d.vertName = "door_glass.vert";
+            d.fragName = "door_glass.frag";
+            d.layout = layoutSet0Push;
+            d.colorFormats = {VK_FORMAT_B10G11R11_UFLOAT_PACK32};
+            d.depthFormat = VK_FORMAT_D32_SFLOAT;
+            d.depthTest = true;
+            d.depthWrite = false;
+            d.cullMode = VK_CULL_MODE_NONE;
+            d.vertexMode = GraphicsPipeDesc::VertexMode::Mesh3D;
+            d.blendMode = GraphicsPipeDesc::BlendMode::Alpha;
+            if (!createGraphicsPipeline(d, pipeDoorGlass)) return false;
+        }
+        // 7b. HDR Billboard Particles (Rendered AFTER TAA onto taaHistory B10G11R11!)
         {
             GraphicsPipeDesc d;
             d.vertName = "particles.vert";
@@ -3673,6 +3689,7 @@ struct VulkanRenderer::Impl {
         killP(pipeVolumetricClouds);
         killP(pipeVolumetricSkyFog);
         killP(pipeWater);
+        killP(pipeDoorGlass);
         killP(pipeParticles);
         killP(pipeTaa);
         killP(pipeBloomDown);
@@ -6446,7 +6463,8 @@ struct VulkanRenderer::Impl {
             // 3D city geometry (skip tiny sub-pixel props < 1.8m radius in 256x256 probe!)
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeProbeCapture);
             for (uint32_t m = 0; m < static_cast<uint32_t>(MeshID::Count); ++m) {
-                if (m == static_cast<uint32_t>(MeshID::WaterGrid)) continue;
+                if (m == static_cast<uint32_t>(MeshID::WaterGrid) ||
+                    m == static_cast<uint32_t>(MeshID::SlidingDoorGlass)) continue;
                 if (meshBounds[m].radius < 1.8f) continue;
                 const uint32_t cnt = bucketAllCount[m];
                 if (cnt == 0 || meshSlices[m].indexCount == 0) continue;
@@ -6803,6 +6821,7 @@ struct VulkanRenderer::Impl {
             // 3b. Frustum-Culled Instanced City, Buildings, Roads, Vehicles, Characters & Props -> G-Buffer
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeGBuffer);
             for (uint32_t m = 0; m < static_cast<uint32_t>(MeshID::Count); ++m) {
+                if (m == static_cast<uint32_t>(MeshID::SlidingDoorGlass)) continue;
                 if (bucketCamCount[m] == 0 || meshSlices[m].indexCount == 0) continue;
                 PushDraw p{};
                 p.instanceOffset = bucketOffset[m];
@@ -6811,9 +6830,8 @@ struct VulkanRenderer::Impl {
                                  meshSlices[m].firstIndex, meshSlices[m].vertexOffset, 0);
             }
 
-            // 3c. LOD-Friendly Multi-Shell Volumetric Fur Pass for Nearby Furry Animals -> G-Buffer
-            //     16 shells (<14m), 8 shells (14..28m), 4 shells (28..48m), 0 shells (>48m; base fur BRDF only)!
-            //     Each nearby furry animal renders all its extruded shells in ONE instanced vkCmdDrawIndexed call!
+            // 3c. LOD-Friendly 24/12/6-Shell Volumetric Clumped & Groomed Fur Pass for Nearby Furry Animals!
+            //     24 shells (<18m), 12 shells (18..34m), 6 shells (34..54m), 0 shells (>54m; base fur BRDF only)!
             if (pipeFurShell != VK_NULL_HANDLE) {
                 const Vec3 furCamPos = game.camera().position;
                 bool furPipeBound = false;
@@ -6823,20 +6841,20 @@ struct VulkanRenderer::Impl {
                     const GlbVehicleOverrideInfo& glbOv = GlbLoader::getVehicleOverride(mid);
                     if (!glbOv.loaded || !glbOv.isFurry) continue;
 
-                    // Species-tuned physical fur length (meters) & fine silky object-space strand density
-                    float furLenM = 0.044f;
-                    float density = 142.0f;
+                    // Species-tuned physical fur coat depth (meters) & visible clumped lock density
+                    float furLenM = 0.072f;
+                    float density = 48.0f;
                     switch (mid) {
-                        case MeshID::AnimalLion:     furLenM = 0.086f; density = 115.0f; break;
-                        case MeshID::AnimalBear:     furLenM = 0.076f; density = 108.0f; break;
-                        case MeshID::AnimalSloth:    furLenM = 0.080f; density = 92.0f;  break;
-                        case MeshID::AnimalSquirrel: furLenM = 0.044f; density = 165.0f; break;
-                        case MeshID::AnimalDog:      furLenM = 0.044f; density = 142.0f; break;
-                        case MeshID::AnimalCat:      furLenM = 0.036f; density = 168.0f; break;
-                        case MeshID::AnimalDeer:     furLenM = 0.030f; density = 155.0f; break;
-                        case MeshID::AnimalZebra:    furLenM = 0.024f; density = 165.0f; break;
-                        case MeshID::AnimalGiraffe:  furLenM = 0.022f; density = 170.0f; break;
-                        case MeshID::CaveBat:        furLenM = 0.025f; density = 180.0f; break;
+                        case MeshID::AnimalLion:     furLenM = 0.125f; density = 36.0f; break;
+                        case MeshID::AnimalBear:     furLenM = 0.135f; density = 34.0f; break;
+                        case MeshID::AnimalSloth:    furLenM = 0.115f; density = 42.0f; break;
+                        case MeshID::AnimalSquirrel: furLenM = 0.044f; density = 78.0f; break;
+                        case MeshID::AnimalDog:      furLenM = 0.078f; density = 54.0f; break;
+                        case MeshID::AnimalCat:      furLenM = 0.052f; density = 68.0f; break;
+                        case MeshID::AnimalDeer:     furLenM = 0.046f; density = 64.0f; break;
+                        case MeshID::AnimalZebra:    furLenM = 0.036f; density = 72.0f; break;
+                        case MeshID::AnimalGiraffe:  furLenM = 0.038f; density = 74.0f; break;
+                        case MeshID::CaveBat:        furLenM = 0.036f; density = 82.0f; break;
                         default: break;
                     }
 
@@ -6850,10 +6868,10 @@ struct VulkanRenderer::Impl {
                         const float dy = M.m[13] - furCamPos.y;
                         const float dz = M.m[14] - furCamPos.z;
                         const float distSq = dx * dx + dy * dy + dz * dz;
-                        if (distSq >= 48.0f * 48.0f) continue;
+                        if (distSq >= 54.0f * 54.0f) continue;
 
-                        uint32_t shellCount = (distSq < 18.0f * 18.0f) ? 16u
-                                            : ((distSq < 32.0f * 32.0f) ? 8u : 4u);
+                        uint32_t shellCount = (distSq < 18.0f * 18.0f) ? 24u
+                                            : ((distSq < 34.0f * 34.0f) ? 12u : 6u);
                         if (!furPipeBound) {
                             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeFurShell);
                             furPipeBound = true;
@@ -7215,10 +7233,12 @@ struct VulkanRenderer::Impl {
         runFullscreenPass(taaHistory[taaCurr], pipeTaa, layoutSet0Set1Push, set1Taa[taaCurr]);
 
         // --------------------------------------------------------------------
-        // PASS 9: Graphics — HDR Billboard Particles Rendered AFTER TAA onto taaHistory[taaCurr]!
-        //         (Unjittered particles: crisp rain/sparks/muzzle flashes with ZERO TAA smear!)
+        // PASS 9: Graphics — Translucent Architectural Sliding Door Glass + HDR Billboard Particles
+        //         Rendered AFTER TAA onto taaHistory[taaCurr] (zero TAA ghosting, true see-through glass!)
         // --------------------------------------------------------------------
-        if (particleCount > 0) {
+        const uint32_t doorGlassMeshIdx = static_cast<uint32_t>(MeshID::SlidingDoorGlass);
+        const uint32_t doorGlassCount   = (meshSlices[doorGlassMeshIdx].indexCount > 0) ? bucketCamCount[doorGlassMeshIdx] : 0u;
+        if (doorGlassCount > 0 || particleCount > 0) {
             VkImageMemoryBarrier2 partPre[2] = {
                 makeImageBarrier(taaHistory[taaCurr], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                                  VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
@@ -7253,11 +7273,25 @@ struct VulkanRenderer::Impl {
             vkCmdBeginRendering(cmd, &ri);
 
             setViewportScissor(cmd, W, H);
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeParticles);
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layoutSet0Push, 0, 1, &frame.set0, 0, nullptr);
-            VkDeviceSize pOff = 0;
-            vkCmdBindVertexBuffers(cmd, 0, 1, &frame.particleVB.buffer, &pOff);
-            vkCmdDraw(cmd, 6, particleCount, 0, 0);
+
+            if (doorGlassCount > 0 && pipeDoorGlass != VK_NULL_HANDLE) {
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeDoorGlass);
+                vkCmdBindVertexBuffers(cmd, 0, 1, &vertexBuffer.buffer, &vbOffset);
+                vkCmdBindIndexBuffer(cmd, indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
+                PushDraw dg{};
+                dg.instanceOffset = bucketOffset[doorGlassMeshIdx];
+                vkCmdPushConstants(cmd, layoutSet0Push, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &dg);
+                vkCmdDrawIndexed(cmd, meshSlices[doorGlassMeshIdx].indexCount, doorGlassCount,
+                                 meshSlices[doorGlassMeshIdx].firstIndex, meshSlices[doorGlassMeshIdx].vertexOffset, 0);
+            }
+
+            if (particleCount > 0) {
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeParticles);
+                VkDeviceSize pOff = 0;
+                vkCmdBindVertexBuffers(cmd, 0, 1, &frame.particleVB.buffer, &pOff);
+                vkCmdDraw(cmd, 6, particleCount, 0, 0);
+            }
             vkCmdEndRendering(cmd);
 
             VkImageMemoryBarrier2 partPost[2] = {

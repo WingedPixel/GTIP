@@ -5192,7 +5192,7 @@ void CityWorld::generate(uint32_t seed) {
         const int32_t thisDestructibleIdx = static_cast<int32_t>(m_destructibleBuildings.size());
         m_destructibleBuildings.push_back(db);
 
-        // Register Automatic Bi-Parting Sliding Glass Doors for Stores, Banks, Hotel & Casino, Hospital, Police HQ & School!
+        // Register Automatic Bi-Parting Sliding Glass Doors for ALL Stores, Banks, Towers, Midrises, Warehouses, Landmarks & Homes!
         {
             bool hasAutoDoor = false;
             float extMaxZ = 0.0f, inMaxZ = 0.0f, doorHW = 0.16f, floorTopNorm = 0.0028f, doorTopNorm = 0.32f;
@@ -5249,9 +5249,40 @@ void CityWorld::generate(uint32_t seed) {
                     break;
                 case MeshID::SchoolBuilding:
                     extMaxZ = 0.48f; inMaxZ = 0.454f; doorHW = 0.16f;
-                    floorTopNorm = 0.0075f; doorTopNorm = 0.404f;
+                    floorTopNorm = 0.0075f; doorTopNorm = 0.388f;
                     frameCol = {0.78f, 0.82f, 0.86f}; // Architectural aluminum
                     doorStyle = 4;
+                    hasAutoDoor = true;
+                    break;
+                case MeshID::SkyscraperTower:
+                    fillGroundDoor(0.50f, 0.478f, -0.478f, 0.478f, -0.478f, 0.085f, 0.15f);
+                    frameCol = {0.74f, 0.78f, 0.84f}; // Brushed stainless corporate lobby
+                    doorStyle = 1;
+                    hasAutoDoor = true;
+                    break;
+                case MeshID::SkyscraperGlass:
+                    extMaxZ = 0.486f; inMaxZ = 0.448f; doorHW = 0.15f;
+                    floorTopNorm = 0.0017f; doorTopNorm = 0.0755f;
+                    frameCol = {0.38f, 0.46f, 0.56f}; // Dark anodized titanium curtain-wall
+                    doorStyle = 2;
+                    hasAutoDoor = true;
+                    break;
+                case MeshID::MidriseBuilding:
+                    fillGroundDoor(0.49f, 0.468f, -0.468f, 0.468f, -0.468f, 0.160f, 0.15f);
+                    frameCol = {0.68f, 0.62f, 0.54f}; // Warm anodized bronze commercial storefront
+                    doorStyle = 0;
+                    hasAutoDoor = true;
+                    break;
+                case MeshID::WarehouseBuilding:
+                    fillGroundDoor(0.46f, 0.440f, -0.460f, 0.460f, -0.440f, 0.420f, 0.24f);
+                    frameCol = {0.36f, 0.41f, 0.48f}; // Heavy industrial steel sliding bay doors
+                    doorStyle = 5;
+                    hasAutoDoor = true;
+                    break;
+                case MeshID::VillaBuilding:
+                    fillGroundDoor(0.30f, 0.280f, -0.420f, 0.420f, -0.420f, 0.380f, 0.17f);
+                    frameCol = {0.42f, 0.33f, 0.24f}; // Warm dark-bronze residential glass sliders
+                    doorStyle = 6;
                     hasAutoDoor = true;
                     break;
                 default:
@@ -5270,7 +5301,7 @@ void CityWorld::generate(uint32_t seed) {
                 ad.yaw             = b.yaw;
                 ad.halfWidth       = doorHW * b.w;
                 ad.height          = std::max(2.3f, doorTopY - doorFloorY);
-                ad.thickness       = 0.11f;
+                ad.thickness       = (doorStyle == 5) ? 0.15f : 0.11f;
                 ad.sensorOffsetZ   = (extMaxZ * b.d - localDoorZ) + 0.05f;
                 ad.frameColor      = frameCol;
                 ad.destructibleIdx = thisDestructibleIdx;

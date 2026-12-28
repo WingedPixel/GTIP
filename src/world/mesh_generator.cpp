@@ -7817,31 +7817,30 @@ MeshData buildGraveyardGhost() {
 MeshData buildSlidingDoorPanel() {
     MeshBuilder mb;
     const Vec4 bFrame  = {0.0f, 0.0f, 0.0f, 0.0f}; // Metallic clearcoat frame (tinted per building)
-    const Vec4 bGlass  = {0.0f, 0.0f, 0.0f, 1.0f}; // Glossy dark-tinted architectural glass
     const Vec4 bRubber = {0.0f, 0.0f, 0.0f, 2.0f}; // Matte black neoprene weather seal
     const Vec4 bChrome = {0.0f, 0.0f, 0.0f, 3.0f}; // Brushed chrome push bar & handles
 
     const Vec3 frameCol {0.94f, 0.94f, 0.95f};
-    const Vec3 glassCol {0.86f, 0.95f, 1.00f}; // Shaded dark reflective blue-teal by CarPaint partId=1
     const Vec3 rubberCol{0.06f, 0.065f, 0.07f};
     const Vec3 chromeCol{0.92f, 0.94f, 0.97f};
 
-    // 1. Perimeter anodized metallic frame (bottom kickplate, top header rail, left & right stiles)
-    mb.addBox({-0.490f, 0.014f, -0.44f}, { 0.490f, 0.105f,  0.44f}, frameCol, 1.0f, 0.2f, 0.78f, 0.96f, false, bFrame); // Bottom kickplate
-    mb.addBox({-0.490f, 0.925f, -0.44f}, { 0.490f, 0.992f,  0.44f}, frameCol, 1.0f, 0.2f, 0.88f, 1.00f, true,  bFrame); // Top rail
-    mb.addBox({-0.490f, 0.105f, -0.44f}, {-0.415f, 0.925f,  0.44f}, frameCol, 0.2f, 1.0f, 0.82f, 0.98f, false, bFrame); // Left stile
-    mb.addBox({ 0.415f, 0.105f, -0.44f}, { 0.490f, 0.925f,  0.44f}, frameCol, 0.2f, 1.0f, 0.82f, 0.98f, false, bFrame); // Right stile
+    // 1. Perimeter anodized metallic frame leaving a REAL OPEN WINDOW CUTOUT for translucent glass!
+    mb.addBox({-0.490f, 0.014f, -0.44f}, { 0.490f, 0.110f,  0.44f}, frameCol, 1.0f, 0.2f, 0.78f, 0.96f, false, bFrame); // Bottom kickplate
+    mb.addBox({-0.490f, 0.922f, -0.44f}, { 0.490f, 0.992f,  0.44f}, frameCol, 1.0f, 0.2f, 0.88f, 1.00f, true,  bFrame); // Top rail
+    mb.addBox({-0.490f, 0.110f, -0.44f}, {-0.415f, 0.922f,  0.44f}, frameCol, 0.2f, 1.0f, 0.82f, 0.98f, false, bFrame); // Left stile
+    mb.addBox({ 0.415f, 0.110f, -0.44f}, { 0.490f, 0.922f,  0.44f}, frameCol, 0.2f, 1.0f, 0.82f, 0.98f, false, bFrame); // Right stile
 
-    // 2. Central large tempered storefront safety glass pane (recessed cleanly inside stiles!)
-    mb.addBox({-0.418f, 0.102f, -0.17f}, { 0.418f, 0.928f,  0.17f}, glassCol, 1.0f, 1.0f, 0.94f, 1.00f, false, bGlass);
+    // 2. Recessed glazing gasket channels gripping the glass pane cleanly along the cutout perimeter
+    mb.addBox({-0.422f, 0.106f, -0.22f}, {-0.408f, 0.926f,  0.22f}, rubberCol, 0.1f, 1.0f, 0.74f, 0.90f, false, bRubber);
+    mb.addBox({ 0.408f, 0.106f, -0.22f}, { 0.422f, 0.926f,  0.22f}, rubberCol, 0.1f, 1.0f, 0.74f, 0.90f, false, bRubber);
+    mb.addBox({-0.415f, 0.106f, -0.22f}, { 0.415f, 0.120f,  0.22f}, rubberCol, 1.0f, 0.1f, 0.74f, 0.90f, false, bRubber);
+    mb.addBox({-0.415f, 0.912f, -0.22f}, { 0.415f, 0.926f,  0.22f}, rubberCol, 1.0f, 0.1f, 0.74f, 0.90f, false, bRubber);
 
-    // 3. Sleek mid-height horizontal safety mullion & brushed-chrome push-bars on both front (+Z) & back (-Z) faces
-    mb.addBox({-0.420f, 0.415f, -0.26f}, { 0.420f, 0.452f,  0.26f}, frameCol * 0.92f, 1.0f, 0.1f, 0.84f, 0.96f, false, bFrame);
-    mb.addBox({-0.375f, 0.424f,  0.26f}, { 0.375f, 0.444f,  0.48f}, chromeCol, 1.0f, 0.1f, 0.92f, 1.00f, false, bChrome);
-    mb.addBox({-0.375f, 0.424f, -0.48f}, { 0.375f, 0.444f, -0.26f}, chromeCol, 1.0f, 0.1f, 0.92f, 1.00f, false, bChrome);
-    // Subtle frosted-chrome eye-level architectural safety decal stripe across the glass
-    mb.addBox({-0.414f, 0.545f, -0.20f}, { 0.414f, 0.562f,  0.20f}, chromeCol * 0.88f, 1.0f, 0.05f, 0.92f, 0.98f, false, bChrome);
-    // Top roller hanger carriage bar
+    // 3. Sleek mid-height horizontal safety mullion & dual-sided brushed-chrome tubular push-bars
+    mb.addBox({-0.415f, 0.405f, -0.28f}, { 0.415f, 0.442f,  0.28f}, frameCol * 0.92f, 1.0f, 0.1f, 0.84f, 0.96f, false, bFrame);
+    mb.addBox({-0.370f, 0.414f,  0.28f}, { 0.370f, 0.434f,  0.48f}, chromeCol, 1.0f, 0.1f, 0.92f, 1.00f, false, bChrome);
+    mb.addBox({-0.370f, 0.414f, -0.48f}, { 0.370f, 0.434f, -0.28f}, chromeCol, 1.0f, 0.1f, 0.92f, 1.00f, false, bChrome);
+    // Top roller hanger carriage bar gliding inside overhead track
     mb.addBox({-0.460f, 0.988f, -0.34f}, { 0.460f, 1.000f,  0.34f}, chromeCol * 0.85f, 1.0f, 0.1f, 0.84f, 0.94f, true,  bChrome);
 
     // 4. Matte-black neoprene rubber weather-strip gaskets on vertical meeting edges & bottom floor sweep
@@ -7849,6 +7848,28 @@ MeshData buildSlidingDoorPanel() {
     mb.addBox({ 0.488f, 0.014f, -0.36f}, { 0.500f, 0.992f,  0.36f}, rubberCol, 0.1f, 1.0f, 0.72f, 0.88f, false, bRubber);
     mb.addBox({-0.496f, 0.000f, -0.32f}, { 0.496f, 0.016f,  0.32f}, rubberCol, 1.0f, 0.1f, 0.68f, 0.82f, false, bRubber);
 
+    return std::move(mb.data);
+}
+
+// ============================================================================
+// 11e. Translucent Tempered Architectural Glass Pane for Automatic Sliding Doors
+//      Rendered in a dedicated alpha-blended post-TAA forward pass so you see
+//      right through closed doors into lit interiors with Fresnel sky & sun glints!
+// ============================================================================
+MeshData buildSlidingDoorGlass() {
+    MeshBuilder mb;
+    const Vec3 tint{0.84f, 0.95f, 1.00f};
+    // Thin double-faced tempered glass pane filling the exact open cutout of buildSlidingDoorPanel()
+    // UV spans [0..1] across glass width & height so door_glass.frag renders eye-level safety decals & warehouse bay steel!
+    const float x0 = -0.415f, x1 = 0.415f;
+    const float y0 =  0.112f, y1 = 0.920f;
+    const float zF =  0.045f, zB = -0.045f;
+    mb.addQuad({x0, y0, zF}, {x1, y0, zF}, {x1, y1, zF}, {x0, y1, zF},
+               {0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f},
+               tint, 1.0f, 1.0f, 1.0f, 1.0f, {0.0f, 0.0f, 1.0f});
+    mb.addQuad({x1, y0, zB}, {x0, y0, zB}, {x0, y1, zB}, {x1, y1, zB},
+               {0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f},
+               tint, 1.0f, 1.0f, 1.0f, 1.0f, {0.0f, 0.0f, -1.0f});
     return std::move(mb.data);
 }
 
@@ -7976,6 +7997,7 @@ std::vector<MeshData> MeshGenerator::generateAllMeshes() {
     meshes[size_t(MeshID::CaveBat)]              = buildCaveBat();
     meshes[size_t(MeshID::GraveyardGhost)]       = buildGraveyardGhost();
     meshes[size_t(MeshID::SlidingDoorPanel)]     = buildSlidingDoorPanel();
+    meshes[size_t(MeshID::SlidingDoorGlass)]     = buildSlidingDoorGlass();
     meshes[size_t(MeshID::CliffBoulder)]         = buildRubbleChunk();
     meshes[size_t(MeshID::CliffDebrisCluster)]   = buildRubbleChunk();
     meshes[size_t(MeshID::DinoTRex)]             = buildAnimalElephant();

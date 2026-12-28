@@ -2997,6 +2997,52 @@ Fixed the inverted left/right steering when riding animals and dinosaurs (**Gira
 
 ---
 
+### Prompt #87 — Automatic Bi-Parting Translucent Sliding Glass & Industrial Bay Doors Across All Stores & Buildings
+- **Timestamp (Start)**: `2026-12-28T10:18:59-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-28T11:03:00-05:00`
+- **Duration**: `~44m 01s` (Expanded automatic bi-parting sliding doors from 20 landmarks to all 216 walk-in buildings across the city including Stores, Banks, Hotel & Casino, Hospital, Police HQ, School, Downtown Skyscrapers, Glass Towers, Midrises, Warehouses & Residential Villas; added true alpha-blended Fresnel translucent glass shader & post-TAA `pipeDoorGlass` forward pass + industrial corrugated-steel warehouse freight doors with vehicle-radar triggering; rebuilt 51 shaders & Release x64 `GTIP.exe`, visually verified live close-ups, and passed 6/6 headless Vulkan 1.4 validation scenarios)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `52 chars` / `9 words` (`~13 est. input tokens`)
+
+#### Exact Prompt
+```text
+add automatic sliding doors to stores and other buildings
+```
+
+#### Assistant Response
+```text
+Expanded automatic bi-parting sliding doors across **all 216 walk-in stores and buildings** in the city (up from 20) and upgraded them to **genuinely translucent tempered architectural glass** with Fresnel reflections and heavy-duty industrial warehouse freight bay doors. Rebuilt all 51 shaders + Release x64 `GTIP.exe` (`0` warnings, `0` errors), visually verified close-up renders across landmarks, stores, skyscrapers, and warehouses, and passed **6/6 headless Vulkan 1.4 validation scenarios** (`ValErrors=0`, `ValWarnings=0`).
+
+### 1. City-Wide Automatic Sliding Doors (`src/world/city.h`, `src/world/city.cpp`, `src/main.cpp`)
+- Registered **216 automatic bi-parting sliding doors** across every walk-in building class in GTIP with exact doorway alignment and style-matched anodized frames:
+  - **Stores & Banks**: `CornerStore`, `JewelryStore`, `BankBuilding`, and all 4 `EnterableHall` vaults.
+  - **Landmarks**: `HotelCasino` (Art-Deco gold), `Hospital` (clinical ER teal-chrome), `PoliceStation` (brushed precinct steel), and `SchoolBuilding` (tightened ceiling clearance to `0.388`).
+  - **All Other City Buildings (New)**:
+    - `SkyscraperTower` — grand brushed-stainless corporate lobby sliding glass doors.
+    - `SkyscraperGlass` — dark-anodized titanium curtain-wall vestibule sliding glass doors.
+    - `MidriseBuilding` — warm bronze commercial storefront sliding glass doors.
+    - `WarehouseBuilding` — wide industrial steel & vision-glass bi-parting freight bay doors (`style = 5`).
+    - `VillaBuilding` — warm dark-bronze residential glass sliding entry doors (`style = 6`) with low-profile porch sensors.
+- Logged total registered automatic sliding doors at startup in `src/main.cpp`.
+
+### 2. True See-Through Tempered Glass & Warehouse Freight Bay Pipeline (`src/core/types.h`, `src/world/mesh_generator.cpp`, `shaders/door_glass.vert`, `shaders/door_glass.frag`, `src/renderer/vulkan_renderer.cpp`)
+- Rebuilt `buildSlidingDoorPanel()` with a real open window cutout, glazing gaskets, dual-sided brushed-chrome tubular push-bars, neoprene meeting-edge seals, and overhead roller carriage bar.
+- Added `MeshID::SlidingDoorGlass` (`buildSlidingDoorGlass()`) and a dedicated post-TAA alpha-blended Vulkan 1.4 pipeline (`pipeDoorGlass` using `shaders/door_glass.vert` + `shaders/door_glass.frag`) rendered against scene depth with zero TAA ghosting:
+  - Commercial, civic, tower, and home doors render crystal-clear tempered glass with Schlick Fresnel sky/horizon reflections, GGX sun specular glints, subtle edge bevels, and frosted eye-level safety stripes so lit store counters, casino floors, and lobbies shine straight through closed doors.
+  - Industrial warehouse bay doors (`style = 5`) render ribbed corrugated steel lower panels with diagonal yellow/black safety-hazard kickplates and clear upper vision-glass strips.
+
+### 3. Motion Triggers, Vehicle Bay Radar & Architectural Hardware (`src/game/game_world.cpp`)
+- Upgraded `GameWorld::updateAutomaticDoors`: faster commercial motor response (`3.1×` open speed), pedestrian & mounted-animal detection, **vehicle/truck radar triggering (`8.8–10.5m`)** on Warehouse freight bay doors so you can drive straight into warehouses, and house pet sensing at store/villa doors.
+- Added overhead sliding-track transom header bars, flush brushed-metal threshold sill rails, and style-matched overhead infrared sensor pods (safety-yellow on warehouses, low-profile bronze on villas) with live amber/green status LEDs; all parts clear cleanly when a building is destroyed.
+
+### 4. Build, Visual Verification & Vulkan 1.4 Validation
+- Compiled all 51 shaders + Release x64 `GTIP.exe` (`0` warnings, `0` errors).
+- Visually verified close-up live renders (`build/validation/doors_v2_hotel.png` `125 FPS`, `doors_v2_pier_market.png` `100 FPS`, `doors_v2_warehouse.png` `93 FPS`).
+- Passed **6/6 headless Vulkan 1.4 validation scenarios** (`city_clear` `152.6 FPS`, `ocean_waves` `213.5 FPS`, `rainy_city` `130.0 FPS`, `wire_overlay` `187.9 FPS`, `rvt_pages` `149.5 FPS`, `debug_dropdown` `146.1 FPS`; **`ValErrors=0`**, **`ValWarnings=0`**).
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

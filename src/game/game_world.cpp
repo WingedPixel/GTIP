@@ -7018,7 +7018,7 @@ void GameWorld::updateAutomaticDoors(float dt) {
 
     const bool playerOnFootOrMount = (m_activeVehicleIdx < 0);
     const float playerSpeedXZ = std::sqrt(m_playerVel.x * m_playerVel.x + m_playerVel.z * m_playerVel.z);
-    const float playerTriggerZ = (playerSpeedXZ > 5.0f) ? 6.0f : 4.8f;
+    const float playerTriggerZ = (playerSpeedXZ > 5.0f) ? 6.4f : 5.0f;
 
     for (size_t i = 0; i < doors.size(); ++i) {
         const auto& door = doors[i];
@@ -7050,15 +7050,46 @@ void GameWorld::updateAutomaticDoors(float dt) {
         };
 
         bool triggered = false;
-        if (playerOnFootOrMount && inSensorZone(m_playerPos, 2.1f, playerTriggerZ, door.height + 1.2f)) {
+        if (playerOnFootOrMount && inSensorZone(m_playerPos, 2.2f, playerTriggerZ, door.height + 1.2f)) {
             triggered = true;
+        }
+
+        // Warehouse freight bay doors (style == 5) also detect approaching ground vehicles/trucks!
+        if (!triggered && door.style == 5) {
+            if (!playerOnFootOrMount && m_activeVehicleIdx >= 0 &&
+                static_cast<size_t>(m_activeVehicleIdx) < m_vehicles.size()) {
+                const auto& pv = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
+                if (!pv.wrecked && !pv.isBoat && !pv.isJet && !pv.isHeli && !pv.isDragon &&
+                    inSensorZone(pv.pos, 2.4f, 10.5f, door.height + 2.5f)) {
+                    triggered = true;
+                }
+            }
+            if (!triggered) {
+                for (const auto& v : m_vehicles) {
+                    if (v.wrecked || v.isBoat || v.isJet || v.isHeli || v.isDragon) continue;
+                    if (inSensorZone(v.pos, 1.8f, 8.8f, door.height + 2.0f)) {
+                        triggered = true;
+                        break;
+                    }
+                }
+            }
         }
 
         if (!triggered) {
             // m_peds contains all civilians, guards, casino guests, school kids & police officers!
             for (const auto& p : m_peds) {
                 if (!p.alive || p.inAmbulance) continue;
-                if (inSensorZone(p.pos, 1.15f, 3.4f, door.height + 0.8f)) {
+                if (inSensorZone(p.pos, 1.25f, 3.6f, door.height + 0.8f)) {
+                    triggered = true;
+                    break;
+                }
+            }
+        }
+
+        if (!triggered && (door.style == 0 || door.style == 6)) {
+            for (const auto& a : m_animals) {
+                if (!a.isPet) continue;
+                if (inSensorZone(a.pos, 0.9f, 2.5f, door.height)) {
                     triggered = true;
                     break;
                 }
@@ -7072,21 +7103,21 @@ void GameWorld::updateAutomaticDoors(float dt) {
                 st.soundCooldown = 0.75f;
             }
             st.sensorActive = true;
-            st.holdTimer = 1.35f;
-            st.openAmount = std::min(1.0f, st.openAmount + dt * 2.65f);
+            st.holdTimer = (door.style == 5) ? 2.10f : 1.50f;
+            st.openAmount = std::min(1.0f, st.openAmount + dt * 3.10f);
         } else {
             st.sensorActive = false;
             if (st.holdTimer > 0.0f) {
                 st.holdTimer = std::max(0.0f, st.holdTimer - dt);
                 if (st.openAmount > 0.05f && st.openAmount < 1.0f) {
-                    st.openAmount = std::min(1.0f, st.openAmount + dt * 2.65f);
+                    st.openAmount = std::min(1.0f, st.openAmount + dt * 3.10f);
                 }
             } else {
                 if (st.openAmount > 0.88f && st.soundCooldown <= 0.0f && playerDistSq < 16.0f * 16.0f) {
                     if (m_audio) m_audio->playSlidingDoor(false);
                     st.soundCooldown = 0.75f;
                 }
-                st.openAmount = std::max(0.0f, st.openAmount - dt * 1.45f);
+                st.openAmount = std::max(0.0f, st.openAmount - dt * 1.50f);
             }
         }
     }
@@ -12222,7 +12253,8 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                 m_dynamicInstances.push_back(cab);
             }
         }
-        // Render Automatic Bi-Parting Sliding Glass Doors + Overhead Infrared Motion Sensors (Stores, Banks, Hotel, Hospital, Police, School!)
+        // Render Automatic Bi-Parting Translucent Glass Sliding Doors + Overhead Tracks + Motion Sensors
+        // across ALL Stores, Banks, Towers, Midrises, Warehouses, Landmarks & Homes!
         {
             const auto& doors = m_city->automaticDoors();
             const auto& destr = m_city->destructibleBuildings();
@@ -12233,7 +12265,8 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                     destr[static_cast<size_t>(door.destructibleIdx)].state != 0) {
                     continue;
                 }
-                if (distanceSqXZ(door.center, m_camera.position) > 190.0f * 190.0f) continue;
+                const float camDistSq = distanceSqXZ(door.center, m_camera.position);
+                if (camDistSq > 190.0f * 190.0f) continue;
 
                 const auto& st = m_doorStates[di];
                 const float e     = st.openAmount * st.openAmount * (3.0f - 2.0f * st.openAmount);
@@ -12248,27 +12281,81 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                 const float prevSlideOff = door.halfWidth * (0.50f + 0.86f * prevE);
                 const Vec3 leafScale{door.halfWidth + 0.02f, door.height, door.thickness};
 
-                // Left & Right bi-parting tempered-glass sliding leaves retracting smoothly into flanking wall pockets
+                // Glass tint by architectural style (warm bronze for villas/hotels, clinical blue-teal for hospital, crisp clear-blue for stores/towers)
+                Vec3 glassTint{0.82f, 0.94f, 1.00f};
+                if (door.style == 2)      glassTint = {0.90f, 0.92f, 0.98f};
+                else if (door.style == 3) glassTint = {0.76f, 0.96f, 0.98f};
+                else if (door.style == 6) glassTint = {0.94f, 0.92f, 0.88f};
+
+                // Left & Right bi-parting anodized frames + genuine translucent tempered glass panes
                 for (float side : {-1.0f, 1.0f}) {
+                    const Mat4 leafM     = Mat4::trsYaw(door.center + rightDir * (side * slideOff),     door.yaw, leafScale);
+                    const Mat4 prevLeafM = Mat4::trsYaw(door.center + rightDir * (side * prevSlideOff), door.yaw, leafScale);
+
                     RenderInstance leaf{};
                     leaf.mesh       = MeshID::SlidingDoorPanel;
-                    leaf.model      = Mat4::trsYaw(door.center + rightDir * (side * slideOff),     door.yaw, leafScale);
-                    leaf.prevModel  = Mat4::trsYaw(door.center + rightDir * (side * prevSlideOff), door.yaw, leafScale);
+                    leaf.model      = leafM;
+                    leaf.prevModel  = prevLeafM;
                     leaf.albedoTint = {door.frameColor.x, door.frameColor.y, door.frameColor.z, -1.0f};
                     leaf.pbrParams  = {0.16f, 0.78f, 0.0f, static_cast<float>(MaterialType::CarPaint)};
                     leaf.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
                     leaf.prevAnimParams = leaf.animParams;
-                    leaf.castShadow = true;
+                    leaf.castShadow = (camDistSq < 75.0f * 75.0f);
                     m_dynamicInstances.push_back(leaf);
+
+                    // Matching translucent tempered glass pane (or corrugated steel + upper vision glass on Warehouse bays!)
+                    RenderInstance glass{};
+                    glass.mesh       = MeshID::SlidingDoorGlass;
+                    glass.model      = leafM;
+                    glass.prevModel  = prevLeafM;
+                    glass.albedoTint = {glassTint.x, glassTint.y, glassTint.z, 1.0f};
+                    glass.pbrParams  = {0.06f, 0.0f, (door.style == 5) ? 1.0f : 0.0f, 0.0f};
+                    glass.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
+                    glass.prevAnimParams = glass.animParams;
+                    glass.castShadow = false;
+                    m_dynamicInstances.push_back(glass);
                 }
 
-                // Overhead commercial infrared motion-sensor pod & live status LED mounted on the exterior lintel
+                // Overhead anodized sliding-door transom track header bar
+                if (camDistSq < 120.0f * 120.0f) {
+                    RenderInstance track{};
+                    track.mesh       = MeshID::CrateProp;
+                    track.model      = Mat4::trsYaw(door.center + Vec3{0.0f, door.height - 0.03f, 0.0f}, door.yaw,
+                                                    {door.halfWidth * 2.04f, 0.13f, door.thickness + 0.08f});
+                    track.prevModel  = track.model;
+                    track.albedoTint = {door.frameColor.x * 0.75f, door.frameColor.y * 0.75f, door.frameColor.z * 0.75f, -1.0f};
+                    track.pbrParams  = {0.26f, 0.72f, 0.0f, static_cast<float>(MaterialType::WoodMetal)};
+                    track.prevAnimParams = track.animParams;
+                    track.castShadow = false;
+                    m_dynamicInstances.push_back(track);
+
+                    // Flush brushed-metal bottom sliding-door guide threshold sill track
+                    if (camDistSq < 85.0f * 85.0f) {
+                        RenderInstance sill{};
+                        sill.mesh       = MeshID::SidewalkBlock;
+                        sill.model      = Mat4::trsYaw(door.center + Vec3{0.0f, 0.008f, 0.0f},
+                                                       door.yaw, {door.halfWidth * 2.02f, 0.018f, door.thickness + 0.06f});
+                        sill.prevModel  = sill.model;
+                        sill.albedoTint = {0.72f, 0.75f, 0.78f, -1.0f};
+                        sill.pbrParams  = {0.34f, 0.76f, 0.0f, static_cast<float>(MaterialType::ChromeMetal)};
+                        sill.prevAnimParams = sill.animParams;
+                        sill.castShadow = false;
+                        m_dynamicInstances.push_back(sill);
+                    }
+                }
+
+                // Overhead infrared motion-sensor pod & live status LED mounted on the exterior lintel
                 const Vec3 sensorPos = door.center + outDir * door.sensorOffsetZ + Vec3{0.0f, door.height + 0.02f, 0.0f};
+                const bool isResidential = (door.style == 6);
+                const bool isWarehouse   = (door.style == 5);
                 RenderInstance pod{};
                 pod.mesh       = MeshID::CrateProp;
-                pod.model      = Mat4::trsYaw(sensorPos, door.yaw, {0.62f, 0.13f, 0.12f});
+                pod.model      = Mat4::trsYaw(sensorPos, door.yaw,
+                                              isResidential ? Vec3{0.34f, 0.07f, 0.07f}
+                                                            : (isWarehouse ? Vec3{0.82f, 0.18f, 0.15f} : Vec3{0.62f, 0.13f, 0.12f}));
                 pod.prevModel  = pod.model;
-                pod.albedoTint = {0.10f, 0.11f, 0.13f, -1.0f};
+                pod.albedoTint = isWarehouse ? Vec4{0.92f, 0.72f, 0.12f, -1.0f}
+                               : (isResidential ? Vec4{0.32f, 0.25f, 0.18f, -1.0f} : Vec4{0.10f, 0.11f, 0.13f, -1.0f});
                 pod.pbrParams  = {0.36f, 0.55f, 0.0f, static_cast<float>(MaterialType::WoodMetal)};
                 pod.prevAnimParams = pod.animParams;
                 pod.castShadow = false;
@@ -12277,7 +12364,8 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                 const bool activeLed = (st.sensorActive || st.openAmount > 0.15f);
                 RenderInstance led{};
                 led.mesh       = MeshID::SidewalkBlock;
-                led.model      = Mat4::trsYaw(sensorPos + Vec3{0.0f, 0.048f, 0.0f} + outDir * 0.065f, door.yaw, {0.11f, 0.036f, 0.025f});
+                led.model      = Mat4::trsYaw(sensorPos + Vec3{0.0f, isResidential ? 0.024f : 0.048f, 0.0f} + outDir * (isResidential ? 0.04f : 0.075f),
+                                              door.yaw, isResidential ? Vec3{0.07f, 0.024f, 0.018f} : Vec3{0.12f, 0.038f, 0.026f});
                 led.prevModel  = led.model;
                 led.albedoTint = activeLed ? Vec4{0.14f, 1.00f, 0.38f, -1.0f} : Vec4{1.00f, 0.56f, 0.14f, -1.0f};
                 led.pbrParams  = {0.15f, 0.0f, activeLed ? 4.2f : 1.6f, static_cast<float>(MaterialType::EmissiveNeon)};

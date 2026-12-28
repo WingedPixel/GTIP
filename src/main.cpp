@@ -1224,7 +1224,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR /*lp
     city.generate(2026);
     logApp("City generated: " + std::to_string(city.staticInstances().size()) + " static instances, " +
            std::to_string(city.roadNodes().size()) + " road nodes, " +
-           std::to_string(city.dockSpawns().size()) + " harbor docks.");
+           std::to_string(city.dockSpawns().size()) + " harbor docks, " +
+           std::to_string(city.automaticDoors().size()) + " automatic sliding doors.");
 
     gtip::AudioEngine audio;
     const bool audioOk = (!headless) && audio.init();
