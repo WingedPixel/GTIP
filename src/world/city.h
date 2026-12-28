@@ -577,6 +577,12 @@ private:
     std::vector<std::vector<uint32_t>> m_lampGrid;      // 16x16 grid over m_streetLamps
     std::vector<std::vector<uint32_t>> m_signalGrid;    // 16x16 grid over m_trafficSignals
     std::vector<AABB> m_pierBoxes;                      // Dedicated small list of pier AABBs
+    struct ExtraPierRect {
+        float minX = 0.0f, maxX = 0.0f, minZ = 0.0f, maxZ = 0.0f;
+        float deckY = 2.6f, startY = 3.8f, rampLen = 8.0f;
+    };
+    std::vector<ExtraPierRect> m_extraPiers;
+    bool sampleExtraPier(float x, float z, float* outHeight = nullptr) const;
 
     mutable std::vector<uint32_t> m_dirtyStaticInstances;
     mutable std::vector<uint8_t>  m_dirtyStaticFlags;

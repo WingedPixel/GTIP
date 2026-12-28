@@ -796,7 +796,8 @@ bool meshIdFromName(const std::string& rawName, MeshID& outId) {
         {"dragonbody", MeshID::DragonBody}, {"dragonwingl", MeshID::DragonWingL},
         {"dragonwingr", MeshID::DragonWingR}, {"fireball", MeshID::Fireball},
         {"cavebat", MeshID::CaveBat}, {"graveyardghost", MeshID::GraveyardGhost},
-        {"slidingdoorpanel", MeshID::SlidingDoorPanel}
+        {"slidingdoorpanel", MeshID::SlidingDoorPanel},
+        {"cliffboulder", MeshID::CliffBoulder}, {"cliffdebriscluster", MeshID::CliffDebrisCluster}
     };
     auto it = kNames.find(key);
     if (it == kNames.end()) return false;

@@ -2810,6 +2810,44 @@ Upgraded all **15 game animals** with properly sculpted, multi-part, 4-angle-ver
 
 ---
 
+### Prompt #82 — Natural Curved Island Shoreline, Buried Beach Dock & Sea Cave Cleanup, and Blender PBR Cliff-Base Rock Debris
+- **Timestamp (Start)**: `2026-12-27T22:26:28-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-27T22:53:00-05:00`
+- **Duration**: `~26m 32s` (Replaced boxy rectangular landmass/harbor SDF with natural curved superellipse + multi-octave coves/headlands coastline & rounded/flared harbor channels; eliminated buried Sunset Pier under the beach dune with a carved boardwalk approach + walkable 46m elevated Sunset Ocean Pier; tucked Sea Caves deep into curved coastal cliffs so zero rectangular cave shells peek out; sculpted & 4-angle EEVEE verified 2 Blender 5.3.1 Full-PBR cliff rock debris assets with packed `.blend` sources; implemented two-zone slope-driven coastal & inland cliff-base talus scatter; rebuilt Release x64 with 0 warnings/errors, visually verified aerial/pier/cliff captures, passed 6/6 headless Vulkan 1.4 validation scenarios, logged in `PROMPT.md`, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `180 chars` / `33 words` (`~45 est. input tokens`)
+
+#### Exact Prompt
+```text
+clean up the terrain, there are docks under the beach and other hidden geometry. also the general city outline is too boxy, make the shoreline more natural and curved.  add some rock debris at the bottom of the cliffs.
+```
+
+#### Assistant Response
+```text
+Cleaned up the buried beach/cliff geometry, reshaped the island into a natural curved coastline, and added Blender-sculpted PBR rock boulders and talus debris along the bases of coastal and inland cliffs. Rebuilt Release x64 `GTIP.exe` (`0` warnings, `0` errors), visually verified the curved aerial coastline, Sunset Ocean Pier, and South Beach cliffs/Sea Caves, passed **6/6 headless Vulkan 1.4 validation scenarios** (`ValErrors=0`, `ValWarnings=0`), logged in `PROMPT.md`, and pushed to `origin main`.
+
+### 1. Natural Curved Island Outline & Coastal Biome (`src/world/city.cpp`)
+- **Organic Curved Coastline (`evaluateSolidLandSignedDist`)**: Replaced the boxy rectangular island SDF with a smooth rounded superellipse (`p = 3.35`) modulated by multi-octave sinusoidal coves, promontories, and curving capes around the entire island perimeter.
+- **Rounded Harbor Bay & Flared Shipping Strait**: Added `24m` rounded inner fillets to Harbor Bay, a gently flared crescent harbor mouth south of `z = 415`, and a softly curving/flaring East Shipping Strait east of `x = 455`.
+- **Shoreline-Hugging Beach Sand (`buildBaseHeightmap`)**: Replaced axis-aligned sand bounds with SDF-driven beach sand (`sd < 34 + sandVar`) so beaches follow every curved headland and cove seamlessly.
+
+### 2. Eliminated Buried Beach Docks & Hidden Cliff Geometry (`src/world/city.h`, `src/world/city.cpp`)
+- **Fixed Buried Sunset Beach Pier**: Removed the old buried dock segment trapped inside the sand dune at `x = -256` south of the Amusement Park and replaced it with a carved beach boardwalk approach leading smoothly onto a walkable, elevated **Sunset Ocean Pier** extending `46m` out over the open ocean (`m_extraPiers` integrated with `isWater`, `getGroundHeight`, `getGroundNormal`, and `sampleSupportSurface`).
+- **Tucked Sea Caves Cleanly Into Cliffs**: Aligned all 4 coastal Sea Caves to the local curved shoreline tangent (`sc.yaw`), tucked their chambers deeper into the bluffs (`caveCz = zShore - 27.5`), and limited terrain carving to a small front sandy threshold apron so zero flat rectangular cave walls poke out of the cliff face.
+- **Dynamic Curved-Shore Alignment**: Updated the Sunset Tiki Beach Bar, Coral Reefs, and Beach Umbrellas to dynamically scan and hug the new curved shoreline.
+
+### 3. Blender PBR Cliff-Base Rock Debris & Talus Scatter (`tools/blender/build_cliff_rocks.py`, `assets/models/`, `src/world/city.cpp`)
+- **Blender 5.3.1 Full-PBR Rock Assets**: Built `tools/blender/build_cliff_rocks.py` with a dedicated `1024×1024` stratified coastal granite/limestone PBR atlas (Albedo, ORM, Sobel Normal) and exported `assets/models/cliff_boulder.glb` + `assets/models/cliff_debris_cluster.glb` alongside packed `.blend` sources (`assets/models/source/cliff_boulder.blend`, `cliff_debris_cluster.blend`), verified via 4-angle EEVEE sheets and wired to `MeshID::CliffBoulder` & `MeshID::CliffDebrisCluster`.
+- **Two-Zone Cliff-Base Talus Placement (Phase 6D2b)**: Added automatic slope-driven coastal (`South Beach`, `Sunset Coast`, `West Coast`, `East Headlands`) and inland (`Zoo cliff`, `Residential Hills`, `Forest ridges`) cliff-base boulder & talus scatter, plus dedicated rock framing at the toes of all 4 Sea Caves, the steep bluff directly behind Sunset Tiki Beach Bar, and rip-rap revetment boulders flanking the Sunset Pier approach wing walls.
+
+### 4. Build, Visual Verification & Vulkan 1.4 Validation
+- Compiled all 47 shaders + Release x64 `GTIP.exe` (`0` warnings, `0` errors); confirmed all **47/47** Blender `.glb` assets loaded cleanly (`1024×1024×47`, 11 mips, 16× AF).
+- Visually verified `build/validation/aerial_after.png`, `build/validation/sunset_pier_after.png`, and `build/validation/south_cliffs_after.png` (`97.6–135.1 FPS` on RTX 3060).
+- Passed **6/6 headless Vulkan 1.4 validation scenarios** (`city_clear` `148.4 FPS`, `ocean_waves` `198.9 FPS`, `rainy_city` `122.1 FPS`, `wire_overlay` `176.7 FPS`, `rvt_pages` `132.4 FPS`, `debug_dropdown` `128.1 FPS`; **`ValErrors=0`**, **`ValWarnings=0`**).
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

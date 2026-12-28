@@ -216,48 +216,71 @@ inline bool pointOnPier(float x, float z, float* outHeight = nullptr) {
     return false;
 }
 
+inline float sminPoly(float a, float b, float k) {
+    float h = clampf(0.5f + 0.5f * (b - a) / std::max(k, 1e-4f), 0.0f, 1.0f);
+    return lerpf(b, a, h) - k * h * (1.0f - h);
+}
+
+inline float smaxPoly(float a, float b, float k) {
+    return -sminPoly(-a, -b, k);
+}
+
 inline float evaluateSolidLandSignedDist(float x, float z) {
-    float coastWave = std::sin(x * 0.011f) * 14.0f + std::cos(z * 0.013f) * 14.0f
-                    + std::sin((x + z) * 0.007f) * 10.0f;
+    // 1. Natural Curved Organic Coastal Island Envelope (rounded superellipse + sweeping headlands & sandy coves!)
+    //    Eliminates boxy 90-degree square island corners while keeping all districts, winding roads,
+    //    Amusement Park, School, Zoo, Forest & Graveyard safely inland on dry ground!
+    constexpr float cx = 0.0f;
+    constexpr float cz = -35.0f;
+    constexpr float rx = 742.0f;
+    constexpr float rz = 708.0f;
+    constexpr float p  = 3.35f;
 
-    float halfX = 720.0f + coastWave * 0.60f;
-    float minZ  = -740.0f - coastWave * 0.60f;
-    float maxZ  = 640.0f + coastWave * 0.50f;
+    const float dx = x - cx;
+    const float dz = z - cz;
+    const float nx = std::abs(dx) / rx;
+    const float nz = std::abs(dz) / rz;
+    const float normP = std::pow(std::pow(nx, p) + std::pow(nz, p), 1.0f / p);
 
-    float dWest  = x + halfX;
-    float dEast  = halfX - x;
-    float dNorth = z - minZ;
-    float dSouth = maxZ - z;
+    const float ang = std::atan2(dz, dx);
+    // Multi-frequency sweeping coastal bays, peninsulas, coves & rocky promontories
+    const float bayMod = std::sin(ang * 3.0f + 0.62f) * 32.0f
+                       + std::cos(ang * 5.0f - 0.88f) * 22.0f
+                       + std::sin(ang * 8.0f + 1.35f) * 13.0f
+                       + std::cos(ang * 13.0f + 0.25f) * 6.0f;
+    const float shoreNoise = std::sin(x * 0.013f + z * 0.008f) * 13.0f
+                           + std::cos(x * 0.009f - z * 0.014f) * 11.0f
+                           + std::sin((x - z) * 0.022f) * 4.5f;
 
-    float outerDist = std::min(std::min(dWest, dEast), std::min(dNorth, dSouth));
+    float outerDist = (1.0f - normP) * 685.0f + bayMod + shoreNoise;
 
-    float bayX = std::min(x - (-112.0f), 188.0f - x);
-    float bayZ = z - 182.0f;
-    float inBay = std::min(bayX, bayZ);
+    // 2. Naturally Curved Harbor Bay (crisp straight concrete quay right where the 6 working piers attach,
+    //    smoothly rounded inner harbor corners, and a gently flaring crescent harbor entrance south of z=415!)
+    const float mouthFlare = smoothstep(415.0f, 640.0f, z);
+    const float bayWaveW   = std::sin(z * 0.018f + 0.6f) * 9.0f * smoothstep(405.0f, 520.0f, z);
+    const float bayWaveE   = std::cos(z * 0.016f - 0.4f) * 10.0f * smoothstep(355.0f, 510.0f, z);
+    const float bayMinX    = -112.0f - mouthFlare * 26.0f + bayWaveW;
+    const float bayMaxX    =  188.0f + mouthFlare * 28.0f + bayWaveE;
+    const float bayMinZ    =  182.0f;
 
-    float chanX = x - 180.0f;
-    float chanZ = std::min(z - 234.0f, 342.0f - z);
-    float inChannel = std::min(chanX, chanZ);
+    // Smoothly rounded inner Harbor Bay SDF (24m corner fillets eliminate harsh 90-degree box cutouts!)
+    const float inBayX = std::min(x - bayMinX, bayMaxX - x);
+    const float inBayZ = z - bayMinZ;
+    const float inBay  = sminPoly(inBayX, inBayZ, 24.0f);
 
-    float carvedWater = std::max(inBay, inChannel);
-    if (carvedWater > 0.0f) {
-        return std::min(outerDist, -carvedWater);
-    }
+    // 3. East Shipping Strait (straight & clean under Twin Arch Bridges x in [245..465],
+    //    gently curving & widening into a natural coastal strait east of x > 465!)
+    const float eastFlare  = smoothstep(455.0f, 690.0f, x);
+    const float chanCurve  = std::sin((x - 455.0f) * 0.014f) * 14.0f * eastFlare;
+    const float chanMinZ   = 234.0f - eastFlare * 22.0f + chanCurve;
+    const float chanMaxZ   = 342.0f + eastFlare * 24.0f + chanCurve;
+    const float inChanX    = x - 180.0f;
+    const float inChanZ    = std::min(z - chanMinZ, chanMaxZ - z);
+    const float inChannel  = sminPoly(inChanX, inChanZ, 20.0f);
 
-    float distToBayEdge = 1e6f;
-    if (bayX > -120.0f && bayZ > -120.0f) {
-        float dx = std::max(0.0f, -bayX);
-        float dz = std::max(0.0f, -bayZ);
-        distToBayEdge = std::sqrt(dx * dx + dz * dz);
-    }
-    float distToChanEdge = 1e6f;
-    if (chanX > -120.0f && chanZ > -120.0f) {
-        float dx = std::max(0.0f, -chanX);
-        float dz = std::max(0.0f, -chanZ);
-        distToChanEdge = std::sqrt(dx * dx + dz * dz);
-    }
+    // Smooth union of Harbor Bay and East Shipping Strait (18m rounded channel mouth!)
+    const float carvedWater = smaxPoly(inBay, inChannel, 18.0f);
 
-    return std::min(outerDist, std::min(distToBayEdge, distToChanEdge));
+    return std::min(outerDist, -carvedWater);
 }
 
 struct Rng {
@@ -442,14 +465,27 @@ float CityWorld::sampleHeightGridBilinear(const std::vector<float>& grid, float 
     return lerpf(lerpf(h00, h10, tx), lerpf(h01, h11, tx), tz);
 }
 
+bool CityWorld::sampleExtraPier(float x, float z, float* outHeight) const {
+    for (const auto& ep : m_extraPiers) {
+        if (x >= ep.minX && x <= ep.maxX && z >= ep.minZ && z <= ep.maxZ) {
+            if (outHeight) {
+                float t = clampf((z - ep.minZ) / std::max(ep.rampLen, 1.0f), 0.0f, 1.0f);
+                *outHeight = lerpf(ep.startY, ep.deckY, t);
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
 bool CityWorld::isWater(float x, float z) const {
-    if (pointOnPier(x, z)) return false;
+    if (pointOnPier(x, z) || sampleExtraPier(x, z)) return false;
     return evaluateSolidLandSignedDist(x, z) < 0.0f;
 }
 
 float CityWorld::getGroundHeight(float x, float z) const {
     float pierH = 0.0f;
-    if (pointOnPier(x, z, &pierH)) {
+    if (pointOnPier(x, z, &pierH) || sampleExtraPier(x, z, &pierH)) {
         return pierH;
     }
     if (!m_physHeightmap.empty()) {
@@ -470,7 +506,7 @@ float CityWorld::getGroundHeight(float x, float z) const {
 }
 
 Vec3 CityWorld::getGroundNormal(float x, float z) const {
-    if (pointOnPier(x, z)) return {0.0f, 1.0f, 0.0f};
+    if (pointOnPier(x, z) || sampleExtraPier(x, z)) return {0.0f, 1.0f, 0.0f};
     const auto& grid = !m_physHeightmap.empty() ? m_physHeightmap : m_heightmap;
     if (grid.empty()) return {0.0f, 1.0f, 0.0f};
     constexpr float eps = 1.2f;
@@ -584,7 +620,7 @@ bool CityWorld::sampleSupportSurface(float x, float z, float currentY, float& ou
     }
 
     float pierH = 0.0f;
-    if (pointOnPier(x, z, &pierH)) {
+    if (pointOnPier(x, z, &pierH) || sampleExtraPier(x, z, &pierH)) {
         outY = pierH;
         if (outNormal) *outNormal = Vec3{0.0f, 1.0f, 0.0f};
         return true;
@@ -754,29 +790,31 @@ void CityWorld::buildBaseHeightmap(uint32_t seed) {
                 float inlandElev = GROUND_LEVEL + downtownRoll + hillElevation + terraceElevation + duneElevation;
                 inlandElev = lerpf(inlandElev, GROUND_LEVEL + detailFbm * 0.85f, quayFlatten);
 
-                bool nearConcreteQuay = (wx > -130.0f && wx < 205.0f && wz > 160.0f && wz < 410.0f) ||
-                                        (wx > 170.0f && wz > 218.0f && wz < 358.0f);
-                float beachBlend = nearConcreteQuay ? smoothstep(0.0f, 5.5f, sd) : smoothstep(0.0f, 44.0f, sd);
+                bool nearConcreteQuay = (wx > -126.0f && wx < 200.0f && wz > 164.0f && wz < 412.0f) ||
+                                        (wx > 176.0f && wx < 462.0f && wz > 220.0f && wz < 356.0f);
+                // Organic curved coastal beach-to-bluff transition (varies naturally along headlands & coves!)
+                float bluffVar = 34.0f + detailFbm * 22.0f;
+                float beachBlend = nearConcreteQuay ? smoothstep(0.0f, 5.5f, sd) : smoothstep(0.0f, bluffVar, sd);
                 float h = nearConcreteQuay
                               ? lerpf(GROUND_LEVEL - 0.15f, inlandElev, beachBlend)
                               : lerpf(0.04f, inlandElev, beachBlend);
 
                 coarseH[idx] = clampf(h, -18.0f, 96.0f);
 
-                float biome = kBiomeGrass; // Natural green hills & outskirts by default; Downtown Core & Industrial Port are urban paved!
+                // Shoreline-hugging organic biome painting (NO boxy outer sand rectangles!)
+                float biome = kBiomeGrass;
                 bool inDowntownUrban = (wx >= -224.0f && wx <= 224.0f && wz >= -224.0f && wz <= 185.0f) ||
                                        (wx >= -418.0f && wx <= -105.0f && wz >= 142.0f && wz <= 425.0f);
                 bool inParkOrZoo = (wx >= -220.0f && wx <= -68.0f && wz >= -148.0f && wz <= 4.0f) ||
                                    (wx >= 140.0f && wx <= 364.0f && wz >= -292.0f && wz <= -68.0f);
                 bool inPineForest = (wz < -355.0f) || (wx < -355.0f && wz < 145.0f);
-                if (!nearConcreteQuay && (sd < 34.0f || (wx > 175.0f && wz > 335.0f))) {
+                float sandBeltWidth = 34.0f + (detailFbm - 0.5f) * 16.0f;
+                if (!nearConcreteQuay && (sd < sandBeltWidth || (wx > 175.0f && wz > 335.0f && sd < 68.0f))) {
                     biome = kBiomeSand;
                 } else if (inParkOrZoo || inPineForest) {
                     biome = kBiomeGrass;
                 } else if (inDowntownUrban) {
                     biome = kBiomeUrban;
-                } else if (wx < -640.0f || wx > 640.0f || wz < -660.0f || wz > 575.0f) {
-                    biome = kBiomeSand;
                 } else {
                     biome = kBiomeGrass;
                 }
@@ -2502,6 +2540,7 @@ void CityWorld::generate(uint32_t seed) {
     m_staticDecals.clear();
     m_carvedPads.clear();
     m_bridges.clear();
+    m_extraPiers.clear();
     m_enterableBuildings.clear();
     m_animalSpawns.clear();
     m_squirrelSpawns.clear();
@@ -3679,16 +3718,16 @@ void CityWorld::generate(uint32_t seed) {
     }
 
     {
-        // 2. Sunset Tiki Beach Bar placed naturally on the low golden South Beach shoreline (no cliff pit!)
+        // 2. Sunset Tiki Beach Bar placed naturally on the curved golden South Beach shoreline (aligned to local curve!)
         const float barCx = 380.0f;
         float zShore = 632.0f;
-        for (float zTest = 560.0f; zTest <= 660.0f; zTest += 1.0f) {
+        for (float zTest = 510.0f; zTest <= 725.0f; zTest += 1.0f) {
             if (sampleHeightGridBilinear(m_heightmap, barCx, zTest) <= 0.15f) {
                 zShore = zTest;
                 break;
             }
         }
-        const float barCz   = zShore - 14.5f;
+        const float barCz   = zShore - 15.5f;
         const float natH    = sampleHeightGridBilinear(m_heightmap, barCx, barCz);
         const float barPadY = clampf(natH, 1.85f, 3.60f);
         m_carvedPads.push_back(BuildingPad{barCx, barCz, 14.5f, 10.5f, 0.0f, barPadY, 14.0f, kBiomeSand});
@@ -3708,26 +3747,37 @@ void CityWorld::generate(uint32_t seed) {
     }
 
     {
-        // 3. Coastal Sea Caves carved directly into the large waterfront cliffs along South Beach & West Coast!
+        // 3. Coastal Sea Caves carved directly into the curved waterfront cliffs along South Beach & West Coast!
         const std::array<float, 4> caveXs = {{318.0f, 434.0f, 486.0f, -386.0f}};
         for (float cxCave : caveXs) {
             float zShore = 632.0f;
-            const float zScanStart = (cxCave < 0.0f) ? 550.0f : 560.0f;
-            for (float zTest = zScanStart; zTest <= 665.0f; zTest += 1.0f) {
+            for (float zTest = 505.0f; zTest <= 730.0f; zTest += 1.0f) {
                 if (sampleHeightGridBilinear(m_heightmap, cxCave, zTest) <= 0.15f) {
                     zShore = zTest;
                     break;
                 }
             }
-            const float caveCz   = zShore - 23.0f;
+            // Compute local curved shoreline normal so every cave mouth faces perpendicular to the ocean surf!
+            float zL = zShore, zR = zShore;
+            for (float zTest = 505.0f; zTest <= 730.0f; zTest += 1.0f) {
+                if (sampleHeightGridBilinear(m_heightmap, cxCave - 10.0f, zTest) <= 0.15f) { zL = zTest; break; }
+            }
+            for (float zTest = 505.0f; zTest <= 730.0f; zTest += 1.0f) {
+                if (sampleHeightGridBilinear(m_heightmap, cxCave + 10.0f, zTest) <= 0.15f) { zR = zTest; break; }
+            }
+            float shoreYaw = clampf(std::atan2(-(zR - zL), 20.0f), -0.45f, 0.45f);
+            // Tuck cave chamber deep into the cliff bluff so the natural hillside buries its rear/side walls,
+            // and carve only the front sandy cavern threshold apron so zero rectangular walls peek out!
+            const float caveCz   = zShore - 27.5f;
             const float cavePadY = 1.65f;
-            // Carve deep flat sandy cavern alcove right into the steep cliff face!
-            m_carvedPads.push_back(BuildingPad{cxCave, caveCz, 11.0f, 12.0f, 0.0f, cavePadY, 9.5f, kBiomeSand});
+            const float mouthApronX = cxCave + std::sin(shoreYaw) * 9.5f;
+            const float mouthApronZ = caveCz + std::cos(shoreYaw) * 9.5f;
+            m_carvedPads.push_back(BuildingPad{mouthApronX, mouthApronZ, 7.2f, 6.2f, shoreYaw, cavePadY, 6.0f, kBiomeSand});
             SeaCaveInfo sc{};
             sc.center   = {cxCave, cavePadY, caveCz};
-            sc.mouthPos = {cxCave, cavePadY, caveCz + 13.0f};
+            sc.mouthPos = {cxCave + std::sin(shoreYaw) * 13.0f, cavePadY, caveCz + std::cos(shoreYaw) * 13.0f};
             sc.floorY   = cavePadY;
-            sc.yaw      = 0.0f; // Arched cave mouth faces South (+Z) straight onto the sandy beach & waves!
+            sc.yaw      = shoreYaw;
             sc.halfW    = 12.0f;
             sc.halfD    = 13.0f;
             m_seaCaves.push_back(sc);
@@ -4078,6 +4128,22 @@ void CityWorld::generate(uint32_t seed) {
         // True low oceanfront boardwalk elevation right at the golden sandy beach edge!
         const float apPadY = GROUND_LEVEL + 1.4f;
         m_carvedPads.push_back(BuildingPad{apCx, apCz, 92.0f, 56.0f, 0.0f, apPadY, 18.0f, kBiomeUrban});
+        // Carve a clean gentle beach boardwalk corridor from the Amusement Park South edge straight to the ocean
+        // so Sunset Pier sits 100% ABOVE the sand and extends cleanly over the waves (ZERO buried docks!)
+        float zSunsetShore = 635.0f;
+        for (float zt = 578.0f; zt <= 720.0f; zt += 1.0f) {
+            if (sampleHeightGridBilinear(m_heightmap, -256.0f, zt) <= 0.10f) {
+                zSunsetShore = zt;
+                break;
+            }
+        }
+        const float apprMinZ = 578.0f;
+        const float apprMaxZ = std::max(apprMinZ + 10.0f, zSunsetShore - 2.0f);
+        m_carvedPads.push_back(BuildingPad{
+            -256.0f, 0.5f * (apprMinZ + apprMaxZ),
+            10.5f, 0.5f * (apprMaxZ - apprMinZ),
+            0.0f, apPadY - 1.15f, 10.0f, kBiomeSand
+        });
 
         m_amusementPark.valid = true;
         m_amusementPark.center = {apCx, apPadY, apCz};
@@ -5642,16 +5708,35 @@ void CityWorld::generate(uint32_t seed) {
             addOrientedCollider({bs.x, bs.z}, {2.35f, 1.65f}, apY - 1.0f, apY + 3.55f, bs.yaw, DistrictType::AmusementPark);
         }
 
-        // 7. Wooden Sunset Beach Pier extending straight from the Amusement Park out onto the sandy beach!
-        for (int seg = 0; seg < 2; ++seg) {
-            float pz = 592.0f + float(seg) * 20.0f;
-            m_staticInstances.push_back(makeStaticInst(
-                MeshID::PierWood,
-                Mat4::trs({-256.0f, apY, pz}, 0.0f, 0.0f, 0.0f, {16.0f, 6.2f, 20.4f}),
-                {0.82f, 0.68f, 0.52f}, MaterialType::WoodMetal, 0.82f, 0.0f, 0.0f, true
-            ));
-            m_streetLamps.push_back(StreetLampInfo{{-263.0f, apY + 6.5f, pz}, 0.0f});
-            m_streetLamps.push_back(StreetLampInfo{{-249.0f, apY + 6.5f, pz}, PI});
+        // 7. Elevated Walkable Sunset Ocean Pier extending cleanly from the Amusement Park boardwalk
+        //    STRICTLY ABOVE the beach sand and 46m straight out over the turquoise ocean surf (ZERO buried docks!)
+        {
+            float zShorePier = 635.0f;
+            for (float zt = 578.0f; zt <= 720.0f; zt += 1.0f) {
+                if (getGroundHeight(-256.0f, zt) <= 0.15f) {
+                    zShorePier = zt;
+                    break;
+                }
+            }
+            const float pierStartZ = 581.0f;
+            const float pierEndZ   = zShorePier + 46.0f;
+            const float totalLen   = std::max(44.0f, pierEndZ - pierStartZ);
+            const int   numSegs    = std::max(3, int(std::ceil(totalLen / 20.0f)));
+            const float segLen     = totalLen / float(numSegs);
+            const float pierDeckY  = apY + 0.04f; // Flush with Amusement Park boardwalk & cleanly above carved sand!
+            for (int seg = 0; seg < numSegs; ++seg) {
+                float pz = pierStartZ + segLen * (float(seg) + 0.5f);
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::PierWood,
+                    Mat4::trs({-256.0f, pierDeckY, pz}, 0.0f, 0.0f, 0.0f, {15.0f, 7.6f, segLen + 0.25f}),
+                    {0.82f, 0.68f, 0.52f}, MaterialType::WoodMetal, 0.82f, 0.0f, 0.0f, true
+                ));
+                m_streetLamps.push_back(StreetLampInfo{{-262.8f, pierDeckY + 6.5f, pz}, 0.0f});
+                m_streetLamps.push_back(StreetLampInfo{{-249.2f, pierDeckY + 6.5f, pz}, PI});
+            }
+            // Register walkable Sunset Ocean Pier surface & solid piling collider!
+            m_extraPiers.push_back(ExtraPierRect{-263.5f, -248.5f, pierStartZ, pierEndZ, pierDeckY, pierDeckY, 4.0f});
+            addCollider(AABB{{-263.5f, -4.5f, pierStartZ}, {-248.5f, pierDeckY, pierEndZ}}, DistrictType::AmusementPark, true);
         }
         // Festive midway lamps & 36 strolling amusement park visitor spawn points!
         for (float lx : {-315.0f, -270.0f, -240.0f, -205.0f}) {
@@ -5922,11 +6007,14 @@ void CityWorld::generate(uint32_t seed) {
         addWalkInBuildingColliders(sc.center.x, sc.center.z, sc.floorY, cw, ch, cd, sc.yaw,
                                    DistrictType::BeachCoast, MeshID::SeaCave, caveColFirst, caveColCount);
 
-        // Twin glowing torch flames mounted on the inner cavern walls
+        // Twin glowing torch flames mounted on the inner cavern walls (aligned to curved shoreline yaw!)
+        const float scCos = std::cos(sc.yaw), scSin = std::sin(sc.yaw);
         for (float side : {-1.0f, 1.0f}) {
+            const float lx = side * (cw * 0.22f);
+            const float lz = cd * 0.06f;
             m_staticInstances.push_back(makeStaticInst(
                 MeshID::TrafficSignalBulb,
-                Mat4::trs({sc.center.x + side * (cw * 0.22f), sc.floorY + ch * 0.36f, sc.center.z + cd * 0.06f},
+                Mat4::trs({sc.center.x + scCos * lx + scSin * lz, sc.floorY + ch * 0.36f, sc.center.z - scSin * lx + scCos * lz},
                           0.0f, 0.0f, 0.0f, Vec3(2.1f)),
                 {1.00f, 0.58f, 0.16f}, MaterialType::EmissiveNeon, 0.15f, 0.0f, 5.2f, false
             ));
@@ -5982,9 +6070,9 @@ void CityWorld::generate(uint32_t seed) {
     {
         struct ReefBelt { float x0, x1, zScanMin, zScanMax; int clusterCount; };
         const std::array<ReefBelt, 3> reefBelts = {{
-            { 255.0f,  505.0f, 610.0f, 740.0f, 48 }, // South Beach Coral Reef (offshore from Beach Bar & Sea Caves!)
-            {-415.0f, -168.0f, 608.0f, 740.0f, 40 }, // Sunset Pier / West Coast Coral Reef!
-            { -75.0f,  140.0f, 198.0f, 330.0f, 30 }  // Harbor Marina Sunlit Shoals (right beside the piers & boats!)
+            { 245.0f,  525.0f, 540.0f, 760.0f, 52 }, // South Beach Coral Reef (follows curved shoreline!)
+            {-430.0f, -155.0f, 540.0f, 760.0f, 44 }, // Sunset Pier / West Coast Coral Reef!
+            { -75.0f,  140.0f, 198.0f, 340.0f, 30 }  // Harbor Marina Sunlit Shoals (right beside the piers & boats!)
         }};
         const std::array<Vec3, 5> reefTints = {{
             {1.06f, 0.96f, 0.98f}, // Vibrant warm coral
@@ -6091,17 +6179,221 @@ void CityWorld::generate(uint32_t seed) {
         };
 
         size_t colorIdx = 0;
-        // 1. South Beach Oceanfront (15 spots: x from 245 to 497 every 18m)
+        // 1. South Beach Oceanfront (15 spots: x from 245 to 497 every 18m — follows curved coastline!)
         for (int i = 0; i < 15; ++i) {
             float bx = 245.0f + float(i) * 18.0f;
-            addBeachSpotAtX(bx, 594.0f, 665.0f, colorIdx++);
+            addBeachSpotAtX(bx, 535.0f, 735.0f, colorIdx++);
         }
-        // 2. Sunset Pier / Amusement Park Beach (9 spots: x from -340 to -170, clear of Sunset Pier!)
+        // 2. Sunset Pier / Amusement Park Beach (9 spots: x from -340 to -170, clear of Sunset Pier x=-256!)
         const std::array<float, 9> pierBeachXs = {
-            -340.0f, -320.0f, -300.0f, -280.0f, -240.0f, -220.0f, -200.0f, -184.0f, -170.0f
+            -340.0f, -320.0f, -300.0f, -280.0f, -234.0f, -216.0f, -198.0f, -182.0f, -168.0f
         };
         for (float bx : pierBeachXs) {
-            addBeachSpotAtX(bx, 592.0f, 665.0f, colorIdx++);
+            addBeachSpotAtX(bx, 535.0f, 735.0f, colorIdx++);
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // PHASE 6D2b: Stratified Coastal & Inland Cliff-Base Rock Debris & Talus Boulders!
+    //   1) Frames every Sea Cave shoulder/base & Sunset Pier beach abutment with natural
+    //      stratified coastal boulders & scree while keeping cave mouths 100% open!
+    //   2) Dedicated Coastal Cliff-Base Talus Pass (South Beach, West Coast & East Headlands)
+    //      + Balanced Inland Hillside Cliff-Base Pass (Zoo cliff, Residential Hills, Forest ridges)!
+    // ------------------------------------------------------------------------
+    {
+        auto isNearClearZone = [&](float rx, float rz) -> bool {
+            if ((sampleFeatureMask(rx, rz) & (2u | 8u)) != 0u) return true; // Paved roads & forest dirt trails
+            if (pointOnPier(rx, rz) || sampleExtraPier(rx, rz)) return true;
+            // Keep Amusement Park, Zoo interior, Central Park, Graveyard, Beach Bar, Sunset Pier & Building interiors clear
+            if (rx > -356.0f && rx < -160.0f && rz > 466.0f && rz < 586.0f) return true;
+            if (std::abs(rx - (-256.0f)) < 11.5f && rz > 576.0f) return true;
+            if (rx > 156.0f && rx < 348.0f && rz > -276.0f && rz < -82.0f) return true;
+            if (rx > -210.0f && rx < -78.0f && rz > -138.0f && rz < -6.0f) return true;
+            if (rx > -366.0f && rx < -270.0f && rz > -320.0f && rz < -240.0f) return true;
+            if (m_beachBar.valid && distanceSqXZ({rx, 0.0f, rz}, m_beachBar.center) < 9.8f * 9.8f) return true;
+            for (const auto& ib : m_allBuildingInteriors) {
+                float clearR = ib.maxRadius + 1.4f;
+                if (distanceSqXZ({rx, 0.0f, rz}, ib.center) < clearR * clearR) return true;
+            }
+            for (const auto& sc : m_seaCaves) {
+                if (distanceSqXZ({rx, 0.0f, rz}, sc.mouthPos) < 8.5f * 8.5f) return true;
+                if (distanceSqXZ({rx, 0.0f, rz}, sc.center) < 10.0f * 10.0f) return true;
+            }
+            if (m_dragonCave.valid) {
+                if (distanceSqXZ({rx, 0.0f, rz}, m_dragonCave.mouthPos) < 16.0f * 16.0f) return true;
+                if (distanceSqXZ({rx, 0.0f, rz}, m_dragonCave.center) < 18.0f * 18.0f) return true;
+            }
+            for (const auto& bs : m_beachSpots) {
+                if (distanceSqXZ({rx, 0.0f, rz}, bs.umbrellaPos) < 4.5f * 4.5f) return true;
+            }
+            return false;
+        };
+
+        auto emitRockBoulder = [&](float rx, float rz, float scX, float scY, float scZ, float yaw, bool addCol) {
+            float gy = getGroundHeight(rx, rz);
+            if (gy < -0.55f) return;
+            Vec3 gn = getGroundNormal(rx, rz);
+            float pitch = clampf(gn.z * 0.28f + rng.range(-0.10f, 0.10f), -0.32f, 0.32f);
+            float roll  = clampf(-gn.x * 0.28f + rng.range(-0.10f, 0.10f), -0.32f, 0.32f);
+            float sink  = 0.45f * scY;
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::CliffBoulder,
+                Mat4::trs({rx, gy - sink, rz}, yaw, pitch, roll, {scX, scY, scZ}),
+                {1.0f, 1.0f, 1.0f}, MaterialType::Concrete, 0.88f, 0.02f, 0.0f, true
+            ));
+            if (addCol && scX >= 0.65f) {
+                float rCol = std::max(scX, scZ) * 1.15f;
+                addCollider(AABB{{rx - rCol, gy - 1.0f, rz - rCol}, {rx + rCol, gy + scY * 1.75f, rz + rCol}},
+                            DistrictType::BeachCoast, false);
+            }
+        };
+
+        auto emitRockDebris = [&](float rx, float rz, float scXZ, float scY, float yaw) {
+            float gy = getGroundHeight(rx, rz);
+            if (gy < -0.45f) return;
+            Vec3 gn = getGroundNormal(rx, rz);
+            float pitch = clampf(gn.z * 0.48f, -0.38f, 0.38f);
+            float roll  = clampf(-gn.x * 0.48f, -0.38f, 0.38f);
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::CliffDebrisCluster,
+                Mat4::trs({rx, gy - 0.18f * scY, rz}, yaw, pitch, roll, {scXZ, scY, scXZ}),
+                {1.0f, 1.0f, 1.0f}, MaterialType::Concrete, 0.90f, 0.02f, 0.0f, true
+            ));
+        };
+
+        // 1. Frame all 4 Coastal Sea Cave toes, Beach Bar bluff toe & Sunset Pier wing-walls with natural boulders & scree!
+        for (const auto& sc : m_seaCaves) {
+            const float cY = std::cos(sc.yaw), sY = std::sin(sc.yaw);
+            for (float side : {-1.0f, 1.0f}) {
+                for (int k = 0; k < 4; ++k) {
+                    float lx = side * (11.2f + float(k) * 3.8f + rng.range(-0.8f, 0.8f));
+                    float lz = 10.5f + float(k) * 2.8f + rng.range(-1.0f, 1.0f);
+                    float wx = sc.center.x + cY * lx + sY * lz;
+                    float wz = sc.center.z - sY * lx + cY * lz;
+                    if (getGroundHeight(wx, wz) > sc.floorY + 3.8f) continue; // Keep boulders strictly at cliff base!
+                    float scB = (k < 2) ? rng.range(1.05f, 1.45f) : rng.range(0.75f, 1.15f);
+                    emitRockBoulder(wx, wz, scB * rng.range(0.95f, 1.25f), scB * rng.range(0.85f, 1.20f), scB,
+                                    rng.range(0.0f, TWO_PI), true);
+                }
+                for (int d = 0; d < 3; ++d) {
+                    float lx = side * (10.5f + float(d) * 5.0f + rng.range(-1.2f, 1.2f));
+                    float lz = 13.5f + float(d) * 3.2f + rng.range(-1.2f, 1.2f);
+                    float wx = sc.center.x + cY * lx + sY * lz;
+                    float wz = sc.center.z - sY * lx + cY * lz;
+                    if (getGroundHeight(wx, wz) > sc.floorY + 3.5f) continue;
+                    emitRockDebris(wx, wz, rng.range(0.85f, 1.35f), rng.range(0.80f, 1.20f), rng.range(0.0f, TWO_PI));
+                }
+            }
+        }
+        // Tuck fallen talus rock debris along the steep bluff toe directly behind the Sunset Tiki Beach Bar!
+        if (m_beachBar.valid) {
+            for (int k = 0; k < 6; ++k) {
+                float u = float(k) / 5.0f;
+                float wx = lerpf(m_beachBar.center.x - 24.0f, m_beachBar.center.x + 24.0f, u) + rng.range(-1.5f, 1.5f);
+                float wz = m_beachBar.center.z - 12.2f + rng.range(-1.2f, 1.2f);
+                float gy = getGroundHeight(wx, wz);
+                if (gy > m_beachBar.padY - 0.5f && gy < m_beachBar.padY + 4.5f) {
+                    emitRockBoulder(wx, wz, rng.range(0.80f, 1.25f), rng.range(0.70f, 1.10f), rng.range(0.80f, 1.20f),
+                                    rng.range(0.0f, TWO_PI), true);
+                    emitRockDebris(wx + rng.range(-2.2f, 2.2f), wz + 2.4f, rng.range(0.85f, 1.30f),
+                                   rng.range(0.75f, 1.15f), rng.range(0.0f, TWO_PI));
+                }
+            }
+        }
+        // Natural coastal rock rip-rap revetment boulders flanking the Sunset Pier approach wing-walls!
+        for (float side : {-1.0f, 1.0f}) {
+            for (int k = 0; k < 4; ++k) {
+                float wx = -256.0f + side * (11.8f + float(k) * 3.6f);
+                float wz = 585.0f + float(k) * 5.0f + rng.range(-1.2f, 1.2f);
+                emitRockBoulder(wx, wz, rng.range(0.75f, 1.20f), rng.range(0.70f, 1.05f), rng.range(0.75f, 1.15f),
+                                rng.range(0.0f, TWO_PI), true);
+                emitRockDebris(wx + side * 2.5f, wz + 2.8f, rng.range(0.80f, 1.20f), rng.range(0.75f, 1.10f),
+                               rng.range(0.0f, TWO_PI));
+            }
+        }
+
+        // 2. Balanced Two-Zone Cliff-Base Talus & Rock Debris Scatter (Coastal Cliffs + Inland Hillside Cliffs!)
+        int coastBoulders = 0, coastDebris = 0;
+        int inlandBoulders = 0, inlandDebris = 0;
+        constexpr int kMaxCoastBoulders  = 420, kMaxCoastDebris  = 520;
+        constexpr int kMaxInlandBoulders = 200, kMaxInlandDebris = 260;
+
+        auto probeCliffAt = [&](float rx, float rz, bool coastalOnly) {
+            bool nearQuay = (rx > -135.0f && rx < 205.0f && rz > 160.0f && rz < 420.0f) ||
+                            (rx > 175.0f && rx < 470.0f && rz > 215.0f && rz < 362.0f);
+            if (nearQuay) return;
+
+            float sd = evaluateSolidLandSignedDist(rx, rz);
+            bool isCoastal = (sd >= -3.0f && sd <= 68.0f);
+            if (coastalOnly != isCoastal) return;
+
+            float gy = getGroundHeight(rx, rz);
+            if (gy < -0.25f || gy > 62.0f) return;
+
+            Vec3 gn = getGroundNormal(rx, rz);
+            float localSlope = std::sqrt(gn.x * gn.x + gn.z * gn.z) / std::max(gn.y, 0.05f);
+            if (localSlope > (isCoastal ? 0.78f : 0.56f)) return;
+
+            float maxRise = 0.0f;
+            float bestCliffSlope = 0.0f;
+            Vec2 bestCliffDir{0.0f, -1.0f};
+            for (int dirIdx = 0; dirIdx < 8; ++dirIdx) {
+                float a = float(dirIdx) * (TWO_PI / 8.0f);
+                float dx = std::cos(a), dz = std::sin(a);
+                float hMid = getGroundHeight(rx + dx * 6.5f, rz + dz * 6.5f);
+                float hFar = getGroundHeight(rx + dx * 13.5f, rz + dz * 13.5f);
+                float rise = std::max(hMid - gy, hFar - gy);
+                if (rise > maxRise) {
+                    maxRise = rise;
+                    Vec3 cn = getGroundNormal(rx + dx * 7.5f, rz + dz * 7.5f);
+                    bestCliffSlope = std::sqrt(cn.x * cn.x + cn.z * cn.z) / std::max(cn.y, 0.05f);
+                    bestCliffDir = {dx, dz};
+                }
+            }
+
+            float minRise = isCoastal ? 3.0f : 4.6f;
+            float minSlope = isCoastal ? 0.32f : 0.44f;
+            if (maxRise < minRise || bestCliffSlope < minSlope) return;
+            if (isNearClearZone(rx, rz)) return;
+
+            int& bCnt = isCoastal ? coastBoulders : inlandBoulders;
+            int& dCnt = isCoastal ? coastDebris   : inlandDebris;
+            int  bCap = isCoastal ? kMaxCoastBoulders : kMaxInlandBoulders;
+            int  dCap = isCoastal ? kMaxCoastDebris   : kMaxInlandDebris;
+
+            if (bCnt < bCap && rng.next01() < (isCoastal ? 0.84f : 0.65f)) {
+                float bx = rx + bestCliffDir.x * rng.range(1.0f, 3.0f);
+                float bz = rz + bestCliffDir.y * rng.range(1.0f, 3.0f);
+                if (!isNearClearZone(bx, bz)) {
+                    float sc = rng.range(0.75f, 1.55f) * clampf(maxRise / 9.0f, 0.85f, 1.45f);
+                    emitRockBoulder(bx, bz, sc * rng.range(0.90f, 1.25f), sc * rng.range(0.85f, 1.25f),
+                                    sc * rng.range(0.90f, 1.20f), rng.range(0.0f, TWO_PI), true);
+                    ++bCnt;
+                }
+            }
+            if (dCnt < dCap && rng.next01() < (isCoastal ? 0.90f : 0.78f)) {
+                float tx = rx - bestCliffDir.x * rng.range(0.5f, 4.8f) + rng.range(-2.2f, 2.2f);
+                float tz = rz - bestCliffDir.y * rng.range(0.5f, 4.8f) + rng.range(-2.2f, 2.2f);
+                if (!isNearClearZone(tx, tz)) {
+                    emitRockDebris(tx, tz, rng.range(0.85f, 1.55f), rng.range(0.80f, 1.30f), rng.range(0.0f, TWO_PI));
+                    ++dCnt;
+                }
+            }
+        };
+
+        // Pass A: Coastal Cliffs (South-to-North so South Beach, Sunset Coast, West & East Cliffs get full priority!)
+        for (float gz = 685.0f; gz >= -685.0f; gz -= 10.5f) {
+            for (float gx = -715.0f; gx <= 715.0f; gx += 10.5f) {
+                if (coastBoulders >= kMaxCoastBoulders && coastDebris >= kMaxCoastDebris) break;
+                probeCliffAt(gx + rng.range(-3.2f, 3.2f), gz + rng.range(-3.2f, 3.2f), true);
+            }
+        }
+        // Pass B: Inland Hillside Cliffs (Zoo cliff wall, Residential Hills, Northern Forest bluffs)
+        for (float gz = 420.0f; gz >= -620.0f; gz -= 14.0f) {
+            for (float gx = -620.0f; gx <= 620.0f; gx += 14.0f) {
+                if (inlandBoulders >= kMaxInlandBoulders && inlandDebris >= kMaxInlandDebris) break;
+                probeCliffAt(gx + rng.range(-4.0f, 4.0f), gz + rng.range(-4.0f, 4.0f), false);
+            }
         }
     }
 
