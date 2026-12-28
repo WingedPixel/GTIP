@@ -94,15 +94,15 @@ vec3 evaluateFurDirectPBR(
     if (NdotL > 1e-4) {
         vec3 H = normalize(V + L);
         float NdotH = max(dot(N, H), 0.0);
-        // Broad soft cuticle sheen (plush velvet — never glossy/plastic!)
-        float rPrimary = clamp(roughness * 0.84, 0.48, 0.82);
+        // Broad soft cuticle sheen (plush matte velvet — ZERO plastic shine!)
+        float rPrimary = clamp(roughness, 0.72, 0.94);
         float D1 = D_GGX(NdotH, rPrimary);
         float V1 = V_SmithGGXCorrelated(NdotV, NdotL, rPrimary);
-        // Secondary chroma-tinted hair scatter sheen (subtle warm gleam across flanks & mane!)
-        float rSecond = clamp(roughness * 0.96, 0.62, 0.90);
+        // Secondary chroma-tinted hair scatter sheen (warm silky glow across flanks & mane!)
+        float rSecond = clamp(roughness * 1.04, 0.78, 0.96);
         float D2 = D_GGX(NdotH, rSecond);
-        vec3 spec1 = vec3(0.022) * (D1 * V1) * 0.24;
-        vec3 spec2 = (albedo * vec3(1.12, 1.05, 0.94)) * (D2 * V1) * (0.09 + 0.08 * furAmount);
+        vec3 spec1 = vec3(0.018) * (D1 * V1) * 0.12;
+        vec3 spec2 = (albedo * vec3(1.12, 1.05, 0.94)) * (D2 * V1) * (0.06 + 0.06 * furAmount);
         sheenSpec = (spec1 + spec2) * NdotL;
     }
 
@@ -418,7 +418,7 @@ void main() {
     float maxEnvMip = max(scene.probeBoxMin.w, 5.0);
     vec3 prefilteredEnv = textureLod(uEnvProbeCube, R_parallax, roughness * maxEnvMip).rgb;
     float specAO = clamp(pow(NdotV + ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ao, 0.0, 1.0);
-    vec3 indirectSpec = prefilteredEnv * specIBLWeight * specAO * (isFur ? 0.42 : 1.0);
+    vec3 indirectSpec = prefilteredEnv * specIBLWeight * specAO * (isFur ? 0.14 : 1.0);
 
     // Soft Ambient Grazing Fur Sheen IBL (gives furry coats a velvety luminous edge even in shade & moonlight!)
     if (isFur) {

@@ -737,6 +737,7 @@ struct VulkanRenderer::Impl {
     VkPipeline pipeDepthPrepass = VK_NULL_HANDLE;
     VkPipeline pipeTerrainDepthPrepass = VK_NULL_HANDLE;
     VkPipeline pipeGBuffer = VK_NULL_HANDLE;
+    VkPipeline pipeFurShell = VK_NULL_HANDLE;
     VkPipeline pipeTerrainGBuffer = VK_NULL_HANDLE;
     VkPipeline pipeDecalAlbedoNorm = VK_NULL_HANDLE;
     VkPipeline pipeDeferredLighting = VK_NULL_HANDLE;
@@ -1914,6 +1915,8 @@ struct VulkanRenderer::Impl {
                         entry.gpu.pbrParams.x = glbOv.furStrength;
                         if (!glbOv.useFleetTint) entry.gpu.albedoTint = {1.0f, 1.0f, 1.0f, 2.0f};
                         else                     entry.gpu.albedoTint.w = 3.0f;
+                    } else if (inst.mesh == MeshID::CliffBoulder || inst.mesh == MeshID::CliffDebrisCluster) {
+                        entry.gpu.albedoTint = {1.0f, 1.0f, 1.0f, 4.0f}; // World-Space Triplanar Seamless Rock PBR!
                     } else {
                         if (!glbOv.useFleetTint) entry.gpu.albedoTint = {1.0f, 1.0f, 1.0f, 0.0f};
                         else                     entry.gpu.albedoTint.w = 1.0f;
@@ -3381,6 +3384,26 @@ struct VulkanRenderer::Impl {
             d.vertexMode = GraphicsPipeDesc::VertexMode::Mesh3D;
             if (!createGraphicsPipeline(d, pipeGBuffer)) return false;
         }
+        // 2a. LOD-Friendly Multi-Shell Volumetric Animal Fur (writes exact same 4 G-Buffer MRTs + Depth!)
+        {
+            GraphicsPipeDesc d;
+            d.vertName = "fur_shell.vert";
+            d.fragName = "fur_shell.frag";
+            d.layout = layoutSet0Push;
+            d.colorFormats = {
+                VK_FORMAT_R8G8B8A8_UNORM,
+                VK_FORMAT_R16G16B16A16_SFLOAT,
+                VK_FORMAT_R8G8B8A8_UNORM,
+                VK_FORMAT_R16G16_SFLOAT
+            };
+            d.depthFormat = VK_FORMAT_D32_SFLOAT;
+            d.depthTest = true;
+            d.depthWrite = true;
+            d.depthCompare = VK_COMPARE_OP_LESS;
+            d.cullMode = VK_CULL_MODE_NONE; // Double-sided hair fringes read lushly at silhouette edges!
+            d.vertexMode = GraphicsPipeDesc::VertexMode::Mesh3D;
+            if (!createGraphicsPipeline(d, pipeFurShell)) return false;
+        }
         {
             GraphicsPipeDesc d;
             d.vertName = "terrain.vert";
@@ -3642,6 +3665,7 @@ struct VulkanRenderer::Impl {
         killP(pipeDepthPrepass);
         killP(pipeTerrainDepthPrepass);
         killP(pipeGBuffer);
+        killP(pipeFurShell);
         killP(pipeTerrainGBuffer);
         killP(pipeDecalAlbedoNorm);
         killP(pipeDeferredLighting);
@@ -4548,6 +4572,8 @@ struct VulkanRenderer::Impl {
                                 dst.gpu.pbrParams.x = glbOv.furStrength;
                                 if (!glbOv.useFleetTint) dst.gpu.albedoTint = {1.0f, 1.0f, 1.0f, 2.0f};
                                 else                     dst.gpu.albedoTint.w = 3.0f;
+                            } else if (inst.mesh == MeshID::CliffBoulder || inst.mesh == MeshID::CliffDebrisCluster) {
+                                dst.gpu.albedoTint = {1.0f, 1.0f, 1.0f, 4.0f};
                             } else {
                                 if (!glbOv.useFleetTint) dst.gpu.albedoTint = {1.0f, 1.0f, 1.0f, 0.0f};
                                 else                     dst.gpu.albedoTint.w = 1.0f;
@@ -4660,6 +4686,8 @@ struct VulkanRenderer::Impl {
                                 gpu.pbrParams.x = glbOv.furStrength;
                                 if (!glbOv.useFleetTint) gpu.albedoTint = {1.0f, 1.0f, 1.0f, 2.0f};
                                 else                     gpu.albedoTint.w = 3.0f;
+                            } else if (inst->mesh == MeshID::CliffBoulder || inst->mesh == MeshID::CliffDebrisCluster) {
+                                gpu.albedoTint = {1.0f, 1.0f, 1.0f, 4.0f};
                             } else {
                                 if (!glbOv.useFleetTint) gpu.albedoTint = {1.0f, 1.0f, 1.0f, 0.0f};
                                 else                     gpu.albedoTint.w = 1.0f;
@@ -6776,6 +6804,65 @@ struct VulkanRenderer::Impl {
                 vkCmdPushConstants(cmd, layoutSet0Push, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &p);
                 vkCmdDrawIndexed(cmd, meshSlices[m].indexCount, bucketCamCount[m],
                                  meshSlices[m].firstIndex, meshSlices[m].vertexOffset, 0);
+            }
+
+            // 3c. LOD-Friendly Multi-Shell Volumetric Fur Pass for Nearby Furry Animals -> G-Buffer
+            //     16 shells (<14m), 8 shells (14..28m), 4 shells (28..48m), 0 shells (>48m; base fur BRDF only)!
+            //     Each nearby furry animal renders all its extruded shells in ONE instanced vkCmdDrawIndexed call!
+            if (pipeFurShell != VK_NULL_HANDLE) {
+                const Vec3 furCamPos = game.camera().position;
+                bool furPipeBound = false;
+                for (uint32_t m = 0; m < static_cast<uint32_t>(MeshID::Count); ++m) {
+                    if (bucketCamCount[m] == 0 || meshSlices[m].indexCount == 0) continue;
+                    const MeshID mid = static_cast<MeshID>(m);
+                    const GlbVehicleOverrideInfo& glbOv = GlbLoader::getVehicleOverride(mid);
+                    if (!glbOv.loaded || !glbOv.isFurry) continue;
+
+                    // Species-tuned physical fur length (meters) & fine silky object-space strand density
+                    float furLenM = 0.044f;
+                    float density = 142.0f;
+                    switch (mid) {
+                        case MeshID::AnimalLion:     furLenM = 0.086f; density = 115.0f; break;
+                        case MeshID::AnimalBear:     furLenM = 0.076f; density = 108.0f; break;
+                        case MeshID::AnimalSloth:    furLenM = 0.080f; density = 92.0f;  break;
+                        case MeshID::AnimalSquirrel: furLenM = 0.044f; density = 165.0f; break;
+                        case MeshID::AnimalDog:      furLenM = 0.044f; density = 142.0f; break;
+                        case MeshID::AnimalCat:      furLenM = 0.036f; density = 168.0f; break;
+                        case MeshID::AnimalDeer:     furLenM = 0.030f; density = 155.0f; break;
+                        case MeshID::AnimalZebra:    furLenM = 0.024f; density = 165.0f; break;
+                        case MeshID::AnimalGiraffe:  furLenM = 0.022f; density = 170.0f; break;
+                        case MeshID::CaveBat:        furLenM = 0.025f; density = 180.0f; break;
+                        default: break;
+                    }
+
+                    const uint32_t baseOff = bucketOffset[m];
+                    const uint32_t count   = bucketCamCount[m];
+                    for (uint32_t k = 0; k < count; ++k) {
+                        const uint32_t instIdx = baseOff + k;
+                        if (instIdx >= cpuInstances.size()) break;
+                        const Mat4& M = cpuInstances[instIdx].model;
+                        const float dx = M.m[12] - furCamPos.x;
+                        const float dy = M.m[13] - furCamPos.y;
+                        const float dz = M.m[14] - furCamPos.z;
+                        const float distSq = dx * dx + dy * dy + dz * dz;
+                        if (distSq >= 48.0f * 48.0f) continue;
+
+                        uint32_t shellCount = (distSq < 18.0f * 18.0f) ? 16u
+                                            : ((distSq < 32.0f * 32.0f) ? 8u : 4u);
+                        if (!furPipeBound) {
+                            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeFurShell);
+                            furPipeBound = true;
+                        }
+                        PushDraw fp{};
+                        fp.instanceOffset = instIdx;
+                        fp.cascadeIndex   = shellCount;
+                        fp.param0         = furLenM;
+                        fp.param1         = density;
+                        vkCmdPushConstants(cmd, layoutSet0Push, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &fp);
+                        vkCmdDrawIndexed(cmd, meshSlices[m].indexCount, shellCount,
+                                         meshSlices[m].firstIndex, meshSlices[m].vertexOffset, 0);
+                    }
+                }
             }
             vkCmdEndRendering(cmd);
         }

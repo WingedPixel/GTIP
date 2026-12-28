@@ -403,6 +403,8 @@ void main() {
     // Material-specific AAA surface craft
     bool isFurPixel = false;
     bool isSkinnedGlbAsset = false;
+    bool useWorldNormalDirect = false;
+    vec3 worldNormalDirect = Ngeom;
 
     if (matType == 0) {
         // Asphalt: macro tar/oil sheen variation + close-up aggregate micro-detail normal
@@ -662,39 +664,21 @@ void main() {
             albedo = assetLin * vVertColor.rgb * coatTint;
 
             if (furMask > 0.02) {
-                // Dedicated Real-Time Micro-Strand Groomed PBR Fur Synthesis (Parallax Depth + Guard-Hair Ridges)
+                // Base opaque undercoat beneath the LOD-friendly multi-shell volumetric fur pass!
+                // Near (<48m): smoothly darken the base skin/undercoat so looking between outer extruded
+                // hair shells reveals rich warm root self-shadowing (ZERO noisy 2D sandpaper artifacts!).
+                // Far (>48m): smoothly restore full coat brightness + velvety Marschner/Kajiya-Kay fur BRDF!
                 float furLen = clamp(vPbrParams.x, 0.35, 1.0);
-                float NdotV_f = max(dot(Ngeom, V_world), 0.05);
-                float furDetailFade = 1.0 - smoothstep(10.0, 52.0, camDist);
+                float shellFadeNear = 1.0 - smoothstep(32.0, 48.0, camDist);
 
-                // View-dependent micro-parallax shift along tangent plane gives volumetric tuft depth!
-                vec2 viewTan = vec2(dot(V_world, T), dot(V_world, B));
-                vec2 furUV = vUV * vec2(128.0, 26.0) + viewTan * (0.42 * furLen * (1.0 - NdotV_f));
+                // Warm root-shadowing tint underneath the 3D fur shells (preserves spots/stripes cleanly!)
+                float rootDarken = mix(1.0, mix(0.62, 0.44, furLen), furMask * shellFadeNear);
+                ao = clamp(ao * mix(1.0, 0.46, furMask * shellFadeNear), 0.14, 1.0);
+                albedo *= mix(vec3(1.0), vec3(0.94, 0.88, 0.80) * rootDarken, furMask * shellFadeNear);
+                roughness = clamp(mix(roughness, 0.88, furMask * 0.65), 0.56, 0.96);
 
-                // 2-octave anisotropic hair strands: primary clumps (5:1) + fine guard-hair fibers (11:1)
-                float clumpH  = noise2D(furUV * vec2(0.45, 0.28) + vec2(3.7, 1.9));
-                float strandA = noise2D(furUV * vec2(1.15, 0.22));
-                float strandB = noise2D(furUV * vec2(2.35, 0.38) + vec2(17.3, 9.1));
-                float strandH = clamp(clumpH * 0.42 + strandA * 0.36 + strandB * 0.22, 0.0, 1.0);
-
-                // Cross-strand tangent normal relief (subtle, TAA-friendly, fades smoothly with distance)
-                float eU = 0.24;
-                float sU = noise2D((furUV + vec2(eU, 0.0)) * vec2(1.15, 0.22)) * 0.58
-                         + noise2D((furUV + vec2(eU, 0.0)) * vec2(2.35, 0.38) + vec2(17.3, 9.1)) * 0.42;
-                float sV = noise2D((furUV + vec2(0.0, eU)) * vec2(0.45, 0.28) + vec2(3.7, 1.9));
-                vec2 furBump = vec2((strandA * 0.58 + strandB * 0.42) - sU, clumpH - sV)
-                             * (1.35 * furLen * furMask * furDetailFade);
-
-                // Root-to-tip self-occlusion & sun-bleached guard-hair tip micro-contrast
-                float rootTipAO = mix(0.68, 1.06, strandH);
-                ao = clamp(ao * mix(1.0, rootTipAO, furMask * furLen * 0.72), 0.14, 1.0);
-                // Grazing angles see lighter translucent guard-hair tips; steep angles peer deeper into warm roots!
-                float tipLift = mix(0.90, 1.12, strandH) + pow(1.0 - NdotV_f, 2.2) * (0.12 * furLen);
-                albedo *= mix(1.0, tipLift, furMask * (0.45 + 0.55 * furDetailFade));
-                roughness = clamp(mix(roughness, mix(0.62, 0.90, 1.0 - strandH * 0.45), furMask * 0.55), 0.48, 0.96);
-
-                texNormal = normalize(vec3(mapN.xy + furBump, mapN.z));
-                normalStrength = 1.0;
+                texNormal = mapN;
+                normalStrength = 0.72;
 
                 if (furMask > 0.45) {
                     isFurPixel = true;
@@ -710,6 +694,55 @@ void main() {
                 // Organic subtle SSS wrap in outMaterial.a (gbufMatType = 7 FabricSkin); glossy eyes/noses stay crisp!
                 coat = (roughness < 0.24) ? 0.04 : 0.16;
             }
+        } else if (vAlbedoTint.a > 3.5) {
+            // 100% Seamless World-Space Triplanar PBR + Ben Golus Whiteout Normal Mapping for Cliff Rocks & Talus!
+            // Mathematically eliminates ALL UV seams, polar pinching, and non-uniform scale stretching from every angle.
+            vec3 triW = pow(max(abs(Ngeom), vec3(1e-4)), vec3(6.0));
+            triW /= max(triW.x + triW.y + triW.z, 1e-4);
+
+            const float rockFreq = 0.24;
+            vec2 uvX = vec2(vWorldPos.z, vWorldPos.y) * rockFreq;
+            vec2 uvY = vec2(vWorldPos.x, vWorldPos.z) * rockFreq;
+            vec2 uvZ = vec2(vWorldPos.x, vWorldPos.y) * rockFreq;
+
+            vec4 albX = texture(uAssetAlbedoArray, vec3(uvX, assetLayer));
+            vec4 albY = texture(uAssetAlbedoArray, vec3(uvY, assetLayer));
+            vec4 albZ = texture(uAssetAlbedoArray, vec3(uvZ, assetLayer));
+            vec4 triAlb = albX * triW.x + albY * triW.y + albZ * triW.z;
+
+            vec4 nrmX = texture(uAssetNormalArray, vec3(uvX, assetLayer));
+            vec4 nrmY = texture(uAssetNormalArray, vec3(uvY, assetLayer));
+            vec4 nrmZ = texture(uAssetNormalArray, vec3(uvZ, assetLayer));
+
+            // Reconstruct tangent normals and apply exact Whiteout triplanar swizzle into world space
+            vec2 tX = (nrmX.rg * 2.0 - 1.0) * 0.92;
+            vec2 tY = (nrmY.rg * 2.0 - 1.0) * 0.85;
+            vec2 tZ = (nrmZ.rg * 2.0 - 1.0) * 0.92;
+
+            vec3 wNormX = vec3(Ngeom.x, Ngeom.y + tX.y, Ngeom.z + tX.x * sign(Ngeom.x));
+            vec3 wNormY = vec3(Ngeom.x + tY.x, Ngeom.y, Ngeom.z + tY.y * sign(Ngeom.y));
+            vec3 wNormZ = vec3(Ngeom.x + tZ.x * sign(Ngeom.z), Ngeom.y + tZ.y, Ngeom.z);
+            worldNormalDirect = normalize(wNormX * triW.x + wNormY * triW.y + wNormZ * triW.z);
+            useWorldNormalDirect = true;
+
+            vec3 rockLin = pow(max(triAlb.rgb, vec3(0.0)), vec3(2.2));
+            float triRough = triAlb.a;
+            float triAO    = nrmX.a * triW.x + nrmY.a * triW.y + nrmZ.a * triW.z;
+
+            // Subtle world-space macro mineral variation + sunlit sandy dust on upward ledges + damp surf base!
+            float macroRock = fbm2(vWorldPos.xz * 0.09 + vec2(vWorldPos.y * 0.14));
+            float topDust   = smoothstep(0.58, 0.90, worldNormalDirect.y) * 0.24;
+            float tideWet   = 1.0 - smoothstep(0.10, 1.85, vWorldPos.y);
+
+            rockLin = mix(rockLin * mix(0.86, 1.14, macroRock), vec3(0.56, 0.52, 0.44), topDust);
+            rockLin *= mix(1.0, 0.56, tideWet);
+
+            albedo    = rockLin * vAlbedoTint.rgb;
+            ao        = clamp(triAO * mix(0.82, 1.0, smoothstep(0.0, 2.0, vWorldPos.y)), 0.18, 1.0);
+            roughness = clamp(mix(triRough, 0.26, tideWet * 0.72), 0.22, 0.96);
+            metallic  = 0.02;
+            coat      = tideWet * 0.42;
+            emissive  = 0.0;
         } else {
             // Rigid GLB Vehicle / Military / Weapon / Prop
             float primRough = (vAnimParams.x > 0.01) ? vAnimParams.x : vPbrParams.x;
@@ -740,13 +773,16 @@ void main() {
     }
 
     vec3 localN = normalize(vec3(texNormal.xy * normalStrength, max(texNormal.z, 0.1)));
-    vec3 N = normalize(T * localN.x + B * localN.y + Ngeom * localN.z);
+    vec3 N = useWorldNormalDirect ? worldNormalDirect : normalize(T * localN.x + B * localN.y + Ngeom * localN.z);
     if (!gl_FrontFacing) {
         N = -N;
     }
 
-    // Map imported .glb assets: furry animal pixels -> MaterialType::Fur (12), other skinned animals -> FabricSkin (7), rigid vehicles/props -> CarPaint (8)
-    int gbufMatType = (matType >= 16) ? (isFurPixel ? 12 : (isSkinnedGlbAsset ? 7 : 8)) : matType;
+    // Map imported .glb assets: furry animal pixels -> MaterialType::Fur (12), triplanar rocks -> Concrete (1),
+    // other skinned animals -> FabricSkin (7), rigid vehicles/props -> CarPaint (8)
+    int gbufMatType = (matType >= 16)
+                    ? (isFurPixel ? 12 : (useWorldNormalDirect ? 1 : (isSkinnedGlbAsset ? 7 : 8)))
+                    : matType;
 
     // Apply World-Space Rain Wetness Map, porosity darkening, standing puddles & animated raindrop ripples!
     // Skip indoor floors/walls/furniture tagged with vAnimParams.y > 0.5 so ALL 250+ enterable buildings stay dry!

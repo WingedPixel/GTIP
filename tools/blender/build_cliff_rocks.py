@@ -30,66 +30,96 @@ OUT_BLEND = os.path.join(REPO_ROOT, "assets", "models", "source")
 
 
 def _ensure_rock_atlas_pngs():
-    alb_p = os.path.join(TEX_CACHE, "gtip_cliff_rock_albedo_v1.png")
-    orm_p = os.path.join(TEX_CACHE, "gtip_cliff_rock_orm_v1.png")
-    nrm_p = os.path.join(TEX_CACHE, "gtip_cliff_rock_normal_v1.png")
+    alb_p = os.path.join(TEX_CACHE, "gtip_cliff_rock_albedo_v3.png")
+    orm_p = os.path.join(TEX_CACHE, "gtip_cliff_rock_orm_v3.png")
+    nrm_p = os.path.join(TEX_CACHE, "gtip_cliff_rock_normal_v3.png")
     if os.path.exists(alb_p) and os.path.exists(orm_p) and os.path.exists(nrm_p):
         return alb_p, orm_p, nrm_p
 
     W = H = 1024
-    rng = np.random.default_rng(202682)
+    rng = np.random.default_rng(202685)
     yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
     u, v = xx / float(W), yy / float(H)
 
-    # Multi-scale stratified sedimentary/granite rock layers + angular fracture cracks + coastal mineral speckles
-    def periodic_noise(grid_n, seed_off=0):
-        r2 = np.random.default_rng(202682 + seed_off)
+    # Strictly periodic isotropic Fourier / multi-octave value noise (100% seamless in U & V!)
+    def periodic_noise(grid_n, seed_off=0, rot_k=0):
+        r2 = np.random.default_rng(202685 + seed_off)
         g = r2.normal(0.0, 1.0, (grid_n, grid_n)).astype(np.float32)
-        fx = u * grid_n; fy = v * grid_n
+        # Integer lattice shear breaks any horizontal/vertical grid alignment while staying 100% periodic!
+        uu = (u + rot_k * v) % 1.0
+        vv = (v + (1 if rot_k == 2 else 0) * u) % 1.0
+        fx = uu * grid_n; fy = vv * grid_n
         ix = np.floor(fx).astype(np.int32) % grid_n; ix1 = (ix + 1) % grid_n
         iy = np.floor(fy).astype(np.int32) % grid_n; iy1 = (iy + 1) % grid_n
-        tx = fx - np.floor(fx); tx = tx * tx * (3.0 - 2.0 * tx)
-        ty = fy - np.floor(fy); ty = ty * ty * (3.0 - 2.0 * ty)
+        tx = fx - np.floor(fx); tx = tx * tx * tx * (tx * (tx * 6.0 - 15.0) + 10.0)
+        ty = fy - np.floor(fy); ty = ty * ty * ty * (ty * (ty * 6.0 - 15.0) + 10.0)
         c00 = g[iy, ix]; c10 = g[iy, ix1]; c01 = g[iy1, ix]; c11 = g[iy1, ix1]
         return (c00 * (1 - tx) + c10 * tx) * (1 - ty) + (c01 * (1 - tx) + c11 * tx) * ty
 
-    n1 = periodic_noise(8,  1)
-    n2 = periodic_noise(20, 2)
-    n3 = periodic_noise(52, 3)
-    n4 = periodic_noise(128, 4)
+    # Strictly periodic 2D Voronoi F2-F1 natural rock fracture cracks (ZERO Cartesian maze lines!)
+    def periodic_voronoi_edges(cells_n, seed_off=0):
+        r2 = np.random.default_rng(202685 + seed_off)
+        pts_x = r2.uniform(0.12, 0.88, (cells_n, cells_n)).astype(np.float32)
+        pts_y = r2.uniform(0.12, 0.88, (cells_n, cells_n)).astype(np.float32)
+        fx = u * cells_n; fy = v * cells_n
+        ix = np.floor(fx).astype(np.int32)
+        iy = np.floor(fy).astype(np.int32)
+        d1 = np.full((H, W), 10.0, dtype=np.float32)
+        d2 = np.full((H, W), 10.0, dtype=np.float32)
+        for oy in (-1, 0, 1):
+            ny = (iy + oy) % cells_n
+            for ox in (-1, 0, 1):
+                nx = (ix + ox) % cells_n
+                dx = (ix + ox + pts_x[ny, nx]) - fx
+                dy = (iy + oy + pts_y[ny, nx]) - fy
+                dist = np.sqrt(dx * dx + dy * dy)
+                closer1 = dist < d1
+                d2 = np.where(closer1, d1, np.minimum(d2, dist))
+                d1 = np.where(closer1, dist, d1)
+        return np.clip(d2 - d1, 0.0, 1.0)
+
+    n1 = periodic_noise(6,   1, rot_k=0)
+    n2 = periodic_noise(14,  2, rot_k=1)
+    n3 = periodic_noise(32,  3, rot_k=2)
+    n4 = periodic_noise(76,  4, rot_k=1)
+    n5 = periodic_noise(160, 5, rot_k=0)
     grain = rng.normal(0.0, 1.0, (H, W)).astype(np.float32)
 
-    # Horizontal geological strata warped by macro rock folding
-    strata_v = v * 2.0 * math.pi * 7.0 + n1 * 1.15 + n2 * 0.42
-    strata = 0.5 + 0.30 * np.sin(strata_v) + 0.20 * np.sin(strata_v * 2.3 + 0.9)
+    # Organic stratified coastal granite & sandstone bands (100% integer-harmonic periodic!)
+    strata_v = v * 2.0 * math.pi * 4.0 + n1 * 0.85 + n2 * 0.35
+    strata = 0.5 + 0.28 * np.sin(strata_v) + 0.16 * np.sin(strata_v * 2.0 + 1.1)
 
-    # Sharp fracture crevices (ridged abs noise!)
-    crack1 = 1.0 - np.abs(periodic_noise(14, 11))
-    crack2 = 1.0 - np.abs(periodic_noise(36, 12))
-    crevice = np.clip((crack1 ** 4) * 0.65 + (crack2 ** 5) * 0.45, 0.0, 1.0)
-    crevice_mask = np.clip((crevice - 0.52) * 3.6, 0.0, 1.0)
+    # Natural angular polygonal rock fissures from periodic Voronoi cell edges
+    edge_macro = periodic_voronoi_edges(7,  31)
+    edge_micro = periodic_voronoi_edges(18, 32)
+    crack_macro = np.clip(1.0 - edge_macro / 0.085, 0.0, 1.0) ** 2.2
+    crack_micro = np.clip(1.0 - edge_micro / 0.070, 0.0, 1.0) ** 2.6
+    crevice_mask = np.clip(crack_macro * 0.55 + crack_micro * 0.32, 0.0, 1.0)
 
-    # Warm weathered coastal limestone/granite palette (neutral weathered grey-tan with subtle warm ochre & moss!)
-    base_val = np.clip(0.38 + 0.14 * strata + 0.08 * n2 + 0.05 * n3 + 0.025 * n4 + 0.015 * grain, 0.14, 0.72)
-    warmth   = np.clip(0.50 + 0.28 * n1 + 0.18 * strata, 0.0, 1.0)
-    lichen   = np.clip((periodic_noise(10, 21) - 0.35) * 2.0, 0.0, 1.0) * np.clip(strata, 0.0, 1.0) * 0.22
+    # Natural weathered coastal granite / warm grey-taupe palette (NO harsh dark polka-dots!)
+    fbm_rock = 0.44 * n1 + 0.28 * n2 + 0.16 * n3 + 0.08 * n4 + 0.04 * n5
+    base_val = np.clip(0.42 + 0.11 * strata + 0.11 * fbm_rock + 0.018 * grain, 0.18, 0.72)
+    warmth   = np.clip(0.50 + 0.22 * n1 + 0.14 * strata + 0.12 * n2, 0.0, 1.0)
+    speckle  = np.clip(n5 * 0.5 + 0.5, 0.0, 1.0)  # Fine granite feldspar/mica mineral grain
+    lichen   = np.clip((periodic_noise(10, 21, rot_k=1) - 0.32) * 1.8, 0.0, 1.0) * 0.18
 
     alb = np.zeros((H, W, 4), dtype=np.float32)
-    alb[:, :, 0] = np.clip(base_val * (0.96 + 0.14 * warmth) * (1.0 - 0.58 * crevice_mask) - lichen * 0.08, 0.06, 0.85)
-    alb[:, :, 1] = np.clip(base_val * (0.94 + 0.09 * warmth) * (1.0 - 0.58 * crevice_mask) + lichen * 0.06, 0.06, 0.84)
-    alb[:, :, 2] = np.clip(base_val * (0.90 - 0.02 * warmth) * (1.0 - 0.55 * crevice_mask) - lichen * 0.07, 0.06, 0.82)
+    mineral = 0.94 + 0.12 * speckle
+    alb[:, :, 0] = np.clip(base_val * mineral * (0.96 + 0.12 * warmth) * (1.0 - 0.46 * crevice_mask) - lichen * 0.05, 0.10, 0.84)
+    alb[:, :, 1] = np.clip(base_val * mineral * (0.94 + 0.08 * warmth) * (1.0 - 0.46 * crevice_mask) + lichen * 0.04, 0.10, 0.82)
+    alb[:, :, 2] = np.clip(base_val * mineral * (0.90 - 0.02 * warmth) * (1.0 - 0.44 * crevice_mask) - lichen * 0.05, 0.09, 0.79)
     alb[:, :, 3] = 1.0
 
     orm = np.zeros((H, W, 4), dtype=np.float32)
-    orm[:, :, 0] = np.clip(0.95 - 0.55 * crevice_mask + 0.08 * (strata - 0.5), 0.28, 1.0) # AO
-    orm[:, :, 1] = np.clip(0.84 + 0.10 * crevice_mask - 0.06 * n3, 0.70, 0.97)             # Roughness
-    orm[:, :, 2] = 0.02                                                                     # Metallic
+    orm[:, :, 0] = np.clip(0.96 - 0.48 * crevice_mask + 0.06 * (strata - 0.5), 0.35, 1.0)  # AO
+    orm[:, :, 1] = np.clip(0.84 + 0.10 * crevice_mask - 0.06 * n4, 0.72, 0.96)              # Roughness
+    orm[:, :, 2] = 0.02                                                                      # Metallic
     orm[:, :, 3] = 1.0
 
-    hgt = np.clip(0.52 + 0.16 * strata + 0.12 * n2 + 0.08 * n3 + 0.04 * n4 - 0.32 * crevice_mask + 0.02 * grain, 0.0, 1.0)
+    hgt = np.clip(0.52 + 0.14 * strata + 0.15 * fbm_rock + 0.04 * speckle - 0.26 * crevice_mask + 0.015 * grain, 0.0, 1.0)
     gx = np.roll(hgt, -1, axis=1) - np.roll(hgt, 1, axis=1)
     gy = np.roll(hgt, -1, axis=0) - np.roll(hgt, 1, axis=0)
-    nx, ny, nz = -gx * 3.8, -gy * 3.8, np.ones_like(hgt)
+    nx, ny, nz = -gx * 4.2, -gy * 4.2, np.ones_like(hgt)
     inv_l = 1.0 / np.sqrt(nx * nx + ny * ny + nz * nz)
     nrm = np.zeros((H, W, 4), dtype=np.float32)
     nrm[:, :, 0] = nx * inv_l * 0.5 + 0.5
@@ -127,10 +157,19 @@ def _setup_rock_material():
     if "Coat Weight" in bsdf.inputs:
         bsdf.inputs["Coat Weight"].default_value = 0.02
 
+    tc = nt.nodes.new("ShaderNodeTexCoord")
+    mp = nt.nodes.new("ShaderNodeMapping")
+    mp.inputs["Scale"].default_value = (0.45, 0.45, 0.45)
+    nt.links.new(tc.outputs["Object"], mp.inputs["Vector"])
+
     ta = nt.nodes.new("ShaderNodeTexImage"); ta.image = im_a
+    ta.projection = 'BOX'; ta.projection_blend = 0.30
+    nt.links.new(mp.outputs["Vector"], ta.inputs["Vector"])
     nt.links.new(ta.outputs["Color"], bsdf.inputs["Base Color"])
 
     to = nt.nodes.new("ShaderNodeTexImage"); to.image = im_o
+    to.projection = 'BOX'; to.projection_blend = 0.30
+    nt.links.new(mp.outputs["Vector"], to.inputs["Vector"])
     sep = nt.nodes.new("ShaderNodeSeparateColor")
     nt.links.new(to.outputs["Color"], sep.inputs["Color"])
     nt.links.new(sep.outputs["Green"], bsdf.inputs["Roughness"])
@@ -144,7 +183,9 @@ def _setup_rock_material():
     nt.links.new(sep.outputs["Red"], g_ao.inputs["Occlusion"])
 
     tn = nt.nodes.new("ShaderNodeTexImage"); tn.image = im_n
-    nn = nt.nodes.new("ShaderNodeNormalMap"); nn.inputs["Strength"].default_value = 1.0
+    tn.projection = 'BOX'; tn.projection_blend = 0.30
+    nt.links.new(mp.outputs["Vector"], tn.inputs["Vector"])
+    nn = nt.nodes.new("ShaderNodeNormalMap"); nn.inputs["Strength"].default_value = 0.95
     nt.links.new(tn.outputs["Color"], nn.inputs["Color"])
     nt.links.new(nn.outputs["Normal"], bsdf.inputs["Normal"])
     nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
@@ -190,22 +231,29 @@ def _make_fractured_rock(name, center, scale_xyz, rot_xyz, seed, mat, subdiv=3, 
     bmesh.ops.triangulate(bm, faces=bm.faces[:])
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
 
-    # Box-projected seamless UVs aligned with strata
+    # Smooth continuous seam-free cylindrical/spherical UVs (with branch-cut wrap fix per face!)
+    # In GTIP Vulkan, CliffBoulder & CliffDebrisCluster also use World-Space Triplanar Whiteout PBR -> 0% seams!
     uv_layer = bm.loops.layers.uv.verify()
-    uv_s = 0.42
+    cx_m = sum(v.co.x for v in bm.verts) / max(len(bm.verts), 1)
+    cy_m = sum(v.co.y for v in bm.verts) / max(len(bm.verts), 1)
+    cz_m = sum(v.co.z for v in bm.verts) / max(len(bm.verts), 1)
     for f in bm.faces:
         f.smooth = True
-        n = f.normal
-        ax, ay, az = abs(n.x), abs(n.y), abs(n.z)
+        raw_us = []
+        raw_vs = []
         for lp in f.loops:
-            co = lp.vert.co
-            if az >= ax and az >= ay:
-                u_r, v_r = co.x * uv_s, co.y * uv_s
-            elif ax >= ay:
-                u_r, v_r = co.y * uv_s, co.z * uv_s
-            else:
-                u_r, v_r = co.x * uv_s, co.z * uv_s
-            lp[uv_layer].uv = (u_r, v_r)
+            dx = lp.vert.co.x - cx_m
+            dy = lp.vert.co.y - cy_m
+            dz = lp.vert.co.z - cz_m
+            u_c = (math.atan2(dy, dx) / (2.0 * math.pi)) + 0.5
+            v_c = dz * 0.42 + 0.5
+            raw_us.append(u_c)
+            raw_vs.append(v_c)
+        # Unwrap faces straddling the atan2 (-pi/+pi) meridian so zero triangles stretch across [0..1]!
+        if max(raw_us) - min(raw_us) > 0.5:
+            raw_us = [u_c + 1.0 if u_c < 0.5 else u_c for u_c in raw_us]
+        for lp, u_c, v_c in zip(f.loops, raw_us, raw_vs):
+            lp[uv_layer].uv = (u_c * 2.0, v_c)
 
     mesh = bpy.data.meshes.new(name)
     bm.to_mesh(mesh)
@@ -214,9 +262,6 @@ def _make_fractured_rock(name, center, scale_xyz, rot_xyz, seed, mat, subdiv=3, 
     obj = bpy.data.objects.new(name, mesh)
     bpy.context.collection.objects.link(obj)
     obj.data.materials.append(mat)
-    es = obj.modifiers.new("EdgeSplit", 'EDGE_SPLIT')
-    es.split_angle = math.radians(38.0)  # Crisp angular cleavage ridges + smooth weathered faces!
-    es.use_edge_angle = True
     return obj
 
 

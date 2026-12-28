@@ -2880,6 +2880,52 @@ Fixed the bug where knocking down Zoo enclosure walls (and Graveyard perimeter f
 
 ---
 
+### Prompt #84 — Seamless Triplanar Coastal/Zoo Rocks & LOD-Friendly Multi-Shell Volumetric Animal Fur
+- **Timestamp (Start)**: `2026-12-27T23:01:57-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-27T23:14:30-05:00`
+- **Duration**: `~12m 33s` (Rebuilt cliff rock PBR atlas with strictly periodic Voronoi rock fissures & integer-harmonic strata, removed hard EdgeSplit/box-UV cuts & re-exported seamless Blender `.glb` + `.blend` sources; implemented World-Space Triplanar PBR + Ben Golus Whiteout Normal Mapping in `gbuffer.frag` and upgraded Zoo/Forest boulders to `CliffBoulder`; built dedicated LOD-friendly 16/8/4-shell volumetric fur pass (`fur_shell.vert`, `fur_shell.frag`, `pipeFurShell`) with GPU-skinned gravity/wind droop, rest-pose 3D clumped tapered Voronoi hair strands, matte-velvet fur BRDF tuning, and 1-draw-call-per-animal instancing; compiled all 49 shaders + Release x64 with 0 warnings/errors, visually verified close-up rocks & Lion/Bear fur, passed 6/6 headless Vulkan 1.4 validation scenarios, logged in `PROMPT.md`, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `121 chars` / `23 words` (`~31 est. input tokens`)
+
+#### Exact Prompt
+```text
+the rocks have terrible uv seams, fix them to be seamless
+the animal fur looks terrible, use a lod friendly shell or strand base fur method
+```
+
+#### Assistant Response
+```text
+Eliminated every UV seam across all rocks in the world with **World-Space Triplanar PBR + seamless Voronoi-fissured Blender rock assets**, and replaced the flat single-surface fur bump with a dedicated **LOD-Friendly Multi-Shell Volumetric Fur** pipeline (`16 / 8 / 4 / 0` GPU-skinned shells). Compiled all 49 shaders + Release x64 `GTIP.exe` (`0` warnings, `0` errors), visually verified close-up rock and Zoo Lion/Bear fur renders (`128–139 FPS` on RTX 3060), passed **6/6 headless Vulkan 1.4 validation scenarios** (`ValErrors=0`, `ValWarnings=0`), logged in `PROMPT.md`, and pushed to `origin main`.
+
+### 1. 100% Seamless Rocks (Coastal Cliffs, Zoo Habitats & Forest Boulders)
+- **World-Space Triplanar PBR + Whiteout Normal Mapping (`shaders/gbuffer.frag`, `src/renderer/vulkan_renderer.cpp`)**:
+  - Tagged `CliffBoulder` and `CliffDebrisCluster` for full world-space triplanar sampling (`pow(abs(Ngeom), 6.0)` blend weights) with exact Ben Golus Whiteout triplanar normal blending, subtle sunlit sand/dust settling on upward ledges, and damp shoreline mineral darkening near water level — making UV seams and scale stretching mathematically impossible from any angle.
+- **Upgraded Blender 5.3.1 Rock Assets (`tools/blender/build_cliff_rocks.py`, `assets/models/cliff_boulder.glb`, `cliff_debris_cluster.glb`, `assets/models/source/*.blend`)**:
+  - Replaced Cartesian grid cracks and non-periodic strata harmonics with **strictly periodic 2D Voronoi `F2 - F1` rock fissures**, sheared multi-octave fBM, and integer-harmonic strata, removed hard `EdgeSplit` / box-UV seam cuts, enabled Blender `BOX` triplanar blending, and visually verified both 4-angle EEVEE sheets.
+- **Upgraded Zoo & Forest Boulders (`src/world/city.cpp`)**:
+  - Switched `PendingProp::Kind::Boulder` (Zoo Pride Rock, Bear Timber Ridge, Penguin Cove, and Whispering Pines Forest boulders) from old procedural concrete blocks to seamless `MeshID::CliffBoulder` matched 1:1 to their colliders.
+
+### 2. LOD-Friendly Multi-Shell Volumetric Animal Fur (`shaders/fur_shell.vert`, `shaders/fur_shell.frag`, `src/renderer/vulkan_renderer.cpp`, `shaders/gbuffer.frag`, `shaders/deferred_lighting.frag`)
+- **Single-Draw-Call Instanced Shell Pass (`pipeFurShell` inside Pass 3 G-Buffer)**:
+  - Runs directly inside the main G-Buffer Dynamic Rendering pass with continuous distance-based LOD:
+    - **`< 18m`**: **16 extruded fur shells** (hero close-up plush 3D silhouettes)
+    - **`18–32m`**: **8 shells** (mid-range volumetric fur)
+    - **`32–48m`**: **4 shells** with smooth pop-free fadeout into the opaque base coat
+    - **`>= 48m`**: **0 extra shells** (base velvety Marschner/Kajiya-Kay fur BRDF only — zero extra GPU cost!)
+  - Renders all shells of each nearby furry animal in **1 single instanced `vkCmdDrawIndexed`** (`gl_InstanceIndex` drives `shellIdx = 1..shellCount`, `pc.instanceOffset` selects the animal's `GpuInstanceData`), writing full G-Buffer MRTs + Depth so every hair strand automatically receives 4-cascade CSM shadows, HBAO, Dynamic GI, Rain Wetness, and TAA motion vectors.
+- **GPU-Skinned Extrusion + Rest-Pose 3D Clumped Tapered Strands**:
+  - `fur_shell.vert` applies exact current/previous-frame GPU quadruped/bat skinning, anatomical bone-region length weighting (sleeker `0.58×` legs, plush `1.18×` lion mane/head, bushy `1.38×` squirrel/dog/cat/lion tails), quadratic gravity comb droop, and gentle breeze flutter.
+  - `fur_shell.frag` carves conical tapered hair strands via rest-pose 3D cellular Voronoi (`vLocalPos` -> zero swimming and zero UV seams!) grouped into natural locks with low-frequency 3D clump noise, deep root-to-tip self-occlusion (`0.30 -> 1.0`), and strict per-texel masking so eyes, wet noses, hooves, claws, antlers, bat wings, and collars stay crisp and fur-free.
+  - Replaced the noisy 2D sandpaper fur bump in `gbuffer.frag` with a warm shadowed root undercoat and tuned `deferred_lighting.frag` fur roughness/IBL to plush matte velvet (eliminating glossy plastic hotspots while preserving golden backlit silhouette rim glow).
+
+### 3. Build, Visual Verification & Vulkan 1.4 Validation
+- Compiled all **49 GLSL 460 shaders** + Release x64 `GTIP.exe` (`0` warnings, `0` errors).
+- Visually verified `build/validation/rocks_closeup_after.png` (`128 FPS`), `build/validation/fur_lions_close.png` (`133 FPS`), and `build/validation/fur_bears_close.png` (`139 FPS`).
+- Passed **6/6 headless Vulkan 1.4 validation scenarios** (`city_clear` `136.7 FPS`, `ocean_waves` `174.7 FPS`, `rainy_city` `115.8 FPS`, `wire_overlay` `157.3 FPS`, `rvt_pages` `118.8 FPS`, `debug_dropdown` `101.5 FPS`; **`ValErrors=0`**, **`ValWarnings=0`**).
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

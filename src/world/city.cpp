@@ -5544,8 +5544,10 @@ void CityWorld::generate(uint32_t seed) {
                 m_beeHiveSpawns.push_back(BeeHiveSpawn{{pr.x + std::cos(hAng) * hRad, gy + 2.45f, pr.z + std::sin(hAng) * hRad}, {pr.x, gy, pr.z}, rng.range(0.95f, 1.22f)});
             }
         } else if (pr.kind == PendingProp::Kind::Boulder) {
-            Mat4 m = Mat4::trs({pr.x, gy + pr.scale * 0.25f, pr.z}, pr.yaw, 0.0f, 0.0f, {pr.scale * 1.4f, pr.scale * 0.92f, pr.scale * 1.2f});
-            m_staticInstances.push_back(makeStaticInst(MeshID::RubbleChunk, m, {0.48f * pr.gVar, 0.50f * pr.gVar, 0.46f * pr.gVar}, MaterialType::Concrete, 0.92f, 0.02f, 0.0f, true));
+            float bSc = pr.scale * 0.42f;
+            Mat4 m = Mat4::trs({pr.x, gy - 0.14f * bSc, pr.z}, pr.yaw, 0.0f, 0.0f,
+                               {bSc * 1.15f, bSc * 0.90f, bSc * 1.05f});
+            m_staticInstances.push_back(makeStaticInst(MeshID::CliffBoulder, m, {1.0f, 1.0f, 1.0f}, MaterialType::Concrete, 0.90f, 0.02f, 0.0f, true));
             addCollider(AABB{{pr.x - pr.scale * 0.65f, gy - 1.0f, pr.z - pr.scale * 0.65f},
                              {pr.x + pr.scale * 0.65f, gy + pr.scale * 1.1f, pr.z + pr.scale * 0.65f}},
                         getDistrict(pr.x, pr.z), false);
