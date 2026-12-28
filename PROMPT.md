@@ -23,7 +23,7 @@
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
 > **Token Measurement Note**: Exact per-turn API token counts (`input_tokens` uncached, `cache_read_tokens` prompt-cached, and `output_tokens` including reasoning & tool calls) are parsed directly from Antigravity's `transcript.jsonl` logs for the main coordinator and all spawned subagents via `tools/prompt_tokens.py`.
-> **Cumulative Exact API Usage (96 logged turns + 40 subagents, 2,844 API turns)**: **`734,687,173`** input (`28,078,213` uncached + `706,608,960` cached) / **`5,298,945`** output / **`739,986,118`** total tokens (Main coordinator: `651,473,146` in / `3,545,758` out; Subagents: `83,214,027` in / `1,753,187` out).
+> **Cumulative Exact API Usage (97 logged turns + 40 subagents, 2,865 API turns)**: **`743,857,874`** input (`28,159,427` uncached + `715,698,447` cached) / **`5,325,691`** output / **`749,183,565`** total tokens (Main coordinator: `660,643,847` in / `3,572,504` out; Subagents: `83,214,027` in / `1,753,187` out).
 
 ---
 
@@ -3200,7 +3200,7 @@ Audited `src/audio/audio_engine.h` and `src/audio/audio_engine.cpp` (100% oscill
 - **Duration**: `~17m 59s` (Integrated official single-header `miniaudio.h` WASAPI 3D spatial engine with custom real-time stereo Schroeder reverb + downtown canyon slapback + underwater LPF + outdoor ambient occlusion DSP; set up local `declare-lab/TangoFlux` 44.1 kHz AI SFX generator on RTX 3060 and generated 61 mastered studio WAV clips across 55 banks; wired 3D listener, 6 acoustic zones, 8 crossfading biome/weather beds, multi-RPM engine crossfading, 3D Doppler sirens/bees, surface-aware footsteps/splashes, vehicle horns/doors, casino/elevator/fireball foley, and 3D wildlife/dinosaur/dragon vocalizations; verified live WASAPI init, 0 silent/corrupt WAVs, and 6/6 headless Vulkan 1.4 validation)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `44 chars` / `8 words` (`~11 est. input tokens`)
-- **Exact API Tokens**: `16,574,739` input (`555,856` uncached + `16,018,883` cached) / `57,073` output (`16,631,812` total across `46` API turns)
+- **Exact API Tokens**: `18,633,385` input (`569,099` uncached + `18,064,286` cached) / `59,422` output (`18,692,807` total across `51` API turns)
 
 #### Exact Prompt
 ```text
@@ -3231,6 +3231,40 @@ Replaced the synthetic Win32 `waveOut` oscillator audio with a **native `miniaud
 - Audited all **61/61 WAVs** (`12.51 MB`, `0` silent/corrupt); live `--smoke-test` verified `miniaudio WASAPI 3D Spatial Audio initialized (55 banks, 61 AI-generated SFX samples)` with clean shutdown.
 - Compiled all 51 shaders + Release x64 `GTIP.exe` (`0` warnings, `0` errors).
 - Passed **6/6 headless Vulkan 1.4 validation scenarios** (`city_clear` `148.5 FPS`, `ocean_waves` `212.2 FPS`, `rainy_city` `127.0 FPS`, `wire_overlay` `110.4 FPS`, `rvt_pages` `122.2 FPS`, `debug_dropdown` `135.7 FPS`; **`ValErrors=0`**, **`ValWarnings=0`**).
+```
+
+---
+
+### Prompt #91 — Fix Cracks & Seam Tears in Animated Animals (`bug_20261228_113255`) via Topological Welding & Geodesic Seam-Pinned Skinning
+- **Timestamp (Start)**: `2026-12-28T11:33:17-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-28T12:05:26-05:00`
+- **Duration**: `~32m 09s` (Diagnosed `bug_20261228_113255` showing jagged sawtooth cracks at the elephant's rump/tail & legs plus a detached trunk tip chunk caused by non-zero minimum skinning weights at glTF cut seams, elephant trunk misclassification as `Leg_FL`, and unpinned avian root transforms; implemented topological vertex welding, connected-component leg cleanup, and multi-source geodesic Dijkstra seam-pinned skinning in `src/world/glb_loader.cpp` plus root-pinned avian skinning in `shaders/common.glsl`; rebuilt Release x64, replayed exact bug camera mid-stride confirming 0 cracks, and passed 6/6 headless Vulkan 1.4 validation scenarios)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `109 chars` / `19 words` (`~27 est. input tokens`)
+- **Exact API Tokens**: `7,112,055` input (`67,971` uncached + `7,044,084` cached) / `24,397` output (`7,136,452` total across `16` API turns)
+
+#### Exact Prompt
+```text
+look at the latest bug report, it shows that animals have cracks in their meshes when moving. are they skinned properly?
+```
+
+#### Assistant Response
+```text
+Inspected `bug_reports/bug_20261228_113255` and fixed the root causes of the mesh cracks and detached trunk tip across all animated wildlife. Rebuilt all 51 shaders + Release x64 `GTIP.exe` (`0` warnings, `0` errors), replayed the exact bug camera mid-stride confirming zero cracks, passed **6/6 headless Vulkan 1.4 validation scenarios** (`ValErrors=0`, `ValWarnings=0`), logged in `PROMPT.md`, and pushed to `origin main`.
+
+### Root Cause (Why the Animals Had Cracks When Moving)
+1. **Non-zero minimum skinning weights at hard glTF cut seams (`src/world/glb_loader.cpp`)**: The single watertight photo-modeled animal meshes were split into separate glTF parts (`Body_Torso`, `Head_Main`, `Tail_Main`, `Leg_FL/FR/BL/BR`, `Wing_L/R`). On the `Body_Torso` side of each cut, skinning weight was `w = 0.0`, while on the limb/head/tail side `glb_loader.cpp` clamped `w` to non-zero minimums (`0.06` on legs, `0.16` on head/neck, `0.10` on tail, `0.05..1.0` on bird wings/head). Whenever an animal walked or swished its tail, duplicate vertices sharing the exact same rest edge received different transforms and ripped open jagged sawtooth cracks (clearly visible along the elephant's rump/tail in `bug_20261228_113255`).
+2. **Elephant trunk tip misclassified as `Leg_FL`**: Triangles at the bottom tip of the elephant's hanging trunk fell below `leg_cut_z` in front of the shoulders and were tagged as `Leg_FL`, tearing off and floating beside the front foot during walking.
+3. **Unpinned avian wing/head roots (`shaders/common.glsl`)**: In Mode 3 (Bird/Bat), wing flap angle, ground-tuck folding, and head pecking did not scale to `0.0` at `tipW == 0`, splitting wings and necks at their root seams.
+
+### Fix (`src/world/glb_loader.cpp`, `shaders/common.glsl`)
+- **Spatial Vertex Welding + Connected-Component Cleanup (`src/world/glb_loader.cpp`)**: Welds co-located vertices (`0.5 mm` tolerance) across glTF part cuts into a unified topological graph for skinning computation, keeps front-centerline hanging snouts/trunks (`uZ > 0.78`) on `Head_Main`, and merges any detached leg island back into its bordering anatomical part so zero floating chunks can ever detach.
+- **Multi-Source Geodesic Seam-Pinned Skinning (`src/world/glb_loader.cpp`)**: Runs multi-source Dijkstra from every joint boundary seam (`distToSeam = 0`) across the welded mesh, computes each joint pivot directly from the actual seam centroid, ramps `w` smoothly via `smoothstep(0, blendBand, distToSeam)` from **`0.0` identically on both sides of every seam** up to `1.0` at extremities, and broadcasts bit-exact identical `boneData` to all duplicate vertices sharing a rest position — mathematically guaranteeing zero cracks across both base meshes and the 24-shell fur pass (while preserving smooth socket pivots on intentionally multi-part Blender dinosaurs).
+- **Root-Pinned Avian Skinning (`shaders/common.glsl`)**: Updated Mode 3 in both `applyHumanSkinning` and `applyHumanSkinningPosOnly` so wing flap, wing tuck, and head pecking vanish smoothly as `tipW -> 0.0`.
+
+### Verification
+- Replayed the exact `bug_20261228_113255` camera mid-stride (`build/validation/repro_20261228_113255_fix90.png`, `187.0 FPS`) plus mid-stride Zoo Lions (`skin_fix_lions.png`, `108.7 FPS`) and Grizzly Bears (`skin_fix_bears.png`, `118.7 FPS`): confirmed zero rump/tail cracks, zero leg-root splits, and zero detached elephant trunk chunks.
+- Passed **6/6 headless Vulkan 1.4 validation scenarios** (`city_clear` `148.7 FPS`, `ocean_waves` `211.6 FPS`, `rainy_city` `127.9 FPS`, `wire_overlay` `186.4 FPS`, `rvt_pages` `153.1 FPS`, `debug_dropdown` `144.8 FPS`; **`ValErrors=0`**, **`ValWarnings=0`**).
 ```
 
 ---

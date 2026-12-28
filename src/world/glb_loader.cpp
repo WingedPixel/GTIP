@@ -1640,7 +1640,10 @@ GlbLoadResult GlbLoader::loadGlbFile(const std::string& filePath,
         }
     }
 
-    // 13. Auto-compute exact smooth GPU animal skinning boneData from glTF node names AFTER orientation & scaling!
+    // 13. Auto-compute mathematically CRACK-FREE smooth GPU animal skinning boneData!
+    //     Uses spatial vertex welding across glTF part cuts + connected-component trunk/limb cleanup
+    //     + multi-source geodesic Dijkstra distance from every joint seam so weight w(p) == 0.0 identically
+    //     on BOTH sides of every joint boundary (zero cracks/tears on legs, neck, tail, trunk, or wings!).
     if (rigMode != GlbRigMode::None && !combined.vertices.empty()) {
         auto startsWithAny = [](const std::string& s, std::initializer_list<const char*> prefixes) -> bool {
             for (const char* p : prefixes) {
@@ -1659,111 +1662,323 @@ GlbLoadResult GlbLoader::loadGlbFile(const std::string& filePath,
             const float zLen = std::max(zMax - zMin, 0.05f);
             for (auto& v : combined.vertices) {
                 const float t = clampf((zMax - v.pos.z) / zLen, 0.0f, 1.0f);
-                const float w = clampf(0.05f + 0.95f * t * std::sqrt(t), 0.04f, 1.0f);
+                const float w = clampf(t * std::sqrt(t), 0.0f, 1.0f);
                 v.boneData = {0.0f, 0.0f, 0.0f, w};
             }
-        } else if (rigMode == GlbRigMode::Quadruped) {
-            std::vector<int> vPart(combined.vertices.size(), 0);
-            std::array<AABB, 7> partBox{};
-            std::array<bool, 7> partHas{};
+        } else {
+            // A. Spatial-hash weld co-located vertices across glTF cut seams (0.5mm tolerance)
+            const size_t numVerts = combined.vertices.size();
+            std::vector<uint32_t> vertToWeld(numVerts, 0u);
+            std::vector<Vec3> weldPos;
+            weldPos.reserve(numVerts);
+            struct PosKey {
+                int32_t x, y, z;
+                bool operator==(const PosKey& o) const { return x == o.x && y == o.y && z == o.z; }
+            };
+            struct PosKeyHash {
+                size_t operator()(const PosKey& k) const {
+                    size_t h = static_cast<size_t>(k.x) * 73856093u;
+                    h ^= static_cast<size_t>(k.y) * 19349663u;
+                    h ^= static_cast<size_t>(k.z) * 83492791u;
+                    return h;
+                }
+            };
+            std::unordered_map<PosKey, uint32_t, PosKeyHash> posMap;
+            posMap.reserve(numVerts);
+            Vec3 allMin{1e9f, 1e9f, 1e9f}, allMax{-1e9f, -1e9f, -1e9f};
+            for (size_t vi = 0; vi < numVerts; ++vi) {
+                const Vec3& p = combined.vertices[vi].pos;
+                allMin.x = std::min(allMin.x, p.x); allMin.y = std::min(allMin.y, p.y); allMin.z = std::min(allMin.z, p.z);
+                allMax.x = std::max(allMax.x, p.x); allMax.y = std::max(allMax.y, p.y); allMax.z = std::max(allMax.z, p.z);
+                PosKey pk{
+                    static_cast<int32_t>(std::lround(p.x * 2000.0f)),
+                    static_cast<int32_t>(std::lround(p.y * 2000.0f)),
+                    static_cast<int32_t>(std::lround(p.z * 2000.0f))
+                };
+                auto it = posMap.find(pk);
+                if (it == posMap.end()) {
+                    const uint32_t wid = static_cast<uint32_t>(weldPos.size());
+                    posMap.emplace(pk, wid);
+                    weldPos.push_back(p);
+                    vertToWeld[vi] = wid;
+                } else {
+                    vertToWeld[vi] = it->second;
+                }
+            }
+            const size_t numWelds = weldPos.size();
+            const Vec3 allSpan{
+                std::max(allMax.x - allMin.x, 0.05f),
+                std::max(allMax.y - allMin.y, 0.05f),
+                std::max(allMax.z - allMin.z, 0.05f)
+            };
+            const float midX = 0.5f * (allMin.x + allMax.x);
+
+            // B. Build welded triangle-edge adjacency graph (stitched seamlessly across cut seams!)
+            std::vector<std::vector<uint32_t>> adj(numWelds);
+            for (size_t ti = 0; ti + 2 < combined.indices.size(); ti += 3) {
+                const uint32_t w0 = vertToWeld[combined.indices[ti + 0]];
+                const uint32_t w1 = vertToWeld[combined.indices[ti + 1]];
+                const uint32_t w2 = vertToWeld[combined.indices[ti + 2]];
+                auto addEdge = [&](uint32_t a, uint32_t b) {
+                    if (a == b) return;
+                    adj[a].push_back(b);
+                    adj[b].push_back(a);
+                };
+                addEdge(w0, w1);
+                addEdge(w1, w2);
+                addEdge(w2, w0);
+            }
+            for (auto& nb : adj) {
+                std::sort(nb.begin(), nb.end());
+                nb.erase(std::unique(nb.begin(), nb.end()), nb.end());
+            }
+
+            // C. Assign unified part IDs per welded vertex (priority: Body(0) wins shared seam ties,
+            //    and hanging front-centerline elephant trunks are cleanly kept on Head(5), NEVER Leg_FL/FR!)
+            const int maxParts = (rigMode == GlbRigMode::Quadruped) ? 7 : 4;
+            std::vector<int> weldPart(numWelds, -1);
             for (const auto& sp : nodeSpans) {
                 const std::string nm = toLowerCopy(sp.nodeName);
                 int pid = 0;
-                if      (startsWithAny(nm, {"leg_fl", "flip_l"})) pid = 1;
-                else if (startsWithAny(nm, {"leg_fr", "flip_r"})) pid = 2;
-                else if (startsWithAny(nm, {"leg_bl", "foot_l"})) pid = 3;
-                else if (startsWithAny(nm, {"leg_br", "foot_r"})) pid = 4;
-                else if (startsWithAny(nm, {"head", "neck", "mane", "ear", "antler", "trunk", "tusk", "snout", "beak", "collar", "eye", "ossicone"})) pid = 5;
-                else if (startsWithAny(nm, {"tail"})) pid = 6;
-                else pid = 0;
+                if (rigMode == GlbRigMode::Quadruped) {
+                    if      (startsWithAny(nm, {"leg_fl", "flip_l"})) pid = 1;
+                    else if (startsWithAny(nm, {"leg_fr", "flip_r"})) pid = 2;
+                    else if (startsWithAny(nm, {"leg_bl", "foot_l"})) pid = 3;
+                    else if (startsWithAny(nm, {"leg_br", "foot_r"})) pid = 4;
+                    else if (startsWithAny(nm, {"head", "neck", "mane", "ear", "antler", "trunk", "tusk", "snout", "beak", "collar", "eye", "ossicone"})) pid = 5;
+                    else if (startsWithAny(nm, {"tail"})) pid = 6;
+                    else pid = 0;
+                } else {
+                    if      (startsWithAny(nm, {"wing_l"})) pid = 1;
+                    else if (startsWithAny(nm, {"wing_r"})) pid = 2;
+                    else if (startsWithAny(nm, {"head", "neck", "beak", "ear", "eye"})) pid = 3;
+                    else pid = 0;
+                }
 
-                for (uint32_t vi = sp.startVert; vi < sp.endVert && vi < combined.vertices.size(); ++vi) {
-                    vPart[vi] = pid;
-                    const Vec3& p = combined.vertices[vi].pos;
-                    partBox[size_t(pid)].min.x = std::min(partBox[size_t(pid)].min.x, p.x);
-                    partBox[size_t(pid)].min.y = std::min(partBox[size_t(pid)].min.y, p.y);
-                    partBox[size_t(pid)].min.z = std::min(partBox[size_t(pid)].min.z, p.z);
-                    partBox[size_t(pid)].max.x = std::max(partBox[size_t(pid)].max.x, p.x);
-                    partBox[size_t(pid)].max.y = std::max(partBox[size_t(pid)].max.y, p.y);
-                    partBox[size_t(pid)].max.z = std::max(partBox[size_t(pid)].max.z, p.z);
-                    partHas[size_t(pid)] = true;
+                for (uint32_t vi = sp.startVert; vi < sp.endVert && vi < numVerts; ++vi) {
+                    const uint32_t w = vertToWeld[vi];
+                    if (weldPart[w] < 0 || pid == 0) {
+                        weldPart[w] = pid;
+                    }
+                }
+            }
+            for (size_t w = 0; w < numWelds; ++w) {
+                if (weldPart[w] < 0) weldPart[w] = 0;
+            }
+
+            if (rigMode == GlbRigMode::Quadruped) {
+                // Prevent hanging snouts / elephant trunk tips in front of front legs from being tagged as Leg_FL/FR!
+                for (size_t w = 0; w < numWelds; ++w) {
+                    if (weldPart[w] == 1 || weldPart[w] == 2) {
+                        const Vec3& p = weldPos[w];
+                        const float uZ = (p.z - allMin.z) / allSpan.z;
+                        if (uZ > 0.78f && std::abs(p.x - midX) < 0.24f * allSpan.x) {
+                            weldPart[w] = 5; // Head / Trunk!
+                        }
+                    }
+                }
+                // Connected-component cleanup per leg: any detached island (e.g. trunk tip or mane tip)
+                // that isn't the primary leg component merges seamlessly into its neighboring part (Head/Body)!
+                std::vector<int> vis(numWelds, 0);
+                int visitToken = 0;
+                for (int legPid = 1; legPid <= 4; ++legPid) {
+                    std::vector<std::vector<uint32_t>> comps;
+                    ++visitToken;
+                    for (uint32_t w = 0; w < static_cast<uint32_t>(numWelds); ++w) {
+                        if (weldPart[w] != legPid || vis[w] == visitToken) continue;
+                        std::vector<uint32_t> comp;
+                        std::vector<uint32_t> stack{w};
+                        vis[w] = visitToken;
+                        while (!stack.empty()) {
+                            uint32_t cur = stack.back();
+                            stack.pop_back();
+                            comp.push_back(cur);
+                            for (uint32_t nb : adj[cur]) {
+                                if (weldPart[nb] == legPid && vis[nb] != visitToken) {
+                                    vis[nb] = visitToken;
+                                    stack.push_back(nb);
+                                }
+                            }
+                        }
+                        comps.push_back(std::move(comp));
+                    }
+                    if (comps.size() <= 1) continue;
+                    // Keep the largest component as the real leg; reassign detached islands to their bordering part
+                    size_t bestComp = 0;
+                    for (size_t ci = 1; ci < comps.size(); ++ci) {
+                        if (comps[ci].size() > comps[bestComp].size()) bestComp = ci;
+                    }
+                    for (size_t ci = 0; ci < comps.size(); ++ci) {
+                        if (ci == bestComp) continue;
+                        std::array<int, 7> borderCounts{};
+                        for (uint32_t u : comps[ci]) {
+                            for (uint32_t nb : adj[u]) {
+                                const int np = weldPart[nb];
+                                if (np != legPid && np >= 0 && np < 7) borderCounts[size_t(np)]++;
+                            }
+                        }
+                        int targetPart = 0;
+                        int bestCnt = -1;
+                        for (int p = 0; p < 7; ++p) {
+                            if (p != legPid && borderCounts[size_t(p)] > bestCnt) {
+                                bestCnt = borderCounts[size_t(p)];
+                                targetPart = p;
+                            }
+                        }
+                        for (uint32_t u : comps[ci]) weldPart[u] = targetPart;
+                    }
                 }
             }
 
-            for (size_t vi = 0; vi < combined.vertices.size(); ++vi) {
-                const int pid = vPart[vi];
-                const Vec3& p = combined.vertices[vi].pos;
+            // D. Compute per-part AABBs, seam centroids (exact true joint pivots!), and geodesic distance to joint seams!
+            const size_t partCount = static_cast<size_t>(maxParts);
+            std::vector<AABB> partBox(partCount);
+            std::vector<bool> partHas(partCount, false);
+            std::vector<Vec3> seamSum(partCount, Vec3{0.0f, 0.0f, 0.0f});
+            std::vector<uint32_t> seamCount(partCount, 0u);
+            std::vector<float> distToSeam(numWelds, 1e9f);
+
+            // Min-heap multi-source Dijkstra from every seam vertex (where neighbor has a different weldPart)
+            using HeapItem = std::pair<float, uint32_t>;
+            std::vector<HeapItem> heap;
+            heap.reserve(numWelds * 2);
+            auto heapCmp = [](const HeapItem& a, const HeapItem& b) { return a.first > b.first; };
+
+            for (uint32_t w = 0; w < static_cast<uint32_t>(numWelds); ++w) {
+                const int pid = weldPart[w];
+                const Vec3& p = weldPos[w];
+                AABB& b = partBox[size_t(pid)];
+                b.min.x = std::min(b.min.x, p.x); b.min.y = std::min(b.min.y, p.y); b.min.z = std::min(b.min.z, p.z);
+                b.max.x = std::max(b.max.x, p.x); b.max.y = std::max(b.max.y, p.y); b.max.z = std::max(b.max.z, p.z);
+                partHas[size_t(pid)] = true;
+
+                bool onSeam = false;
+                for (uint32_t nb : adj[w]) {
+                    if (weldPart[nb] != pid) {
+                        onSeam = true;
+                        break;
+                    }
+                }
+                if (onSeam) {
+                    distToSeam[w] = 0.0f;
+                    seamSum[size_t(pid)] += p;
+                    seamCount[size_t(pid)]++;
+                    if (pid > 0) {
+                        heap.emplace_back(0.0f, w);
+                    }
+                }
+            }
+
+            std::make_heap(heap.begin(), heap.end(), heapCmp);
+            while (!heap.empty()) {
+                std::pop_heap(heap.begin(), heap.end(), heapCmp);
+                const auto [dCur, u] = heap.back();
+                heap.pop_back();
+                if (dCur > distToSeam[u] + 1e-6f) continue;
+                const int pid = weldPart[u];
+                for (uint32_t nb : adj[u]) {
+                    if (weldPart[nb] != pid) continue;
+                    const float nd = dCur + distance(weldPos[u], weldPos[nb]);
+                    if (nd < distToSeam[nb]) {
+                        distToSeam[nb] = nd;
+                        heap.emplace_back(nd, nb);
+                        std::push_heap(heap.begin(), heap.end(), heapCmp);
+                    }
+                }
+            }
+
+            // Compute smooth crack-free boneData per welded vertex and broadcast identically to all seam copies!
+            auto smooth01 = [](float t) -> float {
+                t = clampf(t, 0.0f, 1.0f);
+                return t * t * (3.0f - 2.0f * t);
+            };
+            std::vector<Vec4> weldBone(numWelds, Vec4{0.0f, 0.0f, 0.0f, 0.0f});
+
+            for (size_t w = 0; w < numWelds; ++w) {
+                const int pid = weldPart[w];
+                const Vec3& p = weldPos[w];
                 if (pid == 0 || !partHas[size_t(pid)]) {
-                    combined.vertices[vi].boneData = {0.0f, 0.0f, 0.0f, 0.0f};
-                } else if (pid >= 1 && pid <= 4) {
-                    const AABB& b = partBox[size_t(pid)];
-                    const float h = std::max(b.max.y - b.min.y, 0.05f);
-                    const float pivY = b.max.y - 0.05f * h;
-                    const float pivZ = 0.5f * (b.min.z + b.max.z);
-                    const float w = clampf((pivY - p.y) / std::max(h * 0.72f, 0.04f), 0.06f, 1.0f);
-                    combined.vertices[vi].boneData = {float(pid), pivY, pivZ, w};
-                } else if (pid == 5) {
-                    const AABB& b = partBox[5];
-                    const float h = std::max(b.max.y - b.min.y, 0.05f);
-                    const float lenZ = std::max(b.max.z - b.min.z, 0.05f);
-                    const float pivY = b.min.y + 0.14f * h;
-                    const float pivZ = b.min.z + 0.12f * lenZ;
-                    const float wz = clampf((p.z - b.min.z) / std::max(lenZ * 0.45f, 0.05f), 0.0f, 1.0f);
-                    const float wy = clampf((p.y - b.min.y) / std::max(h * 0.42f, 0.08f), 0.0f, 1.0f);
-                    const float w = clampf(std::max(wz, wy * 0.85f), 0.16f, 1.0f);
-                    combined.vertices[vi].boneData = {5.0f, pivY, pivZ, w};
-                } else if (pid == 6) {
-                    const AABB& b = partBox[6];
-                    const float h = std::max(b.max.y - b.min.y, 0.04f);
-                    const float lenZ = std::max(b.max.z - b.min.z, 0.05f);
-                    const float pivY = b.max.y - 0.12f * h;
-                    const float pivZ = b.max.z;
-                    const float w = clampf((pivZ - p.z) / std::max(lenZ * 0.82f, 0.05f), 0.10f, 1.0f);
-                    combined.vertices[vi].boneData = {6.0f, pivY, pivZ, w};
+                    weldBone[w] = (rigMode == GlbRigMode::Bird) ? Vec4{0.0f, 0.20f, 0.0f, 0.0f}
+                                                                : Vec4{0.0f, 0.0f, 0.0f, 0.0f};
+                    continue;
                 }
-            }
-        } else if (rigMode == GlbRigMode::Bird) {
-            std::vector<int> vPart(combined.vertices.size(), 0);
-            std::array<AABB, 4> partBox{};
-            std::array<bool, 4> partHas{};
-            for (const auto& sp : nodeSpans) {
-                const std::string nm = toLowerCopy(sp.nodeName);
-                int pid = 0;
-                if      (startsWithAny(nm, {"wing_l"})) pid = 1;
-                else if (startsWithAny(nm, {"wing_r"})) pid = 2;
-                else if (startsWithAny(nm, {"head", "neck", "beak", "ear", "eye"})) pid = 3;
-                else pid = 0;
 
-                for (uint32_t vi = sp.startVert; vi < sp.endVert && vi < combined.vertices.size(); ++vi) {
-                    vPart[vi] = pid;
-                    const Vec3& p = combined.vertices[vi].pos;
-                    partBox[size_t(pid)].min.x = std::min(partBox[size_t(pid)].min.x, p.x);
-                    partBox[size_t(pid)].min.y = std::min(partBox[size_t(pid)].min.y, p.y);
-                    partBox[size_t(pid)].min.z = std::min(partBox[size_t(pid)].min.z, p.z);
-                    partBox[size_t(pid)].max.x = std::max(partBox[size_t(pid)].max.x, p.x);
-                    partBox[size_t(pid)].max.y = std::max(partBox[size_t(pid)].max.y, p.y);
-                    partBox[size_t(pid)].max.z = std::max(partBox[size_t(pid)].max.z, p.z);
-                    partHas[size_t(pid)] = true;
+                const AABB& b = partBox[size_t(pid)];
+                const float h    = std::max(b.max.y - b.min.y, 0.04f);
+                const float lenZ = std::max(b.max.z - b.min.z, 0.04f);
+                const float lenX = std::max(b.max.x - b.min.x, 0.04f);
+                const bool hasSeam = (seamCount[size_t(pid)] > 0u);
+                const Vec3 seamCenter = hasSeam
+                    ? (seamSum[size_t(pid)] * (1.0f / static_cast<float>(seamCount[size_t(pid)])))
+                    : Vec3{0.5f * (b.min.x + b.max.x), b.max.y, 0.5f * (b.min.z + b.max.z)};
+
+                if (rigMode == GlbRigMode::Quadruped) {
+                    if (pid >= 1 && pid <= 4) {
+                        const float pivY = hasSeam ? seamCenter.y : (b.max.y - 0.04f * h);
+                        const float pivZ = hasSeam ? seamCenter.z : (0.5f * (b.min.z + b.max.z));
+                        const float anatW = smooth01((pivY - p.y) / std::max(h * 0.72f, 0.04f));
+                        float finalW = anatW;
+                        if (hasSeam) {
+                            const float blendBand = clampf(h * 0.42f, 0.04f, 0.45f);
+                            const float seamW = smooth01(distToSeam[w] / blendBand);
+                            finalW = seamW * (0.35f + 0.65f * anatW);
+                        }
+                        weldBone[w] = {float(pid), pivY, pivZ, clampf(finalW, 0.0f, 1.0f)};
+                    } else if (pid == 5) {
+                        const float pivY = hasSeam ? seamCenter.y : (b.min.y + 0.14f * h);
+                        const float pivZ = hasSeam ? seamCenter.z : (b.min.z + 0.12f * lenZ);
+                        const float wz = clampf((p.z - pivZ) / std::max(lenZ * 0.55f, 0.05f), 0.0f, 1.0f);
+                        const float wy = clampf(std::abs(p.y - pivY) / std::max(h * 0.55f, 0.06f), 0.0f, 1.0f);
+                        const float anatW = smooth01(std::max(wz, wy * 0.85f));
+                        float finalW = anatW;
+                        if (hasSeam) {
+                            const float blendBand = clampf(std::max(h, lenZ) * 0.36f, 0.05f, 0.48f);
+                            const float seamW = smooth01(distToSeam[w] / blendBand);
+                            finalW = seamW * (0.30f + 0.70f * anatW);
+                        }
+                        weldBone[w] = {5.0f, pivY, pivZ, clampf(finalW, 0.0f, 1.0f)};
+                    } else if (pid == 6) {
+                        const float pivY = hasSeam ? seamCenter.y : (b.max.y - 0.10f * h);
+                        const float pivZ = hasSeam ? seamCenter.z : b.max.z;
+                        const float anatW = smooth01((pivZ - p.z) / std::max(lenZ * 0.80f, 0.05f));
+                        float finalW = anatW;
+                        if (hasSeam) {
+                            const float blendBand = clampf(std::max(h, lenZ) * 0.38f, 0.04f, 0.42f);
+                            const float seamW = smooth01(distToSeam[w] / blendBand);
+                            finalW = seamW * (0.35f + 0.65f * anatW);
+                        }
+                        weldBone[w] = {6.0f, pivY, pivZ, clampf(finalW, 0.0f, 1.0f)};
+                    }
+                } else {
+                    // GlbRigMode::Bird (Seagull, Cave Bat, Pigeon)
+                    if (pid == 1 || pid == 2) {
+                        const float pivY = hasSeam ? seamCenter.y : (0.5f * (b.min.y + b.max.y));
+                        const float pivZ = hasSeam ? seamCenter.z : (0.5f * (b.min.z + b.max.z));
+                        const float maxAbsX = std::max(std::abs(b.min.x), std::abs(b.max.x));
+                        const float rootX   = hasSeam ? std::abs(seamCenter.x) : 0.055f;
+                        const float anatW   = smooth01((std::abs(p.x) - rootX) / std::max(maxAbsX - rootX, 0.08f));
+                        float finalW = anatW;
+                        if (hasSeam) {
+                            const float blendBand = clampf(lenX * 0.35f, 0.03f, 0.25f);
+                            const float seamW = smooth01(distToSeam[w] / blendBand);
+                            finalW = seamW * (0.30f + 0.70f * anatW);
+                        }
+                        weldBone[w] = {float(pid), pivY, pivZ, clampf(finalW, 0.0f, 1.0f)};
+                    } else if (pid == 3) {
+                        const float pivY = hasSeam ? seamCenter.y : (b.min.y + 0.15f * h);
+                        const float pivZ = hasSeam ? seamCenter.z : (b.min.z + 0.15f * lenZ);
+                        float finalW = 1.0f;
+                        if (hasSeam) {
+                            const float blendBand = clampf(std::max(h, lenZ) * 0.35f, 0.02f, 0.18f);
+                            finalW = smooth01(distToSeam[w] / blendBand);
+                        }
+                        weldBone[w] = {3.0f, pivY, pivZ, clampf(finalW, 0.0f, 1.0f)};
+                    }
                 }
             }
-            for (size_t vi = 0; vi < combined.vertices.size(); ++vi) {
-                const int pid = vPart[vi];
-                const Vec3& p = combined.vertices[vi].pos;
-                if (pid == 0 || !partHas[size_t(pid)]) {
-                    combined.vertices[vi].boneData = {0.0f, 0.20f, 0.0f, 0.0f};
-                } else if (pid == 1 || pid == 2) {
-                    const AABB& b = partBox[size_t(pid)];
-                    const float pivY = 0.5f * (b.min.y + b.max.y);
-                    const float pivZ = 0.5f * (b.min.z + b.max.z);
-                    const float maxAbsX = std::max(std::abs(b.min.x), std::abs(b.max.x));
-                    const float tipW = clampf((std::abs(p.x) - 0.055f) / std::max(maxAbsX - 0.055f, 0.08f), 0.05f, 1.0f);
-                    combined.vertices[vi].boneData = {float(pid), pivY, pivZ, tipW};
-                } else if (pid == 3) {
-                    const AABB& b = partBox[3];
-                    const float pivY = b.min.y + 0.15f * (b.max.y - b.min.y);
-                    const float pivZ = b.min.z + 0.15f * (b.max.z - b.min.z);
-                    combined.vertices[vi].boneData = {3.0f, pivY, pivZ, 1.0f};
-                }
+
+            for (size_t vi = 0; vi < numVerts; ++vi) {
+                combined.vertices[vi].boneData = weldBone[vertToWeld[vi]];
             }
         }
     }

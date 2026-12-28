@@ -472,30 +472,32 @@ void applyHumanSkinning(inout vec3 pos, inout vec3 nrm, vec4 boneData, vec4 anim
 
         if (part == 1 || part == 2) {
             float side = (part == 1) ? -1.0 : 1.0;
-            vec3 shoulder = vec3(side * 0.06, pivotY, pivotZ);
-            if (groundTuck > 0.5) {
-                // Sleekly fold wings back along the bird's body flanks while walking/pecking on sidewalks!
-                vec3 q = pos - shoulder;
-                float foldX = q.x * 0.14;
-                float foldZ = q.z - abs(q.x) * 0.58;
-                float foldY = q.y - abs(q.x) * 0.16;
-                pos = shoulder + vec3(foldX, foldY, foldZ);
-                nrm = normalize(vec3(nrm.x * 0.7 + side * 0.45, nrm.y * 0.5, nrm.z));
-            } else {
-                // Full dynamic wingbeat with outer wingtip phase lag for natural avian flight!
-                float flapAng = side * (sin(phase) * amp + sin(phase - 0.58) * amp * 0.38 * tipW);
-                pos = rotZAround(pos, shoulder, flapAng);
-                nrm = normalize(rotZDir(nrm, flapAng));
+            float w = clamp(tipW, 0.0, 1.0);
+            if (w > 0.001) {
+                vec3 shoulder = vec3(side * 0.06, pivotY, pivotZ);
+                if (groundTuck > 0.5) {
+                    // Sleekly fold wings back along the bird's body flanks while walking/pecking on sidewalks!
+                    vec3 q = pos - shoulder;
+                    vec3 tucked = shoulder + vec3(q.x * 0.14, q.y - abs(q.x) * 0.16, q.z - abs(q.x) * 0.58);
+                    pos = mix(pos, tucked, w);
+                    nrm = normalize(mix(nrm, normalize(vec3(nrm.x * 0.7 + side * 0.45, nrm.y * 0.5, nrm.z)), w));
+                } else {
+                    // Full dynamic wingbeat smoothly pinned to 0.0 at wing root (zero wing-root cracks!)
+                    float flapAng = side * (sin(phase) * amp * w + sin(phase - 0.58) * amp * 0.38 * w * w);
+                    pos = rotZAround(pos, shoulder, flapAng);
+                    nrm = normalize(rotZDir(nrm, flapAng));
+                }
             }
         } else if (part == 3) {
-            vec3 neck = vec3(0.0, pivotY, pivotZ);
-            if (groundTuck > 0.5) {
-                // Classic pigeon walking head-bob + periodic ground pecking dip!
+            float w = clamp(tipW, 0.0, 1.0);
+            if (groundTuck > 0.5 && w > 0.001) {
+                vec3 neck = vec3(0.0, pivotY, pivotZ);
+                // Classic pigeon walking head-bob + periodic ground pecking dip (pinned cleanly to 0 at neck seam!)
                 float pw = max(0.0, sin(phase * 0.38));
                 float pw2 = pw * pw;
                 float peckWave = pw2 * pw2 * pw2;
-                float bobZ = sin(phase * 2.0) * 0.022 * clamp(amp, 0.0, 1.0);
-                float peckPitch = peckWave * 0.68;
+                float bobZ = sin(phase * 2.0) * 0.022 * clamp(amp, 0.0, 1.0) * w;
+                float peckPitch = peckWave * 0.68 * w;
                 pos = rotXAround(pos, neck, peckPitch) + vec3(0.0, 0.0, bobZ);
                 nrm = normalize(rotXDir(nrm, peckPitch));
             }
@@ -859,21 +861,28 @@ vec3 applyHumanSkinningPosOnly(vec3 pos, vec4 boneData, vec4 animParams) {
 
         if (part == 1 || part == 2) {
             float side = (part == 1) ? -1.0 : 1.0;
-            vec3 shoulder = vec3(side * 0.06, pivotY, pivotZ);
-            if (groundTuck > 0.5) {
-                vec3 q = pos - shoulder;
-                return shoulder + vec3(q.x * 0.14, q.y - abs(q.x) * 0.16, q.z - abs(q.x) * 0.58);
-            } else {
-                float flapAng = side * (sin(phase) * amp + sin(phase - 0.58) * amp * 0.38 * tipW);
-                return rotZAround(pos, shoulder, flapAng);
+            float w = clamp(tipW, 0.0, 1.0);
+            if (w > 0.001) {
+                vec3 shoulder = vec3(side * 0.06, pivotY, pivotZ);
+                if (groundTuck > 0.5) {
+                    vec3 q = pos - shoulder;
+                    vec3 tucked = shoulder + vec3(q.x * 0.14, q.y - abs(q.x) * 0.16, q.z - abs(q.x) * 0.58);
+                    return mix(pos, tucked, w);
+                } else {
+                    float flapAng = side * (sin(phase) * amp * w + sin(phase - 0.58) * amp * 0.38 * w * w);
+                    return rotZAround(pos, shoulder, flapAng);
+                }
             }
         } else if (part == 3 && groundTuck > 0.5) {
-            vec3 neck = vec3(0.0, pivotY, pivotZ);
-            float pw = max(0.0, sin(phase * 0.38));
-            float pw2 = pw * pw;
-            float peckWave = pw2 * pw2 * pw2;
-            float bobZ = sin(phase * 2.0) * 0.022 * clamp(amp, 0.0, 1.0);
-            return rotXAround(pos, neck, peckWave * 0.68) + vec3(0.0, 0.0, bobZ);
+            float w = clamp(tipW, 0.0, 1.0);
+            if (w > 0.001) {
+                vec3 neck = vec3(0.0, pivotY, pivotZ);
+                float pw = max(0.0, sin(phase * 0.38));
+                float pw2 = pw * pw;
+                float peckWave = pw2 * pw2 * pw2;
+                float bobZ = sin(phase * 2.0) * 0.022 * clamp(amp, 0.0, 1.0) * w;
+                return rotXAround(pos, neck, peckWave * 0.68 * w) + vec3(0.0, 0.0, bobZ);
+            }
         }
         return pos;
     }
