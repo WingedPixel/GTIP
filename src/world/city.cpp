@@ -3868,6 +3868,16 @@ void CityWorld::generate(uint32_t seed) {
         m_dragonCave.halfD          = 17.0f;
     }
 
+    {
+        // 6. Secluded Back-Forest Dinosaur Sanctuary ("DINO ZOO") at (-24, -600) — right at the very back
+        //    of Whispering Pines Forest where Northern Summit Trail & Pine Valley Connector meet!
+        const float dzCx = -24.0f;
+        const float dzCz = -600.0f;
+        const float dinoZooY = std::max(GROUND_LEVEL + 4.0f, sampleHeightGridBilinear(m_heightmap, dzCx, dzCz));
+        m_carvedPads.push_back(BuildingPad{dzCx, dzCz, 52.0f, 40.0f, 0.0f, dinoZooY, 16.0f, kBiomeGrass});
+        m_dinoZooCenter = {dzCx, dinoZooY, dzCz};
+    }
+
     // ------------------------------------------------------------------------
     // PHASE 3B: Organic Winding-Roadside Outskirts Development (ZERO Grid!)
     //   Places hillside villas, coastal homes, curved-frontage midrises & industrial
@@ -4231,10 +4241,12 @@ void CityWorld::generate(uint32_t seed) {
         if (hitsPad) continue;
 
         auto inDragonClearing = [&](float xTest, float zTest) -> bool {
-            return m_dragonCave.valid &&
-                   std::abs(xTest - m_dragonCave.center.x) < 25.0f &&
-                   zTest > (m_dragonCave.center.z - 24.0f) &&
-                   zTest < (m_dragonCave.center.z + 56.0f);
+            bool nearDragon = m_dragonCave.valid &&
+                              std::abs(xTest - m_dragonCave.center.x) < 25.0f &&
+                              zTest > (m_dragonCave.center.z - 24.0f) &&
+                              zTest < (m_dragonCave.center.z + 56.0f);
+            bool inDinoZoo = (xTest > -82.0f && xTest < 34.0f && zTest > -646.0f && zTest < -552.0f);
+            return nearDragon || inDinoZoo;
         };
         if (inDragonClearing(px, pz)) continue;
 
@@ -4878,6 +4890,99 @@ void CityWorld::generate(uint32_t seed) {
             float px = zcx + rng.range(-86.0f, 86.0f);
             float pz = zcz + rng.range(-5.2f, 5.2f);
             m_pedSpawnPoints.push_back({px, getGroundHeight(px, pz) + 0.04f, pz});
+        }
+
+        // --------------------------------------------------------------------
+        // Secluded Back-Forest Dinosaur Sanctuary ("DINO ZOO") at (-24, -600)!
+        //   3 Fenced Prehistoric Paddocks with 10 Live Ridable Dinosaurs:
+        //   3 T-Rexes, 4 Triceratops & 3 Towering Brachiosauruses!
+        // --------------------------------------------------------------------
+        {
+            const float dcx = -24.0f, dcz = -600.0f;
+            const float dzy = getGroundHeight(dcx, dcz);
+            m_dinoZooCenter = {dcx, dzy, dcz};
+
+            // Central stone visitor promenade & cross-walkway
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::SidewalkBlock, Mat4::trs({dcx, dzy - 0.14f, dcz}, 0.0f, 0.0f, 0.0f, {10.0f, 0.24f, 76.0f}),
+                {0.72f, 0.68f, 0.58f}, MaterialType::Concrete, 0.86f, 0.0f, 0.0f, false));
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::SidewalkBlock, Mat4::trs({dcx + 24.0f, dzy - 0.14f, dcz}, 0.0f, 0.0f, 0.0f, {48.0f, 0.24f, 8.0f}),
+                {0.72f, 0.68f, 0.58f}, MaterialType::Concrete, 0.86f, 0.0f, 0.0f, false));
+
+            // Dramatic Jurassic Timber & Stone South Entrance Archway at (-24, -562) with twin glowing flame torches!
+            const float dGateZ = -562.0f;
+            const float dGateY = getGroundHeight(dcx, dGateZ);
+            for (float sx : {-6.2f, 6.2f}) {
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::SidewalkBlock, Mat4::trs({dcx + sx, dGateY, dGateZ}, 0.0f, 0.0f, 0.0f, {1.8f, 7.6f, 1.8f}),
+                    {0.44f, 0.34f, 0.22f}, MaterialType::WoodMetal, 0.78f, 0.06f, 0.0f, true));
+                addCollider(AABB{{dcx + sx - 0.95f, dGateY - 1.0f, dGateZ - 0.95f},
+                                 {dcx + sx + 0.95f, dGateY + 7.6f, dGateZ + 0.95f}}, DistrictType::PineForest, false);
+                // Blazing Jurassic archway flame torches!
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::TrafficSignalBulb,
+                    Mat4::trs({dcx + sx, dGateY + 7.9f, dGateZ}, 0.0f, 0.0f, 0.0f, Vec3(3.6f)),
+                    {1.00f, 0.54f, 0.12f}, MaterialType::EmissiveNeon, 0.14f, 0.0f, 6.0f, false));
+                m_streetLamps.push_back(StreetLampInfo{{dcx + sx, dGateY + 7.9f, dGateZ}, 0.0f});
+            }
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::GroundQuad, Mat4::trs({dcx, dGateY + 7.4f, dGateZ}, 0.0f, 0.0f, 0.0f, {15.6f, 1.6f, 1.1f}),
+                {0.24f, 0.42f, 0.18f}, MaterialType::WoodMetal, 0.48f, 0.16f, 0.42f, true));
+
+            // Prehistoric watering pond inside Brachiosaurus Grove (2, -622)
+            const float pondY = getGroundHeight(2.0f, -622.0f);
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::GroundQuad, Mat4::trs({2.0f, pondY + 0.14f, -622.0f}, 0.0f, 0.0f, 0.0f, {15.0f, 0.12f, 9.0f}),
+                {0.10f, 0.48f, 0.52f}, MaterialType::GlassFacade, 0.06f, 0.16f, 0.08f, false));
+
+            // Prehistoric boulders & lush ferns/palms accenting the Dinosaur Sanctuary
+            const std::array<Vec3, 5> dinoRocks = {{
+                {-60.0f, 0.0f, -616.0f}, {-42.0f, 0.0f, -588.0f},
+                { 14.0f, 0.0f, -584.0f}, {-10.0f, 0.0f, -622.0f}, {16.0f, 0.0f, -624.0f}
+            }};
+            for (const auto& dr : dinoRocks) {
+                float ry = getGroundHeight(dr.x, dr.z);
+                float rSc = rng.range(0.75f, 1.15f);
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::CliffBoulder,
+                    Mat4::trs({dr.x, ry - 0.18f * rSc, dr.z}, rng.range(0.0f, TWO_PI), 0.0f, 0.0f, {rSc * 1.15f, rSc * 0.92f, rSc}),
+                    {1.0f, 1.0f, 1.0f}, MaterialType::Concrete, 0.90f, 0.02f, 0.0f, true));
+                addCollider(AABB{{dr.x - rSc * 1.05f, ry - 1.0f, dr.z - rSc * 1.05f},
+                                 {dr.x + rSc * 1.05f, ry + rSc * 1.45f, dr.z + rSc * 1.05f}}, DistrictType::PineForest, false);
+            }
+            for (const auto& pp : std::array<Vec2, 6>{{
+                {-64.0f, -624.0f}, {-64.0f, -582.0f}, {18.0f, -628.0f},
+                {18.0f, -574.0f}, {-32.0f, -566.0f}, {-16.0f, -566.0f}
+            }}) {
+                float py = getGroundHeight(pp.x, pp.y);
+                float pSc = rng.range(1.05f, 1.32f);
+                float pYaw = rng.range(0.0f, TWO_PI);
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::PalmTrunk, Mat4::trs({pp.x, py, pp.y}, pYaw, 0.0f, 0.0f, Vec3(pSc)),
+                    {0.62f, 0.50f, 0.36f}, MaterialType::WoodMetal, 0.84f, 0.0f, 0.0f, true));
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::PalmFronds, Mat4::trs({pp.x, py, pp.y}, pYaw, 0.0f, 0.0f, Vec3(pSc)),
+                    {0.34f, 0.62f, 0.24f}, MaterialType::Foliage, 0.72f, 0.0f, 0.0f, true));
+            }
+
+            // Emit the 3 Fenced Prehistoric Paddocks (100% linked destructible ZooFence colliders + 8m open gateways!)
+            emitZooEnclosure(-50.0f, -604.0f, 34.0f, 52.0f, AnimalSpecies::DinoTRex,          3, 0.94f, 1.10f);
+            emitZooEnclosure(  2.0f, -584.0f, 38.0f, 24.0f, AnimalSpecies::DinoTriceratops,   4, 0.94f, 1.12f);
+            emitZooEnclosure(  2.0f, -618.0f, 38.0f, 28.0f, AnimalSpecies::DinoBrachiosaurus, 3, 0.92f, 1.06f);
+
+            // Sanctuary visitors & benches along the viewing promenade
+            for (float bz : {-574.0f, -592.0f, -610.0f, -626.0f}) {
+                float by = getGroundHeight(dcx - 4.0f, bz);
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::BenchProp, Mat4::trs({dcx - 4.0f, by, bz}, HALF_PI, 0.0f, 0.0f, Vec3(1.0f)),
+                    {0.58f, 0.42f, 0.26f}, MaterialType::WoodMetal, 0.72f, 0.12f, 0.0f, true));
+            }
+            for (int p = 0; p < 10; ++p) {
+                float px = dcx + rng.range(-3.6f, 3.6f);
+                float pz = dcz + rng.range(-32.0f, 32.0f);
+                m_pedSpawnPoints.push_back({px, getGroundHeight(px, pz) + 0.04f, pz});
+            }
         }
     }
 
@@ -6222,7 +6327,8 @@ void CityWorld::generate(uint32_t seed) {
             // Keep Amusement Park, Zoo interior, Central Park, Graveyard, Beach Bar, Sunset Pier & Building interiors clear
             if (rx > -356.0f && rx < -160.0f && rz > 466.0f && rz < 586.0f) return true;
             if (std::abs(rx - (-256.0f)) < 11.5f && rz > 576.0f) return true;
-            if (rx > 156.0f && rx < 348.0f && rz > -276.0f && rz < -82.0f) return true;
+            if (rx >  156.0f && rx <  348.0f && rz > -276.0f && rz <  -82.0f) return true;
+            if (rx >  -82.0f && rx <   34.0f && rz > -646.0f && rz < -552.0f) return true; // Back-Forest Dino Zoo!
             if (rx > -210.0f && rx < -78.0f && rz > -138.0f && rz < -6.0f) return true;
             if (rx > -366.0f && rx < -270.0f && rz > -320.0f && rz < -240.0f) return true;
             if (m_beachBar.valid && distanceSqXZ({rx, 0.0f, rz}, m_beachBar.center) < 9.8f * 9.8f) return true;

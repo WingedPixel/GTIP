@@ -36,7 +36,10 @@ enum class AnimalSpecies : uint8_t {
     Deer = 6,
     Dog = 7,
     Cat = 8,
-    Sloth = 9
+    Sloth = 9,
+    DinoTRex = 10,
+    DinoTriceratops = 11,
+    DinoBrachiosaurus = 12
 };
 
 struct AnimalSpawn {
@@ -505,6 +508,7 @@ public:
     const std::vector<BeachSpot>& beachSpots() const { return m_beachSpots; }
     const std::vector<BuildingInteriorBox>& allBuildingInteriors() const { return m_allBuildingInteriors; }
     Vec3 zooCenter() const { return m_zooCenter; }
+    Vec3 dinoZooCenter() const { return m_dinoZooCenter; }
     Vec3 centralParkCenter() const { return m_centralParkCenter; }
     Vec3 forestCenter() const { return m_forestCenter; }
     const std::vector<TrafficSignalMount>& trafficSignals() const { return m_trafficSignals; }
@@ -543,6 +547,7 @@ private:
     std::vector<BeachSpot> m_beachSpots;
     std::vector<BuildingInteriorBox> m_allBuildingInteriors;
     Vec3 m_zooCenter{252.0f, GROUND_LEVEL, -180.0f};
+    Vec3 m_dinoZooCenter{-24.0f, GROUND_LEVEL, -600.0f};
     Vec3 m_centralParkCenter{-72.0f, GROUND_LEVEL, -72.0f};
     Vec3 m_forestCenter{-460.0f, GROUND_LEVEL, -480.0f};
     std::vector<TrafficSignalMount> m_trafficSignals;

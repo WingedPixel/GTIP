@@ -4992,7 +4992,7 @@ struct VulkanRenderer::Impl {
                 const float dist = rp.length();
                 const float maxR = radarR - 7.0f;
                 if (dist > maxR) {
-                    if (b.kind == 5 || b.kind == 6 || (b.kind >= 8 && b.kind <= 27)) {
+                    if (b.kind == 5 || b.kind == 6 || (b.kind >= 8 && b.kind <= 30)) {
                         // Clamp Landmarks, Heavy Military Vehicles, Emergency Services, Hotel & Casino, Mini-Game Depots, Sea Caves, Underground Base & School to radar rim!
                         rp = rp * (maxR / dist);
                     } else {
@@ -5149,6 +5149,11 @@ struct VulkanRenderer::Impl {
                     hb.addDiamond(bx, by, 7.4f, Vec4{1.00f, 0.78f, 0.18f, 0.98f});
                     hb.addDiamond(bx, by, 5.6f, Vec4{0.92f, 0.16f, 0.08f, 0.99f});
                     hb.addCircle(bx, by, 1.8f, 8, Vec4{1.00f, 0.86f, 0.24f, 1.0f});
+                } else if (b.kind == 30) {
+                    // Back-Forest Prehistoric Dinosaur Sanctuary ("DINO ZOO"): jungle-emerald circle w/ amber border & 'D'!
+                    hb.addCircle(bx, by, 7.2f, 14, Vec4{0.96f, 0.72f, 0.14f, 0.98f});
+                    hb.addCircle(bx, by, 5.8f, 14, Vec4{0.14f, 0.56f, 0.20f, 0.99f});
+                    hb.addText(bx - 2.4f, by - 3.3f, 0.96f, "D", Vec4{1.00f, 0.94f, 0.70f, 1.0f}, false);
                 }
             }
 

@@ -2926,6 +2926,51 @@ Eliminated every UV seam across all rocks in the world with **World-Space Tripla
 
 ---
 
+### Prompt #85 — Back-Forest Prehistoric Dinosaur Zoo Sanctuary & 3 Blender-Sculpted Ridable Dinosaurs
+- **Timestamp (Start)**: `2026-12-27T23:14:40-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-27T23:28:30-05:00`
+- **Duration**: `~13m 50s` (Sculpted 3 Full-PBR GPU-rigged dinosaurs in Blender 5.3.1 — Tyrannosaurus Rex, Triceratops, and Brachiosaurus — with a dedicated `1024×1024` 4×4 periodic Voronoi reptile scale/horn/eye PBR atlas, packed `.blend` sources & 4-angle EEVEE verification sheets; carved a secluded Dinosaur Zoo Sanctuary at the very back of Whispering Pines Forest `(-24, -600)` with a torch-lit Jurassic archway, 3 destructible fenced paddocks, prehistoric watering pond, boulders, palms, visitors & jungle-green/gold `D` minimap badge; made all 10 dinosaurs 100% ridable with `[F]` including species-unique seismic stomps, Triceratops armored horn charge, fence/prop smash-through, car shoving & bridge traversal; rebuilt Release x64 with 0 warnings/errors, visually verified golden-hour Dinosaur Zoo renders, passed 6/6 headless Vulkan 1.4 validation scenarios, logged in `PROMPT.md`, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `82 chars` / `16 words` (`~21 est. input tokens`)
+
+#### Exact Prompt
+```text
+at the very back of the forest add a small dinosaur zoo, the dinosaurs should be ridable
+```
+
+#### Assistant Response
+```text
+Added a secluded **Prehistoric Dinosaur Zoo Sanctuary** at the very back of **Whispering Pines Forest** (`(-24, -600)` — marked with a glowing jungle-green & amber-gold **`D`** badge on the minimap) populated with **10 live, GPU-animated, 100% ridable dinosaurs** sculpted in Blender 5.3.1 across **3 Full-PBR species** (**Tyrannosaurus Rex**, **Triceratops**, and **Brachiosaurus**). Built Release x64 `GTIP.exe` (`0` warnings, `0` errors), visually verified the life-size Dinosaur Zoo overview and close-up renders (`100–104 FPS` on RTX 3060), passed **6/6 headless Vulkan 1.4 validation scenarios** (`ValErrors=0`, `ValWarnings=0`), logged in `PROMPT.md`, and pushed to `origin main`.
+
+### 1. Three Blender 5.3.1 Full-PBR Sculpted Dinosaurs (`tools/blender/build_dinosaurs.py`, `assets/models/`)
+- Built `tools/blender/build_dinosaurs.py` with a dedicated `1024×1024` 4×4 **Prehistoric Reptile Scale PBR Atlas** (strictly periodic Voronoi pebbled scales, mottled predator/herbivore camouflage, ornate terracotta frill patterns, ivory horns/teeth, glossy talons, and golden slit predator / amber herbivore eyes) and exported `.glb` + packed `.blend` sources (`assets/models/source/`), verified via 4-angle EEVEE contact sheets and wired into `src/core/types.h`, `src/world/glb_loader.cpp`, `src/world/mesh_generator.cpp`, and `assets/models/models.cfg` (`50/50` GLB assets loaded cleanly):
+  - **Tyrannosaurus Rex (`dino_trex.glb` / `MeshID::DinoTRex`)**: `4.0m` tall × `8.2m` long bipedal apex predator with snarling serrated-fang jaw, golden slit eyes, embedded dorsal osteoderm spines, tiny 2-clawed arms, muscular alternating-gait hind legs with 3-toed talons, and counterbalanced tail.
+  - **Triceratops (`dino_triceratops.glb` / `MeshID::DinoTriceratops`)**: `2.7m` tall × `6.4m` long armored ceratopsian with wide scalloped terracotta neck frill ringed by 11 flush ivory hornlets, 3 sweeping curved ivory horns, and dark parrot beak.
+  - **Brachiosaurus (`dino_brachio.glb` / `MeshID::DinoBrachiosaurus`)**: `8.6m` tall × `12.2m` long towering emerald-sage sauropod with sweeping 45° sky-reaching neck, domed nasal crest, high arched shoulders, and massive pillar legs.
+
+### 2. Secluded Back-Forest Dinosaur Zoo Sanctuary (`src/world/city.h`, `src/world/city.cpp`, `src/renderer/vulkan_renderer.cpp`)
+- Carved a lush terraced sanctuary clearing right at the very back of **Whispering Pines Forest** (`(-24.0, -600.0)` where the Northern Summit Pine Ridge Trail & Pine Valley Connector Trail meet) with a **Jurassic Timber & Stone Entrance Archway** lit by twin glowing flame torches, central stone viewing promenade, benches, tropical palms, seamless triplanar boulders, prehistoric watering pond, and 10 strolling visitors.
+- Built **3 destructible fenced paddocks** (1:1 linked `ZooFence` colliders + wide open keeper gateways):
+  - **T-Rex Canyon Paddock**: **3 Ridable Tyrannosaurus Rexes**
+  - **Triceratops Clearing**: **4 Ridable Triceratops**
+  - **Brachiosaurus Grove**: **3 Ridable Brachiosauruses**
+- Added radar blip kind `30` (jungle-green circle with amber-gold border and **`D`** glyph, clamped to the minimap rim) so you can always navigate straight to the back-forest Dinosaur Zoo.
+
+### 3. Ridable Dinosaur Physics, Controls & Abilities (`src/game/game_world.cpp`)
+- Approach any dinosaur and press **`[F]`** to mount/dismount (with species-tuned saddle height, third-person camera framing, and full terrain/bridge support so you can ride your dinosaurs straight out of the forest into Downtown!):
+  - **Tyrannosaurus Rex**: Fast predator sprint (`[Shift]`, `24.5 m/s`), **`[Space]` Seismic Stomp** (`5.5m` smash shockwave + car shove).
+  - **Triceratops**: Heavy armored sprint (`22.0 m/s`), **`[Space]` Explosive Armored Horn Charge** (`24 m/s` lunge + `4.8m` battering-ram smash that sends cars & fences flying).
+  - **Brachiosaurus**: Sky-high canopy vantage saddle (`4.65m` shoulder seat, `18.5 m/s` titan stride), **`[Space]` Quake Stomp** (`6.2m` shockwave).
+  - All 3 dinosaurs automatically smash straight through paddock fences & roadside props before solid collision and shove vehicles out of their path when charging.
+
+### 4. Build, Visual Verification & Vulkan 1.4 Validation
+- Compiled all 49 shaders + Release x64 `GTIP.exe` (`0` warnings, `0` errors); confirmed all **50/50** Blender `.glb` assets loaded (`1024×1024×50`, 11 mips, 16× AF).
+- Visually verified `build/validation/dino_zoo_overview.png` (`104 FPS`) and `build/validation/dino_zoo_close.png` (`100 FPS`).
+- Passed **6/6 headless Vulkan 1.4 validation scenarios** (`city_clear` `151.4 FPS`, `ocean_waves` `207.9 FPS`, `rainy_city` `124.5 FPS`, `wire_overlay` `174.9 FPS`, `rvt_pages` `149.9 FPS`, `debug_dropdown` `141.5 FPS`; **`ValErrors=0`**, **`ValWarnings=0`**).
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build

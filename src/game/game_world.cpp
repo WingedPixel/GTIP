@@ -3371,10 +3371,18 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
             m_hud.interactPrompt = std::string("RIDING ") + kRideNames[m_activeRideType % 4] + suffix +
                                    "  |  [V] 1ST/3RD POV  |  [E]/[F] EXIT RIDE";
         } else if (m_activeAnimalIdx >= 0 && m_activeAnimalIdx < static_cast<int>(m_animals.size())) {
-            const bool isEleph = (m_animals[static_cast<size_t>(m_activeAnimalIdx)].species == AnimalSpecies::Elephant);
-            m_hud.interactPrompt = isEleph
-                ? "RIDING GIANT ELEPHANT  |  [SHIFT] STAMPEDE  |  [SPACE] STOMP  |  [V] POV  |  [F] DISMOUNT"
-                : "RIDING TOWERING GIRAFFE  |  [SHIFT] GALLOP  |  [SPACE] HOP  |  [V] POV  |  [F] DISMOUNT";
+            const AnimalSpecies sp = m_animals[static_cast<size_t>(m_activeAnimalIdx)].species;
+            if (sp == AnimalSpecies::DinoTRex) {
+                m_hud.interactPrompt = "RIDING TYRANNOSAURUS REX  |  [SHIFT] PREDATOR SPRINT  |  [SPACE] SEISMIC STOMP  |  [V] POV  |  [F] DISMOUNT";
+            } else if (sp == AnimalSpecies::DinoTriceratops) {
+                m_hud.interactPrompt = "RIDING TRICERATOPS  |  [SHIFT] ARMORED CHARGE  |  [SPACE] HORN RAM  |  [V] POV  |  [F] DISMOUNT";
+            } else if (sp == AnimalSpecies::DinoBrachiosaurus) {
+                m_hud.interactPrompt = "RIDING BRACHIOSAURUS  |  [SHIFT] TITAN STRIDE  |  [SPACE] QUAKE STOMP  |  [V] POV  |  [F] DISMOUNT";
+            } else if (sp == AnimalSpecies::Elephant) {
+                m_hud.interactPrompt = "RIDING GIANT ELEPHANT  |  [SHIFT] STAMPEDE  |  [SPACE] STOMP  |  [V] POV  |  [F] DISMOUNT";
+            } else {
+                m_hud.interactPrompt = "RIDING TOWERING GIRAFFE  |  [SHIFT] GALLOP  |  [SPACE] HOP  |  [V] POV  |  [F] DISMOUNT";
+            }
         } else if (m_activeVehicleIdx < 0 && !g_aux.storeInteractPrompt.empty()) {
             m_hud.interactPrompt = g_aux.storeInteractPrompt;
         } else if (!g_aux.miniGameInteractPrompt.empty()) {
@@ -3416,10 +3424,18 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
                 float aDist = 0.0f;
                 const int nearAnimal = findNearestRideableAnimal(aDist);
                 if (nearAnimal >= 0) {
-                    const bool isEleph = (m_animals[static_cast<size_t>(nearAnimal)].species == AnimalSpecies::Elephant);
-                    m_hud.interactPrompt = isEleph
-                        ? "Press [F] to Ride Giant Elephant (Stampede)"
-                        : "Press [F] to Ride Towering Giraffe (Gallop)";
+                    const AnimalSpecies sp = m_animals[static_cast<size_t>(nearAnimal)].species;
+                    if (sp == AnimalSpecies::DinoTRex) {
+                        m_hud.interactPrompt = "Press [F] to Ride Tyrannosaurus Rex (Apex Predator)";
+                    } else if (sp == AnimalSpecies::DinoTriceratops) {
+                        m_hud.interactPrompt = "Press [F] to Ride Triceratops (Armored Horn Charge)";
+                    } else if (sp == AnimalSpecies::DinoBrachiosaurus) {
+                        m_hud.interactPrompt = "Press [F] to Ride Brachiosaurus (Towering Sauropod)";
+                    } else if (sp == AnimalSpecies::Elephant) {
+                        m_hud.interactPrompt = "Press [F] to Ride Giant Elephant (Stampede)";
+                    } else {
+                        m_hud.interactPrompt = "Press [F] to Ride Towering Giraffe (Gallop)";
+                    }
                 }
             }
         }
@@ -5894,7 +5910,10 @@ void GameWorld::updateAnimals(float dt) {
             case AnimalSpecies::Deer:     baseSpeed = 3.40f; break;
             case AnimalSpecies::Dog:      baseSpeed = 2.65f; break;
             case AnimalSpecies::Cat:      baseSpeed = 2.05f; break;
-            case AnimalSpecies::Sloth:    baseSpeed = 0.62f; break; // Adorably slow wandering & climbing city sloth!
+            case AnimalSpecies::Sloth:             baseSpeed = 0.62f; break; // Adorably slow wandering & climbing city sloth!
+            case AnimalSpecies::DinoTRex:          baseSpeed = 2.45f; break;
+            case AnimalSpecies::DinoTriceratops:   baseSpeed = 1.85f; break;
+            case AnimalSpecies::DinoBrachiosaurus: baseSpeed = 1.45f; break;
         }
 
         // ---- Dedicated Sloth Tree & Building Wall Climbing AI! ----
@@ -10979,16 +10998,31 @@ void GameWorld::fireWeapon(bool fromPlayer, const Vec3& origin, const Vec3& dir,
 }
 
 // ============================================================================
-// Rideable Zoo Giraffes & Elephants: Find, Mount/Dismount & Player Riding Physics!
+// Rideable Zoo Giraffes, Elephants & Back-Forest Dinosaurs: Find, Mount & Physics!
 // ============================================================================
+static bool isRideableAnimalSpecies(AnimalSpecies sp) {
+    return sp == AnimalSpecies::Elephant ||
+           sp == AnimalSpecies::Giraffe ||
+           sp == AnimalSpecies::DinoTRex ||
+           sp == AnimalSpecies::DinoTriceratops ||
+           sp == AnimalSpecies::DinoBrachiosaurus;
+}
+
+static bool isDinosaurSpecies(AnimalSpecies sp) {
+    return sp == AnimalSpecies::DinoTRex ||
+           sp == AnimalSpecies::DinoTriceratops ||
+           sp == AnimalSpecies::DinoBrachiosaurus;
+}
+
 int GameWorld::findNearestRideableAnimal(float& outDist) const {
     int bestIdx = -1;
-    float bestD = 5.6f;
+    float bestD = 7.8f;
     for (int i = 0; i < static_cast<int>(m_animals.size()); ++i) {
         const Animal& a = m_animals[static_cast<size_t>(i)];
-        if (a.species != AnimalSpecies::Elephant && a.species != AnimalSpecies::Giraffe) continue;
+        if (!isRideableAnimalSpecies(a.species)) continue;
+        const float maxR = isDinosaurSpecies(a.species) ? 7.6f : 5.6f;
         const float d = distanceXZ(a.pos, m_playerPos);
-        if (d < bestD && std::abs(a.pos.y - m_playerPos.y) < 4.5f) {
+        if (d < maxR && d < bestD && std::abs(a.pos.y - m_playerPos.y) < 6.0f) {
             bestD = d;
             bestIdx = i;
         }
@@ -10998,10 +11032,22 @@ int GameWorld::findNearestRideableAnimal(float& outDist) const {
 }
 
 bool GameWorld::tryMountOrDismountAnimal() {
+    auto getSeatOffsets = [](AnimalSpecies sp, float sc, float& outY, float& outFwd) {
+        switch (sp) {
+            case AnimalSpecies::DinoTRex:          outY = 2.88f * sc; outFwd = -0.15f * sc; break;
+            case AnimalSpecies::DinoTriceratops:   outY = 2.15f * sc; outFwd =  0.22f * sc; break;
+            case AnimalSpecies::DinoBrachiosaurus: outY = 4.65f * sc; outFwd =  0.35f * sc; break;
+            case AnimalSpecies::Elephant:          outY = 2.28f * sc; outFwd =  0.28f * sc; break;
+            default:                               outY = 2.52f * sc; outFwd =  0.14f * sc; break;
+        }
+    };
+
     if (m_activeAnimalIdx >= 0 && m_activeAnimalIdx < static_cast<int>(m_animals.size())) {
         Animal& a = m_animals[static_cast<size_t>(m_activeAnimalIdx)];
-        const bool isEleph = (a.species == AnimalSpecies::Elephant);
-        Vec3 side = leftFromYaw(a.yaw) * (isEleph ? 2.6f : 2.1f);
+        const float sideDist = (a.species == AnimalSpecies::DinoBrachiosaurus) ? 3.8f
+                             : (isDinosaurSpecies(a.species) ? 3.2f
+                             : (a.species == AnimalSpecies::Elephant ? 2.6f : 2.1f));
+        Vec3 side = leftFromYaw(a.yaw) * sideDist;
         Vec2 exXZ{a.pos.x + side.x, a.pos.z + side.z};
         if (m_city) {
             m_city->resolveCircleCollision(exXZ, 0.55f, a.pos.y, 1.8f);
@@ -11019,7 +11065,11 @@ bool GameWorld::tryMountOrDismountAnimal() {
         m_animalJumpVel = 0.0f;
         m_animalJumpOffset = 0.0f;
         m_prevAnimalJumpOffset = 0.0f;
-        m_hud.statusBanner = isEleph ? "DISMOUNTED GIANT ELEPHANT" : "DISMOUNTED TOWERING GIRAFFE";
+        if (a.species == AnimalSpecies::DinoTRex)               m_hud.statusBanner = "DISMOUNTED TYRANNOSAURUS REX";
+        else if (a.species == AnimalSpecies::DinoTriceratops)   m_hud.statusBanner = "DISMOUNTED TRICERATOPS";
+        else if (a.species == AnimalSpecies::DinoBrachiosaurus) m_hud.statusBanner = "DISMOUNTED BRACHIOSAURUS";
+        else if (a.species == AnimalSpecies::Elephant)          m_hud.statusBanner = "DISMOUNTED GIANT ELEPHANT";
+        else                                                    m_hud.statusBanner = "DISMOUNTED TOWERING GIRAFFE";
         m_bannerTimer = 2.0f;
         return true;
     }
@@ -11029,7 +11079,7 @@ bool GameWorld::tryMountOrDismountAnimal() {
     if (bestIdx < 0) return false;
 
     Animal& a = m_animals[static_cast<size_t>(bestIdx)];
-    const bool isEleph = (a.species == AnimalSpecies::Elephant);
+    const bool isHeavyMount = (a.species == AnimalSpecies::Elephant || isDinosaurSpecies(a.species));
     m_activeAnimalIdx = bestIdx;
     m_animalJumpVel = 0.0f;
     m_animalJumpOffset = 0.0f;
@@ -11037,26 +11087,38 @@ bool GameWorld::tryMountOrDismountAnimal() {
     m_animalStompCooldown = 0.0f;
     a.panicked = false;
     a.inZoo = false; // Free to roam anywhere in the city once mounted!
-    const float seatY = isEleph ? (2.28f * a.scale) : (2.52f * a.scale);
-    const float seatFwd = isEleph ? (0.28f * a.scale) : (0.14f * a.scale);
+    float seatY = 2.5f, seatFwd = 0.2f;
+    getSeatOffsets(a.species, a.scale, seatY, seatFwd);
     m_playerPos = a.pos + Vec3{0.0f, seatY, 0.0f} + forwardFromYaw(a.yaw) * seatFwd;
     m_playerPrevPos = m_playerPos;
     m_playerYaw = a.yaw;
     m_playerPrevYaw = a.yaw;
     m_playerVel = {0.0f, 0.0f, 0.0f};
     g_aux.playerSwimming = false;
-    m_hud.statusBanner = isEleph
-        ? "MOUNTED GIANT ELEPHANT!  [WASD] MOVE  [SHIFT] STAMPEDE  [SPACE] STOMP  [F] DISMOUNT"
-        : "MOUNTED TOWERING GIRAFFE!  [WASD] GALLOP  [SHIFT] SPRINT  [SPACE] HOP  [F] DISMOUNT";
+    if (a.species == AnimalSpecies::DinoTRex) {
+        m_hud.statusBanner = "MOUNTED TYRANNOSAURUS REX!  [WASD] MOVE  [SHIFT] PREDATOR SPRINT  [SPACE] SEISMIC STOMP  [F] DISMOUNT";
+    } else if (a.species == AnimalSpecies::DinoTriceratops) {
+        m_hud.statusBanner = "MOUNTED TRICERATOPS!  [WASD] MOVE  [SHIFT] ARMORED CHARGE  [SPACE] HORN RAM  [F] DISMOUNT";
+    } else if (a.species == AnimalSpecies::DinoBrachiosaurus) {
+        m_hud.statusBanner = "MOUNTED BRACHIOSAURUS!  [WASD] MOVE  [SHIFT] TITAN STRIDE  [SPACE] QUAKE STOMP  [F] DISMOUNT";
+    } else if (a.species == AnimalSpecies::Elephant) {
+        m_hud.statusBanner = "MOUNTED GIANT ELEPHANT!  [WASD] MOVE  [SHIFT] STAMPEDE  [SPACE] STOMP  [F] DISMOUNT";
+    } else {
+        m_hud.statusBanner = "MOUNTED TOWERING GIRAFFE!  [WASD] GALLOP  [SHIFT] SPRINT  [SPACE] HOP  [F] DISMOUNT";
+    }
     m_bannerTimer = 4.2f;
-    if (m_audio) m_audio->playImpact(isEleph ? 0.85f : 0.45f);
+    if (m_audio) m_audio->playImpact(isHeavyMount ? 1.0f : 0.45f);
     return true;
 }
 
 void GameWorld::updateMountedAnimal(float dt, const InputState& input) {
     if (m_activeAnimalIdx < 0 || m_activeAnimalIdx >= static_cast<int>(m_animals.size())) return;
     Animal& a = m_animals[static_cast<size_t>(m_activeAnimalIdx)];
-    const bool isEleph = (a.species == AnimalSpecies::Elephant);
+    const bool isTRex   = (a.species == AnimalSpecies::DinoTRex);
+    const bool isTrike  = (a.species == AnimalSpecies::DinoTriceratops);
+    const bool isBrach  = (a.species == AnimalSpecies::DinoBrachiosaurus);
+    const bool isDino   = isDinosaurSpecies(a.species);
+    const bool isHeavy  = (a.species == AnimalSpecies::Elephant || isDino);
 
     m_prevAnimalJumpOffset = m_animalJumpOffset;
     if (m_animalStompCooldown > 0.0f) m_animalStompCooldown = std::max(0.0f, m_animalStompCooldown - dt);
@@ -11069,22 +11131,39 @@ void GameWorld::updateMountedAnimal(float dt, const InputState& input) {
     if (input.isDown('D')) steer += 1.0f;
     const bool sprinting = input.isDown(VK_SHIFT) && throttle > 0.1f;
 
-    const float turnRate = isEleph ? (sprinting ? 1.85f : 2.25f) : (sprinting ? 2.35f : 2.85f);
+    const float turnRate = isBrach ? (sprinting ? 1.35f : 1.70f)
+                         : (isTRex ? (sprinting ? 2.15f : 2.60f)
+                         : (isTrike ? (sprinting ? 1.90f : 2.35f)
+                         : (a.species == AnimalSpecies::Elephant ? (sprinting ? 1.85f : 2.25f)
+                                                                 : (sprinting ? 2.35f : 2.85f))));
     if (std::abs(steer) > 0.01f) {
         const float dirSign = (throttle < -0.1f) ? -1.0f : 1.0f;
         a.yaw = wrapAngle(a.yaw + steer * dirSign * turnRate * dt);
     }
 
-    const float maxSpd = isEleph ? (sprinting ? 17.5f : 11.2f) : (sprinting ? 21.5f : 14.2f);
+    const float maxSpd = isTRex  ? (sprinting ? 24.5f : 14.5f)
+                       : (isTrike ? (sprinting ? 22.0f : 12.8f)
+                       : (isBrach ? (sprinting ? 18.5f : 11.0f)
+                       : (a.species == AnimalSpecies::Elephant ? (sprinting ? 17.5f : 11.2f)
+                                                               : (sprinting ? 21.5f : 14.2f))));
     const float targetSpd = throttle * maxSpd;
-    const float accelRate = (std::abs(targetSpd) > std::abs(a.speed)) ? (isEleph ? 14.0f : 18.0f) : 22.0f;
+    const float accelRate = (std::abs(targetSpd) > std::abs(a.speed)) ? (isHeavy ? 15.0f : 18.0f) : 22.0f;
     a.speed = lerpf(a.speed, targetSpd, clampf(dt * accelRate * 0.25f, 0.0f, 1.0f));
     if (std::abs(throttle) < 0.05f && std::abs(a.speed) < 0.15f) a.speed = 0.0f;
 
     Vec3 fwd = forwardFromYaw(a.yaw);
     Vec2 nextXZ{a.pos.x + fwd.x * a.speed * dt, a.pos.z + fwd.z * a.speed * dt};
+
+    // Heavy dinosaurs & charging elephants smash fences & roadside props BEFORE solid collision!
+    if (isHeavy && std::abs(a.speed) > (isDino ? 5.0f : 9.5f)) {
+        const float smashR = isBrach ? 4.2f : (isDino ? 3.5f : 2.6f);
+        smashPropsAlongMotion({nextXZ.x + fwd.x * 1.4f, a.pos.y, nextXZ.y + fwd.z * 1.4f}, fwd * a.speed, smashR, true, true);
+    }
+
     if (m_city) {
-        m_city->resolveCircleCollision(nextXZ, isEleph ? 1.35f : 0.92f, a.pos.y, isEleph ? 3.2f : 4.2f);
+        const float colR = isBrach ? 2.15f : (isDino ? 1.65f : (a.species == AnimalSpecies::Elephant ? 1.35f : 0.92f));
+        const float colH = isBrach ? 8.2f  : (isTRex ? 4.2f : (isTrike ? 3.0f : (a.species == AnimalSpecies::Elephant ? 3.2f : 4.2f)));
+        m_city->resolveCircleCollision(nextXZ, colR, a.pos.y, colH);
         if (!m_city->isWater(nextXZ.x, nextXZ.y)) {
             a.pos.x = nextXZ.x;
             a.pos.z = nextXZ.y;
@@ -11102,20 +11181,36 @@ void GameWorld::updateMountedAnimal(float dt, const InputState& input) {
         a.pos.z = nextXZ.y;
     }
 
-    // Spacebar: Elephant Seismic Stomp (smashes props + dust shockwave!) OR Giraffe Leap/Hop!
+    // Spacebar: T-Rex Seismic Stomp / Triceratops Armored Horn Ram / Brachiosaurus Quake Stomp / Elephant Stomp / Giraffe Hop!
     if (input.wasPressed(VK_SPACE) && m_animalJumpOffset <= 0.02f && m_animalStompCooldown <= 0.0f) {
-        if (isEleph) {
-            m_animalJumpVel = 4.6f;
-            m_animalStompCooldown = 1.15f;
-            smashPropsAlongMotion(a.pos, fwd * 18.0f, 4.2f, true, true);
-            if (m_audio) m_audio->playImpact(1.0f);
-            for (int k = 0; k < 22; ++k) {
-                float ang = (static_cast<float>(k) / 22.0f) * TWO_PI;
+        if (isHeavy) {
+            m_animalJumpVel = isBrach ? 3.6f : (isTRex ? 5.8f : 4.6f);
+            m_animalStompCooldown = 1.10f;
+            if (isTrike) {
+                a.speed = std::max(a.speed, 24.0f); // Explosive Triceratops battering-ram horn lunge!
+            }
+            const float stompR = isBrach ? 6.2f : (isTRex ? 5.5f : (isTrike ? 4.8f : 4.2f));
+            smashPropsAlongMotion(a.pos + fwd * (isTrike ? 2.6f : 1.0f), fwd * 22.0f, stompR, true, true);
+            // Dinosaurs shove nearby cars aside with seismic impact!
+            if (isDino) {
+                for (auto& v : m_vehicles) {
+                    if (v.isBoat || v.isJet || v.isHeli || v.isDragon) continue;
+                    float d = distanceXZ(v.pos, a.pos);
+                    if (d < stompR + 3.0f && d > 0.1f) {
+                        Vec3 push = normalize(Vec3{v.pos.x - a.pos.x, 0.0f, v.pos.z - a.pos.z} + fwd * 0.6f);
+                        v.vel += push * (isTrike ? 18.0f : 14.0f) + Vec3{0.0f, 4.2f, 0.0f};
+                        v.health -= isTRex ? 45.0f : 35.0f;
+                    }
+                }
+            }
+            if (m_audio) m_audio->playImpact(isDino ? 1.25f : 1.0f);
+            for (int k = 0; k < 24; ++k) {
+                float ang = (static_cast<float>(k) / 24.0f) * TWO_PI;
                 spawnParticle(
-                    a.pos + Vec3{std::cos(ang) * 1.4f, 0.25f, std::sin(ang) * 1.4f},
-                    {std::cos(ang) * randRange(3.5f, 7.5f), randRange(1.2f, 3.2f), std::sin(ang) * randRange(3.5f, 7.5f)},
+                    a.pos + Vec3{std::cos(ang) * 1.8f, 0.28f, std::sin(ang) * 1.8f},
+                    {std::cos(ang) * randRange(4.0f, 8.8f), randRange(1.4f, 3.8f), std::sin(ang) * randRange(4.0f, 8.8f)},
                     {0.62f, 0.56f, 0.46f, 0.85f},
-                    randRange(0.28f, 0.62f),
+                    randRange(0.32f, 0.72f),
                     randRange(0.45f, 0.95f),
                     0.0f
                 );
@@ -11132,39 +11227,56 @@ void GameWorld::updateMountedAnimal(float dt, const InputState& input) {
         if (m_animalJumpOffset <= 0.0f) {
             m_animalJumpOffset = 0.0f;
             m_animalJumpVel = 0.0f;
-            if (isEleph) {
-                smashPropsAlongMotion(a.pos, fwd * 14.0f, 3.6f, true, true);
-                if (m_audio) m_audio->playImpact(0.95f);
+            if (isHeavy) {
+                const float landR = isBrach ? 6.0f : (isDino ? 4.8f : 3.6f);
+                smashPropsAlongMotion(a.pos, fwd * 16.0f, landR, true, true);
+                if (m_audio) m_audio->playImpact(isDino ? 1.2f : 0.95f);
             }
         }
     }
 
-    // Elephant charging stampede smashes small street props & kicks up dust!
-    if (isEleph && std::abs(a.speed) > 9.5f) {
-        smashPropsAlongMotion(a.pos + fwd * 1.4f, fwd * a.speed, 2.6f, true, true);
+    // Charging dinosaurs & stampeding elephants kick up dust plumes & shove cars on impact!
+    if (isHeavy && std::abs(a.speed) > (isDino ? 7.5f : 9.5f)) {
+        if (isDino) {
+            const float ramR = isBrach ? 4.0f : 3.2f;
+            for (auto& v : m_vehicles) {
+                if (v.isBoat || v.isJet || v.isHeli || v.isDragon) continue;
+                if (distanceXZ(v.pos, a.pos + fwd * 1.8f) < ramR) {
+                    Vec3 push = normalize(fwd * 0.8f + Vec3{v.pos.x - a.pos.x, 0.0f, v.pos.z - a.pos.z});
+                    v.vel = push * std::max(14.0f, std::abs(a.speed) * 1.15f) + Vec3{0.0f, 3.4f, 0.0f};
+                    v.health -= 22.0f * dt * 10.0f;
+                }
+            }
+        }
         if (rand01() < dt * 14.0f) {
             spawnParticle(
-                a.pos - fwd * 1.1f + Vec3{randRange(-0.9f, 0.9f), 0.18f, randRange(-0.9f, 0.9f)},
-                {-fwd.x * 2.5f + randRange(-1.0f, 1.0f), randRange(0.8f, 2.2f), -fwd.z * 2.5f + randRange(-1.0f, 1.0f)},
+                a.pos - fwd * 1.1f + Vec3{randRange(-1.1f, 1.1f), 0.20f, randRange(-1.1f, 1.1f)},
+                {-fwd.x * 2.5f + randRange(-1.0f, 1.0f), randRange(0.8f, 2.4f), -fwd.z * 2.5f + randRange(-1.0f, 1.0f)},
                 {0.58f, 0.52f, 0.42f, 0.72f},
-                randRange(0.25f, 0.52f),
+                randRange(0.28f, 0.60f),
                 randRange(0.45f, 0.85f),
                 0.0f
             );
         }
     }
 
-    // Animate gait & sync player rider seat atop the Giraffe or Elephant!
-    const float phaseScale = isEleph ? 1.15f : 1.05f;
+    // Animate gait & sync player rider seat atop the Giraffe, Elephant, or Dinosaur!
+    const float phaseScale = isBrach ? 0.68f : (isTRex ? 0.82f : (isTrike ? 0.96f : (a.species == AnimalSpecies::Elephant ? 1.15f : 1.05f)));
     a.walkPhase += std::abs(a.speed) * dt * phaseScale;
     if (a.walkPhase > TWO_PI * 100.0f) a.walkPhase -= TWO_PI * 100.0f;
-    const float tgtStride = clampf(std::abs(a.speed) / (isEleph ? 8.0f : 10.0f), 0.0f, 1.45f);
+    const float tgtStride = clampf(std::abs(a.speed) / (isDino ? 11.0f : (a.species == AnimalSpecies::Elephant ? 8.0f : 10.0f)), 0.0f, 1.45f);
     a.strideAmp = lerpf(a.strideAmp, tgtStride, clampf(dt * 8.0f, 0.0f, 1.0f));
     a.grazePitch = lerpf(a.grazePitch, 0.0f, clampf(dt * 5.0f, 0.0f, 1.0f));
 
-    const float seatY = isEleph ? (2.28f * a.scale) : (2.52f * a.scale);
-    const float seatFwd = isEleph ? (0.28f * a.scale) : (0.14f * a.scale);
-    const float bob = std::abs(std::sin(a.walkPhase)) * a.strideAmp * (isEleph ? 0.07f : 0.085f);
+    float seatY = 2.5f, seatFwd = 0.2f;
+    switch (a.species) {
+        case AnimalSpecies::DinoTRex:          seatY = 2.88f * a.scale; seatFwd = -0.15f * a.scale; break;
+        case AnimalSpecies::DinoTriceratops:   seatY = 2.15f * a.scale; seatFwd =  0.22f * a.scale; break;
+        case AnimalSpecies::DinoBrachiosaurus: seatY = 4.65f * a.scale; seatFwd =  0.35f * a.scale; break;
+        case AnimalSpecies::Elephant:          seatY = 2.28f * a.scale; seatFwd =  0.28f * a.scale; break;
+        default:                               seatY = 2.52f * a.scale; seatFwd =  0.14f * a.scale; break;
+    }
+    const float bob = std::abs(std::sin(a.walkPhase)) * a.strideAmp * (isDino ? 0.11f : (a.species == AnimalSpecies::Elephant ? 0.07f : 0.085f));
     m_playerPos = a.pos + Vec3{0.0f, seatY + m_animalJumpOffset + bob, 0.0f} + fwd * seatFwd;
     m_playerVel = fwd * a.speed;
     m_playerYaw = a.yaw;
@@ -11686,9 +11798,12 @@ void GameWorld::updateCamera(float dt, const InputState& input) {
             desiredDist = (m_activeRideType == 0) ? 7.8f : ((m_activeRideType == 3) ? 8.4f : 5.8f);
             shoulderOffset = 0.0f;
         } else if (m_activeAnimalIdx >= 0 && m_activeAnimalIdx < static_cast<int>(m_animals.size())) {
-            const bool isEleph = (m_animals[static_cast<size_t>(m_activeAnimalIdx)].species == AnimalSpecies::Elephant);
-            pivot = m_playerPos + Vec3{0.0f, 0.85f, 0.0f};
-            desiredDist = isEleph ? 7.8f : 7.4f;
+            const AnimalSpecies sp = m_animals[static_cast<size_t>(m_activeAnimalIdx)].species;
+            pivot = m_playerPos + Vec3{0.0f, (sp == AnimalSpecies::DinoBrachiosaurus) ? 1.6f : 1.05f, 0.0f};
+            desiredDist = (sp == AnimalSpecies::DinoBrachiosaurus) ? 15.5f
+                        : (sp == AnimalSpecies::DinoTRex)          ? 11.4f
+                        : (sp == AnimalSpecies::DinoTriceratops)   ? 10.2f
+                        : (sp == AnimalSpecies::Elephant)          ?  7.8f : 7.4f;
             shoulderOffset = 0.0f;
         } else if (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) {
             const Vehicle& v = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
@@ -12056,6 +12171,7 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
 
         // Always show Grand Theft City Zoo (11), Emerald Central Park (12), Enterable Halls (13), Police HQ (14) & Amusement Park (15)!
         m_hud.blips.push_back({m_city->zooCenter().x, m_city->zooCenter().z, 11u});
+        m_hud.blips.push_back({m_city->dinoZooCenter().x, m_city->dinoZooCenter().z, 30u});
         m_hud.blips.push_back({m_city->centralParkCenter().x, m_city->centralParkCenter().z, 12u});
         for (const auto& eb : m_city->enterableBuildings()) {
             m_hud.blips.push_back({eb.doorPos.x, eb.doorPos.z, 13u});
@@ -12628,23 +12744,26 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
     for (int aIdx = 0; aIdx < static_cast<int>(m_animals.size()); ++aIdx) {
         const auto& a = m_animals[static_cast<size_t>(aIdx)];
         const float distToCamSq = distanceSqXZ(a.pos, m_camera.position);
-        const float maxD = a.isPet ? 185.0f : 270.0f;
+        const float maxD = a.isPet ? 185.0f : (isDinosaurSpecies(a.species) ? 390.0f : 270.0f);
         if (distToCamSq > maxD * maxD) continue;
 
         MeshID mesh = MeshID::AnimalElephant;
         Vec3 tint = a.tint;
         Vec3 sc{a.scale, a.scale, a.scale};
         switch (a.species) {
-            case AnimalSpecies::Elephant: mesh = MeshID::AnimalElephant; break;
-            case AnimalSpecies::Giraffe:  mesh = MeshID::AnimalGiraffe;  break;
-            case AnimalSpecies::Lion:     mesh = MeshID::AnimalLion;     break;
-            case AnimalSpecies::Bear:     mesh = MeshID::AnimalBear;     break;
-            case AnimalSpecies::Zebra:    mesh = MeshID::AnimalZebra;    break;
-            case AnimalSpecies::Penguin:  mesh = MeshID::AnimalPenguin;  break;
-            case AnimalSpecies::Deer:     mesh = MeshID::AnimalDeer;     break;
-            case AnimalSpecies::Dog:      mesh = MeshID::AnimalDog;      break;
-            case AnimalSpecies::Cat:      mesh = MeshID::AnimalCat;      break;
-            case AnimalSpecies::Sloth:    mesh = MeshID::AnimalSloth;    break;
+            case AnimalSpecies::Elephant:          mesh = MeshID::AnimalElephant;    break;
+            case AnimalSpecies::Giraffe:           mesh = MeshID::AnimalGiraffe;     break;
+            case AnimalSpecies::Lion:              mesh = MeshID::AnimalLion;        break;
+            case AnimalSpecies::Bear:              mesh = MeshID::AnimalBear;        break;
+            case AnimalSpecies::Zebra:             mesh = MeshID::AnimalZebra;       break;
+            case AnimalSpecies::Penguin:           mesh = MeshID::AnimalPenguin;     break;
+            case AnimalSpecies::Deer:              mesh = MeshID::AnimalDeer;        break;
+            case AnimalSpecies::Dog:               mesh = MeshID::AnimalDog;         break;
+            case AnimalSpecies::Cat:               mesh = MeshID::AnimalCat;         break;
+            case AnimalSpecies::Sloth:             mesh = MeshID::AnimalSloth;       break;
+            case AnimalSpecies::DinoTRex:          mesh = MeshID::DinoTRex;          break;
+            case AnimalSpecies::DinoTriceratops:   mesh = MeshID::DinoTriceratops;   break;
+            case AnimalSpecies::DinoBrachiosaurus: mesh = MeshID::DinoBrachiosaurus; break;
         }
         const float bobScale = (a.species == AnimalSpecies::Penguin) ? 0.045f : (a.isPet ? 0.035f : 0.055f);
         const float waddleScale = (a.species == AnimalSpecies::Penguin) ? 0.14f : (a.species == AnimalSpecies::Dog ? 0.045f : 0.032f);

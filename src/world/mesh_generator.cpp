@@ -7978,6 +7978,9 @@ std::vector<MeshData> MeshGenerator::generateAllMeshes() {
     meshes[size_t(MeshID::SlidingDoorPanel)]     = buildSlidingDoorPanel();
     meshes[size_t(MeshID::CliffBoulder)]         = buildRubbleChunk();
     meshes[size_t(MeshID::CliffDebrisCluster)]   = buildRubbleChunk();
+    meshes[size_t(MeshID::DinoTRex)]             = buildAnimalElephant();
+    meshes[size_t(MeshID::DinoTriceratops)]      = buildAnimalElephant();
+    meshes[size_t(MeshID::DinoBrachiosaurus)]    = buildAnimalGiraffe();
     meshes[size_t(MeshID::WaterGrid)]            = buildWaterGrid();
     meshes[size_t(MeshID::TerrainPatch)]      = buildTerrainPatch();
     meshes[size_t(MeshID::DecalCube)]         = buildDecalCube();
