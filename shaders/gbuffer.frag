@@ -654,7 +654,7 @@ void main() {
             // Selective per-pixel fur mask: fur has rough matte dielectric texels (rough >= 0.58, metal < 0.15);
             // glossy eyes, wet noses, claws, hooves, antlers, beaks, collars & metal tags stay crisp non-fur PBR!
             float furMask = isFurryAnimal
-                          ? smoothstep(0.54, 0.72, rawAsset.a) * (1.0 - smoothstep(0.08, 0.24, rawNorm.b))
+                          ? smoothstep(0.50, 0.68, rawAsset.a) * (1.0 - smoothstep(0.08, 0.22, rawNorm.b))
                           : 0.0;
 
             vec3 coatTint = vec3(1.0);
