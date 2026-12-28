@@ -2684,6 +2684,52 @@ Aligned both side door windows on [sports_car.glb](file:///c:/Projects/GTIP/asse
 
 ---
 
+### Prompt #78 — Clarify Blender Source File Saving Status
+- **Timestamp (Start)**: `2026-12-27T21:29:38-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-27T21:30:10-05:00`
+- **Duration**: `~32s` (Checked `c:\Projects\GTIP` for `.blend` files and confirmed none have been saved to the repository yet — only the exported runtime `assets/vehicles/sports_car.glb` and the scratch generator script exist; offered to save `assets/vehicles/source/sports_car.blend` with packed textures from the live Blender 5.3.1 scene and add `tools/blender/build_supercar.py` to the repo; updated `PROMPT.md`)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `30 chars` / `6 words` (`~8 est. input tokens`)
+
+#### Exact Prompt
+```text
+are we saving the blender files?
+```
+
+#### Assistant Response
+```text
+Not yet — so far we have only exported the runtime [sports_car.glb](file:///c:/Projects/GTIP/assets/vehicles/sports_car.glb) into the repo (while the Python generator script lives in the temporary scratch folder).
+
+The full multi-part supercar scene with all packed 1024×1024 PBR textures is still live in Blender right now. Would you like me to:
+1. Save the live Blender project to `assets/vehicles/source/sports_car.blend` (with packed textures) and make saving `.blend` source files our default for all future Blender assets?
+2. Also copy the reproducible Blender generator script into `tools/blender/build_supercar.py` in the repo?
+```
+
+---
+
+### Prompt #79 — Save Packed Blender Source Project (`sports_car.blend`) & Parametric Generator Script (`tools/blender/build_supercar.py`)
+- **Timestamp (Start)**: `2026-12-27T21:33:35-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-27T21:34:40-05:00`
+- **Duration**: `~1m 05s` (Packed all 15 textures and saved the live Blender 5.3.1 supercar project compressed to `assets/vehicles/source/sports_car.blend` [`4.25 MB`, `124` objects, `27` materials]; added the reproducible Apache-2.0 parametric Blender generator script at `tools/blender/build_supercar.py` with clean repo-relative paths and automatic `.blend` saving alongside `.glb` export; updated `PROMPT.md`, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `3 chars` / `1 word` (`~1 est. input token`)
+
+#### Exact Prompt
+```text
+yes
+```
+
+#### Assistant Response
+```text
+Saved both the packed Blender source project and the reproducible generator script into the repository:
+
+1. **Packed Blender Source File**: Saved the live Blender 5.3.1 scene (with all 15 PBR textures packed and lossless compression enabled) to [sports_car.blend](file:///c:/Projects/GTIP/assets/vehicles/source/sports_car.blend) (`4.25 MB`, `124` objects).
+2. **Parametric Blender Script**: Added [build_supercar.py](file:///c:/Projects/GTIP/tools/blender/build_supercar.py) (Apache-2.0 licensed, repo-relative paths) which regenerates [sports_car.glb](file:///c:/Projects/GTIP/assets/vehicles/sports_car.glb) and automatically saves the matching packed [sports_car.blend](file:///c:/Projects/GTIP/assets/vehicles/source/sports_car.blend).
+3. Going forward, I will save packed `.blend` source files under `assets/<category>/source/` for every Blender-authored asset.
+```
+
+---
+
 ## Agent Swarm Execution Breakdown
 
 ### Sprint #1 — Initial Architecture & Full Playable Vulkan 1.4 Build
