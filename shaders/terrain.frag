@@ -24,6 +24,8 @@ const float RVT_CACHE_SLOTS = 16.0;  // 16x16 tiles = 4096x4096 physical cache!
 const float RVT_VIRT_TEXELS = RVT_ROOT_PAGES * RVT_TILE_INNER; // 63,488 virtual texels
 
 void main() {
+    if (isInsideCaveTerrainCutout(vWorldPos)) discard;
+
     vec2 vUV = clamp(vHeightUV, vec2(0.0), vec2(0.99998));
 
     // 1. Compute exact desired virtual mip from screen-space virtual-texel footprint

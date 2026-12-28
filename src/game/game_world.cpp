@@ -12514,6 +12514,8 @@ void GameWorld::updateCamera(float dt, const InputState& input) {
 
         Vec3 camPos = pivot - lookFwd * g_aux.camCurrentDist + lookRight * (shoulderOffset * clampf(g_aux.camCurrentDist / desiredDist, 0.2f, 1.0f));
 
+        const SeaCaveInfo* camSeaCave = nullptr;
+        const bool inSeaCave = m_city && m_city->isInsideSeaCave(pivot, &camSeaCave);
         if (inUnderground && m_city) {
             const auto& ub = m_city->undergroundBase();
             camPos.x = clampf(camPos.x, ub.baseCenter.x - ub.halfW + 0.6f, ub.baseCenter.x + ub.halfW - 0.6f);
@@ -12528,6 +12530,9 @@ void GameWorld::updateCamera(float dt, const InputState& input) {
                 }
             }
             if (camPos.y < minCamY) camPos.y = minCamY;
+            if (inSeaCave && camSeaCave) {
+                camPos.y = std::min(camPos.y, camSeaCave->floorY + 7.2f);
+            }
         }
 
         m_camera.position = camPos;

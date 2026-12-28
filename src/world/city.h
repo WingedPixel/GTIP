@@ -506,6 +506,7 @@ public:
     const UndergroundBaseInfo& undergroundBase() const { return m_undergroundBase; }
     const SchoolInfo& school() const { return m_school; }
     bool isInsideUndergroundBase(const Vec3& p) const;
+    bool isInsideSeaCave(const Vec3& p, const SeaCaveInfo** outCave = nullptr) const;
     const std::vector<HouseInfo>& houses() const { return m_houses; }
     const std::vector<BeachSpot>& beachSpots() const { return m_beachSpots; }
     const std::vector<BuildingInteriorBox>& allBuildingInteriors() const { return m_allBuildingInteriors; }

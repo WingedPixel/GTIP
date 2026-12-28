@@ -11,6 +11,8 @@ layout(location = 2) in float vBiome;
 layout(location = 0) out vec4 outColor;
 
 void main() {
+    if (isInsideCaveTerrainCutout(vWorldPos)) discard;
+
     vec3 N = normalize(vWorldNormal);
     vec3 sunDir = normalize(scene.sunDirIntensity.xyz);
     vec3 sunCol = scene.sunColorTimeOfDay.rgb * scene.sunDirIntensity.w;

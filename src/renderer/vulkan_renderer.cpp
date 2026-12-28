@@ -3356,7 +3356,7 @@ struct VulkanRenderer::Impl {
         {
             GraphicsPipeDesc d;
             d.vertName = "terrain.vert";
-            d.fragName = "";
+            d.fragName = "terrain_depth.frag";
             d.layout = layoutSet0Push;
             d.depthFormat = VK_FORMAT_D32_SFLOAT;
             d.depthTest = true;
@@ -4055,6 +4055,22 @@ struct VulkanRenderer::Impl {
             } else {
                 ubo.indoorBoxesMin[i] = Vec4(0.0f, 0.0f, 0.0f, 0.0f);
                 ubo.indoorBoxesMax[i] = Vec4(0.0f, 0.0f, 0.0f, 0.0f);
+            }
+        }
+
+        // Populate 4 overhanging coastal Sea Cave 3D terrain portal cutouts (cuts cliff face strictly inside the stone arch!)
+        const auto& seaCaves = city.seaCaves();
+        for (size_t i = 0; i < 4; ++i) {
+            if (i < seaCaves.size()) {
+                const auto& sc = seaCaves[i];
+                ubo.caveCutoutCenterYaw[i] = Vec4(sc.center.x, sc.floorY, sc.center.z, sc.yaw);
+                // SeaCave scale is {2*halfW, 13.5, 2*halfD}:
+                // inner arch is (0.33*2*halfW, 0.62*13.5) = (7.92m, 8.37m); outer rock shell is (12.96m, 12.42m).
+                // Cutting at (0.86*halfW = 10.32m, 10.40m) sits dead-center inside the 4.5m-thick solid stone collar!
+                ubo.caveCutoutExtents[i] = Vec4(sc.halfW * 0.86f, 10.40f, sc.halfD, 1.0f);
+            } else {
+                ubo.caveCutoutCenterYaw[i] = Vec4(0.0f, 0.0f, 0.0f, 0.0f);
+                ubo.caveCutoutExtents[i]   = Vec4(0.0f, 0.0f, 0.0f, 0.0f);
             }
         }
 

@@ -101,6 +101,8 @@ layout(set = 0, binding = 0, std140) uniform SceneUBO {
     vec4 activeShadowDirTime; // xyz=active CSM shadow dir (sun by day, moon at night), w=prevTimeSec
     vec4 indoorBoxesMin[4];   // 4 enterable hall AABB mins (w > 0.5 valid)
     vec4 indoorBoxesMax[4];   // 4 enterable hall AABB maxs (w = roof top Y)
+    vec4 caveCutoutCenterYaw[4]; // 4 overhanging coastal sea cave 3D portal cutouts: xyz=(cx,floorY,cz), w=yaw
+    vec4 caveCutoutExtents[4];   // xyz=(rxCut, ryCut, halfD), w > 0.5 valid
     uint lightCount;
     uint frameIndex;
     uint debugViewMode;
@@ -208,6 +210,31 @@ vec3 evalTerrainVertex(vec2 patchUV, float isSkirt, GpuTerrainNode node, bool en
 
     float y = outHmSample.r - isSkirt * node.morphSkirt.z;
     return vec3(worldXZ.x, y, worldXZ.y);
+}
+
+// 3D Overhanging Cliff Sea-Cave Portal Cutout:
+// Discards ONLY terrain heightmap fragments rising through the open vaulted cavern interior
+// (strictly enclosed inside the SeaCave mesh's 4.5m-thick stone collar & floor slab),
+// leaving the natural cliff bluff overhead 100% solid and seamless!
+bool isInsideCaveTerrainCutout(vec3 worldPos) {
+    for (int i = 0; i < 4; ++i) {
+        vec4 ext = scene.caveCutoutExtents[i];
+        if (ext.w < 0.5) continue;
+        vec4 cy = scene.caveCutoutCenterYaw[i];
+        vec2 d = worldPos.xz - cy.xz;
+        float c = cos(cy.w);
+        float s = sin(cy.w);
+        // Inverse of Mat4::trsYaw: lx = c*dx - s*dz, lz = s*dx + c*dz
+        float lx =  c * d.x - s * d.y;
+        float lz =  s * d.x + c * d.y;
+        if (lz < -ext.z * 0.96 || lz > ext.z * 1.01) continue;
+        float ly = worldPos.y - cy.y;
+        if (ly < 0.09 || ly > ext.y) continue;
+        float nx = lx / ext.x;
+        float ny = ly / ext.y;
+        if (nx * nx + ny * ny < 1.0) return true;
+    }
+    return false;
 }
 
 layout(push_constant) uniform PushDraw {

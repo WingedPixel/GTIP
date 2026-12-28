@@ -560,6 +560,26 @@ bool CityWorld::isInsideUndergroundBase(const Vec3& p) const {
            (p.y >= m_undergroundBase.baseFloorY - 2.5f);
 }
 
+bool CityWorld::isInsideSeaCave(const Vec3& p, const SeaCaveInfo** outCave) const {
+    for (const auto& sc : m_seaCaves) {
+        const float dx = p.x - sc.center.x;
+        const float dz = p.z - sc.center.z;
+        const float maxR = sc.halfW + sc.halfD + 3.0f;
+        if (dx * dx + dz * dz > maxR * maxR) continue;
+        if (p.y < sc.floorY - 2.0f || p.y > sc.floorY + 9.4f) continue;
+        const float cY = std::cos(sc.yaw);
+        const float sY = std::sin(sc.yaw);
+        const float lx =  cY * dx - sY * dz;
+        const float lz =  sY * dx + cY * dz;
+        // Covers entire walkable cavern interior plus sandy mouth entrance threshold
+        if (std::abs(lx) <= sc.halfW * 0.72f && lz >= -sc.halfD * 0.96f && lz <= sc.halfD * 1.12f) {
+            if (outCave) *outCave = &sc;
+            return true;
+        }
+    }
+    return false;
+}
+
 bool CityWorld::sampleSupportSurface(float x, float z, float currentY, float& outY, Vec3* outNormal, bool* outOnBridge) const {
     if (outOnBridge) *outOnBridge = false;
 
@@ -572,6 +592,15 @@ bool CityWorld::sampleSupportSurface(float x, float z, float currentY, float& ou
             if (outNormal) *outNormal = Vec3{0.0f, 1.0f, 0.0f};
             return true;
         }
+    }
+
+    // Overhanging Coastal Sea Caves: support players & cameras cleanly on the dry sandy cavern floor
+    // beneath the cliff bluff without snapping them up onto the 20m hillside overhead!
+    const SeaCaveInfo* seaCave = nullptr;
+    if (isInsideSeaCave({x, currentY, z}, &seaCave) && seaCave) {
+        outY = seaCave->floorY + 0.122f; // Matches 0.009 * 13.5m visual sandy floor slab
+        if (outNormal) *outNormal = Vec3{0.0f, 1.0f, 0.0f};
+        return true;
     }
 
     float bridgeY = 0.0f;
@@ -3767,13 +3796,13 @@ void CityWorld::generate(uint32_t seed) {
                 if (sampleHeightGridBilinear(m_heightmap, cxCave + 10.0f, zTest) <= 0.15f) { zR = zTest; break; }
             }
             float shoreYaw = clampf(std::atan2(-(zR - zL), 20.0f), -0.45f, 0.45f);
-            // Tuck cave chamber deep into the cliff bluff so the natural hillside buries its rear/side walls,
-            // and carve only the front sandy cavern threshold apron so zero rectangular walls peek out!
+            // Tuck cave chamber deep into the cliff bluff so the natural hillside overhangs its roof/walls,
+            // and carve a smooth sandy threshold apron right at the beach mouth (terrain portal cutout opens the interior)!
             const float caveCz   = zShore - 27.5f;
             const float cavePadY = 1.65f;
-            const float mouthApronX = cxCave + std::sin(shoreYaw) * 9.5f;
-            const float mouthApronZ = caveCz + std::cos(shoreYaw) * 9.5f;
-            m_carvedPads.push_back(BuildingPad{mouthApronX, mouthApronZ, 7.2f, 6.2f, shoreYaw, cavePadY, 6.0f, kBiomeSand});
+            const float mouthApronX = cxCave + std::sin(shoreYaw) * 13.2f;
+            const float mouthApronZ = caveCz + std::cos(shoreYaw) * 13.2f;
+            m_carvedPads.push_back(BuildingPad{mouthApronX, mouthApronZ, 7.4f, 3.8f, shoreYaw, cavePadY + 0.06f, 4.6f, kBiomeSand});
             SeaCaveInfo sc{};
             sc.center   = {cxCave, cavePadY, caveCz};
             sc.mouthPos = {cxCave + std::sin(shoreYaw) * 13.0f, cavePadY, caveCz + std::cos(shoreYaw) * 13.0f};
@@ -6487,8 +6516,8 @@ void CityWorld::generate(uint32_t seed) {
                 if (distanceSqXZ({rx, 0.0f, rz}, ib.center) < clearR * clearR) return true;
             }
             for (const auto& sc : m_seaCaves) {
-                if (distanceSqXZ({rx, 0.0f, rz}, sc.mouthPos) < 8.5f * 8.5f) return true;
-                if (distanceSqXZ({rx, 0.0f, rz}, sc.center) < 10.0f * 10.0f) return true;
+                if (distanceSqXZ({rx, 0.0f, rz}, sc.mouthPos) < 13.5f * 13.5f) return true;
+                if (distanceSqXZ({rx, 0.0f, rz}, sc.center) < 12.5f * 12.5f) return true;
             }
             if (m_dragonCave.valid) {
                 if (distanceSqXZ({rx, 0.0f, rz}, m_dragonCave.mouthPos) < 16.0f * 16.0f) return true;

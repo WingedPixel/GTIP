@@ -23,7 +23,7 @@
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
 > **Token Measurement Note**: Exact per-turn API token counts (`input_tokens` uncached, `cache_read_tokens` prompt-cached, and `output_tokens` including reasoning & tool calls) are parsed directly from Antigravity's `transcript.jsonl` logs for the main coordinator and all spawned subagents via `tools/prompt_tokens.py`.
-> **Cumulative Exact API Usage (108 logged turns + 53 subagents, 3,303 API turns)**: **`868,643,992`** input (`30,720,913` uncached + `837,923,079` cached) / **`5,814,762`** output / **`874,458,754`** total tokens (Main coordinator: `785,107,504` in / `4,035,451` out; Subagents: `83,536,488` in / `1,779,311` out).
+> **Cumulative Exact API Usage (109 logged turns + 53 subagents, 3,361 API turns)**: **`875,989,765`** input (`31,120,738` uncached + `844,869,027` cached) / **`5,864,818`** output / **`881,854,583`** total tokens (Main coordinator: `792,453,277` in / `4,085,507` out; Subagents: `83,536,488` in / `1,779,311` out).
 
 ---
 
@@ -3585,7 +3585,7 @@ The **Ancient Kaiju Egg** is inside the **Pirate Sea Cave** carved into the sout
 - **Duration**: `~15m 32s` (Rewrote `shaders/dragon_wing.frag` to match `deferred_lighting.frag` PBR radiometry 1:1 with `/ PI` normalization, Frostbite windowed inverse-square dynamic light attenuation, 3D SH GI probe lookup `sampleWingGI()` for real cave/indoor `skyVis` occlusion so sunlight never leaks into caves, energy-conserving wrap diffuse, and strict zero resting emission in `src/game/game_world.cpp`; eliminated all 3 root causes of the Red Dragon front chest crack in `tools/blender/dragon_head_sculpt.py` and `tools/blender/finalize_dragons_and_tiger.py` by welding duplicate UV-seam vertices before Catmull-Clark subdivision, fixing the `Head_Main` bone-bucket fallback that was detaching the upper chest slab during idle head nodding, and flattening chest tangent normals + adding 4-pixel UV gutter dilation across the sculpted 3D golden belly ledges; rebuilt all 53 shaders + Release x64 `GTIP.exe`, visually verified Blender renders and live Vulkan 1.4 screenshots `verify_fire_dragon_sss_v5.png` & `verify_water_dragon_sss_v3.png`, passed 6/6 headless Vulkan 1.4 validation scenarios, logged exact API tokens, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `109 chars` / `21 words` (`~28 est. input tokens`)
-- **Exact API Tokens**: `10,604,824` input (`103,394` uncached + `10,501,430` cached) / `25,332` output (`10,630,156` total across `26` API turns)
+- **Exact API Tokens**: `10,925,033` input (`120,587` uncached + `10,804,446` cached) / `27,348` output (`10,952,381` total across `33` API turns)
 
 #### Exact Prompt
 ```text
@@ -3613,6 +3613,39 @@ Fixed both dragon rendering and geometry issues, recompiled all **53/53 shaders*
 - Compiled all **53/53 GLSL 460 shaders** and Release x64 `GTIP.exe` via `build.ps1 -Config Release` (`0` warnings, `0` errors).
 - Visually verified live Vulkan 1.4 renders: `build/validation/verify_fire_dragon_sss_v5.png` (`96 FPS` — deep non-glowing burnt-crimson-orange SSS wing membranes and 100% continuous crack-free golden chevron chest) and `build/validation/verify_water_dragon_sss_v3.png` (`62 FPS`), plus Blender 4-view sheet `build/validation/blender_sheets/photo_dragon_fire_4view.png`.
 - Passed **6/6 headless Vulkan 1.4 validation scenarios** (`city_clear` `87.9 FPS`, `ocean_waves` `142.5 FPS`, `rainy_city` `88.4 FPS`, `wire_overlay` `112.4 FPS`, `rvt_pages` `88.8 FPS`, `debug_dropdown` `87.4 FPS`; **`ValErrors=0`**, **`ValWarnings=0`**).
+```
+
+---
+
+### Prompt #102 — Open Overhanging Cliff Sea Caves (3D Terrain Portal Cutout, Cave Floor Support & Vault Winding Fix)
+- **Timestamp (Start)**: `2026-12-28T18:06:14-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-28T18:20:00-05:00`
+- **Duration**: `~13m 46s` (Inspected `bug_reports/bug_20261228_180552` showing the coastal cliff terrain slicing vertically across the middle of the Pirate Sea Cave and blocking access to the Ancient Kaiju Egg; added 4 overhanging Sea Cave 3D terrain portal cutout volumes to `SceneUBO` in `src/renderer/gpu_types.h`, `shaders/common.glsl`, and `src/renderer/vulkan_renderer.cpp`; discarded terrain fragments rising inside the stone cave tunnel in `shaders/terrain.frag`, `shaders/terrain_probe.frag`, and a new `shaders/terrain_depth.frag` bound to `pipeTerrainDepthPrepass` so Hi-Z depth prepass matches G-Buffer cutout 1:1 while keeping the cliff bluff overhead 100% solid; added `CityWorld::isInsideSeaCave()` floor support in `sampleSupportSurface()` (`src/world/city.h`, `src/world/city.cpp`) and camera ceiling clamping in `updateCamera()` (`src/game/game_world.cpp`) so players and cameras walk smoothly beneath the cliff to the Kaiju Egg without snapping up to the hilltop; shifted the beach mouth apron flush with the cave floor, widened cave-mouth talus boulder clearance, and fixed inverted quad winding normals on `archInner` & `archOuter` in `buildSeaCave()` (`src/world/mesh_generator.cpp`); rebuilt all 54 shaders + Release x64 `GTIP.exe`, visually verified the exact bug-report replay + exterior/interior views, passed 6/6 headless Vulkan 1.4 validation scenarios, logged exact API tokens, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `96 chars` / `18 words` (`~24 est. input tokens`)
+- **Exact API Tokens**: `7,025,564` input (`382,632` uncached + `6,642,932` cached) / `48,040` output (`7,073,604` total across `51` API turns)
+
+#### Exact Prompt
+```text
+look at the latest bug report, see that the cave is inside the cliff face making the egg unreachable
+```
+
+#### Assistant Response
+```text
+Fixed the coastal cliff blocking the Pirate Sea Cave (and all 4 coastal sea caves) so you can walk straight in from the beach and reach the **Ancient Kaiju Egg**, while keeping the natural coastal cliff bluff solid overhead!
+
+### 1. 3D Overhanging Sea-Cave Terrain Portal Cutout (`src/renderer/gpu_types.h`, `shaders/common.glsl`, `shaders/terrain.frag`, `shaders/terrain_depth.frag`, `shaders/terrain_probe.frag`, `src/renderer/vulkan_renderer.cpp`)
+- **Root Cause**: The coastal sea caves sit tucked into the steep waterfront cliff bluff, and the heightmap terrain only carved a small front beach apron—leaving the solid vertical cliff heightmap wall slicing straight through the middle of the cavern between the torches and burying the back chamber, treasure chest, and Kaiju Egg.
+- **Fix**: Added 4 3D elliptical cave-tunnel cutout volumes (`caveCutoutCenterYaw[4]`, `caveCutoutExtents[4]`) to `SceneUBO` and `isInsideCaveTerrainCutout()` in `shaders/common.glsl`. Discarded terrain fragments rising inside the cavern tunnel (`ly ∈ [0.09, 10.40 m]`, enclosed strictly within `SeaCave`'s 4.5m-thick solid stone arch collar and sandy floor slab) across **`terrain.frag`**, **`terrain_probe.frag`**, and a new **`terrain_depth.frag`** attached to `pipeTerrainDepthPrepass` (so the Z-prepass Hi-Z depth buffer cuts open cleanly alongside the G-Buffer). Above `10.40 m`, the cliff bluff remains 100% solid and seamless up to the hillside villas.
+
+### 2. Walkable Overhanging Cave Floor Physics, Camera Safety & Watertight Cave Vault (`src/world/city.h`, `src/world/city.cpp`, `src/game/game_world.cpp`, `src/world/mesh_generator.cpp`)
+- Added `CityWorld::isInsideSeaCave()` and hooked it into `CityWorld::sampleSupportSurface()` so players and 3rd-person cameras inside any coastal sea cave stay grounded on the dry sandy cavern floor (`floorY + 0.122 m`) instead of snapping up onto the 20m cliff overhead, while anyone walking on top of the cliff bluff still stands normally on the hillside.
+- Clamped 3rd-person camera height below the cave ceiling inside sea caves (`floorY + 7.2 m`), shifted the beach mouth threshold apron flush with the cave floor, widened cave-mouth talus boulder clearance (`13.5 m`) so the beach entrance is unobstructed, and fixed inverted inner/outer vaulted arch normals (`archInner` & `archOuter`) in `buildSeaCave()` so the sculpted rocky cavern ceiling is 100% watertight with zero gaps.
+
+### 3. Build & Verification
+- Recompiled all **54/54 GLSL 460 shaders** and Release x64 `GTIP.exe` via `build.ps1 -Config Release` (`0` warnings, `0` errors).
+- Visually verified the **exact bug-report replay viewpoint** (`build/validation/repro_20261228_180552.png`, `89.9 FPS`), daytime exterior cliff (`verify_pirate_cave_outside.png`, `75.2 FPS`), and deep cave interior (`verify_pirate_cave_inside.png`, `71.2 FPS`): the cliff wall is completely gone inside the cavern, the glowing cyan Kaiju Egg, crates, chest, torches, and bats are cleanly visible and reachable, and the overhanging cliff bluff above is smooth and solid.
+- Passed **6/6 headless Vulkan 1.4 validation scenarios** (`city_clear` `109.4 FPS`, `ocean_waves` `152.5 FPS`, `rainy_city` `101.5 FPS`, `wire_overlay` `111.6 FPS`, `rvt_pages` `98.7 FPS`, `debug_dropdown` `87.9 FPS`; **`ValErrors=0`**, **`ValWarnings=0`**).
 ```
 
 ---

@@ -6959,26 +6959,26 @@ MeshData buildSeaCave() {
             Vec3 i10 = archInner(zi, ai + 1);
             Vec3 i11 = archInner(zi + 1, ai + 1);
             Vec3 i01 = archInner(zi + 1, ai);
-            Vec3 inN = normalize(cross(i01 - i00, i10 - i00));
+            Vec3 inN = normalize(cross(i10 - i00, i01 - i00));
             Vec3 colIn = lerp(cliffDark, wetRock, 0.45f + 0.45f * vz0);
             float ao0 = lerpf(0.58f, 0.34f, vz0);
             float ao1 = lerpf(0.58f, 0.34f, vz1);
-            mb.addQuad(i00, i01, i11, i10,
-                       {va0 * 4.0f, vz0 * 4.0f}, {va0 * 4.0f, vz1 * 4.0f},
-                       {va1 * 4.0f, vz1 * 4.0f}, {va1 * 4.0f, vz0 * 4.0f},
-                       colIn, ao0, ao1, ao1, ao0, inN, inB);
+            mb.addQuad(i00, i10, i11, i01,
+                       {va0 * 4.0f, vz0 * 4.0f}, {va1 * 4.0f, vz0 * 4.0f},
+                       {va1 * 4.0f, vz1 * 4.0f}, {va0 * 4.0f, vz1 * 4.0f},
+                       colIn, ao0, ao0, ao1, ao1, inN, inB);
 
             // Outer rocky cliff-mantle shell (facing OUTWARD, blends into coastal bluff!)
             Vec3 o00 = archOuter(zi, ai);
             Vec3 o10 = archOuter(zi, ai + 1);
             Vec3 o11 = archOuter(zi + 1, ai + 1);
             Vec3 o01 = archOuter(zi + 1, ai);
-            Vec3 outN = normalize(cross(o10 - o00, o01 - o00));
+            Vec3 outN = normalize(cross(o01 - o00, o10 - o00));
             Vec3 colOut = lerp(cliffMid, cliffLight, clampf(outN.y * 0.7f + 0.3f, 0.0f, 1.0f));
-            mb.addQuad(o00, o10, o11, o01,
-                       {va0 * 5.0f, vz0 * 5.0f}, {va1 * 5.0f, vz0 * 5.0f},
-                       {va1 * 5.0f, vz1 * 5.0f}, {va0 * 5.0f, vz1 * 5.0f},
-                       colOut, 0.84f, 0.84f, 0.96f, 0.96f, outN, trim);
+            mb.addQuad(o00, o01, o11, o10,
+                       {va0 * 5.0f, vz0 * 5.0f}, {va0 * 5.0f, vz1 * 5.0f},
+                       {va1 * 5.0f, vz1 * 5.0f}, {va1 * 5.0f, vz0 * 5.0f},
+                       colOut, 0.84f, 0.96f, 0.96f, 0.84f, outN, trim);
         }
     }
 
@@ -6994,7 +6994,7 @@ MeshData buildSeaCave() {
     }
 
     // 4. Solid Rocky Rear Cavern Wall & Lower Side-Wall Rock Seals (zero terrain gaps!)
-    mb.addBox({-0.50f, -0.20f, -0.54f}, { 0.50f, 0.96f, -0.44f}, cliffDark, 3.0f, 3.0f, 0.50f, 0.76f, false, inB);
+    mb.addBox({-0.50f, -0.20f, -0.54f}, { 0.50f, 1.08f, -0.44f}, cliffDark, 3.0f, 3.0f, 0.50f, 0.76f, false, inB);
     mb.addBox({-0.54f, -0.22f, -0.50f}, {-0.31f, 0.42f,  0.46f}, cliffDark, 2.0f, 2.0f, 0.46f, 0.72f, false, inB);
     mb.addBox({ 0.31f, -0.22f, -0.50f}, { 0.54f, 0.42f,  0.46f}, cliffDark, 2.0f, 2.0f, 0.46f, 0.72f, false, inB);
 
