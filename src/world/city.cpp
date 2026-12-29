@@ -3,9 +3,12 @@
 #include "city.h"
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <limits>
 #include <thread>
 #include <unordered_map>
@@ -2703,6 +2706,11 @@ bool CityWorld::raycastBuildings(const Vec3& origin, const Vec3& dir, float maxD
 // Procedural Coastal Metropolis Generation (GTIP) — 4096^2 Heightmap & Pads
 // ============================================================================
 void CityWorld::generate(uint32_t seed) {
+    using ProfileClock = std::chrono::steady_clock;
+    auto profMs = [](ProfileClock::time_point a, ProfileClock::time_point b) -> double {
+        return std::chrono::duration<double, std::milli>(b - a).count();
+    };
+    const auto tCityStart = ProfileClock::now();
     m_staticInstances.clear();
     m_colliders.clear();
     m_roadNodes.clear();
@@ -2805,6 +2813,7 @@ void CityWorld::generate(uint32_t seed) {
     instanceToCollider.reserve(2048);
 
     Rng rng(seed);
+    const auto tAfterSetup = ProfileClock::now();
 
     // ------------------------------------------------------------------------
     // PHASE 1: Hybrid Road Network
@@ -3097,8 +3106,11 @@ void CityWorld::generate(uint32_t seed) {
     // ------------------------------------------------------------------------
     // PHASE 2: Generate 4096x4096 Base Heightmap & Flat-Intersection Road Corridors
     // ------------------------------------------------------------------------
+    const auto tAfterPhase1 = ProfileClock::now();
     buildBaseHeightmap(seed);
+    const auto tAfterBaseHm = ProfileClock::now();
     smoothRoadCorridorsOnHeightmap();
+    const auto tAfterSmoothRoads = ProfileClock::now();
 
     // ------------------------------------------------------------------------
     // PHASE 3: Plan All Buildings, Stores, Parks & Register Carved Flat Pads
@@ -4600,9 +4612,13 @@ void CityWorld::generate(uint32_t seed) {
     // ------------------------------------------------------------------------
     // PHASE 4: Carve Building Pads, Recess Roadbeds (-0.38m) & Bake 8-Level Quadtree!
     // ------------------------------------------------------------------------
+    const auto tAfterPhase3 = ProfileClock::now();
     carveBuildingPadsIntoHeightmap();
+    const auto tAfterCarvePads = ProfileClock::now();
     applyRoadbedRecessionAndSyncPhysics();
+    const auto tAfterRecess = ProfileClock::now();
     bakeHeightmapGpuAndQuadtree();
+    const auto tAfterBakeHm = ProfileClock::now();
 
     // ------------------------------------------------------------------------
     // PHASE 5: Emit Zero-Clip Subdivided Hermite Roads (12 strips/arm), Sidewalks & Props
@@ -7731,6 +7747,7 @@ void CityWorld::generate(uint32_t seed) {
     //   Crosswalk zebras, stop bars/arrows, cast-iron manholes, storm drains,
     //   glossy oil/rainwater puddles, asphalt crack patches & contact grime!
     // ------------------------------------------------------------------------
+    const auto tAfterPhase5to8 = ProfileClock::now();
     m_staticDecals.reserve(2400);
     auto pushGroundDecal = [&](DecalType type, float wx, float wz, float sizeX, float sizeZ,
                                float yaw, Vec4 colorAlpha, float roughOverride, float normStr, float seedVal) {
@@ -8044,6 +8061,26 @@ void CityWorld::generate(uint32_t seed) {
     m_dirtyStaticInstances.clear();
     m_dirtyStaticFlags.assign(m_staticInstances.size(), 0u);
     ++m_staticGeneration;
+
+    const auto tCityEnd = ProfileClock::now();
+    char cityProf[512];
+    std::snprintf(cityProf, sizeof(cityProf),
+                  "[GTIP][Profile] CityWorld::generate (ms): Setup=%.1f | Ph1_Roads=%.1f | Ph2a_BaseHM=%.1f | Ph2b_SmoothRoads=%.1f | Ph3_Plan=%.1f | Ph4a_CarvePads=%.1f | Ph4b_Recess=%.1f | Ph4c_BakeGpuQT=%.1f | Ph5_8_Geom=%.1f | Ph9_11_DecalsGrids=%.1f | Total=%.1f\n",
+                  profMs(tCityStart, tAfterSetup),
+                  profMs(tAfterSetup, tAfterPhase1),
+                  profMs(tAfterPhase1, tAfterBaseHm),
+                  profMs(tAfterBaseHm, tAfterSmoothRoads),
+                  profMs(tAfterSmoothRoads, tAfterPhase3),
+                  profMs(tAfterPhase3, tAfterCarvePads),
+                  profMs(tAfterCarvePads, tAfterRecess),
+                  profMs(tAfterRecess, tAfterBakeHm),
+                  profMs(tAfterBakeHm, tAfterPhase5to8),
+                  profMs(tAfterPhase5to8, tCityEnd),
+                  profMs(tCityStart, tCityEnd));
+    std::ofstream profOfs("gtip_runtime.log", std::ios::app);
+    if (profOfs.is_open()) {
+        profOfs << cityProf;
+    }
 }
 
 } // namespace gtip

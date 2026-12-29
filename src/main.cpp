@@ -25,6 +25,7 @@
 #endif
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -1164,6 +1165,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR /*lp
     const CliOptions cli = parseCli(GetCommandLineW());
     const bool headless = cli.headless;
     const bool smokeTest = cli.smokeTest;
+    using ProfileClock = std::chrono::steady_clock;
+    auto msSince = [](ProfileClock::time_point a, ProfileClock::time_point b) -> double {
+        return std::chrono::duration<double, std::milli>(b - a).count();
+    };
+    const auto tStartupBegin = ProfileClock::now();
 
     if (headless) {
         logApp("Headless offscreen validation mode enabled (--headless): " +
@@ -1262,11 +1268,13 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR /*lp
         ShowWindow(hwnd, smokeTest ? SW_SHOWNOACTIVATE : nCmdShow);
         UpdateWindow(hwnd);
     }
+    const auto tAfterWindow = ProfileClock::now();
 
     // Initialize World, Audio (skipped in headless mode), Gameplay, and Vulkan 1.4 Renderer
     gtip::CityWorld city;
     logApp("Generating procedural open-world city...");
     city.generate(2026);
+    const auto tAfterCity = ProfileClock::now();
     logApp("City generated: " + std::to_string(city.staticInstances().size()) + " static instances, " +
            std::to_string(city.roadNodes().size()) + " road nodes, " +
            std::to_string(city.dockSpawns().size()) + " harbor docks, " +
@@ -1290,7 +1298,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR /*lp
     }
 
     gtip::AudioEngine audio;
+    const auto tBeforeAudio = ProfileClock::now();
     const bool audioOk = (!headless) && audio.init();
+    const auto tAfterAudio = ProfileClock::now();
     logApp(headless ? "AudioEngine bypassed in headless validation mode."
                     : (audioOk ? ("miniaudio WASAPI 3D Spatial Audio initialized (" +
                                   std::to_string(audio.loadedBankCount()) + " banks, " +
@@ -1298,7 +1308,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR /*lp
                                : "AudioEngine unavailable (continuing muted)."));
 
     gtip::GameWorld game;
+    const auto tBeforeGame = ProfileClock::now();
     game.init(&city, audioOk ? &audio : nullptr);
+    const auto tAfterGame = ProfileClock::now();
     {
         const auto ep = game.pirateEggPos();
         logApp("Pirate Cave Kaiju Egg: pos=(" + std::to_string(ep.x) + "," +
@@ -1353,6 +1365,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR /*lp
     rcfg.height = appState.clientHeight;
     rcfg.headless = headless;
     rcfg.enableValidation = cli.validate;
+    const auto tBeforeRenderer = ProfileClock::now();
     if (!renderer.init(rcfg, city)) {
         logApp("FATAL: VulkanRenderer::init failed!");
         if (!smokeTest && !headless) {
@@ -1367,6 +1380,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR /*lp
         }
         return 2;
     }
+    const auto tAfterRenderer = ProfileClock::now();
+    bool loggedStartupProfile = false;
 
     if (!smokeTest && !headless) {
         appState.applyCursorLock(true);
@@ -1498,6 +1513,22 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR /*lp
             logApp("ERROR: VulkanRenderer::renderFrame returned false; exiting.");
             exitCode = 3;
             break;
+        }
+        if (!loggedStartupProfile) {
+            loggedStartupProfile = true;
+            const auto tAfterFirstFrame = ProfileClock::now();
+            char profBuf[512];
+            std::snprintf(profBuf, sizeof(profBuf),
+                          "[Profile] Startup Summary (ms): Window=%.1f | CityWorld=%.1f | Audio=%.1f | GameWorld=%.1f | VulkanInit=%.1f | FirstFrame=%.1f | InitTotal=%.1f | TotalToFirstFrame=%.1f",
+                          msSince(tStartupBegin, tAfterWindow),
+                          msSince(tAfterWindow, tAfterCity),
+                          msSince(tBeforeAudio, tAfterAudio),
+                          msSince(tBeforeGame, tAfterGame),
+                          msSince(tBeforeRenderer, tAfterRenderer),
+                          msSince(tAfterRenderer, tAfterFirstFrame),
+                          msSince(tStartupBegin, tAfterRenderer),
+                          msSince(tStartupBegin, tAfterFirstFrame));
+            logApp(profBuf);
         }
 
         // Advance 2-frame Bug Report capture immediately after GPU fence completes

@@ -23,7 +23,7 @@
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
 > **Token Measurement Note**: Exact per-turn API token counts (`input_tokens` uncached, `cache_read_tokens` prompt-cached, and `output_tokens` including reasoning & tool calls) are parsed directly from Antigravity's `transcript.jsonl` logs for the main coordinator and all spawned subagents via `tools/prompt_tokens.py`.
-> **Cumulative Exact API Usage (123 logged turns + 55 subagents, 3,769 API turns)**: **`1,002,927,098`** input (`33,559,294` uncached + `969,367,804` cached) / **`6,492,647`** output / **`1,009,419,745`** total tokens (Main coordinator: `919,350,333` in / `4,709,505` out; Subagents: `83,576,765` in / `1,783,142` out).
+> **Cumulative Exact API Usage (124 logged turns + 55 subagents, 3,801 API turns)**: **`1,009,497,231`** input (`33,729,414` uncached + `975,767,817` cached) / **`6,520,179`** output / **`1,016,017,410`** total tokens (Main coordinator: `925,920,466` in / `4,737,037` out; Subagents: `83,576,765` in / `1,783,142` out).
 
 ---
 
@@ -4084,7 +4084,7 @@ Updated the **Haunted Pyramid** quest so the **Magical Mummy** only awakens when
 - **Duration**: `~10m 02s` (Expanded world terrain & spatial grid bounds cleanly to `±1200 m` (`TERRAIN_SPAN = 2400 m`, `kWorldOuterLimit = 1220 m`) and sculpted a larger offshore Eastern Snow & Ice Island ("Frostpeak Glacier" at `+1015, 95`, `r ≈ 138 m`) on the opposite side of the city from the Western Desert Pyramid Island, with powder-snow & glacial-blue terrain shading in `shaders/rvt_bake_tile.comp`, snow-dusted alpine pines, crystalline ice spires, and floating sea icebergs; built a monumental walk-in `42×24×44 m` `IceCave` mesh with peaked snowy crown, sealed interior ice vault ceiling, hanging icicles, frozen specular floor, visual-matched walk-in colliders, sparkling `IceMagicDiamond` on a crystal pedestal, and `IcePrison`-encased frozen `YetiBody`/`YetiCore` Abominable Snow Monster; taking the Magic Diamond with `[E]` shatters the ice prison and awakens the Abominable Snow Monster, which grows enormously from `7.8 m` (`4.2×`) up to **`85.1 m` (`46.0×` — largest monster in GTIP!)** with **`32,000 HP`** and moderate damage (`14` dmg frost snowball throws, `13` dmg close stomp), marching into Downtown to smash skyscrapers; every player hit visibly shrinks the Snow Monster (`46×` down toward `7.5×`) with dynamically scaled hit spheres and spawns 10-bone GPU-skinned `EvilSnowman` minions (top hat, carrot nose, red eyes, twig arms, snowball throws), with extra `1.85×` Flamethrower melt bonus; added dedicated Snow Boss HUD bar, minimap blips `46–49`, police defense priority, and `--snow-demo cave|city`; rebuilt Release x64 `GTIP.exe` (`0` warnings, `0` errors), passed all 6/6 headless Vulkan 1.4 validation scenarios + 3 custom Snow Island / Ice Cave / 83 m Snow Boss captures (`101–115 FPS`, `ValErrors=0`, `ValWarnings=0`), logged exact API tokens, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `372 chars` / `72 words` (`~88 est. input tokens`)
-- **Exact API Tokens**: `8,882,452` input (`95,184` uncached + `8,787,268` cached) / `57,705` output (`8,940,157` total across `19` API turns)
+- **Exact API Tokens**: `11,376,048` input (`106,893` uncached + `11,269,155` cached) / `59,192` output (`11,435,240` total across `24` API turns)
 
 #### Exact Prompt
 ```text
@@ -4105,6 +4105,42 @@ Added a larger **Eastern Snow & Ice Island** on the opposite side of the city fr
   - **High HP (`32,000`), Moderate Damage, Shrinks When Hit & Spawns Evil Snowmen**: Throws moderate-damage frost snowballs (`14 dmg`) and close stomps (`13 dmg`). Every time you damage it, it **visibly shrinks bit by bit** (`46×` down toward `7.5×` with live-scaled hit spheres) and **spawns Evil Snowmen** (`EvilSnowman` — 3 snowballs, black top hat, carrot nose, glowing red eyes, twig arms, snowball attacks); the Pyramid Flamethrower deals `1.85×` fiery melt bonus!
   - Added the icy top-center Snow Boss HUD bar (`HP`, live `HEIGHT`, `EVIL SNOWMEN` count), minimap blips `46–49`, and police city-defense integration.
 - **Verification**: Release x64 `GTIP.exe` built cleanly (`0` warnings, `0` errors), all **6/6** headless Vulkan 1.4 validation scenarios passed (`ValErrors=0`, `ValWarnings=0`), and `--snow-demo cave|city` Vulkan-validated captures (`101–115 FPS`) confirmed the Snow Island, sealed glistening Ice Cave interior, Magic Diamond, frozen Yeti, and awakened `83+ m` Snow Monster with Evil Snowmen in Downtown.
+```
+
+---
+
+### Prompt #117 — End-to-End Startup Time Profiling & Bottleneck Breakdown
+- **Timestamp (Start)**: `2026-12-29T18:04:10-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-29T18:10:00-05:00`
+- **Duration**: `~5m 50s` (Instrumented the full GTIP startup path with lightweight `std::chrono::steady_clock` millisecond timers logging `[GTIP][Profile]` breakdowns into `gtip_runtime.log` across `src/main.cpp`, `src/world/city.cpp`, `src/world/glb_loader.cpp` [including Top-8 slowest individual `.glb` models], and `src/renderer/vulkan_renderer.cpp` [both `VulkanRenderer::init` and `createStaticResources` + disk `VkPipelineCache` size]; rebuilt Release x64 `GTIP.exe` (`0` warnings, `0` errors), ran windowed `--smoke-test` benchmarks for Warm Cache Run 1 (`4,749 ms`), Warm Cache Steady-State Run 2 (`4,232 ms`), and Cold `VkPipelineCache` Run 3 (`6,985 ms`, proving `build/gtip_pipeline_cache.bin` saves `2,852 ms`), plus `--headless --validate` sanity check (`ValErrors=0, ValWarnings=0`); identified single-threaded 64-file `GlbLoader` (`2,969 ms` = `70.2%` of warm startup) as the #1 bottleneck and documented ranked optimization paths)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `20 chars` / `3 words` (`~5 est. input tokens`)
+- **Exact API Tokens**: `4,076,537` input (`158,411` uncached + `3,918,126` cached) / `26,045` output (`4,102,582` total across `27` API turns)
+
+#### Exact Prompt
+```text
+profile startup time
+```
+
+#### Assistant Response
+```text
+Instrumented the entire GTIP startup path (`src/main.cpp`, `src/world/city.cpp`, `src/world/glb_loader.cpp`, and `src/renderer/vulkan_renderer.cpp`) with lightweight `std::chrono::steady_clock` millisecond timers that log `[GTIP][Profile]` breakdowns to `gtip_runtime.log` on every launch, built Release x64 `GTIP.exe` (`0` warnings, `0` errors), and benchmarked real windowed Release startup on RTX 3060 (warm cache vs. cold `VkPipelineCache`).
+
+### Measured Startup Totals (Windowed Release x64, `--smoke-test`, RTX 3060, Audio ON, Validation OFF)
+- **Warm Cache Steady-State Startup-to-First-Frame**: **`4,232.0 ms`** (~4.23 s) (Run 1: `4,749.3 ms`; Run 2: `4,232.0 ms`)
+- **Cold `VkPipelineCache` Startup-to-First-Frame (`cache=0KB`)**: **`6,985.1 ms`** (~6.99 s) — disk `VkPipelineCache` (`12,492 KB`) saves **`~2.85 s`** (`2,885.5 ms` -> `33.5 ms`).
+
+### Top Bottlenecks (Warm Steady-State `4,232 ms`)
+1. **`GlbLoader::applyVehicleOverrides` (64 `.glb` files) — `2,968.8 ms` (`70.2%`)**: 100% single-threaded sequential disk/JSON/WIC PNG decode + CPU `1024×1024` channel-packing across 12 vehicles (`481.1 ms`) and 52 models (`2,467.5 ms`). Slowest files: `dragon_fire.glb` (`178.0 ms`), `dragon_water.glb` (`96.6 ms`), `kaiju_titan.glb` (`89.2 ms`), `char_legs_pants.glb` (`83.8 ms`), `sports_car.glb` (`66.7 ms`).
+2. **`GlbTexUpload` (64×1024² PBR Texture2DArrays + 11 mips) — `234.7 ms` (`5.5%`)**: Uploads `512 MB` of uncompressed RGBA8 (`2 × 64` layers) + GPU mip blits.
+3. **`CityWorld::generate` — `234.8 ms` (`5.5%`)**: `Ph2a_BaseHM` (`78.4 ms`), `Ph4c_BakeGpuQT` (`53.3 ms`), `Ph2b_SmoothRoads` (`46.2 ms`), `Ph4b_Recess` (`21.7 ms`), `Ph5_8_Geom` (`14.3 ms`), `Ph4a_CarvePads` (`13.0 ms`).
+4. **`AudioEngine::init` — `189.1 ms` (`4.5%`)**: WASAPI init + sequential loading of 55 banks / 61 WAVs.
+5. **`TextureGenerator::generateAll` — `150.0 ms` (`3.5%`)**: CPU procedural 8×1024² PBR + 24×512² cubemaps.
+6. **`Vulkan Instance + Device` — `143.9 ms` (`3.4%`)**: `Instance` `109.6 ms` + `Device` `34.3 ms`.
+7. **`MeshUpload + StaticBuckets` — `88.3 ms` (`2.1%`)**, **`ProcTexUpload` — `67.8 ms` (`1.6%`)**, **`Pipelines` (warm) — `33.5 ms` (`0.8%`)**, **`HeightmapUpload` — `26.4 ms` (`0.6%`)**, **Everything else (`Window`, `Swap+RTs`, `Rvt+Buffers`, `BakeLUTs`, `FirstFrame`, `GameWorld`) — `~55 ms` (`1.3%`)**.
+
+### Verification
+- Release x64 `GTIP.exe` built cleanly (`0` warnings, `0` errors); windowed `--smoke-test` passed (`163.3 FPS`, `ValErrors=0`, `ValWarnings=0`) and `--headless --validate --frames 5` passed (`ValErrors=0`, `ValWarnings=0`).
 ```
 
 ---

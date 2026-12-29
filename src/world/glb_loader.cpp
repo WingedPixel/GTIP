@@ -13,8 +13,10 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -2152,6 +2154,22 @@ void GlbLoader::applyVehicleOverrides(std::vector<MeshData>& meshes, std::vector
     const auto cfgMap = parseVehiclesCfg(vehiclesDir / "vehicles.cfg");
 
     uint32_t loadedCount = 0;
+    using GlbClock = std::chrono::steady_clock;
+    auto glbMs = [](GlbClock::time_point a, GlbClock::time_point b) -> double {
+        return std::chrono::duration<double, std::milli>(b - a).count();
+    };
+    struct GlbTimingEntry {
+        std::string name;
+        double ms = 0.0;
+        uint32_t verts = 0;
+        uint32_t tris = 0;
+        bool hasTex = false;
+    };
+    std::vector<GlbTimingEntry> glbTimings;
+    double vehiclesTotalMs = 0.0;
+    double modelsTotalMs = 0.0;
+    const auto tGlbAllStart = GlbClock::now();
+
     for (const auto& slot : kVehicleSlots) {
         const std::filesystem::path glbPath = vehiclesDir / slot.filename;
         std::error_code ec;
@@ -2165,6 +2183,7 @@ void GlbLoader::applyVehicleOverrides(std::vector<MeshData>& meshes, std::vector
 
         const float yOff = slot.defaultYOffset + cfg.yOffset;
         const bool isWheelSlot = (slot.meshId == MeshID::CarWheel || slot.meshId == MeshID::TruckWheel);
+        const auto tFileStart = GlbClock::now();
         GlbLoadResult r = loadGlbFile(glbPath.string(),
                                       slot.targetLength,
                                       yOff,
@@ -2172,6 +2191,8 @@ void GlbLoader::applyVehicleOverrides(std::vector<MeshData>& meshes, std::vector
                                       cfg.yawDeg,
                                       cfg.scale,
                                       cfg.hasYaw);
+        const double fileMs = glbMs(tFileStart, GlbClock::now());
+        vehiclesTotalMs += fileMs;
         if (!r.success) {
             if (outLogs) {
                 outLogs->push_back("WARNING: GLB load failed for " + glbPath.string() + " -> " + r.error +
@@ -2179,6 +2200,10 @@ void GlbLoader::applyVehicleOverrides(std::vector<MeshData>& meshes, std::vector
             }
             continue;
         }
+        glbTimings.push_back({slot.filename, fileMs,
+                              static_cast<uint32_t>(r.mesh.vertices.size()),
+                              static_cast<uint32_t>(r.mesh.indices.size() / 3u),
+                              r.hasEmbeddedTexture});
 
         const size_t idx = static_cast<size_t>(slot.meshId);
         if (idx >= meshes.size()) continue;
@@ -2266,14 +2291,21 @@ void GlbLoader::applyVehicleOverrides(std::vector<MeshData>& meshes, std::vector
                     targetLen = std::max(zMax - zMin, 0.1f);
                 }
 
+                const auto tModelStart = GlbClock::now();
                 GlbLoadResult r = loadGlbFile(glbPath.string(), targetLen, (targetLen > 0.0f) ? yOff : 0.0f,
                                               false, yawDeg, (matchHeight ? 1.0f : sc), true, rigMode);
+                const double modelMs = glbMs(tModelStart, GlbClock::now());
+                modelsTotalMs += modelMs;
                 if (!r.success) {
                     if (outLogs) {
                         outLogs->push_back("WARNING: GLB model load failed for " + glbPath.string() + " -> " + r.error);
                     }
                     continue;
                 }
+                glbTimings.push_back({filename, modelMs,
+                                      static_cast<uint32_t>(r.mesh.vertices.size()),
+                                      static_cast<uint32_t>(r.mesh.indices.size() / 3u),
+                                      r.hasEmbeddedTexture});
 
                 if (matchHeight && !meshes[idx].vertices.empty() && !r.mesh.vertices.empty()) {
                     float oMinY = 1e9f, oMaxY = -1e9f;
@@ -2337,6 +2369,29 @@ void GlbLoader::applyVehicleOverrides(std::vector<MeshData>& meshes, std::vector
                 }
             }
         }
+    }
+
+    if (outLogs && loadedCount > 0) {
+        const double totalGlbMs = glbMs(tGlbAllStart, GlbClock::now());
+        std::sort(glbTimings.begin(), glbTimings.end(),
+                  [](const GlbTimingEntry& a, const GlbTimingEntry& b) { return a.ms > b.ms; });
+        char glbProf[384];
+        std::snprintf(glbProf, sizeof(glbProf),
+                      "[Profile] GlbLoader: %u files loaded in %.1f ms (vehicles=%.1f ms, models=%.1f ms, embeddedPBR=%zu layers)",
+                      loadedCount, totalGlbMs, vehiclesTotalMs, modelsTotalMs, reg.albedoLayers.size());
+        outLogs->push_back(glbProf);
+        std::ostringstream topOss;
+        topOss << "[Profile] GlbLoader Top-8 slowest:";
+        const size_t showN = std::min<size_t>(8u, glbTimings.size());
+        for (size_t i = 0; i < showN; ++i) {
+            char item[128];
+            std::snprintf(item, sizeof(item), " %s=%.1fms(%utris%s)",
+                          glbTimings[i].name.c_str(), glbTimings[i].ms, glbTimings[i].tris,
+                          glbTimings[i].hasTex ? ",PBR" : "");
+            topOss << item;
+            if (i + 1 < showN) topOss << " |";
+        }
+        outLogs->push_back(topOss.str());
     }
 
     if (outLogs && loadedCount == 0) {

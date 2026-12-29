@@ -29,6 +29,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -2006,13 +2007,21 @@ struct VulkanRenderer::Impl {
     }
 
     bool createStaticResources(CityWorld& city) {
+        using ProfClock = std::chrono::steady_clock;
+        auto profMs = [](ProfClock::time_point a, ProfClock::time_point b) -> double {
+            return std::chrono::duration<double, std::milli>(b - a).count();
+        };
+        const auto tStatStart = ProfClock::now();
+
         // 1. Unified Vertex + Index Buffer from MeshGenerator + Drop-In glTF 2.0 (.glb) Vehicle Overrides
         auto meshes = MeshGenerator::generateAllMeshes();
+        const auto tAfterProcMeshes = ProfClock::now();
         {
             std::vector<std::string> glbLogs;
             GlbLoader::applyVehicleOverrides(meshes, &glbLogs);
             for (const auto& msg : glbLogs) logMsg(msg);
         }
+        const auto tAfterGlbLoad = ProfClock::now();
         std::vector<Vertex> allVerts;
         std::vector<uint32_t> allIndices;
         const size_t meshCount = std::min(meshes.size(), static_cast<size_t>(MeshID::Count));
@@ -2052,9 +2061,11 @@ struct VulkanRenderer::Impl {
                                   VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, vertexBuffer)) return false;
         if (!uploadToDeviceBuffer(allIndices.data(), allIndices.size() * sizeof(uint32_t),
                                   VK_BUFFER_USAGE_INDEX_BUFFER_BIT, indexBuffer)) return false;
+        const auto tAfterMeshUpload = ProfClock::now();
 
         // 2. Procedural Mipmapped PBR Texture2DArrays (8x 1024^2), Interior Cubemap (6x 512^2) + Blue Noise + 1x1 Dummies
         auto texSet = TextureGenerator::generateAll();
+        const auto tAfterTexGen = ProfClock::now();
         if (!uploadTexture2DArrayWithMips(texSet.albedoLayers, VK_FORMAT_R8G8B8A8_SRGB,  albedoArray)) return false;
         if (!uploadTexture2DArrayWithMips(texSet.normalLayers, VK_FORMAT_R8G8B8A8_UNORM, normalArray)) return false;
         if (!uploadTexture2DArrayWithMips(texSet.ormLayers,    VK_FORMAT_R8G8B8A8_UNORM, ormArray))    return false;
@@ -2073,6 +2084,7 @@ struct VulkanRenderer::Impl {
         const uint8_t blackPx[4] = {0, 0, 0, 0};
         if (!uploadTexture2D(1, 1, whitePx, VK_FORMAT_R8G8B8A8_UNORM, dummyWhiteTex)) return false;
         if (!uploadTexture2D(1, 1, blackPx, VK_FORMAT_R8G8B8A8_UNORM, dummyBlackTex)) return false;
+        const auto tAfterProcTexUpload = ProfClock::now();
 
         // 2a. Upload Embedded glTF 2.0 (.glb) Asset Full-PBR 2DArrays (1024^2xN w/ GPU mips + 16x AF)
         const auto& glbLayers = GlbLoader::getAssetAlbedoLayers();
@@ -2123,6 +2135,7 @@ struct VulkanRenderer::Impl {
         }
 
         // 2b. Upload 4096x4096 RGBA16F Carved Heightmap Terrain Texture (R=height, G=nx, B=nz, A=biome)
+        const auto tAfterGlbTexUpload = ProfClock::now();
         const auto& hmGpu = city.terrainHeightmapRgba16f();
         if (hmGpu.size() == size_t(CityWorld::HEIGHTMAP_RES) * CityWorld::HEIGHTMAP_RES * 4u) {
             if (!uploadTexture2DRgba16f(CityWorld::HEIGHTMAP_RES, CityWorld::HEIGHTMAP_RES,
@@ -2137,6 +2150,7 @@ struct VulkanRenderer::Impl {
             const uint16_t fallbackHm[4] = {0, 0, 0, 0};
             if (!uploadTexture2DRgba16f(1, 1, fallbackHm, terrainHeightmapTex)) return false;
         }
+        const auto tAfterHeightmapUpload = ProfClock::now();
 
         // 2c. Runtime Virtual Texturing (RVT): 256x256 Indirection Page Table + 2x 4096x4096 Physical Tile Caches!
         if (!createImage(RVT_PAGE_TABLE_DIM, RVT_PAGE_TABLE_DIM, 1, VK_FORMAT_R8G8B8A8_UINT,
@@ -2468,6 +2482,21 @@ struct VulkanRenderer::Impl {
         for (uint32_t i = 0; i < BLOOM_MIP_COUNT; ++i) {
             set1BloomFromMip[i] = allocSet(set1BloomLayout);
         }
+
+        const auto tStatEnd = ProfClock::now();
+        char statProf[512];
+        std::snprintf(statProf, sizeof(statProf),
+                      "[Profile] createStaticResources (ms): ProcMeshes=%.1f | GlbLoad=%.1f | MeshUpload+Buckets=%.1f | ProcTexGen=%.1f | ProcTexUpload=%.1f | GlbTexUpload=%.1f | HeightmapUpload=%.1f | Rvt+Buffers+Desc=%.1f | Total=%.1f",
+                      profMs(tStatStart, tAfterProcMeshes),
+                      profMs(tAfterProcMeshes, tAfterGlbLoad),
+                      profMs(tAfterGlbLoad, tAfterMeshUpload),
+                      profMs(tAfterMeshUpload, tAfterTexGen),
+                      profMs(tAfterTexGen, tAfterProcTexUpload),
+                      profMs(tAfterProcTexUpload, tAfterGlbTexUpload),
+                      profMs(tAfterGlbTexUpload, tAfterHeightmapUpload),
+                      profMs(tAfterHeightmapUpload, tStatEnd),
+                      profMs(tStatStart, tStatEnd));
+        logMsg(statProf);
 
         return true;
     }
@@ -2973,10 +3002,13 @@ struct VulkanRenderer::Impl {
         shaderModCache.clear();
     }
 
+    size_t pipelineCacheLoadedBytes = 0;
+
     void loadPipelineCacheFromDisk() {
         if (pipelineCache != VK_NULL_HANDLE) return;
         std::vector<uint8_t> cacheData;
         readBinaryFile("build/gtip_pipeline_cache.bin", cacheData);
+        pipelineCacheLoadedBytes = cacheData.size();
         VkPipelineCacheCreateInfo pcci{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
         pcci.initialDataSize = cacheData.size();
         pcci.pInitialData = cacheData.empty() ? nullptr : cacheData.data();
@@ -8374,15 +8406,35 @@ bool VulkanRenderer::init(const RendererConfig& cfg, CityWorld& city) {
            std::to_string(m_impl->width) + "x" + std::to_string(m_impl->height) +
            (m_impl->headless ? ", HEADLESS OFFSCREEN" : ", WINDOWED") + ")...");
 
+    using ProfClock = std::chrono::steady_clock;
+    auto profMs = [](ProfClock::time_point a, ProfClock::time_point b) -> double {
+        return std::chrono::duration<double, std::milli>(b - a).count();
+    };
+    const auto t0 = ProfClock::now();
     if (!m_impl->createInstanceAndSurface()) return false;
+    const auto t1 = ProfClock::now();
     if (!m_impl->pickPhysicalDeviceAndCreateDevice()) return false;
+    const auto t2 = ProfClock::now();
     if (!m_impl->createSamplers()) return false;
     if (!m_impl->createDescriptorLayoutsAndPool()) return false;
+    const auto t3 = ProfClock::now();
     if (!m_impl->createStaticResources(city)) return false;
+    const auto t4 = ProfClock::now();
     if (!m_impl->createSwapchain()) return false;
     if (!m_impl->createScreenRenderTargets()) return false;
+    const auto t5 = ProfClock::now();
     if (!m_impl->createAllPipelines()) return false;
+    const auto t6 = ProfClock::now();
     if (!m_impl->bakeCloudAndWetnessLuts()) return false;
+    const auto t7 = ProfClock::now();
+
+    char vkProf[512];
+    std::snprintf(vkProf, sizeof(vkProf),
+                  "[Profile] VulkanRenderer::init (ms): Instance=%.1f | Device=%.1f | DescSamplers=%.1f | StaticRes=%.1f | Swap+RTs=%.1f | Pipelines=%.1f(cache=%zuKB) | BakeLUTs=%.1f | Total=%.1f",
+                  profMs(t0, t1), profMs(t1, t2), profMs(t2, t3), profMs(t3, t4),
+                  profMs(t4, t5), profMs(t5, t6), m_impl->pipelineCacheLoadedBytes / 1024u,
+                  profMs(t6, t7), profMs(t0, t7));
+    logMsg(vkProf);
 
     m_impl->initialized = true;
     logMsg("Vulkan 1.4 AAA Engine initialized successfully on " + m_impl->gpuDeviceName + "!");
