@@ -23,7 +23,7 @@
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
 > **Token Measurement Note**: Exact per-turn API token counts (`input_tokens` uncached, `cache_read_tokens` prompt-cached, and `output_tokens` including reasoning & tool calls) are parsed directly from Antigravity's `transcript.jsonl` logs for the main coordinator and all spawned subagents via `tools/prompt_tokens.py`.
-> **Cumulative Exact API Usage (110 logged turns + 55 subagents, 3,437 API turns)**: **`899,610,300`** input (`31,451,906` uncached + `868,158,394` cached) / **`5,994,694`** output / **`905,604,994`** total tokens (Main coordinator: `816,033,535` in / `4,211,552` out; Subagents: `83,576,765` in / `1,783,142` out).
+> **Cumulative Exact API Usage (111 logged turns + 55 subagents, 3,455 API turns)**: **`907,859,542`** input (`31,504,146` uncached + `876,355,396` cached) / **`6,008,093`** output / **`913,867,635`** total tokens (Main coordinator: `824,282,777` in / `4,224,951` out; Subagents: `83,576,765` in / `1,783,142` out).
 
 ---
 
@@ -3656,7 +3656,7 @@ Fixed the coastal cliff blocking the Pirate Sea Cave (and all 4 coastal sea cave
 - **Duration**: `~26m 38s` (Generated two studio front-orthographic textbook T-Pose human references via `image-generator` subagents — casual crew-neck t-shirt + jeans + sneakers and tailored jacket/uniform coat over crisp white collared shirt — reconstructed & AI-painted both at `18,000` tris / `octree=320` / `2048×2048` textures in local **Hunyuan3D-2** on RTX 3060; authored `tools/blender/finalize_humans_tpose.py` in **Blender 5.3.1** to normalize both to canonical `1.78 m` GTIP T-Pose scale with aligned `1.375 m` outstretched horizontal arms, segment them into all 7 modular game-ready full-PBR GLBs (`char_head.glb`, `char_hair_short.glb`, `char_hair_long.glb`, `char_cap.glb`, `char_torso_shirt.glb`, `char_torso_jacket.glb`, `char_legs_pants.glb`) with luminance-normalized tintable cloth/skin/hair PBR maps + untinted accent materials (belt, sneakers/soles, crisp white undershirt, gold cap badge) and a real 11-bone T-Pose Blender Armature saved in packed `assets/models/source/human_tpose_suite.blend`; added `GlbRigMode::Human` 11-bone dual-weight T-Pose rigging + material-name selective tint masking in `src/world/glb_loader.h` / `src/world/glb_loader.cpp` / `assets/models/models.cfg`; enabled skinned GLB human PBR + per-material selective tinting in `shaders/gbuffer.frag`; upgraded all walking, idle, ragdoll, and dual-bone freestyle swimming GPU skinning paths + `PosOnly` shadow/velocity twins in `shaders/common.glsl` to animate directly from the canonical T-Pose rest bind pose; fixed `pipeDragonWing` read-only depth-write validation compliance in `src/renderer/vulkan_renderer.cpp`; rebuilt all 54 shaders + Release x64 `GTIP.exe`, visually verified Blender 4-view T-Pose sheets and live Vulkan 1.4 gameplay render, passed 6/6 headless Vulkan 1.4 validation scenarios at `82.5–190.6 FPS` with `1,158` live NPCs and `ValErrors=0`/`ValWarnings=0`, logged exact API tokens, committed & pushed)
 - **Model**: Gemini Neon (High) (+ 2 parallel `image-generator` subagents)
 - **Prompt Size**: `88 chars` / `16 words` (`~22 est. input tokens`)
-- **Exact API Tokens**: `22,433,943` input (`317,167` uncached + `22,116,776` cached) / `127,832` output (`22,561,775` total across `70` API turns; incl. `2` subagent(s): `40,277` in / `3,831` out)
+- **Exact API Tokens**: `25,123,392` input (`331,396` uncached + `24,791,996` cached) / `130,467` output (`25,253,859` total across `76` API turns; incl. `2` subagent(s): `40,277` in / `3,831` out)
 
 #### Exact Prompt
 ```text
@@ -3685,6 +3685,40 @@ Upgraded all human character models across GTIP to photorealistic, **canonical T
 - Rebuilt all **54/54 GLSL 460 shaders** and Release x64 `GTIP.exe` via `build.ps1 -Config Release` (`0` warnings, `0` errors).
 - Visually verified Blender 4-view T-Pose contact sheets (`human_tpose_shirt_4view.png`, `human_tpose_jacket_4view.png`, `human_tpose_longhair_4view.png`) and live Vulkan 1.4 Downtown render (`verify_humans_player.png`, `88.8 FPS`, `ValErrors=0`).
 - Passed **6/6 headless Vulkan 1.4 validation scenarios** (`city_clear` `96.7 FPS`, `ocean_waves` `190.6 FPS`, `rainy_city` `82.5 FPS`, `wire_overlay` `153.1 FPS`, `rvt_pages` `111.8 FPS`, `debug_dropdown` `85.3 FPS`; **`ValErrors=0`**, **`ValWarnings=0`**).
+```
+
+---
+
+### Prompt #104 — Seal Human T-Pose Jacket & Shirt Shoulder/Collar Cutout Holes (`bug_20261228_190301`)
+- **Timestamp (Start)**: `2026-12-28T19:03:17-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-28T19:08:00-05:00`
+- **Duration**: `~4m 43s` (Inspected `bug_reports/bug_20261228_190301` top-down player screenshot showing jagged holes across the top of the jacket shoulders & skin-colored trapezius triangles peeking through; measured exact cloth/skin Z-bands in Blender 5.3.1 revealing that after `+0.033 m` vertical sleeve alignment the jacket shoulders/collar reached `1.548–1.572 m` while `jacket_pred` was hard-cutting at `1.515 m`, `shirt_pred` cut at `1.505 m` vs `1.518 m`, and `head_pred` grabbed trapezius cloth out to `|x| = 0.145 m`; updated `tools/blender/finalize_humans_tpose.py` so `jacket_pred` keeps full shoulders/collar up to `1.585 m`, `shirt_pred` keeps full crew-neck/trapezius up to `1.535 m`, and `head_pred` keeps strictly the cylindrical neck (`|x| < 0.076 m`) tucked 4 mm inside the collar; re-exported `char_head.glb`, `char_torso_shirt.glb`, `char_torso_jacket.glb` & packed `human_tpose_suite.blend`, added a dedicated top-down rear shoulder inspection view to the Blender sheets, visually verified both Blender sheets and live Vulkan 1.4 top-down render `repro_20261228_190301.png`, passed 6/6 headless Vulkan 1.4 validation scenarios, logged exact API tokens, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `61 chars` / `11 words` (`~15 est. input tokens`)
+- **Exact API Tokens**: `5,559,793` input (`38,011` uncached + `5,521,782` cached) / `10,764` output (`5,570,557` total across `12` API turns)
+
+#### Exact Prompt
+```text
+human clothes have holes in the shoulders see the latest bug
+```
+
+#### Assistant Response
+```text
+Fixed the shoulder and collar cutout holes on the T-Pose human clothing from `bug_reports/bug_20261228_190301`, re-exported the affected modular GLBs + packed `.blend` source, visually verified both Blender top-down shoulder renders and live Vulkan 1.4 captures, and passed **6/6 headless Vulkan 1.4 validation scenarios** (`ValErrors=0`, `ValWarnings=0`).
+
+### Root Cause
+- After aligning the jacket sleeves vertically (`+0.033 m`) to match the casual arm centerline, the top of the jacket shoulders reached `1.548 m` and the collar reached `1.572 m`, while `jacket_pred` hard-cut everything above `1.515 m` (slicing off the top `3–6 cm` of the shoulders and collar; `shirt_pred` similarly clipped the top `1.3 cm` of the crew neck at `1.505 m`).
+- At the same time, `head_pred` kept faces at `z >= 1.445 m` out to `|x| < 0.145 m`, grabbing trapezius cloth triangles and exposing them as skin-tinted patches through the open shoulder cutout.
+
+### Changes Made (`tools/blender/finalize_humans_tpose.py`, `assets/models/char_head.glb`, `assets/models/char_torso_jacket.glb`, `assets/models/char_torso_shirt.glb`, `assets/models/source/human_tpose_suite.blend`)
+- Raised `jacket_pred` upper cutoff to `1.585 m` (excluding only bare skin neck faces above `1.495 m` inside `|x| < 0.088 m`) and `shirt_pred` upper cutoff to `1.535 m`, keeping the entire top of the shoulders, trapezius, and collar 100% solid and watertight.
+- Restricted `head_pred` below `z = 1.520 m` strictly to the cylindrical neck column (`|x| < 0.076 m`, `|y| < 0.078 m`) tucked `4 mm` inside the collar so zero trapezius triangles ever appear on `CharHead`.
+- Added a dedicated top-down rear shoulder & collar inspection panel to the Blender 4-view verification sheets.
+
+### Verification
+- **Blender Top-Down Sheets**: `human_tpose_jacket_4view.png` & `human_tpose_shirt_4view.png` confirm completely closed, seamless shoulders and collars.
+- **Live Vulkan 1.4 Top-Down Repro**: `build/validation/repro_20261228_190301.png` (`ValErrors=0`) confirms the tailored jacket wraps cleanly across both shoulders, upper back, and crisp white inner collar with zero holes.
+- **Headless Vulkan 1.4 Validation (`6/6 PASS`)**: `city_clear` (`116.3 FPS`), `ocean_waves` (`149.3 FPS`), `rainy_city` (`76.2 FPS`), `wire_overlay` (`109.9 FPS`), `rvt_pages` (`110.0 FPS`), `debug_dropdown` (`114.4 FPS`), `ValErrors=0`, `ValWarnings=0`.
 ```
 
 ---

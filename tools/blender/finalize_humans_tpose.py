@@ -660,7 +660,7 @@ def render_sheet(visible_objs, out_path):
     views = [
         (( 0.00, -3.15, 1.02), (0.00, 0.00, 0.92)),
         (( 2.95, -0.35, 1.02), (0.00, 0.00, 0.92)),
-        (( 0.00,  3.15, 1.02), (0.00, 0.00, 0.92)),
+        (( 0.00,  0.95, 2.35), (0.00, 0.00, 1.42)),  # Top-down rear shoulder & collar inspection!
         (( 0.65, -1.35, 1.54), (0.00, 0.00, 1.48)),
     ]
     tiles = []
@@ -788,11 +788,14 @@ def finalize_all():
         return (c.z > 1.565 and abs(c.x) < 0.13 and luma < 0.31 and (c.z > 1.672 or c.y > -0.025))
 
     def head_pred(f, c, uv_pair):
-        # Head + Neck down into collar (z >= 1.445, |x| < 0.145) OR Bare T-Pose forearms & hands (z >= 1.24, |x| >= 0.332)
-        if c.z >= 1.445 and abs(c.x) < 0.145:
+        # Full Head (z >= 1.520, |x| < 0.145)
+        if c.z >= 1.520 and abs(c.x) < 0.145:
             return True
+        # Cylindrical Neck column ONLY (never include trapezius/shoulder cloth at |x| > 0.076!)
+        if 1.450 <= c.z < 1.520 and abs(c.x) < 0.076 and abs(c.y) < 0.078:
+            return True
+        # Bare T-Pose forearms & hands (z >= 1.24, |x| >= 0.332)
         if c.z >= 1.240 and abs(c.x) >= 0.332:
-            # Exclude residual short-sleeve cloth overhang triangles at |x|=0.332..0.375 (gray cloth has low R-B!)
             if abs(c.x) < 0.385:
                 r, g, b = sample_tex_rgb(casual_tex, uv_pair[0], uv_pair[1])
                 if (r - b) < 0.045:
@@ -806,9 +809,12 @@ def finalize_all():
             return -nrm * 0.0065
         if co.z > 1.580 and co.y > 0.015 and abs(co.x) < 0.11:
             return -nrm * 0.0045
-        # Slightly slim bare bicep/forearm under jacket sleeve (|x| in [0.33..0.68]) so jacket sleeves NEVER clip!
+        # Tuck lower neck ring slightly inside shirt/jacket collar!
+        if 1.440 <= co.z < 1.515 and abs(co.x) < 0.085:
+            return -nrm * 0.0040
+        # Slim bare bicep/forearm under jacket sleeve (|x| in [0.33..0.68]) so jacket sleeves NEVER clip!
         if co.z > 1.24 and 0.33 < abs(co.x) < 0.68:
-            return -nrm * 0.0055
+            return -nrm * 0.0095
         return None
 
     o_head = extract_submesh_by_predicate(
@@ -851,14 +857,14 @@ def finalize_all():
     # 5. CharTorsoShirt (Real Hunyuan3D-2 Fitted T-Shirt + T-Pose Short Sleeves!)
     # -----------------------------------------------------------------------
     def shirt_pred(f, c, uv_pair):
-        if c.z < 0.950 or c.z > 1.505:
+        if c.z < 0.950 or c.z > 1.535:
             return False
         if abs(c.x) > 0.345:
             return False
-        # Exclude bare neck column rising above crew-neck collar
-        if c.z > 1.462 and abs(c.x) < 0.088:
+        # Exclude ONLY bare neck skin rising above the crew-neck collar (keep 100% of trapezius & collar rim!)
+        if c.z > 1.472 and abs(c.x) < 0.088:
             r, g, b = sample_tex_rgb(casual_tex, uv_pair[0], uv_pair[1])
-            if (r - b) > 0.055:  # Warm bare neck skin!
+            if (r - b) > 0.052 or c.z > 1.522:
                 return False
         # Exclude dark leather belt below shirt hem
         if c.z < 0.992:
@@ -883,14 +889,15 @@ def finalize_all():
     # 6. CharTorsoJacket (Real Hunyuan3D-2 Tailored Jacket + Crisp White Shirt + Long T-Pose Sleeves!)
     # -----------------------------------------------------------------------
     def jacket_pred(f, c, uv_pair):
-        if c.z < 0.780 or c.z > 1.515:
+        # After arm_dz (+0.033m) alignment, jacket shoulders reach 1.55m and collar reaches 1.575m — keep ALL of it!
+        if c.z < 0.780 or c.z > 1.585:
             return False
         if abs(c.x) > 0.718:
             return False
-        # Exclude bare head/neck above jacket collar
-        if c.z > 1.465 and abs(c.x) < 0.085:
+        # Exclude ONLY bare skin head/neck rising above the jacket & dress-shirt collar!
+        if c.z > 1.495 and abs(c.x) < 0.088:
             r, g, b = sample_tex_rgb(jacket_tex, uv_pair[0], uv_pair[1])
-            if (r - b) > 0.055:
+            if (r - b) > 0.048 or c.z > 1.575:
                 return False
         # Exclude trousers/crotch visible between open front jacket flaps below waist belt!
         if c.z < 0.965 and abs(c.x) < 0.095 and c.y < 0.02:
