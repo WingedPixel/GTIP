@@ -23,7 +23,7 @@
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
 > **Token Measurement Note**: Exact per-turn API token counts (`input_tokens` uncached, `cache_read_tokens` prompt-cached, and `output_tokens` including reasoning & tool calls) are parsed directly from Antigravity's `transcript.jsonl` logs for the main coordinator and all spawned subagents via `tools/prompt_tokens.py`.
-> **Cumulative Exact API Usage (121 logged turns + 55 subagents, 3,725 API turns)**: **`983,931,239`** input (`33,389,150` uncached + `950,542,089` cached) / **`6,417,302`** output / **`990,348,541`** total tokens (Main coordinator: `900,354,474` in / `4,634,160` out; Subagents: `83,576,765` in / `1,783,142` out).
+> **Cumulative Exact API Usage (122 logged turns + 55 subagents, 3,745 API turns)**: **`991,946,806`** input (`33,452,939` uncached + `958,493,867` cached) / **`6,434,034`** output / **`998,380,840`** total tokens (Main coordinator: `908,370,041` in / `4,650,892` out; Subagents: `83,576,765` in / `1,783,142` out).
 
 ---
 
@@ -4029,7 +4029,7 @@ Added the offshore **Western Desert Island** with a walk-in **Haunted Pyramid**,
 - **Duration**: `~7m 23s` (Updated Ghost Pirate AI in `src/game/game_world.cpp` so all 24 Spectral Ghost Pirates are continuously attracted toward the player from anywhere on the map rather than only within 68 m: added unique flanking spread angles when converging from afar, a brisk far-distance spectral surge speed up to `9.0–9.6 m/s`, corner-sliding + distant spectral obstacle bypass + over-water spectral gliding so stragglers never get stuck on piers or behind buildings, narrowed incidental ped slashing to `< 6 m` so they never wander off after civilians, and moved Ghost Pirate minimap blip emission (`kind 35`) ahead of the `260 m` mesh render cull so every remaining pirate always shows on the radar; rebuilt Release x64 `GTIP.exe` with `0` warnings/`0` errors, verified 360-frame Vulkan-validated `--ghost-ship-demo raid` at `103.3 FPS` with `ValErrors=0`, `ValWarnings=0`, logged exact API tokens, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `74 chars` / `14 words` (`~16 est. input tokens`)
-- **Exact API Tokens**: `4,140,458` input (`33,350` uncached + `4,107,108` cached) / `7,854` output (`4,148,312` total across `11` API turns)
+- **Exact API Tokens**: `6,066,743` input (`44,477` uncached + `6,022,266` cached) / `8,653` output (`6,075,396` total across `16` API turns)
 
 #### Exact Prompt
 ```text
@@ -4045,6 +4045,35 @@ Updated the **Spectral Ghost Pirates** in `src/game/game_world.cpp` so they acti
 - **No Stranded Pirates (Water-Glide & Corner Bypass)**: Ghost Pirates now glide spectrally across harbor water (`waveHeight + 0.75 m`) to reach you on any shoreline or island, slide smoothly around building corners up close (and phase past distant outer corners), and only slash civilians directly in their path (`< 6 m`) without abandoning the chase.
 - **Persistent Minimap Blips**: Moved Ghost Pirate minimap blip emission (`kind 35`) ahead of the `260 m` 3D mesh render cull so every remaining Ghost Pirate is always visible on the radar.
 - **Verification**: Release x64 `GTIP.exe` built cleanly (`0` warnings, `0` errors), and a 360-frame Vulkan-validated `--ghost-ship-demo raid` capture (`103.3 FPS`, `ValErrors=0`, `ValWarnings=0`) confirmed the Ghost Pirates swarming straight up Downtown streets toward the player.
+```
+
+---
+
+### Prompt #115 — Manual Haunted Pyramid Door Unlock Before Mummy Spawns & Western Desert Island Arch Bridge
+- **Timestamp (Start)**: `2026-12-29T17:40:27-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-29T17:49:00-05:00`
+- **Duration**: `~8m 33s` (Updated `updateDesertPyramidAndMummy()` in `src/game/game_world.cpp` so collecting all 4 Pyramid Gems no longer auto-unlocks the door or spawns the Magical Mummy remotely — instead the On-Screen Compass redirects back to the Haunted Pyramid door (`ALL 4 GEMS FOUND! RETURN TO PYRAMID DOOR [E]`), and pressing `[E]` at the door manually unlocks it, slides it open, and awakens the Magical Pharaoh Mummy right in front of the player; extended `CityWorld::BridgeSpec`, `sampleBridgeSurface()`, and `isUnderRoofOrBridge()` in `src/world/city.h` & `src/world/city.cpp` to support East-West spans (`alongX = true`) and built the drivable Western Desert Island Arch Bridge along `z = 120.0` (`102 m` main steel-sandstone arch span over the western strait + smooth `54 m` West desert plateau ramp & `34 m` East mainland bluff ramp + concrete abutments, parapets, guardrails & street lamps); rebuilt Release x64 `GTIP.exe` (`0` warnings, `0` errors), visually verified and polished both ramp grades via Vulkan-validated captures (`145–173 FPS`, `ValErrors=0`, `ValWarnings=0`), logged exact API tokens, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `114 chars` / `22 words` (`~25 est. input tokens`)
+- **Exact API Tokens**: `6,089,282` input (`52,662` uncached + `6,036,620` cached) / `15,933` output (`6,105,215` total across `15` API turns)
+
+#### Exact Prompt
+```text
+the mummy should not spawn until the player opens the door manually after getting the gems, add a bridge to the desert island
+```
+
+#### Assistant Response
+```text
+Updated the **Haunted Pyramid** quest so the **Magical Mummy** only awakens when you return and manually open the door with `[E]`, and added a full drivable **Western Desert Island Arch Bridge** spanning the western ocean strait!
+
+### Changes Made
+- **Manual Door Unlock & Mummy Awakening** (`src/game/game_world.cpp`):
+  - Collecting the 4th gem no longer auto-opens the door or spawns the Mummy remotely. Instead, the **On-Screen Compass** switches to point back to the Haunted Pyramid Door (`ALL 4 GEMS FOUND! RETURN TO PYRAMID DOOR [E]`).
+  - Returning to the Pyramid Door and pressing `[E]` places the 4 gems, slides the stone door open, and awakens the **Magical Pharaoh Mummy** directly in front of you (and then points the compass to the Flamethrower inside until claimed).
+- **Western Desert Island Arch Bridge** (`src/world/city.h`, `src/world/city.cpp`):
+  - Extended `BridgeSpec`, `sampleBridgeSurface()`, and `isUnderRoofOrBridge()` to support East-West bridge spans (`alongX = true`).
+  - Built a drivable `102 m` steel-and-sandstone arch bridge along `z = 120` directly aligned with the Haunted Pyramid, complete with a smooth `54 m` West desert approach ramp, `34 m` East mainland bluff ramp, stone abutments, ramp parapets, elevated deck guardrails (leaving clear ocean channel underneath for boats), and street lamps.
+- **Verification**: Release x64 `GTIP.exe` compiled cleanly (`0` warnings, `0` errors), and Vulkan-validated overview & on-deck bridge captures (`145–173 FPS`, `ValErrors=0`, `ValWarnings=0`) confirmed smooth ramp transitions and a straight sightline down the arch bridge into the Haunted Pyramid.
 ```
 
 ---

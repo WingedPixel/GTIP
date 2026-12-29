@@ -597,13 +597,14 @@ private:
     std::vector<DecalInstance> m_staticDecals;
 
     struct BridgeSpec {
-        float centerX    = 288.0f;
+        bool  alongX     = false;  // false = North-South along Z; true = West-East along X (Western Desert Bridge!)
+        float centerX    = 288.0f; // Cross-axis center (X when alongZ, Z when alongX)
         float halfWidth  = 9.2f;   // Driveable roadway + curb half-width
         float deckY      = 9.2f;   // Main arch span elevation
-        float northStartZ = 188.0f;
-        float spanMinZ   = 234.0f;
-        float spanMaxZ   = 342.0f;
-        float southEndZ  = 388.0f;
+        float northStartZ = 188.0f;// Ramp start along primary axis (Z or X)
+        float spanMinZ   = 234.0f; // Main span min along primary axis
+        float spanMaxZ   = 342.0f; // Main span max along primary axis
+        float southEndZ  = 388.0f; // Ramp end along primary axis
         float hNorth     = GROUND_LEVEL;
         float hSouth     = GROUND_LEVEL;
     };

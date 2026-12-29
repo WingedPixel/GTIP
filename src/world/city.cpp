@@ -547,30 +547,32 @@ Vec3 CityWorld::getGroundNormal(float x, float z) const {
 
 bool CityWorld::sampleBridgeSurface(float x, float z, float& outY, Vec3* outNormal) const {
     for (const auto& b : m_bridges) {
-        if (std::abs(x - b.centerX) > b.halfWidth) continue;
-        if (z < b.northStartZ || z > b.southEndZ) continue;
+        const float crossCoord = b.alongX ? z : x;
+        const float axisCoord  = b.alongX ? x : z;
+        if (std::abs(crossCoord - b.centerX) > b.halfWidth) continue;
+        if (axisCoord < b.northStartZ || axisCoord > b.southEndZ) continue;
 
-        if (z < b.spanMinZ) {
+        if (axisCoord < b.spanMinZ) {
             float rampLen = b.spanMinZ - b.northStartZ;
-            float t = clampf((z - b.northStartZ) / rampLen, 0.0f, 1.0f);
+            float t = clampf((axisCoord - b.northStartZ) / rampLen, 0.0f, 1.0f);
             outY = lerpf(b.hNorth, b.deckY, t);
             if (outNormal) {
-                float slopeZ = (b.deckY - b.hNorth) / rampLen;
-                *outNormal = normalize(Vec3{0.0f, 1.0f, -slopeZ});
+                float slope = (b.deckY - b.hNorth) / rampLen;
+                *outNormal = b.alongX ? normalize(Vec3{-slope, 1.0f, 0.0f}) : normalize(Vec3{0.0f, 1.0f, -slope});
             }
             return true;
         }
-        if (z <= b.spanMaxZ) {
+        if (axisCoord <= b.spanMaxZ) {
             outY = b.deckY;
             if (outNormal) *outNormal = Vec3{0.0f, 1.0f, 0.0f};
             return true;
         }
         float rampLen = b.southEndZ - b.spanMaxZ;
-        float t = clampf((z - b.spanMaxZ) / rampLen, 0.0f, 1.0f);
+        float t = clampf((axisCoord - b.spanMaxZ) / rampLen, 0.0f, 1.0f);
         outY = lerpf(b.deckY, b.hSouth, t);
         if (outNormal) {
-            float slopeZ = (b.hSouth - b.deckY) / rampLen;
-            *outNormal = normalize(Vec3{0.0f, 1.0f, -slopeZ});
+            float slope = (b.hSouth - b.deckY) / rampLen;
+            *outNormal = b.alongX ? normalize(Vec3{-slope, 1.0f, 0.0f}) : normalize(Vec3{0.0f, 1.0f, -slope});
         }
         return true;
     }
@@ -1737,8 +1739,10 @@ bool CityWorld::isUnderRoofOrBridge(float x, float y, float z) const {
         }
     }
     for (const auto& br : m_bridges) {
-        if (std::abs(x - br.centerX) <= br.halfWidth + 1.0f &&
-            z >= br.spanMinZ && z <= br.spanMaxZ &&
+        const float crossCoord = br.alongX ? z : x;
+        const float axisCoord  = br.alongX ? x : z;
+        if (std::abs(crossCoord - br.centerX) <= br.halfWidth + 1.0f &&
+            axisCoord >= br.spanMinZ && axisCoord <= br.spanMaxZ &&
             y < br.deckY - 0.5f) {
             return true;
         }
@@ -7414,6 +7418,141 @@ void CityWorld::generate(uint32_t seed) {
         for (float lz : {256.0f, 288.0f, 320.0f}) {
             m_streetLamps.push_back(StreetLampInfo{{bridgeX - 7.5f, BRIDGE_DECK_Y + 6.5f, lz}, HALF_PI});
             m_streetLamps.push_back(StreetLampInfo{{bridgeX + 7.5f, BRIDGE_DECK_Y + 6.5f, lz}, -HALF_PI});
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // PHASE 8b: Western Desert Island Arch Bridge (East-West along z = 120.0!)
+    //   Connects the western mainland shoreline directly across the open ocean
+    //   strait to the Desert Island's Haunted Pyramid approach causeway so players
+    //   can drive, walk, or ride straight to the Desert Island while boats sail underneath!
+    // ------------------------------------------------------------------------
+    if (m_desertPyramid.valid) {
+        constexpr float bridgeZ    = 120.0f;
+        constexpr float westStartX = -854.0f; // Gentle landing right onto the 6.2m Haunted Pyramid approach plateau!
+        constexpr float spanMinX   = -800.0f; // West abutment above Desert Island shore
+        constexpr float spanMaxX   = -698.0f; // East abutment above Mainland west shore
+        constexpr float eastEndX   = -664.0f; // Mainland western bluff landing
+        constexpr float spanLen    = spanMaxX - spanMinX; // 102.0m arch span
+        constexpr float channelCX  = 0.5f * (spanMinX + spanMaxX); // -749.0m
+        constexpr float rampLenW   = spanMinX - westStartX; // 54.0m gentle West ramp!
+        constexpr float rampLenE   = eastEndX - spanMaxX;   // 34.0m smooth East ramp!
+        constexpr float bridgeW    = 18.0f;
+        constexpr float bridgeH    = 16.5f;
+
+        const float hWest = std::max(5.8f, getGroundHeight(westStartX, bridgeZ));
+        const float hEast = std::max(GROUND_LEVEL, getGroundHeight(eastEndX, bridgeZ));
+        const float deckY = std::max(11.5f, std::max(hWest + 3.5f, hEast + 0.35f));
+
+        BridgeSpec dSpec{};
+        dSpec.alongX      = true;
+        dSpec.centerX     = bridgeZ;
+        dSpec.halfWidth   = 8.4f;
+        dSpec.deckY       = deckY;
+        dSpec.northStartZ = westStartX;
+        dSpec.spanMinZ    = spanMinX;
+        dSpec.spanMaxZ    = spanMaxX;
+        dSpec.southEndZ   = eastEndX;
+        dSpec.hNorth      = hWest;
+        dSpec.hSouth      = hEast;
+        m_bridges.push_back(dSpec);
+
+        // Main steel-and-sandstone arch bridge span rotated yaw = +HALF_PI (runs West->East along +X!)
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::BridgeDeck,
+            Mat4::trs({channelCX, deckY, bridgeZ}, HALF_PI, 0.0f, 0.0f, {bridgeW, bridgeH, spanLen}),
+            {0.94f, 0.86f, 0.72f}, MaterialType::WoodMetal, 0.48f, 0.52f, 0.0f, true
+        ));
+
+        const float dyW = deckY - hWest;
+        const float dyE = deckY - hEast;
+        const float rampPitchW = std::atan2(dyW, rampLenW);
+        const float rampPitchE = std::atan2(dyE, rampLenE);
+        const float hypW = std::hypot(rampLenW, dyW);
+        const float hypE = std::hypot(rampLenE, dyE);
+
+        // Flush sloped West & East approach roadways matching BridgeDeck width (15.0m asphalt)
+        constexpr float rampRoadW = 15.0f;
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::RoadSegment,
+            Mat4::trs({0.5f * (westStartX + spanMinX), 0.5f * (hWest + deckY), bridgeZ},
+                      HALF_PI, -rampPitchW, 0.0f, {rampRoadW, 0.92f, hypW}),
+            {0.84f, 0.80f, 0.72f}, MaterialType::Asphalt, 0.78f, 0.0f, 0.0f, true
+        ));
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::RoadSegment,
+            Mat4::trs({0.5f * (spanMaxX + eastEndX), 0.5f * (deckY + hEast), bridgeZ},
+                      HALF_PI, rampPitchE, 0.0f, {rampRoadW, 0.92f, hypE}),
+            {0.84f, 0.80f, 0.72f}, MaterialType::Asphalt, 0.78f, 0.0f, 0.0f, true
+        ));
+
+        // Concrete sandstone ramp parapets on both North & South edges (z = bridgeZ +/- 8.25m)
+        const float wxStart = westStartX + 4.0f, wxEnd = spanMinX - 0.04f;
+        const float wxMid = 0.5f * (wxStart + wxEnd);
+        const float wyMid = lerpf(hWest, deckY, (wxMid - westStartX) / rampLenW);
+        const float hypParapetW = (wxEnd - wxStart) / std::max(0.5f, std::cos(rampPitchW));
+
+        const float exStart = spanMaxX + 0.04f, exEnd = eastEndX - 4.0f;
+        const float exMid = 0.5f * (exStart + exEnd);
+        const float eyMid = lerpf(deckY, hEast, (exMid - spanMaxX) / rampLenE);
+        const float hypParapetE = (exEnd - exStart) / std::max(0.5f, std::cos(rampPitchE));
+
+        for (float sz : {-1.0f, 1.0f}) {
+            const float wallZ = bridgeZ + sz * 8.25f;
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::GroundQuad,
+                Mat4::trs({wxMid, wyMid + 0.96f, wallZ}, HALF_PI, -rampPitchW, 0.0f, {1.50f, 2.00f, hypParapetW}),
+                {0.82f, 0.72f, 0.54f}, MaterialType::Concrete, 0.86f, 0.0f, 0.0f, true
+            ));
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::GroundQuad,
+                Mat4::trs({exMid, eyMid + 0.96f, wallZ}, HALF_PI, rampPitchE, 0.0f, {1.50f, 2.00f, hypParapetE}),
+                {0.82f, 0.72f, 0.54f}, MaterialType::Concrete, 0.86f, 0.0f, 0.0f, true
+            ));
+        }
+
+        // Solid stone end-abutment piers supporting the span-to-ramp joints (boats sail freely between them!)
+        for (float bankX : {spanMinX - 2.0f, spanMaxX + 2.0f}) {
+            const float abutTopY = deckY - 1.35f;
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::GroundQuad,
+                Mat4::trs({bankX, abutTopY, bridgeZ}, HALF_PI, 0.0f, 0.0f, {bridgeW - 0.10f, abutTopY + 5.5f, 3.92f}),
+                {0.76f, 0.66f, 0.48f}, MaterialType::Concrete, 0.88f, 0.0f, 0.0f, true
+            ));
+            addCollider(AABB{{bankX - 2.0f, -5.0f, bridgeZ - bridgeW * 0.5f},
+                             {bankX + 2.0f, abutTopY, bridgeZ + bridgeW * 0.5f}}, DistrictType::BeachCoast, false);
+        }
+
+        // Elevated bridge deck guardrails (North & South edges — elevated so boats pass cleanly below!)
+        addCollider(AABB{{spanMinX - 2.0f, deckY - 0.6f, bridgeZ - 9.2f},
+                         {spanMaxX + 2.0f, deckY + 3.0f, bridgeZ - 7.65f}}, DistrictType::BeachCoast, false);
+        addCollider(AABB{{spanMinX - 2.0f, deckY - 0.6f, bridgeZ + 7.65f},
+                         {spanMaxX + 2.0f, deckY + 3.0f, bridgeZ + 9.2f}}, DistrictType::BeachCoast, false);
+
+        // Stepped ramp parapet guardrails (West & East ramps)
+        constexpr int kDesertRampSegs = 6;
+        for (int s = 0; s < kDesertRampSegs; ++s) {
+            const float t0 = float(s) / float(kDesertRampSegs);
+            const float t1 = float(s + 1) / float(kDesertRampSegs);
+            const float wx0 = lerpf(westStartX + 4.5f, spanMinX, t0);
+            const float wx1 = lerpf(westStartX + 4.5f, spanMinX, t1);
+            const float wy0 = lerpf(hWest, deckY, (wx0 - westStartX) / rampLenW);
+            const float wy1 = lerpf(hWest, deckY, (wx1 - westStartX) / rampLenW);
+            addCollider(AABB{{wx0, std::min(wy0, wy1), bridgeZ - 9.0f}, {wx1, std::max(wy0, wy1) + 1.8f, bridgeZ - 7.65f}}, DistrictType::BeachCoast, false);
+            addCollider(AABB{{wx0, std::min(wy0, wy1), bridgeZ + 7.65f}, {wx1, std::max(wy0, wy1) + 1.8f, bridgeZ + 9.0f}}, DistrictType::BeachCoast, false);
+
+            const float ex0 = lerpf(spanMaxX, eastEndX - 4.5f, t0);
+            const float ex1 = lerpf(spanMaxX, eastEndX - 4.5f, t1);
+            const float ey0 = lerpf(deckY, hEast, (ex0 - spanMaxX) / rampLenE);
+            const float ey1 = lerpf(deckY, hEast, (ex1 - spanMaxX) / rampLenE);
+            addCollider(AABB{{ex0, std::min(ey0, ey1), bridgeZ - 9.0f}, {ex1, std::max(ey0, ey1) + 1.8f, bridgeZ - 7.65f}}, DistrictType::BeachCoast, false);
+            addCollider(AABB{{ex0, std::min(ey0, ey1), bridgeZ + 7.65f}, {ex1, std::max(ey0, ey1) + 1.8f, bridgeZ + 9.0f}}, DistrictType::BeachCoast, false);
+        }
+
+        // Warm bridge street lamps illuminating the desert strait crossing at night!
+        for (float lx : {-780.0f, -750.0f, -720.0f}) {
+            m_streetLamps.push_back(StreetLampInfo{{lx, deckY + 6.5f, bridgeZ - 7.0f}, 0.0f});
+            m_streetLamps.push_back(StreetLampInfo{{lx, deckY + 6.5f, bridgeZ + 7.0f}, PI});
         }
     }
 

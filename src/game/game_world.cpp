@@ -16385,10 +16385,16 @@ void GameWorld::updateDesertPyramidAndMummy(float dt, const InputState& input) {
         if (m_pyramid.gemCollected[gi]) ++gemsFound;
     }
 
-    // 1. Sealed Haunted Pyramid Door Interaction -> Opt-In 4-Gem Relic Hunt Mini-Game!
+    // 1. Sealed Haunted Pyramid Door Interaction -> Opt-In 4-Gem Hunt & Manual Unlock + Mummy Awakening!
     const float distDoor = distance(m_playerPos, dp.doorPos);
     if (!m_pyramid.doorUnlocked && distDoor < 6.8f) {
-        if (!m_pyramid.questActive) {
+        if (gemsFound >= 4) {
+            g_aux.pyramidPrompt = "PRESS [E] TO PLACE THE 4 GEMS & OPEN THE HAUNTED PYRAMID DOOR!";
+            if (input.wasPressed('E')) {
+                m_pyramid.doorUnlocked = true;
+                awakenMagicalMummy(false);
+            }
+        } else if (!m_pyramid.questActive) {
             g_aux.pyramidPrompt = "PRESS [E] TO TRY OPENING THE HAUNTED PYRAMID DOOR";
             if (input.wasPressed('E')) {
                 m_pyramid.questActive = true;
@@ -16443,8 +16449,9 @@ void GameWorld::updateDesertPyramidAndMummy(float dt, const InputState& input) {
                               randRange(0.18f, 0.44f), randRange(0.55f, 1.25f), 1.0f);
             }
             if (gemsFound >= 4) {
-                m_pyramid.doorUnlocked = true;
-                awakenMagicalMummy(false);
+                // Do NOT unlock or spawn the Mummy yet — player returns to the Haunted Pyramid and opens the door manually with [E]!
+                m_hud.statusBanner = "ALL 4 PYRAMID GEMS FOUND!! RETURN TO THE HAUNTED PYRAMID & PRESS [E] TO OPEN THE DOOR!  +$2,500";
+                m_bannerTimer = 6.5f;
             } else {
                 m_hud.statusBanner = "FOUND " + m_pyramid.gemName[gi] + "!  (" + std::to_string(gemsFound) + "/4 GEMS)  +$2,500";
                 m_bannerTimer = 4.2f;
@@ -16480,7 +16487,7 @@ void GameWorld::updateDesertPyramidAndMummy(float dt, const InputState& input) {
         }
     }
 
-    // 4. Update On-Screen Compass HUD (Points to Closest Uncollected Gem; after 4/4 points to Pyramid Flamethrower!)
+    // 4. Update On-Screen Compass HUD (Points to Closest Uncollected Gem -> Pyramid Door once 4/4 -> Flamethrower once open!)
     m_hud.hasFlamethrower    = m_hasFlamethrower;
     m_hud.pyramidQuestActive = m_pyramid.questActive;
     m_hud.pyramidGemsFound   = gemsFound;
@@ -16488,10 +16495,14 @@ void GameWorld::updateDesertPyramidAndMummy(float dt, const InputState& input) {
         Vec3 targetPos{};
         Vec4 targetCol{1.0f, 0.82f, 0.22f, 1.0f};
         std::string targetName;
-        if (!m_pyramid.doorUnlocked && closestGemIdx >= 0) {
+        if (gemsFound < 4 && closestGemIdx >= 0) {
             targetPos  = m_pyramid.gemPos[closestGemIdx];
             targetCol  = kPyramidGemColors[closestGemIdx];
             targetName = "CLOSEST GEM (" + std::to_string(gemsFound) + "/4): " + m_pyramid.gemName[closestGemIdx];
+        } else if (!m_pyramid.doorUnlocked) {
+            targetPos  = dp.doorPos;
+            targetCol  = {1.00f, 0.86f, 0.24f, 1.0f};
+            targetName = "ALL 4 GEMS FOUND! RETURN TO PYRAMID DOOR [E]";
         } else {
             targetPos  = dp.flamethrowerPos;
             targetCol  = {1.00f, 0.54f, 0.14f, 1.0f};
