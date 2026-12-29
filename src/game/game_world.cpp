@@ -14587,9 +14587,9 @@ void GameWorld::updatePirateEggAndKaiju(float dt, const InputState& input) {
     const float distGoal = std::sqrt(toGoal.x * toGoal.x + toGoal.z * toGoal.z);
     const float desYaw = std::atan2(toGoal.x, toGoal.z);
     const float dYaw = wrapAngle(desYaw - m_kaiju.yaw);
-    m_kaiju.yaw = wrapAngle(m_kaiju.yaw + clampf(dYaw, -0.82f * dt, 0.82f * dt));
+    m_kaiju.yaw = wrapAngle(m_kaiju.yaw + clampf(dYaw, -0.62f * dt, 0.62f * dt));
 
-    const float marchSpeed = inWater ? 14.5f : 16.8f;
+    const float marchSpeed = inWater ? 10.0f : 11.0f;
     const Vec3 fwd = forwardFromYaw(m_kaiju.yaw);
     m_kaiju.pos.x += fwd.x * marchSpeed * dt;
     m_kaiju.pos.z += fwd.z * marchSpeed * dt;
@@ -14603,7 +14603,7 @@ void GameWorld::updatePirateEggAndKaiju(float dt, const InputState& input) {
 
     // Step colossal bipedal stride cycle & trigger seismic stomps on every footplant!
     const float prevSin = std::sin(m_kaiju.walkPhase);
-    m_kaiju.walkPhase += dt * (inWater ? 1.85f : 2.15f);
+    m_kaiju.walkPhase += dt * (inWater ? 1.35f : 1.55f);
     m_kaiju.strideAmp = lerpf(m_kaiju.strideAmp, 1.10f, clampf(dt * 3.0f, 0.0f, 1.0f));
     const float curSin = std::sin(m_kaiju.walkPhase);
     if ((prevSin < 0.0f && curSin >= 0.0f) || (prevSin > 0.0f && curSin <= 0.0f)) {
@@ -16079,10 +16079,10 @@ void GameWorld::updateVolcanoGemAndLavaMonster(float dt, const InputState& input
             const float distGoal = std::sqrt(toGoal.x * toGoal.x + toGoal.z * toGoal.z);
             const float desYaw = yawFromDirXZ(toGoal.x, toGoal.z);
             const float dYaw = wrapAngle(desYaw - m_lavaBoss.yaw);
-            m_lavaBoss.yaw = wrapAngle(m_lavaBoss.yaw + clampf(dYaw, -0.95f * dt, 0.95f * dt));
+            m_lavaBoss.yaw = wrapAngle(m_lavaBoss.yaw + clampf(dYaw, -0.68f * dt, 0.68f * dt));
 
             const Vec3 fwd = forwardFromYaw(m_lavaBoss.yaw);
-            const float marchSpd = (m_lavaBoss.pos.z < -360.0f) ? 26.0f : 15.5f; // Strides briskly down from Volcano to Downtown!
+            const float marchSpd = (m_lavaBoss.pos.z < -360.0f) ? 14.5f : 9.5f; // Heavy colossal molten titan stride!
             m_lavaBoss.pos.x += fwd.x * marchSpd * dt;
             m_lavaBoss.pos.z += fwd.z * marchSpd * dt;
 
@@ -16096,7 +16096,7 @@ void GameWorld::updateVolcanoGemAndLavaMonster(float dt, const InputState& input
 
             // Heavy articulated bipedal titan stomp cycle + fiery magma footsteps!
             const float prevSin = std::sin(m_lavaBoss.walkPhase);
-            m_lavaBoss.walkPhase += dt * 2.35f;
+            m_lavaBoss.walkPhase += dt * 1.65f;
             if (m_lavaBoss.walkPhase > TWO_PI * 100.0f) m_lavaBoss.walkPhase -= TWO_PI * 100.0f;
             m_lavaBoss.strideAmp = lerpf(m_lavaBoss.strideAmp, 1.15f, clampf(dt * 3.5f, 0.0f, 1.0f));
             const float curSin = std::sin(m_lavaBoss.walkPhase);
@@ -16739,7 +16739,7 @@ void GameWorld::updateDesertPyramidAndMummy(float dt, const InputState& input) {
                 const float goalDist = toGoal.length();
                 if (goalDist > 1.0f) {
                     const float desiredYaw = yawFromDirXZ(toGoal.x, toGoal.y);
-                    m.yaw = approachAngle(m.yaw, desiredYaw, dt * 2.8f);
+                    m.yaw = approachAngle(m.yaw, desiredYaw, dt * 2.1f);
                 }
                 const Vec3 fwd = forwardFromYaw(m.yaw);
 
@@ -16751,8 +16751,8 @@ void GameWorld::updateDesertPyramidAndMummy(float dt, const InputState& input) {
 
                 const float stopDist = 3.2f + m.scale * 1.15f;
                 const float moveSpd = m.flying
-                    ? clampf(19.0f + m.scale * 0.7f, 19.0f, 28.0f)
-                    : clampf(6.2f + m.scale * 0.45f, 6.2f, 13.5f);
+                    ? clampf(13.5f + m.scale * 0.40f, 13.5f, 19.0f)
+                    : clampf(5.2f + m.scale * 0.25f, 5.2f, 9.0f);
 
                 if (goalDist > stopDist) {
                     Vec2 nextXZ{m.pos.x + fwd.x * moveSpd * dt, m.pos.z + fwd.z * moveSpd * dt};
@@ -16770,7 +16770,7 @@ void GameWorld::updateDesertPyramidAndMummy(float dt, const InputState& input) {
                 m.pos.y = lerpf(m.pos.y, targetY, clampf(dt * 4.5f, 0.0f, 1.0f));
                 m.pitch = lerpf(m.pitch, m.flying ? 0.28f : 0.0f, clampf(dt * 4.0f, 0.0f, 1.0f));
                 m.strideAmp = lerpf(m.strideAmp, (goalDist > stopDist && !m.flying) ? 1.15f : 0.25f, clampf(dt * 6.0f, 0.0f, 1.0f));
-                m.walkPhase += dt * (m.flying ? 2.4f : (5.4f / std::max(1.0f, std::sqrt(m.scale))));
+                m.walkPhase += dt * (m.flying ? 2.0f : (4.2f / std::max(1.0f, std::sqrt(m.scale))));
                 if (m.walkPhase > TWO_PI * 100.0f) m.walkPhase -= TWO_PI * 100.0f;
 
                 if (m.flyBlend > 0.20f && distanceXZ(m.pos, m_camera.position) < 340.0f && rand01() < dt * 22.0f) {
@@ -17181,11 +17181,11 @@ void GameWorld::updateSnowIslandAndYeti(float dt, const InputState& input) {
     if (sb.phase == 1) {
         sb.phaseTimer += dt;
         // Stride West out of the Icy Cave while swelling to 85.1m tall!
-        sb.pos.x -= dt * 11.5f;
+        sb.pos.x -= dt * 6.5f;
         sb.pos.y = std::max(0.5f, m_city->getGroundHeight(sb.pos.x, sb.pos.z));
         sb.yaw = -HALF_PI;
         sb.strideAmp = 0.85f;
-        sb.walkPhase += dt * 2.8f;
+        sb.walkPhase += dt * 1.85f;
         if (rand01() < dt * 22.0f) {
             spawnParticle(sb.pos + Vec3{randRange(-sb.scale * 0.4f, sb.scale * 0.4f), randRange(2.0f, sb.scale * 1.5f), randRange(-sb.scale * 0.4f, sb.scale * 0.4f)},
                           {randRange(-6.0f, 6.0f), randRange(3.0f, 11.0f), randRange(-6.0f, 6.0f)},
@@ -17233,10 +17233,10 @@ void GameWorld::updateSnowIslandAndYeti(float dt, const InputState& input) {
         const Vec2 toGoal{sb.targetPos.x - sb.pos.x, sb.targetPos.z - sb.pos.z};
         const float goalDist = toGoal.length();
         if (goalDist > 4.0f) {
-            sb.yaw = approachAngle(sb.yaw, yawFromDirXZ(toGoal.x, toGoal.y), dt * 0.95f);
+            sb.yaw = approachAngle(sb.yaw, yawFromDirXZ(toGoal.x, toGoal.y), dt * 0.62f);
         }
         const Vec3 fwd = forwardFromYaw(sb.yaw);
-        const float marchSpd = (sb.pos.x > 420.0f) ? 28.0f : clampf(9.5f + sb.scale * 0.16f, 10.5f, 16.5f);
+        const float marchSpd = (sb.pos.x > 420.0f) ? 12.5f : clampf(5.2f + sb.scale * 0.06f, 5.6f, 8.0f);
         sb.pos.x += fwd.x * marchSpd * dt;
         sb.pos.z += fwd.z * marchSpd * dt;
 
@@ -17246,7 +17246,7 @@ void GameWorld::updateSnowIslandAndYeti(float dt, const InputState& input) {
         sb.pos.y = lerpf(sb.pos.y, tgtY, clampf(dt * 4.5f, 0.0f, 1.0f));
         sb.strideAmp = 1.05f;
         const float prevStep = std::floor(sb.walkPhase / PI);
-        sb.walkPhase += dt * (2.65f / std::max(1.0f, std::sqrt(sb.scale / 22.0f)));
+        sb.walkPhase += dt * (1.55f / std::max(1.0f, std::sqrt(sb.scale / 22.0f)));
         if (std::floor(sb.walkPhase / PI) > prevStep) {
             const float dCam = distanceXZ(sb.pos, m_camera.position);
             if (dCam < 380.0f) {

@@ -23,7 +23,7 @@
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
 > **Token Measurement Note**: Exact per-turn API token counts (`input_tokens` uncached, `cache_read_tokens` prompt-cached, and `output_tokens` including reasoning & tool calls) are parsed directly from Antigravity's `transcript.jsonl` logs for the main coordinator and all spawned subagents via `tools/prompt_tokens.py`.
-> **Cumulative Exact API Usage (124 logged turns + 55 subagents, 3,801 API turns)**: **`1,009,497,231`** input (`33,729,414` uncached + `975,767,817` cached) / **`6,520,179`** output / **`1,016,017,410`** total tokens (Main coordinator: `925,920,466` in / `4,737,037` out; Subagents: `83,576,765` in / `1,783,142` out).
+> **Cumulative Exact API Usage (125 logged turns + 55 subagents, 3,817 API turns)**: **`1,011,704,560`** input (`33,785,944` uncached + `977,918,616` cached) / **`6,533,514`** output / **`1,018,238,074`** total tokens (Main coordinator: `928,127,795` in / `4,750,372` out; Subagents: `83,576,765` in / `1,783,142` out).
 
 ---
 
@@ -4115,7 +4115,7 @@ Added a larger **Eastern Snow & Ice Island** on the opposite side of the city fr
 - **Duration**: `~5m 50s` (Instrumented the full GTIP startup path with lightweight `std::chrono::steady_clock` millisecond timers logging `[GTIP][Profile]` breakdowns into `gtip_runtime.log` across `src/main.cpp`, `src/world/city.cpp`, `src/world/glb_loader.cpp` [including Top-8 slowest individual `.glb` models], and `src/renderer/vulkan_renderer.cpp` [both `VulkanRenderer::init` and `createStaticResources` + disk `VkPipelineCache` size]; rebuilt Release x64 `GTIP.exe` (`0` warnings, `0` errors), ran windowed `--smoke-test` benchmarks for Warm Cache Run 1 (`4,749 ms`), Warm Cache Steady-State Run 2 (`4,232 ms`), and Cold `VkPipelineCache` Run 3 (`6,985 ms`, proving `build/gtip_pipeline_cache.bin` saves `2,852 ms`), plus `--headless --validate` sanity check (`ValErrors=0, ValWarnings=0`); identified single-threaded 64-file `GlbLoader` (`2,969 ms` = `70.2%` of warm startup) as the #1 bottleneck and documented ranked optimization paths)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `20 chars` / `3 words` (`~5 est. input tokens`)
-- **Exact API Tokens**: `4,076,537` input (`158,411` uncached + `3,918,126` cached) / `26,045` output (`4,102,582` total across `27` API turns)
+- **Exact API Tokens**: `4,692,058` input (`169,965` uncached + `4,522,093` cached) / `29,070` output (`4,721,128` total across `32` API turns)
 
 #### Exact Prompt
 ```text
@@ -4141,6 +4141,33 @@ Instrumented the entire GTIP startup path (`src/main.cpp`, `src/world/city.cpp`,
 
 ### Verification
 - Release x64 `GTIP.exe` built cleanly (`0` warnings, `0` errors); windowed `--smoke-test` passed (`163.3 FPS`, `ValErrors=0`, `ValWarnings=0`) and `--headless --validate --frames 5` passed (`ValErrors=0`, `ValWarnings=0`).
+```
+
+---
+
+### Prompt #118 — Slower, Heavier Movement & Stride Speeds for Abominable Snow Monster, Lava Monster, Kaiju & Mummy
+- **Timestamp (Start)**: `2026-12-29T18:05:38-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-29T18:13:00-05:00`
+- **Duration**: `~7m 22s` (Reduced movement speed, turn rate, and animation stride cadence across all 4 large boss monsters in `src/game/game_world.cpp` so they feel appropriately colossal and weighty: Abominable Snow Monster cave exit `11.5 -> 6.5 m/s`, island wade `28.0 -> 12.5 m/s`, city march `10.5–16.5 -> 5.6–8.0 m/s`, turn `0.95 -> 0.62 rad/s`, walk cadence `2.65 -> 1.55`; Giant Lava Monster volcano approach `26.0 -> 14.5 m/s`, city march `15.5 -> 9.5 m/s`, turn `0.95 -> 0.68 rad/s`, walk cadence `2.35 -> 1.65`; Ocean Kaiju water `14.5 -> 10.0 m/s`, land `16.8 -> 11.0 m/s`, turn `0.82 -> 0.62 rad/s`, walk cadence `1.85/2.15 -> 1.35/1.55`; Magical Pharaoh Mummy water flight `19–28 -> 13.5–19 m/s`, land `6.2–13.5 -> 5.2–9.0 m/s`, turn `2.8 -> 2.1 rad/s`, walk cadence `5.4 -> 4.2`; rebuilt Release x64 `GTIP.exe` (`0` warnings, `0` errors), validated `--snow-demo city` (`68.4 FPS`) and `--lava-boss-demo city` (`109.5 FPS`) with `ValErrors=0, ValWarnings=0`, logged exact API tokens, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `116 chars` / `21 words` (`~28 est. input tokens`)
+- **Exact API Tokens**: `1,591,808` input (`44,976` uncached + `1,546,832` cached) / `10,310` output (`1,602,118` total across `11` API turns)
+
+#### Exact Prompt
+```text
+the abonimal snowmap moves too fast, make him slower, also make the lava monster and other large monsters a bit slower
+```
+
+#### Assistant Response
+```text
+Slowed down the **Abominable Snow Monster** significantly and dialed back the **Giant Lava Monster**, **Ocean Kaiju Titan**, and **Magical Pharaoh Mummy** in `src/game/game_world.cpp` (including matching turn inertia and walk-cycle stride cadence so their footsteps feel weighty and grounded without skating):
+
+- **Abominable Snow Monster**: Cave exit `11.5 -> 6.5 m/s`, island approach `28.0 -> 12.5 m/s`, city march `10.5–16.5 -> 5.6–8.0 m/s`, turn `0.95 -> 0.62 rad/s`, walk cadence `2.65 -> 1.55`.
+- **Giant Lava Monster**: Volcano approach `26.0 -> 14.5 m/s`, city march `15.5 -> 9.5 m/s`, turn `0.95 -> 0.68 rad/s`, walk cadence `2.35 -> 1.65`.
+- **Ocean Kaiju Titan**: Water `14.5 -> 10.0 m/s`, land `16.8 -> 11.0 m/s`, turn `0.82 -> 0.62 rad/s`, walk cadence `1.85/2.15 -> 1.35/1.55`.
+- **Magical Pharaoh Mummy**: Water flight `19.0–28.0 -> 13.5–19.0 m/s`, land `6.2–13.5 -> 5.2–9.0 m/s`, turn `2.8 -> 2.1 rad/s`, walk cadence `5.4 -> 4.2`.
+
+Rebuilt Release x64 `GTIP.exe` (`0` warnings, `0` errors) and passed headless Vulkan 1.4 validation for both `--snow-demo city` (`68.4 FPS`) and `--lava-boss-demo city` (`109.5 FPS`, `ValErrors=0`, `ValWarnings=0`).
 ```
 
 ---
