@@ -23,7 +23,7 @@
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
 > **Token Measurement Note**: Exact per-turn API token counts (`input_tokens` uncached, `cache_read_tokens` prompt-cached, and `output_tokens` including reasoning & tool calls) are parsed directly from Antigravity's `transcript.jsonl` logs for the main coordinator and all spawned subagents via `tools/prompt_tokens.py`.
-> **Cumulative Exact API Usage (112 logged turns + 55 subagents, 3,487 API turns)**: **`915,696,910`** input (`31,658,162` uncached + `884,038,748` cached) / **`6,038,951`** output / **`921,735,861`** total tokens (Main coordinator: `832,120,145` in / `4,255,809` out; Subagents: `83,576,765` in / `1,783,142` out).
+> **Cumulative Exact API Usage (113 logged turns + 55 subagents, 3,499 API turns)**: **`916,973,018`** input (`31,688,179` uncached + `885,284,839` cached) / **`6,043,164`** output / **`923,016,182`** total tokens (Main coordinator: `833,396,253` in / `4,260,022` out; Subagents: `83,576,765` in / `1,783,142` out).
 
 ---
 
@@ -3729,7 +3729,7 @@ Fixed the shoulder and collar cutout holes on the T-Pose human clothing from `bu
 - **Duration**: `~11m 34s` (Diagnosed the primary root cause making 100% of projectiles phase straight through the 48m Ocean Kaiju: `rayCylinderHit` first tested an outer `26.84 m` bounding sphere via `raySphereHit`, which fell back to the far exit distance when a short per-frame projectile segment started inside the sphere and immediately returned `false` before ever testing the `12.5 m` cylinder; fixed `raySphereHit` and `rayCylinderHit` to handle inside-volume origins & top/bottom cylinder caps, added anatomical 5-sphere `GameWorld::rayHitKaiju()` with `1.75×` head/jaw weakspot criticals across aim convergence, all player projectiles, Laser Gun, and Fire/Water Dragon `[RMB]` flame/chain-lightning breath attacks, rebalanced Kaiju HP `18,000 -> 8,500` with punchy small-arms & heavy ordnance damage + expanded explosion splash envelope, routed `damageFlash * 4.2f` into dorsal emissive glow + audible armored hit impacts, added live numeric `HP XXXX / 8500 (XX%)` onto the Ocean Kaiju Boss Health Bar, visually verified `kaiju_hud_hp.png`, and passed 6/6 headless Vulkan 1.4 validation scenarios)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `30 chars` / `6 words` (`~8 est. input tokens`)
-- **Exact API Tokens**: `4,985,027` input (`140,747` uncached + `4,844,280` cached) / `29,204` output (`5,014,231` total across `26` API turns)
+- **Exact API Tokens**: `5,504,282` input (`152,797` uncached + `5,351,485` cached) / `31,102` output (`5,535,384` total across `31` API turns)
 
 #### Exact Prompt
 ```text
@@ -3758,6 +3758,26 @@ Fixed the hit-detection bug that caused projectiles to pass straight through the
 - **Release Build**: `build.ps1 -Config Release` compiled all 54 SPIR-V shaders and `GTIP.exe` with `0` warnings and `0` errors.
 - **Visual Boss HUD Verification**: Captured `build/validation/kaiju_hud_hp.png` (`--kaiju-demo city`), confirming crisp `HP 8500 / 8500 (100%)` readout inside the Boss Bar.
 - **Headless Vulkan 1.4 Validation (`6/6 PASS`)**: `city_clear` (`64.2 FPS`), `ocean_waves` (`91.7 FPS`), `rainy_city` (`77.4 FPS`), `wire_overlay` (`127.8 FPS`), `rvt_pages` (`71.6 FPS`), `debug_dropdown` (`71.3 FPS`), `ValErrors=0`, `ValWarnings=0`.
+```
+
+---
+
+### Prompt #106 — Double Ocean Kaiju Titan Health (`8,500 -> 17,000 HP`)
+- **Timestamp (Start)**: `2026-12-28T19:20:32-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-28T19:21:40-05:00`
+- **Duration**: `~1m 08s` (Doubled `KaijuState::health` and `maxHealth` in `src/game/game_world.h` from `8,500` to `17,000` and synced `HUDState::kaijuMaxHealth` default in `src/core/types.h` to `17,000`; rebuilt Release x64 `GTIP.exe` with 0 warnings/errors, ran headless Vulkan 1.4 validation, logged exact API tokens in `PROMPT.md`, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `25 chars` / `4 words` (`~6 est. input tokens`)
+- **Exact API Tokens**: `756,853` input (`17,967` uncached + `738,886` cached) / `2,315` output (`759,168` total across `7` API turns)
+
+#### Exact Prompt
+```text
+double the kaiju's health
+```
+
+#### Assistant Response
+```text
+Doubled the **Ocean Kaiju Titan**'s health pool from **`8,500 HP`** to **`17,000 HP`** in `src/game/game_world.h` and `src/core/types.h`, rebuilt Release x64 `GTIP.exe` (`0` warnings, `0` errors), verified headless Vulkan 1.4 validation (`ValErrors=0`, `ValWarnings=0`), logged in `PROMPT.md`, and pushed to `origin/main`.
 ```
 
 ---

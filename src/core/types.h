@@ -465,7 +465,7 @@ struct HUDState {
     bool hasKaijuEgg = false;
     bool kaijuActive = false;
     float kaijuHealth = 0.0f;
-    float kaijuMaxHealth = 18000.0f;
+    float kaijuMaxHealth = 17000.0f;
     std::string kaijuStatusText;
 
     std::vector<MinimapBlip> blips;

@@ -477,8 +477,8 @@ struct KaijuState {
     float breathCooldown = 8.5f;
     float breathTimer = 0.0f;
     float roarAudioTimer = 0.0f;
-    float health = 8500.0f;
-    float maxHealth = 8500.0f;
+    float health = 17000.0f;
+    float maxHealth = 17000.0f;
     float damageFlash = 0.0f;
     int   targetBldgIdx = -1;
     Vec3  targetPos{};
