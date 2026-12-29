@@ -261,9 +261,25 @@ void main() {
         finalN = normalize(mix(flatWorldN, rockWorldN, rockWeight));
     }
 
+    // 4b. Offshore Northern Volcanic Island ("Mount GTIP" at 45, -892):
+    //     Charred dark volcanic basalt slopes, black-sand shore & scorched obsidian caldera walls!
+    float vDist = length(worldXZ - vec2(45.0, -892.0));
+    float volcMask = 1.0 - smoothstep(92.0, 114.0, vDist);
+    if (volcMask > 0.001) {
+        float ashVar = rvtFbm(worldXZ * 0.045 + vec2(9.2, -4.7));
+        vec3 blackSand   = vec3(0.075, 0.070, 0.072) * mix(0.82, 1.18, midVar);
+        vec3 basaltRock  = vec3(0.095, 0.088, 0.092) * mix(0.68, 1.28, ashVar);
+        vec3 sulfurCrust = vec3(0.24, 0.14, 0.07) * smoothstep(0.62, 0.90, ashVar) * smoothstep(45.0, 95.0, height);
+        vec3 volcAlb = mix(blackSand, basaltRock, smoothstep(1.5, 14.0, height)) + sulfurCrust * 0.55;
+        // Darken the upper scorched rim & inner magma crater walls
+        volcAlb *= mix(1.0, 0.65, smoothstep(68.0, 108.0, height));
+        baseAlb = mix(baseAlb, volcAlb, volcMask);
+        baseRough = mix(baseRough, clamp(0.82 + (0.5 - ashVar) * 0.18, 0.65, 0.96), volcMask);
+    }
+
     float urbanAO = mix(1.0, urbanConcAO, wUrban * (1.0 - rockWeight));
     float ao = clamp((0.86 + 0.14 * N.y - 0.14 * rockWeight * (1.0 - midVar)) * urbanAO, 0.42, 1.0);
-    float grassMask = ((wGrass + wDirt * 0.7) > 0.5 && rockWeight < 0.5) ? 1.0 : 0.0;
+    float grassMask = ((wGrass + wDirt * 0.7) > 0.5 && rockWeight < 0.5 && volcMask < 0.25) ? 1.0 : 0.0;
 
     ivec2 dstCoord = ivec2(job.physSlotX * 256u + lx, job.physSlotY * 256u + ly);
     imageStore(uOutRvtAlbedo, dstCoord, vec4(clamp(baseAlb, 0.0, 1.0), ao));

@@ -582,6 +582,26 @@ struct WildDragon {
     float fallTimer = 0.0f;
 };
 
+struct VolcanoFireball {
+    Vec3  pos{};
+    Vec3  prevPos{};
+    Vec3  vel{};
+    float scale = 3.0f;
+    float life = 8.0f;
+    float spinPhase = 0.0f;
+    float prevSpinPhase = 0.0f;
+};
+
+struct VolcanoState {
+    float smokeAccum = 0.0f;
+    float nextEruptionTimer = 22.0f;
+    bool  erupting = false;
+    float eruptionTimer = 0.0f;
+    float eruptionIntensity = 0.0f;
+    float fireballCooldown = 0.0f;
+    std::vector<VolcanoFireball> fireballs;
+};
+
 struct Particle {
     Vec3 pos;
     Vec3 vel;
@@ -601,6 +621,7 @@ public:
     void triggerKaijuDemo(const std::string& mode); // "ocean" or "city" for automated visual verification
     void triggerGhostShipDemo(const std::string& mode); // "chest", "port", or "raid" for automated visual verification
     void triggerSkyAndSlothDemo(const std::string& mode); // "dragons" or "sloth" for automated visual verification
+    void triggerVolcanoDemo(); // Active volcanic eruption showcase for automated visual verification
     Vec3 pirateEggPos() const { return m_kaiju.eggPos; }
     Vec3 fairgroundsChestPos() const { return m_ghostRaid.chestPos; }
 
@@ -869,6 +890,7 @@ private:
     KaijuState m_kaiju{};
     PirateGhostRaidState m_ghostRaid{};
     std::vector<WildDragon> m_wildDragons;
+    VolcanoState m_volcano{};
 
     void rebuildDynamicSpatialGrids();
 
@@ -908,6 +930,7 @@ private:
     void updateWildDragons(float dt);
     bool rayHitWildDragon(const Vec3& orig, const Vec3& dir, float maxDist, float& outT, int& outIdx) const;
     void damageWildDragon(int idx, float dmg, const Vec3& hitPos, bool fromPlayer);
+    void updateVolcanoAndEruptions(float dt);
     int  findNearestFairgroundRide(Vec3& outBoardPos, float& outDist) const;
     bool tryBoardOrExitFairgroundRide();
     void exitFairgroundRide(bool showBanner);

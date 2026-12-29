@@ -279,8 +279,22 @@ inline float evaluateSolidLandSignedDist(float x, float z) {
 
     // Smooth union of Harbor Bay and East Shipping Strait (18m rounded channel mouth!)
     const float carvedWater = smaxPoly(inBay, inChannel, 18.0f);
+    const float mainIslandSD = std::min(outerDist, -carvedWater);
 
-    return std::min(outerDist, -carvedWater);
+    // 4. Offshore Volcanic Island ("Mount GTIP") off the North End of the City (45, -892)!
+    //    Separated from the northern Whispering Pines Forest coastline by a ~46m deep ocean strait,
+    //    with a jagged craggy basalt shoreline staying safely inside the [-1000, +1000] CDLOD heightmap!
+    const float vdx = x - 45.0f;
+    const float vdz = z - (-892.0f);
+    const float vDist = std::sqrt(vdx * vdx + vdz * vdz);
+    const float vAng = std::atan2(vdz, vdx);
+    const float vCoastR = 88.0f
+                        + std::sin(vAng * 3.0f + 0.45f) * 9.0f
+                        + std::cos(vAng * 5.0f - 0.72f) * 6.0f
+                        + std::sin(vAng * 9.0f + 1.15f) * 3.2f;
+    const float volcanoIslandSD = vCoastR - vDist;
+
+    return std::max(mainIslandSD, volcanoIslandSD);
 }
 
 struct Rng {
@@ -783,6 +797,49 @@ void CityWorld::buildBaseHeightmap(uint32_t seed) {
                     continue;
                 }
 
+                // Offshore Northern Volcanic Island ("Mount GTIP" at 45, -892):
+                // Steep ridged dark-basalt stratovolcano rising to a 114m serrated rim + sunken 86m molten caldera!
+                {
+                    const float vdx = wx - 45.0f;
+                    const float vdz = wz - (-892.0f);
+                    const float vDist = std::sqrt(vdx * vdx + vdz * vdz);
+                    if (vDist < 112.0f) {
+                        const float vAng = std::atan2(vdz, vdx);
+                        const float vCoastR = 88.0f
+                                            + std::sin(vAng * 3.0f + 0.45f) * 9.0f
+                                            + std::cos(vAng * 5.0f - 0.72f) * 6.0f
+                                            + std::sin(vAng * 9.0f + 1.15f) * 3.2f;
+                        const float vNorm = clampf(vDist / std::max(vCoastR, 1.0f), 0.0f, 1.0f);
+                        const float vRidge = terrainRidgedFbm(wx * 0.022f, wz * 0.022f, seed + 911u, 4);
+                        const float vCrag  = terrainFbm(wx * 0.055f, wz * 0.055f, seed + 977u, 3);
+                        // Steep concave stratovolcano silhouette peaking at rim r = 21m
+                        const float rimR = 21.0f;
+                        float vh = 0.0f;
+                        if (vDist >= rimR) {
+                            const float flankT = clampf((vCoastR - vDist) / std::max(vCoastR - rimR, 1.0f), 0.0f, 1.0f);
+                            const float coneShape = std::pow(flankT, 1.48f);
+                            const float rimSerration = (std::sin(vAng * 5.0f + 0.3f) * 4.2f + std::cos(vAng * 8.0f - 0.9f) * 2.8f)
+                                                     * smoothstep(0.55f, 1.0f, flankT);
+                            // 3 radial lava gullies carved down the South/SE/SW faces toward the forest & city!
+                            float gullyCarve = 0.0f;
+                            for (float ga : {1.10f, 1.58f, 2.08f}) {
+                                const float da = std::abs(std::atan2(std::sin(vAng - ga), std::cos(vAng - ga)));
+                                gullyCarve += std::exp(-(da * da) / 0.018f) * 5.2f * smoothstep(0.18f, 0.85f, flankT);
+                            }
+                            const float beachBlendV = smoothstep(0.0f, 12.0f, vCoastR - vDist);
+                            vh = lerpf(0.08f, 106.0f * coneShape + vRidge * 14.5f * flankT + (vCrag - 0.5f) * 5.0f + rimSerration - gullyCarve, beachBlendV);
+                        } else {
+                            // Deep sunken volcanic caldera bowl dropping to an 86m glowing magma lake floor!
+                            const float rimH = 109.0f + std::sin(vAng * 5.0f + 0.3f) * 4.2f + std::cos(vAng * 8.0f - 0.9f) * 2.8f + vRidge * 6.5f;
+                            const float cT = clampf(vDist / rimR, 0.0f, 1.0f);
+                            vh = lerpf(85.5f + vCrag * 2.2f, rimH, cT * cT);
+                        }
+                        coarseH[idx] = clampf(vh, -18.0f, 136.0f);
+                        coarseBiome[idx] = (vNorm > 0.86f) ? kBiomeSand : kBiomeDirt;
+                        continue;
+                    }
+                }
+
                 float dxHarbor = std::max(0.0f, std::max(-155.0f - wx, wx - 220.0f));
                 float dzHarbor = std::max(0.0f, std::max(125.0f - wz, wz - 245.0f));
                 float harborMask = 1.0f - smoothstep(0.0f, 75.0f, std::sqrt(dxHarbor * dxHarbor + dzHarbor * dzHarbor));
@@ -828,7 +885,7 @@ void CityWorld::buildBaseHeightmap(uint32_t seed) {
                               ? lerpf(GROUND_LEVEL - 0.15f, inlandElev, beachBlend)
                               : lerpf(0.04f, inlandElev, beachBlend);
 
-                coarseH[idx] = clampf(h, -18.0f, 96.0f);
+                coarseH[idx] = clampf(h, -18.0f, 136.0f);
 
                 // Shoreline-hugging organic biome painting (NO boxy outer sand rectangles!)
                 float biome = kBiomeGrass;
@@ -2585,6 +2642,13 @@ void CityWorld::generate(uint32_t seed) {
     m_seaCaves.clear();
     m_dragonCave = DragonCaveInfo{};
     m_waterDragonCave = DragonCaveInfo{};
+    m_volcano = VolcanoInfo{};
+    m_volcano.valid        = true;
+    m_volcano.center       = {45.0f, 0.0f, -892.0f};
+    m_volcano.craterPos    = {45.0f, 92.0f, -892.0f};
+    m_volcano.islandRadius = 92.0f;
+    m_volcano.rimHeight    = 114.0f;
+    m_volcano.craterRadius = 21.0f;
     m_coralReefZones.clear();
     m_undergroundBase = UndergroundBaseInfo{};
     m_school = SchoolInfo{};
@@ -6613,6 +6677,27 @@ void CityWorld::generate(uint32_t seed) {
                                 rng.range(0.0f, TWO_PI), true);
                 emitRockDebris(wx + side * 2.5f, wz + 2.8f, rng.range(0.80f, 1.20f), rng.range(0.75f, 1.10f),
                                rng.range(0.0f, TWO_PI));
+            }
+        }
+        // Rugged volcanic basalt boulder ring & scree apron around the offshore Northern Volcanic Island!
+        if (m_volcano.valid) {
+            for (int k = 0; k < 22; ++k) {
+                const float ang = (TWO_PI * float(k)) / 22.0f + rng.range(-0.10f, 0.10f);
+                const float coastR = 86.0f
+                                   + std::sin(ang * 3.0f + 0.45f) * 9.0f
+                                   + std::cos(ang * 5.0f - 0.72f) * 6.0f;
+                const float r = coastR - rng.range(4.0f, 16.0f);
+                const float wx = m_volcano.center.x + std::cos(ang) * r;
+                const float wz = m_volcano.center.z + std::sin(ang) * r;
+                const float gy = getGroundHeight(wx, wz);
+                if (gy < 0.2f) continue;
+                const float scB = rng.range(1.35f, 2.55f);
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::CliffBoulder,
+                    Mat4::trs({wx, gy - 0.45f * scB, wz}, rng.range(0.0f, TWO_PI), rng.range(-0.2f, 0.2f), rng.range(-0.2f, 0.2f),
+                              {scB * rng.range(0.9f, 1.3f), scB * rng.range(0.85f, 1.25f), scB}),
+                    {0.24f, 0.22f, 0.23f}, MaterialType::Concrete, 0.90f, 0.04f, 0.0f, true
+                ));
             }
         }
 

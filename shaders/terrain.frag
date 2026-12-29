@@ -115,6 +115,34 @@ void main() {
     // Apply World-Space Rain Wetness Map, standing puddles & animated raindrop ripples on CDLOD RVT terrain!
     applyRainWetnessPBR(vWorldPos, finalN, finalAlb, finalRough, finalCoat, 0.0, int(matTypeCode + 0.5));
 
+    // Animated Glowing Molten Lava Caldera & Flank Lava Fissures on the Northern Volcanic Island (45, -892)!
+    float volcEmissive = 0.0;
+    vec2 vRel = vWorldPos.xz - vec2(45.0, -892.0);
+    float vDist = length(vRel);
+    if (vDist < 84.0 && vWorldPos.y > 14.0) {
+        float tLava = scene.cameraPosTime.w;
+        // 1. Bubbling molten magma lake inside the summit caldera (r < 21.5m)
+        float craterMask = (1.0 - smoothstep(13.5, 22.5, vDist)) * smoothstep(78.0, 86.0, vWorldPos.y);
+        // 2. Three glowing molten lava rivers snaking down the South/SE/SW gullies facing the forest & city!
+        float vAng = atan(vRel.y, vRel.x);
+        float wiggle = sin(vDist * 0.16 - tLava * 0.85) * 0.055;
+        float g1 = exp(-pow(atan(sin(vAng - (1.10 + wiggle)), cos(vAng - (1.10 + wiggle))), 2.0) / 0.0022);
+        float g2 = exp(-pow(atan(sin(vAng - (1.58 - wiggle)), cos(vAng - (1.58 - wiggle))), 2.0) / 0.0026);
+        float g3 = exp(-pow(atan(sin(vAng - (2.08 + wiggle)), cos(vAng - (2.08 + wiggle))), 2.0) / 0.0022);
+        float riverMask = clamp(g1 + g2 + g3, 0.0, 1.0)
+                        * smoothstep(16.0, 32.0, vWorldPos.y)
+                        * (1.0 - smoothstep(66.0, 82.0, vDist));
+        float lavaMask = clamp(max(craterMask, riverMask * 0.92), 0.0, 1.0);
+        if (lavaMask > 0.02) {
+            float crust = 0.5 + 0.5 * sin(vWorldPos.x * 0.42 + tLava * 1.1) * cos(vWorldPos.z * 0.39 - tLava * 0.9);
+            float pulse = 0.72 + 0.28 * sin(tLava * 2.4 + vDist * 0.22);
+            vec3 magmaCol = mix(vec3(1.00, 0.18, 0.02), vec3(1.00, 0.72, 0.16), smoothstep(0.25, 0.85, crust));
+            finalAlb = mix(finalAlb, magmaCol, lavaMask);
+            finalRough = mix(finalRough, 0.28, lavaMask);
+            volcEmissive = lavaMask * (5.2 + 4.8 * crust) * pulse;
+        }
+    }
+
     // Geometric Specular AA on hillside normals
     vec3 dNdx = dFdx(finalN);
     vec3 dNdy = dFdy(finalN);
@@ -123,6 +151,6 @@ void main() {
 
     outAlbedo      = vec4(clamp(finalAlb, 0.0, 1.0), rvtAlbAO.a);
     outNormalRough = vec4(finalN, clamp(finalRough, 0.025, 0.98));
-    outMaterial    = vec4(0.0, 0.0, matTypeCode / 16.0, finalCoat);
+    outMaterial    = vec4(0.0, clamp(volcEmissive / 12.0, 0.0, 1.0), matTypeCode / 16.0, finalCoat);
     outVelocity    = velocity;
 }

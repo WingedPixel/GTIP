@@ -437,6 +437,7 @@ struct CliOptions {
     std::string kaijuDemo; // "", "ocean", or "city"
     std::string ghostShipDemo; // "", "chest", "port", or "raid"
     std::string skySlothDemo;  // "", "dragons", or "sloth"
+    bool volcanoDemo = false;
 };
 
 // ============================================================================
@@ -1114,6 +1115,8 @@ CliOptions parseCli(const wchar_t* fullCmdLine) {
             opt.ghostShipDemo = nextVal();
         } else if (a == "--sky-sloth-demo") {
             opt.skySlothDemo = nextVal();
+        } else if (a == "--volcano-demo") {
+            opt.volcanoDemo = true;
         }
     }
     return opt;
@@ -1287,6 +1290,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR /*lp
     }
     if (!cli.skySlothDemo.empty()) {
         game.triggerSkyAndSlothDemo(cli.skySlothDemo);
+    }
+    if (cli.volcanoDemo) {
+        game.triggerVolcanoDemo();
     }
     if (cli.hasCustomCamPos) {
         game.setValidationCamera(cli.customCamPos,

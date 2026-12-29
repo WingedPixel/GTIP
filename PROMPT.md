@@ -23,7 +23,7 @@
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
 > **Token Measurement Note**: Exact per-turn API token counts (`input_tokens` uncached, `cache_read_tokens` prompt-cached, and `output_tokens` including reasoning & tool calls) are parsed directly from Antigravity's `transcript.jsonl` logs for the main coordinator and all spawned subagents via `tools/prompt_tokens.py`.
-> **Cumulative Exact API Usage (115 logged turns + 55 subagents, 3,569 API turns)**: **`933,384,133`** input (`32,248,245` uncached + `901,135,888` cached) / **`6,152,794`** output / **`939,536,927`** total tokens (Main coordinator: `849,807,368` in / `4,369,652` out; Subagents: `83,576,765` in / `1,783,142` out).
+> **Cumulative Exact API Usage (116 logged turns + 55 subagents, 3,594 API turns)**: **`942,683,551`** input (`32,344,897` uncached + `910,338,654` cached) / **`6,181,992`** output / **`948,865,543`** total tokens (Main coordinator: `859,106,786` in / `4,398,850` out; Subagents: `83,576,765` in / `1,783,142` out).
 
 ---
 
@@ -3826,7 +3826,7 @@ Added an interactive **Cursed Pirate Treasure Chest** inside the coastal sea cav
 - **Duration**: `~7m 32s` (Added 4 Wild Sky Dragons — 2 Crimson/Gold Fire Dragons & 2 Azure/Jade Serpentine Water Dragons — in `src/game/game_world.h`, `src/game/game_world.cpp`, and `src/renderer/vulkan_renderer.cpp` soaring in wide peaceful orbits at `132–174 m` high above the city skyline with full PBR meshes, backlit SSS wing membranes, banking flight roll, and occasional distant calls; wired `rayHitWildDragon()` + `damageWildDragon()` across aim convergence, all player projectiles, Laser Gun, rideable dragon breath, and explosion splash so they stay 100% peaceful unless attacked, then roar, dive to combat altitude, and retaliate with explosive Fireballs or Lightning Bolts until defeated for `+$8,000` / `+5,000 pts`; enabled all city `AnimalSpecies::Sloth`s as rideable mounts with `[F]` and full player-controlled vertical building & tree climbing — `[W]` walk into or `[SPACE]` grab any tree trunk or building facade, `[W/S]` climb up/down, `[A/D]` spiral tree trunks or shimmy sideways across skyscrapers, `[SHIFT]` fast climb, `[SPACE]` release, piggyback saddle offset so rider never clips walls, and climbing-friendly camera framing; visually verified both features in live Vulkan 1.4 with `VK_LAYER_KHRONOS_validation` ON, passed 6/6 headless Vulkan 1.4 validation scenarios, logged exact API tokens, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `198 chars` / `38 words` (`~50 est. input tokens`)
-- **Exact API Tokens**: `6,493,650` input (`355,599` uncached + `6,138,051` cached) / `36,219` output (`6,529,869` total across `21` API turns)
+- **Exact API Tokens**: `8,183,241` input (`367,326` uncached + `7,815,915` cached) / `37,861` output (`8,221,102` total across `26` API turns)
 
 #### Exact Prompt
 ```text
@@ -3856,6 +3856,41 @@ Added **4 Wild Sky Dragons** circling peacefully high above the city skyline (re
   - `verify_wild_sky_dragons.png` (`83.4 FPS`, `ValErrors=0`, `ValWarnings=0`): All 4 Wild Fire & Water Dragons soaring cleanly above the Downtown skyscraper rooftops.
   - `verify_sloth_climbing_ride.png` (`71.1 FPS`, `ValErrors=0`, `ValWarnings=0`): Player riding piggyback on a furry sloth climbing straight up a Downtown glass skyscraper facade.
 - **Headless Vulkan 1.4 Validation (`6/6 PASS`)**: `city_clear` (`106.3 FPS`), `ocean_waves` (`188.5 FPS`), `rainy_city` (`79.2 FPS`), `wire_overlay` (`100.7 FPS`), `rvt_pages` (`103.6 FPS`), `debug_dropdown` (`93.9 FPS`), `ValErrors=0`, `ValWarnings=0`.
+```
+
+---
+
+### Prompt #109 — Offshore Northern Volcanic Island ("Mount GTIP"), Molten Caldera, Smoking Plume & Periodic Eruptions Hurling Giant Fireballs into the Forest
+- **Timestamp (Start)**: `2026-12-28T21:42:15-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-28T21:49:00-05:00`
+- **Duration**: `~6m 45s` (Added a new offshore Volcanic Island `"Mount GTIP"` at `(45, -892)` off the north end of the city separated from Whispering Pines Forest by a ~46 m navigable ocean strait; integrated its organic basalt shoreline and `114 m` ridged stratovolcano cone + sunken `86 m` summit caldera directly into `CityWorld`'s `4096×4096` CDLOD heightmap (`src/world/city.h`, `src/world/city.cpp`) with 22 dark volcanic shoreline boulders and raised height clamp to `136 m`; added charred volcanic basalt & black-sand RVT baking in `shaders/rvt_bake_tile.comp` and animated pulsing molten magma lake + 3 glowing flank lava rivers in `shaders/terrain.frag`; built continuous towering volcanic smoke plumes, pulsing caldera point light, and periodic `11.5 s` eruptions (`updateVolcanoAndEruptions` in `src/game/game_world.cpp`) that rumble with seismic camera shake and hurl 10–14 giant `2.6–3.8 m` ballistic flaming lava fireballs across the strait right into Whispering Pines Forest with fiery explosions on impact; added Volcano Island landmark minimap icon (`kind = 38`) in `src/renderer/vulkan_renderer.cpp` and `--volcano-demo` verification hook in `src/main.cpp`; compiled all 54 SPIR-V shaders + Release x64 `GTIP.exe`, visually verified both eruption & crater renders under `VK_LAYER_KHRONOS_validation`, passed 6/6 headless Vulkan 1.4 validation scenarios, logged exact API tokens, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `120 chars` / `21 words` (`~30 est. input tokens`)
+- **Exact API Tokens**: `7,609,827` input (`84,925` uncached + `7,524,902` cached) / `27,556` output (`7,637,383` total across `20` API turns)
+
+#### Exact Prompt
+```text
+add a new volcanic island off the north end of the city. it should smoke and ocasionally erupt throwing giant fireballs into the forest.
+```
+
+#### Assistant Response
+```text
+Added a new offshore **Volcanic Island ("Mount GTIP")** off the north end of the city (`(45, -892)`), complete with dark basalt slopes, a glowing molten summit caldera, three lava rivers, continuous billowing smoke plumes, and periodic eruptions that hurl giant flaming fireballs into **Whispering Pines Forest**. Compiled all 54 shaders + Release x64 `GTIP.exe` (`0` warnings, `0` errors), visually verified both eruption & caldera close-up renders under `VK_LAYER_KHRONOS_validation`, passed **6/6 headless Vulkan 1.4 validation scenarios** (`ValErrors=0`, `ValWarnings=0`), logged in `PROMPT.md`, and pushed to `origin/main`.
+
+### 1. Offshore Northern Volcanic Island Terrain & Molten Lava Shaders (`src/world/city.h`, `src/world/city.cpp`, `shaders/rvt_bake_tile.comp`, `shaders/terrain.frag`)
+- **CDLOD Heightmap Stratovolcano**: Carved a jagged `~92 m`-radius volcanic island centered at `(45, -892)` separated from the northern Whispering Pines Forest coastline by a `~46 m` navigable ocean strait, rising to a serrated **`114 m` summit rim** with 3 carved southern lava gullies, a deep sunken **`86 m` caldera bowl**, and 22 charred basalt shoreline boulders (automatically receiving live ocean shoreline foam, CSM shadows, and full walkable collision).
+- **Volcanic Basalt & Animated Magma Shading**: Updated `shaders/rvt_bake_tile.comp` to bake charred dark basalt, black volcanic beach sand, and sulfur-ash crusts onto the island, and updated `shaders/terrain.frag` to render a live pulsing **molten magma lake** inside the caldera plus **3 glowing molten lava rivers** snaking down the southern flank facing the forest and city.
+
+### 2. Continuous Smoke Plume & Periodic Forest-Bombarding Eruptions (`src/game/game_world.h`, `src/game/game_world.cpp`, `src/renderer/vulkan_renderer.cpp`, `src/main.cpp`)
+- **Continuous Smoke & Caldera Glow**: `updateVolcanoAndEruptions()` continuously emits thick dark charcoal smoke billows (`8.5–16.5 m`) and glowing crater embers drifting south on the ocean breeze, illuminated by a pulsing molten-orange caldera light (`175 m` radius).
+- **Periodic Eruptions (`every 36–54 s`, `~11.5 s` duration)**: Unleashes volcanic thunder, proximity-scaled seismic camera shake, a blazing ash & magma fountain, and launches **10–14 giant `2.6–3.8 m` spinning ballistic lava fireballs** (`VolcanoFireball`) high across the northern strait right into **Whispering Pines Forest** (`z ∈ [-680, -390]`), trailing smoke & blazing ember sparks and detonating in fiery explosions (`2.25×` blast scale) on impact.
+- **Minimap Landmark (`kind = 38`)**: Added a dark volcanic mountain icon with a pulsing molten lava peak clamped to the northern minimap rim.
+
+### 3. Verification
+- **Visual Captures (`VK_LAYER_KHRONOS_validation` ON)**:
+  - `verify_volcano_eruption.png` (`139.3 FPS`, `ValErrors=0`, `ValWarnings=0`): View over Whispering Pines Forest & Dinosaur Zoo showing the smoking Volcanic Island offshore, glowing lava rivers, and giant flaming fireballs arcing into the forest.
+  - `verify_volcano_crater.png` (`232.0 FPS`, `ValErrors=0`, `ValWarnings=0`): Close-up on the molten summit caldera, lava rivers, shoreline boulders, and breaking ocean surf.
+- **Headless Vulkan 1.4 Validation (`6/6 PASS`)**: `city_clear` (`94.1 FPS`), `ocean_waves` (`117.0 FPS`), `rainy_city` (`93.8 FPS`), `wire_overlay` (`117.7 FPS`), `rvt_pages` (`86.1 FPS`), `debug_dropdown` (`79.8 FPS`), `ValErrors=0`, `ValWarnings=0`.
 ```
 
 ---

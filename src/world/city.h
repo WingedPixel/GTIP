@@ -244,6 +244,15 @@ struct BuildingInteriorBox {
     float sinYaw = 0.0f;
 };
 
+struct VolcanoInfo {
+    bool valid = false;
+    Vec3 center{};       // Offshore volcanic island center (45, 0, -892)
+    Vec3 craterPos{};    // Molten summit caldera magma vent (45, 92, -892)
+    float islandRadius = 92.0f;
+    float rimHeight = 114.0f;
+    float craterRadius = 21.0f;
+};
+
 struct EnterableBuildingInfo {
     uint32_t id = 0;
     std::string name;
@@ -502,6 +511,7 @@ public:
     const std::vector<SeaCaveInfo>& seaCaves() const { return m_seaCaves; }
     const DragonCaveInfo& dragonCave() const { return m_dragonCave; }
     const DragonCaveInfo& waterDragonCave() const { return m_waterDragonCave; }
+    const VolcanoInfo& volcano() const { return m_volcano; }
     const std::vector<CoralReefZone>& coralReefZones() const { return m_coralReefZones; }
     const UndergroundBaseInfo& undergroundBase() const { return m_undergroundBase; }
     const SchoolInfo& school() const { return m_school; }
@@ -544,6 +554,7 @@ private:
     std::vector<SeaCaveInfo> m_seaCaves;
     DragonCaveInfo m_dragonCave;
     DragonCaveInfo m_waterDragonCave;
+    VolcanoInfo m_volcano;
     std::vector<CoralReefZone> m_coralReefZones;
     UndergroundBaseInfo m_undergroundBase;
     SchoolInfo m_school;

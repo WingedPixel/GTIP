@@ -949,6 +949,10 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
         }
     }
 
+    // Initialize Northern Volcanic Island ("Mount GTIP") smoke & periodic eruption state
+    m_volcano = VolcanoState{};
+    m_volcano.nextEruptionTimer = 22.0f;
+
     // Initialize camera facing skyline behind player
     m_camera = CameraState{};
     m_camera.yaw = m_playerYaw;
@@ -3353,6 +3357,7 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
     updatePirateEggAndKaiju(dt, (casinoSessionActive || m_debugFlyMode || gfx.debugMenuOpen) ? InputState{} : input);
     updatePirateChestAndGhostShip(dt, (casinoSessionActive || m_debugFlyMode || gfx.debugMenuOpen) ? InputState{} : input);
     updateWildDragons(dt);
+    updateVolcanoAndEruptions(dt);
     updatePoliceSystem(dt);
     rebuildDynamicSpatialGrids();
     if (!casinoSessionActive && m_casinoActiveGame == 0 && m_activeRideType < 0) {
@@ -14410,6 +14415,234 @@ void GameWorld::updateWildDragons(float dt) {
 }
 
 // ============================================================================
+// Offshore Northern Volcanic Island ("Mount GTIP"): Continuous Smoke & Eruptions
+//   Hurling Giant Ballistic Lava Fireballs into Whispering Pines Forest!
+// ============================================================================
+void GameWorld::triggerVolcanoDemo() {
+    if (!m_city || !m_city->volcano().valid) return;
+    const auto& vol = m_city->volcano();
+    m_volcano.erupting = true;
+    m_volcano.eruptionTimer = 10.5f;
+    m_volcano.eruptionIntensity = 1.0f;
+    m_volcano.fireballCooldown = 0.25f;
+    m_volcano.fireballs.clear();
+
+    // Pre-populate a towering volcanic smoke & glowing ash plume above the caldera!
+    for (int i = 0; i < 42; ++i) {
+        const float h = float(i) * 4.2f;
+        const float driftZ = h * 0.28f;
+        const float spread = 6.0f + h * 0.14f;
+        const bool hotAsh = (i < 10);
+        spawnParticle(
+            vol.craterPos + Vec3{randRange(-spread, spread), 6.0f + h, driftZ + randRange(-spread, spread)},
+            {randRange(-2.5f, 2.5f), randRange(9.0f, 16.0f), randRange(3.0f, 6.5f)},
+            hotAsh ? Vec4{11.5f, 3.8f, 0.45f, 0.96f} : Vec4{0.16f, 0.15f, 0.16f, 0.84f},
+            hotAsh ? randRange(5.5f, 10.5f) : (9.5f + h * 0.11f),
+            randRange(5.5f, 10.0f),
+            hotAsh ? 1.0f : 0.0f
+        );
+    }
+
+    // Pre-seed 7 giant molten volcanic fireballs mid-arc flying from the crater straight into Whispering Pines Forest!
+    constexpr float kVolcGrav = 24.0f;
+    const Vec2 demoForestTargets[7] = {
+        { -45.0f, -640.0f }, {  20.0f, -590.0f }, {  95.0f, -620.0f },
+        { -115.0f, -540.0f }, {  55.0f, -510.0f }, { -20.0f, -470.0f }, { 145.0f, -560.0f }
+    };
+    const float progressT[7] = { 0.14f, 0.26f, 0.36f, 0.48f, 0.58f, 0.70f, 0.82f };
+    for (int i = 0; i < 7; ++i) {
+        const Vec2& tgtXZ = demoForestTargets[i];
+        const float tgtY = m_city->getGroundHeight(tgtXZ.x, tgtXZ.y);
+        const Vec3 startP = vol.craterPos + Vec3{randRange(-7.0f, 7.0f), 8.0f, randRange(-7.0f, 7.0f)};
+        const float flightT = 5.6f + float(i % 3) * 0.65f;
+        const Vec3 v0{
+            (tgtXZ.x - startP.x) / flightT,
+            (tgtY - startP.y + 0.5f * kVolcGrav * flightT * flightT) / flightT,
+            (tgtXZ.y - startP.z) / flightT
+        };
+        const float tNow = progressT[i] * flightT;
+        VolcanoFireball fb{};
+        fb.pos = startP + v0 * tNow + Vec3{0.0f, -0.5f * kVolcGrav * tNow * tNow, 0.0f};
+        fb.prevPos = fb.pos;
+        fb.vel = v0 + Vec3{0.0f, -kVolcGrav * tNow, 0.0f};
+        fb.scale = 3.1f + 0.25f * float(i % 3);
+        fb.life = (flightT - tNow) + 1.5f;
+        fb.spinPhase = float(i) * 1.1f;
+        fb.prevSpinPhase = fb.spinPhase;
+        m_volcano.fireballs.push_back(fb);
+
+        // Seed blazing smoke + molten ember comet trail behind each mid-arc fireball!
+        for (int tr = 1; tr <= 6; ++tr) {
+            const float tPrev = std::max(0.0f, tNow - float(tr) * 0.16f);
+            const Vec3 tp = startP + v0 * tPrev + Vec3{0.0f, -0.5f * kVolcGrav * tPrev * tPrev, 0.0f};
+            spawnParticle(tp, {randRange(-2.0f, 2.0f), randRange(1.0f, 4.0f), randRange(-2.0f, 2.0f)},
+                          (tr <= 2) ? Vec4{13.0f, 4.8f, 0.6f, 0.98f} : Vec4{0.18f, 0.16f, 0.16f, 0.78f},
+                          (tr <= 2) ? 3.8f : (4.5f + float(tr) * 0.8f), 2.8f, (tr <= 2) ? 1.0f : 0.0f);
+        }
+    }
+}
+
+void GameWorld::updateVolcanoAndEruptions(float dt) {
+    if (!m_city || !m_city->volcano().valid) return;
+    const auto& vol = m_city->volcano();
+    constexpr float kVolcGrav = 24.0f;
+
+    // 1. Eruption Cycle State Machine (smokes continuously; periodically erupts for ~11.5s!)
+    if (!m_volcano.erupting) {
+        m_volcano.eruptionIntensity = std::max(0.0f, m_volcano.eruptionIntensity - dt * 0.45f);
+        m_volcano.nextEruptionTimer -= dt;
+        if (m_volcano.nextEruptionTimer <= 0.0f) {
+            m_volcano.erupting = true;
+            m_volcano.eruptionTimer = randRange(10.5f, 13.5f);
+            m_volcano.fireballCooldown = 0.25f;
+            const float distCam = distanceXZ(vol.center, m_camera.position);
+            if (distCam < 920.0f) {
+                const float prox = clampf(1.0f - distCam / 920.0f, 0.0f, 1.0f);
+                g_aux.camShake = std::max(g_aux.camShake, 0.35f + 1.10f * prox * prox);
+                if (m_audio) m_audio->playThunder(1.35f);
+            }
+            if (distCam < 820.0f && m_bannerTimer <= 0.2f) {
+                m_hud.statusBanner = "VOLCANO ISLAND IS ERUPTING!! GIANT FIREBALLS RAINING INTO THE FOREST!!";
+                m_bannerTimer = 5.5f;
+            }
+        }
+    } else {
+        m_volcano.eruptionTimer -= dt;
+        m_volcano.eruptionIntensity = std::min(1.0f, m_volcano.eruptionIntensity + dt * 1.4f);
+        if (m_volcano.eruptionTimer <= 0.0f) {
+            m_volcano.erupting = false;
+            m_volcano.nextEruptionTimer = randRange(36.0f, 54.0f);
+        }
+    }
+
+    // 2. Continuous Towering Volcanic Smoke Plume + Eruption Magma Fountain!
+    const float smokeRate = m_volcano.erupting ? 20.0f : 6.5f;
+    m_volcano.smokeAccum += dt * smokeRate;
+    while (m_volcano.smokeAccum >= 1.0f) {
+        m_volcano.smokeAccum -= 1.0f;
+        const Vec3 mouth = vol.craterPos + Vec3{randRange(-11.0f, 11.0f), randRange(4.0f, 10.0f), randRange(-11.0f, 11.0f)};
+        const bool glowingAsh = m_volcano.erupting ? (rand01() < 0.42f) : (rand01() < 0.14f);
+        if (glowingAsh) {
+            spawnParticle(
+                mouth,
+                {randRange(-8.0f, 8.0f), randRange(m_volcano.erupting ? 26.0f : 10.0f, m_volcano.erupting ? 56.0f : 20.0f), randRange(-5.0f, 10.0f)},
+                Vec4{12.5f, randRange(3.2f, 6.2f), 0.55f, 0.98f},
+                m_volcano.erupting ? randRange(3.2f, 7.2f) : randRange(1.8f, 3.6f),
+                m_volcano.erupting ? randRange(2.4f, 4.4f) : randRange(1.6f, 3.0f),
+                1.0f
+            );
+        } else {
+            // Thick billowing dark charcoal volcanic smoke column drifting gently South over the sea!
+            spawnParticle(
+                mouth,
+                {randRange(-3.2f, 3.2f), randRange(m_volcano.erupting ? 18.0f : 9.5f, m_volcano.erupting ? 32.0f : 16.5f), randRange(2.8f, 6.5f)},
+                {0.15f, 0.14f, 0.15f, m_volcano.erupting ? 0.88f : 0.74f},
+                m_volcano.erupting ? randRange(11.0f, 22.0f) : randRange(8.5f, 16.5f),
+                randRange(6.5f, 11.5f),
+                0.0f
+            );
+        }
+    }
+
+    // 3. Launch Giant Ballistic Molten Lava Fireballs Straight Into Whispering Pines Forest During Eruptions!
+    if (m_volcano.erupting) {
+        m_volcano.fireballCooldown -= dt;
+        if (m_volcano.fireballCooldown <= 0.0f && m_volcano.fireballs.size() < 16) {
+            m_volcano.fireballCooldown = randRange(0.75f, 1.25f);
+            // Pick a dramatic target right inside Whispering Pines Forest (z in [-680, -390], x in [-260, +230])!
+            float tx = randRange(-255.0f, 225.0f);
+            float tz = randRange(-680.0f, -390.0f);
+            // Make sure the landing spot is dry forest ground (not ocean)
+            for (int tries = 0; tries < 5 && m_city->isWater(tx, tz); ++tries) {
+                tx = randRange(-220.0f, 180.0f);
+                tz = randRange(-650.0f, -400.0f);
+            }
+            const float ty = std::max(CityWorld::GROUND_LEVEL, m_city->getGroundHeight(tx, tz));
+            const Vec3 launchPos = vol.craterPos + Vec3{randRange(-8.0f, 8.0f), 9.5f, randRange(-8.0f, 8.0f)};
+            const float horizD = std::sqrt((tx - launchPos.x) * (tx - launchPos.x) + (tz - launchPos.z) * (tz - launchPos.z));
+            const float flightT = clampf(horizD / 64.0f, 4.2f, 7.6f);
+
+            VolcanoFireball fb{};
+            fb.pos = launchPos;
+            fb.prevPos = launchPos;
+            fb.vel = {
+                (tx - launchPos.x) / flightT,
+                (ty - launchPos.y + 0.5f * kVolcGrav * flightT * flightT) / flightT,
+                (tz - launchPos.z) / flightT
+            };
+            fb.scale = randRange(2.6f, 3.8f);
+            fb.life = flightT + 2.0f;
+            fb.spinPhase = randRange(0.0f, TWO_PI);
+            fb.prevSpinPhase = fb.spinPhase;
+            m_volcano.fireballs.push_back(fb);
+
+            if (m_audio && distanceXZ(vol.center, m_camera.position) < 750.0f) {
+                m_audio->playFireball(launchPos);
+            }
+        }
+    }
+
+    // 4. Step Flying Giant Volcanic Fireballs & Detonate Fiery Impacts in the Forest!
+    for (size_t i = 0; i < m_volcano.fireballs.size(); ) {
+        auto& fb = m_volcano.fireballs[i];
+        fb.prevPos = fb.pos;
+        fb.prevSpinPhase = fb.spinPhase;
+        fb.life -= dt;
+        fb.vel.y -= kVolcGrav * dt;
+        fb.pos += fb.vel * dt;
+        fb.spinPhase = wrapAngle(fb.spinPhase + dt * 3.8f);
+
+        // Blazing comet trail of molten magma embers + thick volcanic smoke!
+        if (rand01() < dt * 26.0f) {
+            const bool isEmber = (rand01() < 0.55f);
+            spawnParticle(
+                fb.pos + Vec3{randRange(-1.4f, 1.4f), randRange(-1.4f, 1.4f), randRange(-1.4f, 1.4f)},
+                -fb.vel * 0.08f + Vec3{randRange(-3.0f, 3.0f), randRange(1.5f, 5.5f), randRange(-3.0f, 3.0f)},
+                isEmber ? Vec4{14.0f, randRange(3.8f, 6.8f), 0.6f, 1.0f} : Vec4{0.16f, 0.15f, 0.16f, 0.80f},
+                isEmber ? randRange(1.6f, 3.4f) : randRange(3.2f, 6.2f),
+                isEmber ? randRange(0.45f, 0.95f) : randRange(1.6f, 3.2f),
+                isEmber ? 1.0f : 0.0f
+            );
+        }
+
+        const float surfY = m_city->isWater(fb.pos.x, fb.pos.z)
+            ? sampleOceanWaveHeight(fb.pos.x, fb.pos.z, m_simTime)
+            : m_city->getGroundHeight(fb.pos.x, fb.pos.z);
+
+        if (fb.pos.y <= surfY + 1.2f || fb.life <= 0.0f) {
+            const Vec3 impPos{fb.pos.x, surfY + 0.6f, fb.pos.z};
+            const bool hitWater = m_city->isWater(fb.pos.x, fb.pos.z);
+            if (hitWater) {
+                if (m_audio && distanceXZ(impPos, m_camera.position) < 420.0f) m_audio->playSplash(impPos, 1.4f);
+                for (int s = 0; s < 20; ++s) {
+                    const float a = (TWO_PI * float(s)) / 20.0f;
+                    spawnParticle(impPos, {std::cos(a) * randRange(8.0f, 18.0f), randRange(10.0f, 26.0f), std::sin(a) * randRange(8.0f, 18.0f)},
+                                  {0.85f, 0.92f, 0.96f, 0.88f}, randRange(2.2f, 4.8f), randRange(1.0f, 2.0f), 0.0f);
+                }
+            } else {
+                // Cataclysmic molten volcanic fireball impact in Whispering Pines Forest!
+                spawnExplosion(impPos, 2.25f, false);
+                const float dCam = distanceXZ(impPos, m_camera.position);
+                if (dCam < 380.0f) {
+                    const float prox = clampf(1.0f - dCam / 380.0f, 0.0f, 1.0f);
+                    g_aux.camShake = std::max(g_aux.camShake, 0.25f + 1.05f * prox * prox);
+                }
+                for (int s = 0; s < 16; ++s) {
+                    spawnParticle(impPos + Vec3{0.0f, 1.0f, 0.0f},
+                                  {randRange(-14.0f, 14.0f), randRange(8.0f, 24.0f), randRange(-14.0f, 14.0f)},
+                                  Vec4{14.0f, randRange(3.0f, 6.0f), 0.5f, 1.0f},
+                                  randRange(1.2f, 2.8f), randRange(0.75f, 1.65f), 1.0f);
+                }
+            }
+            m_volcano.fireballs[i] = m_volcano.fireballs.back();
+            m_volcano.fireballs.pop_back();
+            continue;
+        }
+        ++i;
+    }
+}
+
+// ============================================================================
 // GameWorld::appendCharacterInstances (Modular 4-part GPU-Skinned Humanoid + Ragdoll!)
 // ============================================================================
 void GameWorld::appendCharacterInstances(
@@ -15500,6 +15733,24 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         }
     }
 
+    // ---- 3b6. Offshore Northern Volcanic Island Giant Eruption Fireballs & Minimap Landmark ----
+    if (m_city && m_city->volcano().valid) {
+        const auto& vol = m_city->volcano();
+        m_hud.blips.push_back({vol.center.x, vol.center.z, 38u});
+        for (const auto& fb : m_volcano.fireballs) {
+            RenderInstance fi{};
+            fi.mesh = MeshID::Fireball;
+            fi.model     = Mat4::trs(fb.pos,     fb.spinPhase,     fb.spinPhase * 0.7f,     0.0f, {fb.scale, fb.scale, fb.scale});
+            fi.prevModel = Mat4::trs(fb.prevPos, fb.prevSpinPhase, fb.prevSpinPhase * 0.7f, 0.0f, {fb.scale, fb.scale, fb.scale});
+            fi.albedoTint = {1.00f, 0.44f, 0.06f, -1.0f};
+            fi.pbrParams = {0.22f, 0.0f, 11.5f, static_cast<float>(MaterialType::EmissiveNeon)};
+            fi.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
+            fi.prevAnimParams = fi.animParams;
+            fi.castShadow = false;
+            m_dynamicInstances.push_back(fi);
+        }
+    }
+
     // ---- 3c. Live Tumbling Knocked-Over Street Props & Demolished Building Rubble ----
     for (const auto& fp : m_fallingProps) {
         const float distSq = distanceSqXZ(fp.pos, m_camera.position);
@@ -16416,6 +16667,31 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                 {0.16f, 0.98f, 0.68f, 65.0f * sPulse},
                 {0.0f, 0.0f, 0.0f, -2.0f}
             });
+        }
+        // Molten Magma Caldera Glow & Flying Giant Volcanic Fireball Lights!
+        if (m_city && m_city->volcano().valid) {
+            const auto& vol = m_city->volcano();
+            if (distanceXZ(vol.center, m_camera.position) < 950.0f) {
+                const float vPulse = 0.82f + 0.18f * std::sin(m_simTime * 2.8f);
+                const float eruptMul = 1.0f + 2.4f * m_volcano.eruptionIntensity;
+                pushLight({
+                    {vol.craterPos.x, vol.craterPos.y + 16.0f, vol.craterPos.z, 175.0f},
+                    {1.00f, 0.34f, 0.05f, 75.0f * vPulse * eruptMul},
+                    {0.0f, 0.0f, 0.0f, -2.0f}
+                });
+            }
+            int vFbLights = 0;
+            for (const auto& fb : m_volcano.fireballs) {
+                if (vFbLights >= 4) break;
+                if (distanceXZ(fb.pos, m_camera.position) < 620.0f) {
+                    pushLight({
+                        {fb.pos.x, fb.pos.y, fb.pos.z, 72.0f},
+                        {1.00f, 0.42f, 0.06f, 62.0f},
+                        {0.0f, 0.0f, 0.0f, -2.0f}
+                    });
+                    ++vFbLights;
+                }
+            }
         }
         // Colossal Glowing Cyan Dorsal Spine Light on the 48m Ocean Kaiju Titan!
         if (m_kaiju.active && !m_kaiju.defeated && distanceXZ(m_kaiju.pos, m_camera.position) < 480.0f) {
