@@ -13,6 +13,7 @@
 #include "core/math.h"
 #include "core/types.h"
 #include "world/city.h"
+#include "world/asset_pack.h"
 #include "audio/audio_engine.h"
 #include "game/game_world.h"
 #ifdef _MSC_VER
@@ -442,6 +443,10 @@ struct CliOptions {
     std::string lavaBossDemo;  // "", "cave", or "city"
     std::string pyramidDemo;   // "", "island", or "mummy"
     std::string snowDemo;      // "", "cave", or "city"
+    bool bakeAssets = false;
+    bool forceBake = false;
+    bool noAssetPack = false;
+    std::string packCompress = "auto"; // "auto", "lz4", or "none"
 };
 
 // ============================================================================
@@ -1143,6 +1148,15 @@ CliOptions parseCli(const wchar_t* fullCmdLine) {
             opt.pyramidDemo = nextVal();
         } else if (a == "--snow-demo") {
             opt.snowDemo = nextVal();
+        } else if (a == "--bake-assets") {
+            opt.bakeAssets = true;
+        } else if (a == "--force-bake") {
+            opt.forceBake = true;
+            opt.bakeAssets = true;
+        } else if (a == "--no-asset-pack") {
+            opt.noAssetPack = true;
+        } else if (a == "--pack-compress") {
+            opt.packCompress = nextVal();
         }
     }
     return opt;
@@ -1163,6 +1177,21 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR /*lp
     }
 
     const CliOptions cli = parseCli(GetCommandLineW());
+    if (cli.bakeAssets) {
+        gtip::AssetPackCompressPolicy policy = gtip::AssetPackCompressPolicy::Auto;
+        if (cli.packCompress == "lz4") policy = gtip::AssetPackCompressPolicy::Lz4;
+        else if (cli.packCompress == "none") policy = gtip::AssetPackCompressPolicy::None;
+        gtip::AssetPackBakeStats stats{};
+        std::vector<std::string> logs;
+        const bool ok = gtip::AssetPack::bakeAllAssets(cli.forceBake, policy, &stats, &logs);
+        for (const auto& l : logs) logApp(l);
+        if (!ok) {
+            logApp("ERROR: AssetPack::bakeAllAssets failed!");
+            return 10;
+        }
+        return 0;
+    }
+
     const bool headless = cli.headless;
     const bool smokeTest = cli.smokeTest;
     using ProfileClock = std::chrono::steady_clock;
@@ -1365,6 +1394,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR /*lp
     rcfg.height = appState.clientHeight;
     rcfg.headless = headless;
     rcfg.enableValidation = cli.validate;
+    rcfg.useAssetPack = !cli.noAssetPack;
     const auto tBeforeRenderer = ProfileClock::now();
     if (!renderer.init(rcfg, city)) {
         logApp("FATAL: VulkanRenderer::init failed!");

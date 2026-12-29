@@ -23,7 +23,7 @@
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
 > **Token Measurement Note**: Exact per-turn API token counts (`input_tokens` uncached, `cache_read_tokens` prompt-cached, and `output_tokens` including reasoning & tool calls) are parsed directly from Antigravity's `transcript.jsonl` logs for the main coordinator and all spawned subagents via `tools/prompt_tokens.py`.
-> **Cumulative Exact API Usage (126 logged turns + 55 subagents, 3,836 API turns)**: **`1,015,158,703`** input (`33,853,590` uncached + `981,305,113` cached) / **`6,547,549`** output / **`1,021,706,252`** total tokens (Main coordinator: `931,581,938` in / `4,764,407` out; Subagents: `83,576,765` in / `1,783,142` out).
+> **Cumulative Exact API Usage (127 logged turns + 55 subagents, 3,874 API turns)**: **`1,025,807,429`** input (`34,025,449` uncached + `991,781,980` cached) / **`6,638,478`** output / **`1,032,445,907`** total tokens (Main coordinator: `942,230,664` in / `4,855,336` out; Subagents: `83,576,765` in / `1,783,142` out).
 
 ---
 
@@ -4178,7 +4178,7 @@ Rebuilt Release x64 `GTIP.exe` (`0` warnings, `0` errors) and passed headless Vu
 - **Duration**: `~9m 04s` (Updated `PirateGhostRaidState` in `src/game/game_world.h` and `summonPirateGhostShip` / `updatePirateChestAndGhostShip` in `src/game/game_world.cpp` so opening the Fairgrounds Treasure Cave chest spawns the glowing spectral Pirate Ghost Ship directly outside the cave mouth in deep open water with a ring of emerald sea mist in full dramatic profile, smoothly unfurls sails and accelerates from `3.0 -> 22.0 m/s`, and navigates a 4-waypoint deep-water coastal route around the southern headland (`(-210, 755)` -> `(26, 710)` -> `(26, 445)` -> `(26, 260)`) with natural turn heel, shoreline depth safety clearance, and smooth final broadside berthing into Harbor Port to unleash the 24 Ghost Pirates; added `--ghost-ship-demo cave` and updated HUD status/banner text; rebuilt Release x64 `GTIP.exe` (`0` warnings, `0` errors), visually verified `build/validation/ghost_ship_outside_cave.png` right outside the cave mouth (`55.4 FPS`, `ValErrors=0`, `ValWarnings=0`) and `--ghost-ship-demo port` (`ValErrors=0`, `ValWarnings=0`), logged exact API tokens, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `85 chars` / `16 words` (`~21 est. input tokens`)
-- **Exact API Tokens**: `2,980,096` input (`60,582` uncached + `2,919,514` cached) / `13,037` output (`2,993,133` total across `16` API turns)
+- **Exact API Tokens**: `3,783,552` input (`69,822` uncached + `3,713,730` cached) / `13,968` output (`3,797,520` total across `20` API turns)
 
 #### Exact Prompt
 ```text
@@ -4192,6 +4192,54 @@ Updated the Pirate Ghost Ship raid in `src/game/game_world.h` and `src/game/game
 - **Spawn Outside the Treasure Cave**: `summonPirateGhostShip(false)` projects straight seaward out of the Fairgrounds Cave mouth (with automatic deep-water depth/shoreline clearance) and materializes the spectral galleon in full glowing profile amidst a ring of emerald sea mist so you see it immediately when looking or stepping out of the cave.
 - **4-Waypoint Deep-Water Coastal Voyage to Port**: Smoothly ramps sail speed from `3.0 -> 22.0 m/s` outside the cave, then sails East past the Fairgrounds cliffs and Sunset Pier (`(-210, 755)`), sweeps around the southern headland into the wide Harbor Bay entrance (`(26, 710)`), turns North straight up the open Harbor shipping channel (`(26, 445)`), and slows smoothly into a broadside berth at Harbor Port (`(26, 260)`) to unleash all 24 Ghost Pirates (with turn heel, wake impulses, shallow-water avoidance, and live HUD status updates).
 - **Verification**: Rebuilt Release x64 `GTIP.exe` (`0` warnings, `0` errors), visually confirmed the ship spawned right outside the Fairgrounds Treasure Cave in `build/validation/ghost_ship_outside_cave.png` (`55.4 FPS`, `ValErrors=0`, `ValWarnings=0`), and verified `--ghost-ship-demo port` (`ValErrors=0`, `ValWarnings=0`).
+```
+
+---
+
+### Prompt #120 — Zero-Parse `.gtippack` Binary Asset Pack, Offline BC5/BC7 Pre-Compression, Adaptive Parallel-LZ4 & Dedicated Vulkan DMA Transfer Queue
+- **Timestamp (Start)**: `2026-12-29T18:14:45-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-29T18:31:00-05:00`
+- **Duration**: `~16m 15s` (Designed and implemented the zero-parse, fixed-offset `.gtippack` (`GTIPPAK1`) binary asset pack format, offline multithreaded mipmap + BC5/BC7 texture encoder + parallel-chunked LZ4 codec (`src/world/bc_codec.h`, `src/world/asset_pack.h`, `src/world/asset_pack.cpp`), BC5 tangent-normal Z reconstruction in `shaders/gbuffer.frag` & `shaders/rvt_bake_tile.comp`, dedicated Vulkan Transfer (DMA) Queue family discovery + 1-shot single-staging DMA copy + Synchronization2 Queue-Family Ownership Release->Semaphore->Acquire overlapping CPU `rebuildStaticBuckets` in `src/renderer/vulkan_renderer.h/.cpp`, `GlbLoader::setOverrideFromPack` in `src/world/glb_loader.h/.cpp`, `--bake-assets` / `--force-bake` / `--pack-compress=auto|lz4|none` / `--no-asset-pack` CLI in `src/main.cpp`, and automatic incremental bake step in `build.ps1` + `.gitignore` entry for `*.gtippack`; empirically benchmarked Uncompressed `274.3 MB` (`54.9 ms` median, `47.8 ms` warm Vulkan read) vs Parallel-LZ4 `154.0 MB` (`68.5 ms` median, `23.1 ms` read + `34.5 ms` parallel L2-cached decode), auto-selecting Uncompressed on this NVMe SSD; slashed static asset load+upload from **`3,534 ms` -> `90.4 ms` (`39.1×` faster!)**, cut warm total startup-to-first-frame from **`4,232.0 ms` -> `728.9 ms` (`5.81×` faster!)**, reduced static texture VRAM `~4×` (`~880 MB` -> `~207 MB`, `avgBC7_RMSE=2.70/255`), verified visuals + `validate_headless.ps1` (`ValErrors=0, ValWarnings=0`, `111.5–224.3 FPS`), logged exact API tokens, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `334 chars` / `54 words` (`~78 est. input tokens`)
+- **Exact API Tokens**: `9,845,270` input (`162,619` uncached + `9,682,651` cached) / `89,998` output (`9,935,268` total across `34` API turns)
+
+#### Exact Prompt
+```text
+to fix asset loading, lets add a preprocessing step that converts glb files and images into a better format. our new asset format should:
+1) be offset/index based so it does not require parsing to load
+2) loaded so that data can easily use dma or copy queues to upload to the gpu
+3) pre-compress texture data into the appropriate BC format
+4) use compression if read and decompression is faster than loading uncompressed files
+```
+
+#### Assistant Response
+```text
+Implemented an offline **Zero-Parse Binary Asset Pack (`GTIPPAK1`, `assets/gtip_assets.gtippack`)** preprocessing pipeline, **BC5/BC7** hardware block texture pre-compression, **empirical Uncompressed vs. Parallel-LZ4 auto-selection**, and **Dedicated Vulkan Transfer (DMA) Queue** uploading — slashing static asset loading from **`3,534 ms` → `90.4 ms` (`39.1×` faster)** and total warm startup-to-first-frame from **`4,232.0 ms` → `728.9 ms` (`5.81×` faster)**!
+
+### 1. Fixed-Offset Zero-Parse Binary Format (`src/world/asset_pack.h`, `src/world/asset_pack.cpp`)
+- 256-byte `AssetPackHeader` + 64-byte `AssetMeshEntry[MeshID::Count]` (indexed directly by `MeshID`, carrying precomputed `vertexOffset`, `firstIndex`, `indexCount`, bounding sphere, and `GlbVehicleOverrideInfo` metadata) + `AssetTextureDesc[7]` + precomputed `AssetMipRegion[]` (1:1 `VkBufferImageCopy` regions).
+- Source fingerprint (`FNV-1a` over `vehicles.cfg`, `models.cfg`, and every `.glb` size/mtime) lets `build.ps1` auto-bake only when assets change (`< 5 ms` skip when up-to-date) and lets runtime fall back gracefully if stale or missing.
+
+### 2. Dedicated Vulkan Transfer (DMA) Queue Upload (`src/renderer/vulkan_renderer.h`, `src/renderer/vulkan_renderer.cpp`)
+- Discovers and activates the RTX 3060's dedicated hardware Copy Engine (`DMA_TransferQueue=Dedicated(family 1)`).
+- Allocates ONE unified 256-byte-aligned `HOST_VISIBLE | HOST_COHERENT` DMA staging buffer (`274.3 MB` total for all 712,234 vertices, 2,420,175 indices, and all 176 pre-mipped BC5/BC7/RGBA8 texture layers), streams directly into `staging.mapped`, submits a single DMA batch (`vkCmdCopyBuffer` + `vkCmdCopyBufferToImage` across all 11 pre-baked mips with zero `vkCmdBlitImage` calls!), overlaps CPU `rebuildStaticBuckets(city)` while PCIe DMA runs, and completes a spec-exact Synchronization2 Queue-Family Ownership Release → Semaphore → Graphics Queue Acquire transfer.
+
+### 3. Hardware BC5 & BC7 Pre-Compression (`src/world/bc_codec.h`, `shaders/gbuffer.frag`, `shaders/rvt_bake_tile.comp`)
+- Multithreaded offline mipmap generator (sRGB-aware box filter, renormalized tangent normals, linear ORM) + zero-dependency C++20 **BC5** (`VK_FORMAT_BC5_UNORM_BLOCK` for 2-channel 8-bit `normalArray`) and **BC7** (Mode 6 + rotated Mode 5 min-MSE solver: `VK_FORMAT_BC7_SRGB_BLOCK` for `albedoArray` & `interiorCube`, `VK_FORMAT_BC7_UNORM_BLOCK` for `ormArray`, `assetAlbedoArray`, and `assetNormalArray`; lossless `RGBA8` preserved for 128² `blueNoise`).
+- Automatic bake-time BC7 reference decode self-check measured **`avgBC7_RMSE = 2.70 / 255`**, cutting static texture VRAM by **`~4×`** (`~880 MB` → `~207 MB`).
+
+### 4. Empirical Compression Auto-Selection (`--pack-compress auto|lz4|none`)
+- Embedded a zero-dependency **Parallel-Chunked LZ4** codec (2 MiB chunks, L2-cached thread-local decode buffer to avoid Write-Combined Vulkan staging read stalls).
+- During `--bake-assets` (`auto`), GTIP empirically benchmarks BOTH files on the host SSD + CPU:
+  - **Uncompressed (`274.3 MB`)**: **`54.9 ms`** median (`47.8 ms` warm Vulkan read) → **auto-selected** on this fast NVMe SSD!
+  - **Parallel-LZ4 (`154.0 MB`, `1.78×` smaller)**: **`68.5 ms`** median (`23.1 ms` disk read + `34.5 ms` parallel LZ4 decode) — selectable via `--force-bake --pack-compress lz4` for slower drives.
+
+### 5. Measured Startup Speedup & Validation (RTX 3060, Windowed Release x64)
+- **Static Asset Load + GPU Upload**: `3,534 ms` → **`90.4 ms`** (`39.1×` faster!)
+- **`VulkanRenderer::init`**: `3,793.0 ms` → **`337.2 ms`** (`11.2×` faster!)
+- **Total Warm Startup-to-First-Frame**: `4,232.0 ms` → **`728.9 ms`** (`5.81×` faster!)
+- **Validation**: Built Release x64 (`0` warnings, `0` errors), visually confirmed crisp BC5/BC7 textures in `build/validation/assetpack_city.png`, and passed `validate_headless.ps1` (`city_clear` `111.5 FPS`, `ocean_waves` `224.3 FPS`, `ValErrors=0`, `ValWarnings=0`).
 ```
 
 ---

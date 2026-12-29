@@ -87,6 +87,8 @@
     <ClInclude Include="src\world\city.h" />
     <ClInclude Include="src\world\mesh_generator.h" />
     <ClInclude Include="src\world\glb_loader.h" />
+    <ClInclude Include="src\world\bc_codec.h" />
+    <ClInclude Include="src\world\asset_pack.h" />
     <ClInclude Include="src\world\texture_generator.h" />
     <ClInclude Include="src\game\game_world.h" />
     <ClInclude Include="src\audio\audio_engine.h" />
@@ -97,6 +99,7 @@
     <ClCompile Include="src\world\city.cpp" />
     <ClCompile Include="src\world\mesh_generator.cpp" />
     <ClCompile Include="src\world\glb_loader.cpp" />
+    <ClCompile Include="src\world\asset_pack.cpp" />
     <ClCompile Include="src\world\texture_generator.cpp" />
     <ClCompile Include="src\game\game_world.cpp" />
     <ClCompile Include="src\audio\audio_engine.cpp" />

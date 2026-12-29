@@ -25,6 +25,7 @@
 #include "world/mesh_generator.h"
 #include "world/glb_loader.h"
 #include "world/texture_generator.h"
+#include "world/asset_pack.h"
 
 #include <algorithm>
 #include <array>
@@ -497,14 +498,20 @@ struct VulkanRenderer::Impl {
     VkDevice device = VK_NULL_HANDLE;
     VkQueue graphicsQueue = VK_NULL_HANDLE;
     VkQueue presentQueue = VK_NULL_HANDLE;
+    VkQueue transferQueue = VK_NULL_HANDLE;
     uint32_t graphicsQueueFamily = 0;
     uint32_t presentQueueFamily = 0;
+    uint32_t transferQueueFamily = 0;
+    bool hasDedicatedTransferQueue = false;
+    bool bcCompressionSupported = false;
+    bool useAssetPack = true;
     VkPhysicalDeviceMemoryProperties memProps{};
     bool samplerAnisotropySupported = false;
     bool fillModeNonSolidSupported = false;
     float maxAnisotropy = 1.0f;
 
     VkCommandPool commandPool = VK_NULL_HANDLE;
+    VkCommandPool transferCommandPool = VK_NULL_HANDLE;
 
     // Swapchain
     VkSwapchainKHR swapchain = VK_NULL_HANDLE;
@@ -1580,6 +1587,7 @@ struct VulkanRenderer::Impl {
         int bestScore = -1;
         uint32_t bestGfxFamily = 0;
         uint32_t bestPresentFamily = 0;
+        uint32_t bestTransferFamily = 0;
         VkPhysicalDevice bestDev = VK_NULL_HANDLE;
 
         for (VkPhysicalDevice dev : devs) {
@@ -1642,6 +1650,25 @@ struct VulkanRenderer::Impl {
             }
             if (gfxIdx == UINT32_MAX || presIdx == UINT32_MAX) continue;
 
+            // Discover a dedicated hardware DMA Transfer Queue family (VK_QUEUE_TRANSFER_BIT without Graphics/Compute)!
+            uint32_t xferIdx = gfxIdx;
+            for (uint32_t i = 0; i < qCount; ++i) {
+                const VkQueueFlags f = qProps[i].queueFlags;
+                if ((f & VK_QUEUE_TRANSFER_BIT) && !(f & VK_QUEUE_GRAPHICS_BIT) && !(f & VK_QUEUE_COMPUTE_BIT)) {
+                    xferIdx = i;
+                    break;
+                }
+            }
+            if (xferIdx == gfxIdx) {
+                for (uint32_t i = 0; i < qCount; ++i) {
+                    const VkQueueFlags f = qProps[i].queueFlags;
+                    if ((f & VK_QUEUE_TRANSFER_BIT) && !(f & VK_QUEUE_GRAPHICS_BIT)) {
+                        xferIdx = i;
+                        break;
+                    }
+                }
+            }
+
             int score = 100;
             if (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) score += 10000;
             else if (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) score += 1000;
@@ -1653,6 +1680,7 @@ struct VulkanRenderer::Impl {
                 bestDev = dev;
                 bestGfxFamily = gfxIdx;
                 bestPresentFamily = presIdx;
+                bestTransferFamily = xferIdx;
             }
         }
 
@@ -1664,6 +1692,8 @@ struct VulkanRenderer::Impl {
         physicalDevice = bestDev;
         graphicsQueueFamily = bestGfxFamily;
         presentQueueFamily = bestPresentFamily;
+        transferQueueFamily = bestTransferFamily;
+        hasDedicatedTransferQueue = (transferQueueFamily != graphicsQueueFamily);
 
         VkPhysicalDeviceProperties props{};
         vkGetPhysicalDeviceProperties(physicalDevice, &props);
@@ -1674,24 +1704,31 @@ struct VulkanRenderer::Impl {
         vkGetPhysicalDeviceFeatures(physicalDevice, &supportedFeatures);
         samplerAnisotropySupported = (supportedFeatures.samplerAnisotropy == VK_TRUE);
         fillModeNonSolidSupported  = (supportedFeatures.fillModeNonSolid == VK_TRUE);
+        bcCompressionSupported     = (supportedFeatures.textureCompressionBC == VK_TRUE);
         maxAnisotropy = samplerAnisotropySupported ? std::min(16.0f, props.limits.maxSamplerAnisotropy) : 1.0f;
 
         logMsg("Selected GPU: " + gpuDeviceName + " (Vulkan " +
                std::to_string(VK_API_VERSION_MAJOR(props.apiVersion)) + "." +
                std::to_string(VK_API_VERSION_MINOR(props.apiVersion)) + "." +
-               std::to_string(VK_API_VERSION_PATCH(props.apiVersion)) + ")");
+               std::to_string(VK_API_VERSION_PATCH(props.apiVersion)) +
+               ", BC=" + (bcCompressionSupported ? "ON" : "OFF") +
+               ", DMA_TransferQueue=" + (hasDedicatedTransferQueue ? ("Dedicated(family " + std::to_string(transferQueueFamily) + ")") : "SharedGraphics") + ")");
 
         float priority = 1.0f;
         std::vector<VkDeviceQueueCreateInfo> queueInfos;
-        VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
-        qci.queueFamilyIndex = graphicsQueueFamily;
-        qci.queueCount = 1;
-        qci.pQueuePriorities = &priority;
-        queueInfos.push_back(qci);
-        if (!headless && presentQueueFamily != graphicsQueueFamily) {
-            qci.queueFamilyIndex = presentQueueFamily;
+        auto addQueueFamily = [&](uint32_t fam) {
+            for (const auto& existing : queueInfos) {
+                if (existing.queueFamilyIndex == fam) return;
+            }
+            VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
+            qci.queueFamilyIndex = fam;
+            qci.queueCount = 1;
+            qci.pQueuePriorities = &priority;
             queueInfos.push_back(qci);
-        }
+        };
+        addQueueFamily(graphicsQueueFamily);
+        if (!headless) addQueueFamily(presentQueueFamily);
+        addQueueFamily(transferQueueFamily);
 
         VkPhysicalDeviceVulkan13Features enable13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
         enable13.dynamicRendering = VK_TRUE;
@@ -1702,6 +1739,7 @@ struct VulkanRenderer::Impl {
         enable2.pNext = &enable13;
         enable2.features.samplerAnisotropy = samplerAnisotropySupported ? VK_TRUE : VK_FALSE;
         enable2.features.fillModeNonSolid = fillModeNonSolidSupported ? VK_TRUE : VK_FALSE;
+        enable2.features.textureCompressionBC = bcCompressionSupported ? VK_TRUE : VK_FALSE;
         enable2.features.independentBlend = VK_TRUE;
         enable2.features.fragmentStoresAndAtomics = VK_TRUE;
         enable2.features.imageCubeArray = VK_TRUE;
@@ -1721,11 +1759,21 @@ struct VulkanRenderer::Impl {
         if (!headless) {
             vkGetDeviceQueue(device, presentQueueFamily, 0, &presentQueue);
         }
+        vkGetDeviceQueue(device, transferQueueFamily, 0, &transferQueue);
 
         VkCommandPoolCreateInfo cpci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         cpci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
         cpci.queueFamilyIndex = graphicsQueueFamily;
         if (!vkCheck(vkCreateCommandPool(device, &cpci, nullptr, &commandPool), "vkCreateCommandPool")) return false;
+
+        if (hasDedicatedTransferQueue) {
+            VkCommandPoolCreateInfo tcpci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+            tcpci.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT | VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+            tcpci.queueFamilyIndex = transferQueueFamily;
+            if (!vkCheck(vkCreateCommandPool(device, &tcpci, nullptr, &transferCommandPool), "vkCreateCommandPool(transfer)")) return false;
+        } else {
+            transferCommandPool = commandPool;
+        }
 
         return true;
     }
@@ -2006,22 +2054,379 @@ struct VulkanRenderer::Impl {
         rvtHashRebuildFromSlots();
     }
 
+    // Zero-parse Binary Asset Pack (.gtippack) -> Direct Single-Staging Vulkan DMA Transfer Queue Upload!
+    // Uploads ALL meshes (80-byte Vertex + uint32 Index) and ALL 7 pre-mipped BC5/BC7/RGBA8 texture arrays
+    // in a SINGLE dedicated DMA transfer batch with zero runtime mipgen blits, overlapping rebuildStaticBuckets on CPU!
+    bool tryLoadStaticAssetsFromPack(CityWorld& city) {
+        if (!useAssetPack || !bcCompressionSupported) return false;
+        using ProfClock = std::chrono::steady_clock;
+        auto profMs = [](ProfClock::time_point a, ProfClock::time_point b) -> double {
+            return std::chrono::duration<double, std::milli>(b - a).count();
+        };
+
+        const auto tOpen0 = ProfClock::now();
+        OpenedAssetPack pack{};
+        std::string reason;
+        if (!AssetPack::tryOpenValidPack(pack, &reason)) {
+            logMsg("AssetPack skipped (" + reason + ") — using fallback GLB + procedural loader. Run --bake-assets to regenerate.");
+            return false;
+        }
+        const auto tOpen1 = ProfClock::now();
+
+        // 1. Populate MeshSlice, MeshBounds & GlbLoader registry directly from fixed-offset POD table (<0.1ms!)
+        GlbLoader::clearRegistry();
+        const size_t meshCount = std::min<size_t>(pack.meshes.size(), static_cast<size_t>(MeshID::Count));
+        for (size_t i = 0; i < meshCount; ++i) {
+            const AssetMeshEntry& e = pack.meshes[i];
+            meshSlices[i].vertexOffset = e.vertexOffset;
+            meshSlices[i].firstIndex   = e.firstIndex;
+            meshSlices[i].indexCount   = e.indexCount;
+            meshBounds[i].center       = {e.boundsCenter[0], e.boundsCenter[1], e.boundsCenter[2]};
+            meshBounds[i].radius       = e.boundsRadius;
+
+            if (e.flags & 1u) {
+                GlbVehicleOverrideInfo info{};
+                info.loaded              = true;
+                info.hasIntegratedWheels = (e.flags & 2u) != 0u;
+                info.useFleetTint        = (e.flags & 4u) != 0u;
+                info.isFurry             = (e.flags & 8u) != 0u;
+                info.furStrength         = e.furStrength;
+                info.albedoTextureLayer  = e.albedoTextureLayer;
+                info.scaleApplied        = e.scaleApplied;
+                info.yawDegApplied       = e.yawDegApplied;
+                info.vertexCount         = e.vertexCount;
+                info.triangleCount       = e.indexCount / 3u;
+                GlbLoader::setOverrideFromPack(static_cast<MeshID>(i), info);
+            }
+        }
+
+        // 2. Allocate ONE unified HOST_VISIBLE|HOST_COHERENT DMA staging buffer for ALL meshes + ALL 7 textures!
+        GpuBuffer staging;
+        if (!createBuffer(pack.header.totalStagingBytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                          VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                          staging, true)) {
+            return false;
+        }
+        const auto tStageAlloc = ProfClock::now();
+
+        // 3. Stream / Parallel-LZ4 decompress directly into staging.mapped (zero intermediate copy!)
+        double readMs = 0.0, decompMs = 0.0;
+        if (!AssetPack::streamIntoStagingBuffer(pack, static_cast<uint8_t*>(staging.mapped),
+                                                static_cast<size_t>(pack.header.totalStagingBytes),
+                                                &readMs, &decompMs)) {
+            destroyBuffer(staging);
+            logMsg("WARNING: AssetPack::streamIntoStagingBuffer failed; falling back to legacy loader.");
+            return false;
+        }
+        const auto tAfterStream = ProfClock::now();
+
+        // 4. Allocate Device-Local VB, IB, and all 7 pre-mipped BC5/BC7/RGBA8 GPU Images
+        auto cleanupPartial = [&]() {
+            destroyBuffer(staging);
+        };
+        if (!createBuffer(pack.header.vertexRawSize,
+                          VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                          VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, vertexBuffer, false)) {
+            cleanupPartial();
+            return false;
+        }
+        if (!createBuffer(pack.header.indexRawSize,
+                          VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+                          VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, indexBuffer, false)) {
+            cleanupPartial();
+            return false;
+        }
+
+        GpuImage* slotImages[ASSET_TEX_SLOT_COUNT] = {
+            &albedoArray, &normalArray, &ormArray, &interiorCube,
+            &blueNoiseTex, &assetAlbedoArray, &assetNormalArray
+        };
+        for (uint32_t s = 0; s < ASSET_TEX_SLOT_COUNT; ++s) {
+            const AssetTextureDesc& td = pack.textures[s];
+            VkImageViewType vt = VK_IMAGE_VIEW_TYPE_2D;
+            if (td.viewType == 1u) vt = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+            else if (td.viewType == 2u) vt = VK_IMAGE_VIEW_TYPE_CUBE_ARRAY;
+            VkImageCreateFlags cf = (td.createFlags & 1u) ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0u;
+            if (!createImage(td.width, td.height, td.layers, static_cast<VkFormat>(td.vkFormat),
+                             VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                             VK_IMAGE_ASPECT_COLOR_BIT, vt, cf, *slotImages[s], td.mipLevels)) {
+                cleanupPartial();
+                return false;
+            }
+        }
+
+        // 5. Record 1-Shot DMA Transfer Command Buffer on Dedicated Hardware Copy Queue (transferQueue)!
+        VkCommandBuffer xferCmd = VK_NULL_HANDLE;
+        {
+            VkCommandBufferAllocateInfo cbai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+            cbai.commandPool = transferCommandPool;
+            cbai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+            cbai.commandBufferCount = 1;
+            if (!vkCheck(vkAllocateCommandBuffers(device, &cbai, &xferCmd), "allocDmaXferCmd")) {
+                cleanupPartial();
+                return false;
+            }
+            VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+            bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+            vkBeginCommandBuffer(xferCmd, &bi);
+        }
+
+        // Copy Vertex & Index Buffers via DMA
+        {
+            VkBufferCopy vc{pack.header.vertexStagingOffset, 0u, pack.header.vertexRawSize};
+            vkCmdCopyBuffer(xferCmd, staging.buffer, vertexBuffer.buffer, 1, &vc);
+            VkBufferCopy ic{pack.header.indexStagingOffset, 0u, pack.header.indexRawSize};
+            vkCmdCopyBuffer(xferCmd, staging.buffer, indexBuffer.buffer, 1, &ic);
+        }
+
+        // Batch transition ALL 7 images UNDEFINED -> TRANSFER_DST_OPTIMAL in 1 single barrier!
+        std::array<VkImageMemoryBarrier2, ASSET_TEX_SLOT_COUNT> initBarriers{};
+        for (uint32_t s = 0; s < ASSET_TEX_SLOT_COUNT; ++s) {
+            auto& b = initBarriers[s];
+            b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+            b.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
+            b.srcAccessMask = 0;
+            b.dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+            b.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+            b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+            b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            b.image = slotImages[s]->image;
+            b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, pack.textures[s].mipLevels, 0u, pack.textures[s].layers};
+        }
+        {
+            VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+            dep.imageMemoryBarrierCount = static_cast<uint32_t>(initBarriers.size());
+            dep.pImageMemoryBarriers = initBarriers.data();
+            vkCmdPipelineBarrier2(xferCmd, &dep);
+        }
+
+        // Copy ALL pre-mipped BC5/BC7/RGBA8 mip chains directly via DMA (ZERO runtime vkCmdBlitImage!)
+        std::vector<VkBufferImageCopy> copies;
+        for (uint32_t s = 0; s < ASSET_TEX_SLOT_COUNT; ++s) {
+            const AssetTextureDesc& td = pack.textures[s];
+            copies.clear();
+            copies.reserve(td.mipRegionCount);
+            for (uint32_t r = 0; r < td.mipRegionCount; ++r) {
+                const AssetMipRegion& mr = pack.mipRegions[td.firstMipRegion + r];
+                VkBufferImageCopy c{};
+                c.bufferOffset = td.stagingOffset + mr.offsetInTexBlob;
+                c.bufferRowLength = 0;
+                c.bufferImageHeight = 0;
+                c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mr.mipLevel, mr.baseLayer, mr.layerCount};
+                c.imageOffset = {0, 0, 0};
+                c.imageExtent = {mr.width, mr.height, 1u};
+                copies.push_back(c);
+            }
+            vkCmdCopyBufferToImage(xferCmd, staging.buffer, slotImages[s]->image,
+                                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                   static_cast<uint32_t>(copies.size()), copies.data());
+        }
+
+        VkFence doneFence = VK_NULL_HANDLE;
+        VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+        if (!vkCheck(vkCreateFence(device, &fci, nullptr, &doneFence), "createDmaFence")) {
+            vkFreeCommandBuffers(device, transferCommandPool, 1, &xferCmd);
+            cleanupPartial();
+            return false;
+        }
+
+        VkSemaphore dmaSem = VK_NULL_HANDLE;
+        VkCommandBuffer acqCmd = VK_NULL_HANDLE;
+
+        if (hasDedicatedTransferQueue) {
+            // Queue-Family Ownership Release on Transfer Queue -> Semaphore -> Acquire on Graphics Queue!
+            std::array<VkBufferMemoryBarrier2, 2> relBufs{};
+            relBufs[0] = {VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2, nullptr,
+                          VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                          VK_PIPELINE_STAGE_2_NONE, 0,
+                          transferQueueFamily, graphicsQueueFamily, vertexBuffer.buffer, 0, VK_WHOLE_SIZE};
+            relBufs[1] = {VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2, nullptr,
+                          VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                          VK_PIPELINE_STAGE_2_NONE, 0,
+                          transferQueueFamily, graphicsQueueFamily, indexBuffer.buffer, 0, VK_WHOLE_SIZE};
+
+            std::array<VkImageMemoryBarrier2, ASSET_TEX_SLOT_COUNT> relImgs{};
+            for (uint32_t s = 0; s < ASSET_TEX_SLOT_COUNT; ++s) {
+                auto& b = relImgs[s];
+                b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+                b.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+                b.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+                b.dstStageMask = VK_PIPELINE_STAGE_2_NONE;
+                b.dstAccessMask = 0;
+                b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+                b.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                b.srcQueueFamilyIndex = transferQueueFamily;
+                b.dstQueueFamilyIndex = graphicsQueueFamily;
+                b.image = slotImages[s]->image;
+                b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, pack.textures[s].mipLevels, 0u, pack.textures[s].layers};
+            }
+            VkDependencyInfo relDep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+            relDep.bufferMemoryBarrierCount = static_cast<uint32_t>(relBufs.size());
+            relDep.pBufferMemoryBarriers = relBufs.data();
+            relDep.imageMemoryBarrierCount = static_cast<uint32_t>(relImgs.size());
+            relDep.pImageMemoryBarriers = relImgs.data();
+            vkCmdPipelineBarrier2(xferCmd, &relDep);
+            vkEndCommandBuffer(xferCmd);
+
+            VkSemaphoreCreateInfo sci{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+            vkCreateSemaphore(device, &sci, nullptr, &dmaSem);
+
+            VkCommandBufferSubmitInfo cbsi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
+            cbsi.commandBuffer = xferCmd;
+            VkSemaphoreSubmitInfo sigInfo{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+            sigInfo.semaphore = dmaSem;
+            sigInfo.stageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+            VkSubmitInfo2 subXfer{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
+            subXfer.commandBufferInfoCount = 1;
+            subXfer.pCommandBufferInfos = &cbsi;
+            subXfer.signalSemaphoreInfoCount = 1;
+            subXfer.pSignalSemaphoreInfos = &sigInfo;
+            vkQueueSubmit2(transferQueue, 1, &subXfer, VK_NULL_HANDLE);
+
+            // Overlap CPU static bucket building WHILE RTX 3060 Hardware Copy Engine streams over PCIe!
+            rebuildStaticBuckets(city);
+
+            // Acquire ownership on Graphics Queue & transition to SHADER_READ_ONLY_OPTIMAL
+            acqCmd = beginOneTimeCommands();
+            std::array<VkBufferMemoryBarrier2, 2> acqBufs{};
+            acqBufs[0] = {VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2, nullptr,
+                          VK_PIPELINE_STAGE_2_NONE, 0,
+                          VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT, VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT,
+                          transferQueueFamily, graphicsQueueFamily, vertexBuffer.buffer, 0, VK_WHOLE_SIZE};
+            acqBufs[1] = {VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2, nullptr,
+                          VK_PIPELINE_STAGE_2_NONE, 0,
+                          VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT, VK_ACCESS_2_INDEX_READ_BIT,
+                          transferQueueFamily, graphicsQueueFamily, indexBuffer.buffer, 0, VK_WHOLE_SIZE};
+            std::array<VkImageMemoryBarrier2, ASSET_TEX_SLOT_COUNT> acqImgs{};
+            for (uint32_t s = 0; s < ASSET_TEX_SLOT_COUNT; ++s) {
+                auto& b = acqImgs[s];
+                b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+                b.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
+                b.srcAccessMask = 0;
+                b.dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+                b.dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+                b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+                b.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                b.srcQueueFamilyIndex = transferQueueFamily;
+                b.dstQueueFamilyIndex = graphicsQueueFamily;
+                b.image = slotImages[s]->image;
+                b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, pack.textures[s].mipLevels, 0u, pack.textures[s].layers};
+                slotImages[s]->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            }
+            VkDependencyInfo acqDep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+            acqDep.bufferMemoryBarrierCount = static_cast<uint32_t>(acqBufs.size());
+            acqDep.pBufferMemoryBarriers = acqBufs.data();
+            acqDep.imageMemoryBarrierCount = static_cast<uint32_t>(acqImgs.size());
+            acqDep.pImageMemoryBarriers = acqImgs.data();
+            vkCmdPipelineBarrier2(acqCmd, &acqDep);
+            vkEndCommandBuffer(acqCmd);
+
+            VkCommandBufferSubmitInfo acqCb{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
+            acqCb.commandBuffer = acqCmd;
+            VkSemaphoreSubmitInfo waitInfo{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+            waitInfo.semaphore = dmaSem;
+            waitInfo.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+            VkSubmitInfo2 subAcq{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
+            subAcq.waitSemaphoreInfoCount = 1;
+            subAcq.pWaitSemaphoreInfos = &waitInfo;
+            subAcq.commandBufferInfoCount = 1;
+            subAcq.pCommandBufferInfos = &acqCb;
+            vkQueueSubmit2(graphicsQueue, 1, &subAcq, doneFence);
+        } else {
+            // Single-queue fallback: transition directly to SHADER_READ_ONLY_OPTIMAL
+            std::array<VkImageMemoryBarrier2, ASSET_TEX_SLOT_COUNT> finImgs{};
+            for (uint32_t s = 0; s < ASSET_TEX_SLOT_COUNT; ++s) {
+                auto& b = finImgs[s];
+                b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+                b.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+                b.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+                b.dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+                b.dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+                b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+                b.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                b.image = slotImages[s]->image;
+                b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, pack.textures[s].mipLevels, 0u, pack.textures[s].layers};
+                slotImages[s]->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            }
+            VkDependencyInfo finDep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+            finDep.imageMemoryBarrierCount = static_cast<uint32_t>(finImgs.size());
+            finDep.pImageMemoryBarriers = finImgs.data();
+            vkCmdPipelineBarrier2(xferCmd, &finDep);
+            vkEndCommandBuffer(xferCmd);
+
+            VkCommandBufferSubmitInfo cbsi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
+            cbsi.commandBuffer = xferCmd;
+            VkSubmitInfo2 sub{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
+            sub.commandBufferInfoCount = 1;
+            sub.pCommandBufferInfos = &cbsi;
+            vkQueueSubmit2(transferQueue, 1, &sub, doneFence);
+
+            rebuildStaticBuckets(city);
+        }
+
+        vkWaitForFences(device, 1, &doneFence, VK_TRUE, UINT64_MAX);
+        vkDestroyFence(device, doneFence, nullptr);
+        if (dmaSem) vkDestroySemaphore(device, dmaSem, nullptr);
+        vkFreeCommandBuffers(device, transferCommandPool, 1, &xferCmd);
+        if (acqCmd) vkFreeCommandBuffers(device, commandPool, 1, &acqCmd);
+        destroyBuffer(staging);
+        const auto tAfterDma = ProfClock::now();
+
+        const uint8_t whitePx[4] = {255, 255, 255, 255};
+        const uint8_t blackPx[4] = {0, 0, 0, 0};
+        if (!uploadTexture2D(1, 1, whitePx, VK_FORMAT_R8G8B8A8_UNORM, dummyWhiteTex)) return false;
+        if (!uploadTexture2D(1, 1, blackPx, VK_FORMAT_R8G8B8A8_UNORM, dummyBlackTex)) return false;
+
+        char apBuf[512];
+        std::snprintf(apBuf, sizeof(apBuf),
+                      "[Profile] AssetPack+DMA (ms): Open+Tables=%.1f | StageAlloc=%.1f | DiskRead=%.1f | Lz4Decomp=%.1f | Dma+Buckets+Wait=%.1f | Total=%.1f | File=%.1fMB(%s) | GpuStage=%.1fMB(BC5/BC7) | Verts=%u | Idx=%u | Queue=%s",
+                      profMs(tOpen0, tOpen1),
+                      profMs(tOpen1, tStageAlloc),
+                      readMs,
+                      decompMs,
+                      profMs(tAfterStream, tAfterDma),
+                      profMs(tOpen0, tAfterDma),
+                      double(pack.fileSizeBytes) / (1024.0 * 1024.0),
+                      (pack.header.compressionMode == static_cast<uint32_t>(AssetPackCompression::ParallelLz4)) ? "Parallel-LZ4" : "Uncompressed",
+                      double(pack.header.totalStagingBytes) / (1024.0 * 1024.0),
+                      pack.header.totalVertices,
+                      pack.header.totalIndices,
+                      hasDedicatedTransferQueue ? "DedicatedDMA" : "SharedGraphics");
+        logMsg(apBuf);
+        return true;
+    }
+
     bool createStaticResources(CityWorld& city) {
         using ProfClock = std::chrono::steady_clock;
         auto profMs = [](ProfClock::time_point a, ProfClock::time_point b) -> double {
             return std::chrono::duration<double, std::milli>(b - a).count();
         };
         const auto tStatStart = ProfClock::now();
+        auto tAfterProcMeshes = tStatStart;
+        auto tAfterGlbLoad = tStatStart;
+        auto tAfterMeshUpload = tStatStart;
+        auto tAfterTexGen = tStatStart;
+        auto tAfterProcTexUpload = tStatStart;
+        auto tAfterGlbTexUpload = tStatStart;
 
+        const bool loadedFromPack = tryLoadStaticAssetsFromPack(city);
+        if (loadedFromPack) {
+            tAfterGlbTexUpload = ProfClock::now();
+            tAfterProcMeshes = tAfterGlbLoad = tAfterMeshUpload = tAfterTexGen = tAfterProcTexUpload = tStatStart;
+        } else {
         // 1. Unified Vertex + Index Buffer from MeshGenerator + Drop-In glTF 2.0 (.glb) Vehicle Overrides
         auto meshes = MeshGenerator::generateAllMeshes();
-        const auto tAfterProcMeshes = ProfClock::now();
+        tAfterProcMeshes = ProfClock::now();
         {
             std::vector<std::string> glbLogs;
             GlbLoader::applyVehicleOverrides(meshes, &glbLogs);
             for (const auto& msg : glbLogs) logMsg(msg);
         }
-        const auto tAfterGlbLoad = ProfClock::now();
+        tAfterGlbLoad = ProfClock::now();
         std::vector<Vertex> allVerts;
         std::vector<uint32_t> allIndices;
         const size_t meshCount = std::min(meshes.size(), static_cast<size_t>(MeshID::Count));
@@ -2061,11 +2466,11 @@ struct VulkanRenderer::Impl {
                                   VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, vertexBuffer)) return false;
         if (!uploadToDeviceBuffer(allIndices.data(), allIndices.size() * sizeof(uint32_t),
                                   VK_BUFFER_USAGE_INDEX_BUFFER_BIT, indexBuffer)) return false;
-        const auto tAfterMeshUpload = ProfClock::now();
+        tAfterMeshUpload = ProfClock::now();
 
         // 2. Procedural Mipmapped PBR Texture2DArrays (8x 1024^2), Interior Cubemap (6x 512^2) + Blue Noise + 1x1 Dummies
         auto texSet = TextureGenerator::generateAll();
-        const auto tAfterTexGen = ProfClock::now();
+        tAfterTexGen = ProfClock::now();
         if (!uploadTexture2DArrayWithMips(texSet.albedoLayers, VK_FORMAT_R8G8B8A8_SRGB,  albedoArray)) return false;
         if (!uploadTexture2DArrayWithMips(texSet.normalLayers, VK_FORMAT_R8G8B8A8_UNORM, normalArray)) return false;
         if (!uploadTexture2DArrayWithMips(texSet.ormLayers,    VK_FORMAT_R8G8B8A8_UNORM, ormArray))    return false;
@@ -2084,7 +2489,7 @@ struct VulkanRenderer::Impl {
         const uint8_t blackPx[4] = {0, 0, 0, 0};
         if (!uploadTexture2D(1, 1, whitePx, VK_FORMAT_R8G8B8A8_UNORM, dummyWhiteTex)) return false;
         if (!uploadTexture2D(1, 1, blackPx, VK_FORMAT_R8G8B8A8_UNORM, dummyBlackTex)) return false;
-        const auto tAfterProcTexUpload = ProfClock::now();
+        tAfterProcTexUpload = ProfClock::now();
 
         // 2a. Upload Embedded glTF 2.0 (.glb) Asset Full-PBR 2DArrays (1024^2xN w/ GPU mips + 16x AF)
         const auto& glbLayers = GlbLoader::getAssetAlbedoLayers();
@@ -2134,8 +2539,10 @@ struct VulkanRenderer::Impl {
                                               VK_IMAGE_VIEW_TYPE_2D_ARRAY, 0, assetNormalArray)) return false;
         }
 
+        tAfterGlbTexUpload = ProfClock::now();
+        } // end legacy fallback (!loadedFromPack)
+
         // 2b. Upload 4096x4096 RGBA16F Carved Heightmap Terrain Texture (R=height, G=nx, B=nz, A=biome)
-        const auto tAfterGlbTexUpload = ProfClock::now();
         const auto& hmGpu = city.terrainHeightmapRgba16f();
         if (hmGpu.size() == size_t(CityWorld::HEIGHTMAP_RES) * CityWorld::HEIGHTMAP_RES * 4u) {
             if (!uploadTexture2DRgba16f(CityWorld::HEIGHTMAP_RES, CityWorld::HEIGHTMAP_RES,
@@ -2485,17 +2892,26 @@ struct VulkanRenderer::Impl {
 
         const auto tStatEnd = ProfClock::now();
         char statProf[512];
-        std::snprintf(statProf, sizeof(statProf),
-                      "[Profile] createStaticResources (ms): ProcMeshes=%.1f | GlbLoad=%.1f | MeshUpload+Buckets=%.1f | ProcTexGen=%.1f | ProcTexUpload=%.1f | GlbTexUpload=%.1f | HeightmapUpload=%.1f | Rvt+Buffers+Desc=%.1f | Total=%.1f",
-                      profMs(tStatStart, tAfterProcMeshes),
-                      profMs(tAfterProcMeshes, tAfterGlbLoad),
-                      profMs(tAfterGlbLoad, tAfterMeshUpload),
-                      profMs(tAfterMeshUpload, tAfterTexGen),
-                      profMs(tAfterTexGen, tAfterProcTexUpload),
-                      profMs(tAfterProcTexUpload, tAfterGlbTexUpload),
-                      profMs(tAfterGlbTexUpload, tAfterHeightmapUpload),
-                      profMs(tAfterHeightmapUpload, tStatEnd),
-                      profMs(tStatStart, tStatEnd));
+        if (loadedFromPack) {
+            std::snprintf(statProf, sizeof(statProf),
+                          "[Profile] createStaticResources (ms): AssetPack+DMA=%.1f | HeightmapUpload=%.1f | Rvt+Buffers+Desc=%.1f | Total=%.1f",
+                          profMs(tStatStart, tAfterGlbTexUpload),
+                          profMs(tAfterGlbTexUpload, tAfterHeightmapUpload),
+                          profMs(tAfterHeightmapUpload, tStatEnd),
+                          profMs(tStatStart, tStatEnd));
+        } else {
+            std::snprintf(statProf, sizeof(statProf),
+                          "[Profile] createStaticResources (ms): ProcMeshes=%.1f | GlbLoad=%.1f | MeshUpload+Buckets=%.1f | ProcTexGen=%.1f | ProcTexUpload=%.1f | GlbTexUpload=%.1f | HeightmapUpload=%.1f | Rvt+Buffers+Desc=%.1f | Total=%.1f",
+                          profMs(tStatStart, tAfterProcMeshes),
+                          profMs(tAfterProcMeshes, tAfterGlbLoad),
+                          profMs(tAfterGlbLoad, tAfterMeshUpload),
+                          profMs(tAfterMeshUpload, tAfterTexGen),
+                          profMs(tAfterTexGen, tAfterProcTexUpload),
+                          profMs(tAfterProcTexUpload, tAfterGlbTexUpload),
+                          profMs(tAfterGlbTexUpload, tAfterHeightmapUpload),
+                          profMs(tAfterHeightmapUpload, tStatEnd),
+                          profMs(tStatStart, tStatEnd));
+        }
         logMsg(statProf);
 
         return true;
@@ -8357,6 +8773,10 @@ struct VulkanRenderer::Impl {
         killDsl(set2OceanLayout);
         killDsl(set1BloomLayout);
 
+        if (hasDedicatedTransferQueue && transferCommandPool && transferCommandPool != commandPool) {
+            vkDestroyCommandPool(device, transferCommandPool, nullptr);
+        }
+        transferCommandPool = VK_NULL_HANDLE;
         if (commandPool) { vkDestroyCommandPool(device, commandPool, nullptr); commandPool = VK_NULL_HANDLE; }
         if (device)      { vkDestroyDevice(device, nullptr); device = VK_NULL_HANDLE; }
         if (surface)     { vkDestroySurfaceKHR(instance, surface, nullptr); surface = VK_NULL_HANDLE; }
@@ -8399,6 +8819,7 @@ bool VulkanRenderer::init(const RendererConfig& cfg, CityWorld& city) {
     m_impl->height = std::max(1u, cfg.height);
     m_impl->headless = cfg.headless || (cfg.hwnd == nullptr);
     m_impl->validationRequested = cfg.enableValidation;
+    m_impl->useAssetPack = cfg.useAssetPack;
     m_impl->validationErrors.store(0u, std::memory_order_relaxed);
     m_impl->validationWarnings.store(0u, std::memory_order_relaxed);
 

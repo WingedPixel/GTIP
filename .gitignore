@@ -11,6 +11,8 @@ Release/
 *.ilk
 *.spv
 *.tlog
+*.gtippack
+*.gtippack.*.tmp
 
 # Visual Studio 2026 / IDE files
 .vs/

@@ -365,7 +365,8 @@ void main() {
     vec4 texOrm    = vec4(1.0, vPbrParams.x, vPbrParams.y, 0.0);
     if (!skipPbrArray) {
         texAlbedo = texture(uAlbedoArray, vec3(sampleUV, layer));
-        texNormal = texture(uNormalArray, vec3(sampleUV, layer)).xyz * 2.0 - 1.0;
+        vec2 nXY  = texture(uNormalArray, vec3(sampleUV, layer)).rg * 2.0 - 1.0;
+        texNormal = vec3(nXY, sqrt(max(1.0 - dot(nXY, nXY), 0.04)));
         texOrm    = texture(uOrmArray,    vec3(sampleUV, layer)); // R=AO, G=Roughness, B=Metallic, A=WindowMask
     }
 

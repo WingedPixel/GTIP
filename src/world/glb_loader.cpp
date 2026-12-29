@@ -2140,6 +2140,14 @@ void GlbLoader::clearRegistry() {
     reg.anyLoaded = false;
 }
 
+void GlbLoader::setOverrideFromPack(MeshID id, const GlbVehicleOverrideInfo& info) {
+    const size_t idx = static_cast<size_t>(id);
+    if (idx >= static_cast<size_t>(MeshID::Count)) return;
+    auto& reg = registry();
+    reg.overrides[idx] = info;
+    if (info.loaded) reg.anyLoaded = true;
+}
+
 void GlbLoader::applyVehicleOverrides(std::vector<MeshData>& meshes, std::vector<std::string>* outLogs) {
     clearRegistry();
     auto& reg = registry();

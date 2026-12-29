@@ -20,6 +20,7 @@ struct RendererConfig {
     uint32_t height = 900;
     bool headless = false;          // Pure offscreen Vulkan mode: no Win32 window, no surface, no swapchain!
     bool enableValidation = false;  // Enables VK_LAYER_KHRONOS_validation + VK_EXT_debug_utils error counting
+    bool useAssetPack = true;       // Loads pre-baked BC5/BC7 .gtippack directly via Vulkan Transfer (DMA) Queue!
 };
 
 class VulkanRenderer {

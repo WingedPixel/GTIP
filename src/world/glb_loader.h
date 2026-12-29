@@ -80,6 +80,9 @@ public:
 
     // Reset cached registry state (called automatically at start of applyVehicleOverrides).
     static void clearRegistry();
+
+    // Populate cached override metadata directly from a pre-baked .gtippack binary asset pack (zero GLB parsing!).
+    static void setOverrideFromPack(MeshID id, const GlbVehicleOverrideInfo& info);
 };
 
 } // namespace gtip

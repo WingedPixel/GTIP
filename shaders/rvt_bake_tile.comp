@@ -71,9 +71,12 @@ void sampleTriplanarRockRvt(vec3 worldPos, vec3 N, float macroVar, float mipLod,
     float tz = textureLod(uAlbedoArray, vec3(uvZ, 5.0), mipLod).r;
     float rockGrain = tx * w.x + ty * w.y + tz * w.z;
 
-    vec3 nx = textureLod(uNormalArray, vec3(uvX, 5.0), mipLod).xyz * 2.0 - 1.0;
-    vec3 ny = textureLod(uNormalArray, vec3(uvY, 5.0), mipLod).xyz * 2.0 - 1.0;
-    vec3 nz = textureLod(uNormalArray, vec3(uvZ, 5.0), mipLod).xyz * 2.0 - 1.0;
+    vec2 nx2 = textureLod(uNormalArray, vec3(uvX, 5.0), mipLod).rg * 2.0 - 1.0;
+    vec2 ny2 = textureLod(uNormalArray, vec3(uvY, 5.0), mipLod).rg * 2.0 - 1.0;
+    vec2 nz2 = textureLod(uNormalArray, vec3(uvZ, 5.0), mipLod).rg * 2.0 - 1.0;
+    vec3 nx = vec3(nx2, sqrt(max(1.0 - dot(nx2, nx2), 0.04)));
+    vec3 ny = vec3(ny2, sqrt(max(1.0 - dot(ny2, ny2), 0.04)));
+    vec3 nz = vec3(nz2, sqrt(max(1.0 - dot(nz2, nz2), 0.04)));
 
     vec3 wnX = vec3(0.0, nx.y, nx.x);
     vec3 wnY = vec3(ny.x, 0.0, ny.y);
@@ -180,8 +183,10 @@ void main() {
         grassCol = mix(grassCol, dryMeadowPatch, dryMask * 0.65);
         vec3 grassAlb = grassCol * gMod * mix(0.86, 1.12, fineVar);
 
-        vec3 gNrmA = textureLod(uNormalArray, vec3(uvGrassA, 6.0), texLod).xyz * 2.0 - 1.0;
-        vec3 gNrmB = textureLod(uNormalArray, vec3(uvGrassB, 6.0), max(texLod - 1.5, 0.0)).xyz * 2.0 - 1.0;
+        vec2 gNrmA2 = textureLod(uNormalArray, vec3(uvGrassA, 6.0), texLod).rg * 2.0 - 1.0;
+        vec2 gNrmB2 = textureLod(uNormalArray, vec3(uvGrassB, 6.0), max(texLod - 1.5, 0.0)).rg * 2.0 - 1.0;
+        vec3 gNrmA = vec3(gNrmA2, sqrt(max(1.0 - dot(gNrmA2, gNrmA2), 0.04)));
+        vec3 gNrmB = vec3(gNrmB2, sqrt(max(1.0 - dot(gNrmB2, gNrmB2), 0.04)));
         vec3 grassNrm = normalize(mix(gNrmA, gNrmB, 0.5) + vec3(evalMicroBump(worldXZ * 2.6, 0.15, 0.14 * detailFade), 0.0));
         float grassRough = clamp(0.84 + (midVar - 0.5) * 0.12 + dryMask * 0.06, 0.74, 0.96);
 
@@ -194,7 +199,8 @@ void main() {
     if (wUrban > 0.001 && rockWeight < 0.999) {
         vec2 uvConc = worldXZ * 0.14;
         vec3 concTex = textureLod(uAlbedoArray, vec3(uvConc, 1.0), texLod).rgb;
-        vec3 concNrm = textureLod(uNormalArray, vec3(uvConc, 1.0), texLod).xyz * 2.0 - 1.0;
+        vec2 concNrm2 = textureLod(uNormalArray, vec3(uvConc, 1.0), texLod).rg * 2.0 - 1.0;
+        vec3 concNrm = vec3(concNrm2, sqrt(max(1.0 - dot(concNrm2, concNrm2), 0.04)));
         vec3 concOrm = textureLod(uOrmArray,    vec3(uvConc, 1.0), texLod).rgb;
         float mossPatch = smoothstep(0.68, 0.90, midVar) * (1.0 - concOrm.r) * 0.55;
         vec3 urbanAlb = concTex * mix(vec3(0.80, 0.79, 0.77), vec3(0.96, 0.95, 0.92), macroVar);
