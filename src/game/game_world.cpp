@@ -14646,11 +14646,18 @@ void GameWorld::triggerGhostShipDemo(const std::string& mode) {
         m_ghostRaid.chestOpened = true;
         m_ghostRaid.chestOpenProgress = 1.0f;
         m_ghostRaid.prevChestOpenProgress = 1.0f;
+    } else if (mode == "cave") {
+        summonPirateGhostShip(false);
     } else if (mode == "port" || mode == "raid") {
         summonPirateGhostShip(mode == "raid");
         if (mode == "port") {
-            m_ghostRaid.shipPos.z = 318.0f;
+            const float wy = sampleOceanWaveHeight(26.0f, 318.0f, m_simTime);
+            m_ghostRaid.shipPos = {26.0f, wy, 318.0f};
             m_ghostRaid.prevShipPos = m_ghostRaid.shipPos;
+            m_ghostRaid.shipYaw = PI;
+            m_ghostRaid.prevShipYaw = PI;
+            m_ghostRaid.shipWaypointIdx = 3;
+            m_ghostRaid.shipVoyageTimer = 10.0f;
         }
     }
 }
@@ -14665,11 +14672,13 @@ void GameWorld::summonPirateGhostShip(bool instantDockedRaid) {
     m_ghostRaid.sinkProgress = 0.0f;
     m_ghostRaid.cannonTimer = 2.6f;
     m_ghostRaid.hornTimer = 0.0f;
+    m_ghostRaid.shipWaypointIdx = 0;
+    m_ghostRaid.shipVoyageTimer = 0.0f;
     m_ghostRaid.piratesLanded = false;
     m_ghostRaid.pirates.clear();
 
-    const float waveY = sampleOceanWaveHeight(26.0f, instantDockedRaid ? 260.0f : 535.0f, m_simTime);
     if (instantDockedRaid) {
+        const float waveY = sampleOceanWaveHeight(26.0f, 260.0f, m_simTime);
         m_ghostRaid.shipPhase = 2; // Docked at Harbor Port & raiding the city!
         m_ghostRaid.shipPos = {26.0f, waveY, 260.0f};
         m_ghostRaid.prevShipPos = m_ghostRaid.shipPos;
@@ -14678,11 +14687,45 @@ void GameWorld::summonPirateGhostShip(bool instantDockedRaid) {
         m_ghostRaid.chestOpenProgress = 1.0f;
         m_ghostRaid.prevChestOpenProgress = 1.0f;
     } else {
-        m_ghostRaid.shipPhase = 1; // Sailing dramatically north up the open Harbor Port channel!
-        m_ghostRaid.shipPos = {26.0f, waveY, 535.0f};
+        // Spawn right outside the Fairgrounds Treasure Cave mouth in deep open water, then sail along the coast into Port!
+        Vec2 spawnXZ{-385.0f, 718.0f};
+        if (m_ghostRaid.chestActive) {
+            const Vec3 caveFwd = forwardFromYaw(m_ghostRaid.chestYaw);
+            spawnXZ = {m_ghostRaid.chestPos.x + caveFwd.x * 84.0f,
+                       m_ghostRaid.chestPos.z + caveFwd.z * 84.0f};
+            if (m_city) {
+                // Ensure deep open water clearance well offshore of the sandy cave beach & surf line
+                for (int step = 0; step < 16; ++step) {
+                    const bool deepEnough = m_city->isWater(spawnXZ.x, spawnXZ.y) &&
+                                            m_city->getWaterDepth(spawnXZ.x, spawnXZ.y) >= 3.5f &&
+                                            m_city->isWater(spawnXZ.x - 18.0f, spawnXZ.y - 16.0f) &&
+                                            m_city->isWater(spawnXZ.x + 18.0f, spawnXZ.y - 16.0f);
+                    if (deepEnough) break;
+                    spawnXZ.x += caveFwd.x * 8.0f;
+                    spawnXZ.y += caveFwd.z * 8.0f;
+                }
+            }
+        }
+        const float waveY = sampleOceanWaveHeight(spawnXZ.x, spawnXZ.y, m_simTime);
+        m_ghostRaid.shipPhase = 1; // Materialized outside the Fairgrounds Treasure Cave -> sailing to Harbor Port!
+        m_ghostRaid.shipPos = {spawnXZ.x, waveY, spawnXZ.y};
         m_ghostRaid.prevShipPos = m_ghostRaid.shipPos;
-        m_ghostRaid.shipYaw = PI; // Bow (+Z) pointing straight North (-Z) into Harbor Port!
-        m_ghostRaid.prevShipYaw = PI;
+        // Orient initially East-Southeast in full dramatic profile looking straight out of the treasure cave mouth!
+        m_ghostRaid.shipYaw = yawFromDirXZ(1.0f, 0.22f);
+        m_ghostRaid.prevShipYaw = m_ghostRaid.shipYaw;
+        m_ghostRaid.shipWaypointIdx = 0;
+        m_ghostRaid.shipVoyageTimer = 0.0f;
+
+        // Materialize in a towering ring of cursed emerald sea mist right outside the treasure cave!
+        for (int k = 0; k < 24; ++k) {
+            const float a = (TWO_PI * float(k)) / 24.0f;
+            const float r = randRange(8.0f, 22.0f);
+            spawnParticle(
+                m_ghostRaid.shipPos + Vec3{std::cos(a) * r, randRange(0.5f, 8.5f), std::sin(a) * r},
+                {std::cos(a) * randRange(2.0f, 6.0f), randRange(2.5f, 7.5f), std::sin(a) * randRange(2.0f, 6.0f)},
+                {0.16f, 0.96f, 0.68f, 0.85f}, randRange(2.8f, 6.2f), randRange(1.4f, 2.8f), 1.0f
+            );
+        }
     }
 
     // Spawn 24 Spectral Ghost Pirates (4 towering Cursed Captains + 20 cutlass/flintlock raiders!)
@@ -14742,7 +14785,7 @@ void GameWorld::summonPirateGhostShip(bool instantDockedRaid) {
     g_aux.camShake = 1.15f;
     m_hud.statusBanner = instantDockedRaid
         ? "THE PIRATE GHOST SHIP HAS ARRIVED AT THE PORT — GHOST PIRATES ARE ATTACKING THE CITY!!"
-        : "CURSED TREASURE UNLOCKED! (+$10,000)  A PIRATE GHOST SHIP IS SAILING INTO THE PORT!!";
+        : "CURSED TREASURE UNLOCKED! (+$10,000)  A PIRATE GHOST SHIP APPEARED OUTSIDE THE CAVE & IS SAILING TO PORT!!";
     m_bannerTimer = 7.0f;
 
     // Erupt cursed emerald mist & golden treasure sparks from the opened chest!
@@ -14915,16 +14958,60 @@ void GameWorld::updatePirateChestAndGhostShip(float dt, const InputState& input)
         const float waveRoll  = 0.048f * std::cos(m_simTime * 1.05f);
 
         if (m_ghostRaid.shipPhase == 1) {
-            // Sailing dramatically north up the open Harbor Port channel (z: 535 -> 260)!
-            const float targetZ = 260.0f;
-            const float sailSpd = 22.0f;
-            m_ghostRaid.shipPos.z = std::max(targetZ, m_ghostRaid.shipPos.z - sailSpd * dt);
-            m_ghostRaid.shipPos.y = waveY;
-            m_ghostRaid.shipPitch = wavePitch - 0.025f;
-            m_ghostRaid.shipRoll  = waveRoll;
-            // Begin smoothly turning broadside as we glide into the Harbor berth
-            const float berthBlend = clampf((315.0f - m_ghostRaid.shipPos.z) / 55.0f, 0.0f, 1.0f);
-            m_ghostRaid.shipYaw = lerpf(PI, 2.18f, berthBlend * berthBlend * (3.0f - 2.0f * berthBlend));
+            // Sailing from right outside the Fairgrounds Treasure Cave -> around the southern headland -> straight into Harbor Port!
+            static const Vec2 kGhostShipRoute[4] = {
+                {-210.0f, 755.0f}, // 0: Sail East past the Fairgrounds cliffs & Sunset Pier Amusement Park in deep water
+                {  26.0f, 710.0f}, // 1: Sweep around the southern headland into the wide Harbor Bay entrance
+                {  26.0f, 445.0f}, // 2: Turn North into the open Harbor Port shipping channel
+                {  26.0f, 260.0f}  // 3: Glide into the Harbor Port berth!
+            };
+            m_ghostRaid.shipVoyageTimer += dt;
+            const int wpIdx = std::clamp(m_ghostRaid.shipWaypointIdx, 0, 3);
+            const Vec2 wp = kGhostShipRoute[wpIdx];
+            const Vec2 toWp{wp.x - m_ghostRaid.shipPos.x, wp.y - m_ghostRaid.shipPos.z};
+            const float distWp = toWp.length();
+
+            // Dramatic sail-unfurl acceleration right outside the cave (lets player step out and watch it set sail!),
+            // then steady 22 m/s coastal voyage slowing gently to 12.5 m/s on final Harbor berth approach.
+            const float unfurlRamp = smoothstep(0.4f, 4.0f, m_ghostRaid.shipVoyageTimer);
+            float cruiseSpd = lerpf(3.0f, 22.0f, unfurlRamp);
+            if (wpIdx == 3) {
+                cruiseSpd = lerpf(11.5f, 22.0f, clampf(distWp / 85.0f, 0.0f, 1.0f));
+            }
+
+            float targetYaw = m_ghostRaid.shipYaw;
+            if (distWp > 1.5f) {
+                targetYaw = yawFromDirXZ(toWp.x, toWp.y);
+            }
+            // Begin smoothly swinging broadside as we glide into the final Harbor Port berth!
+            if (wpIdx == 3 && distWp < 58.0f) {
+                const float berthBlend = clampf((58.0f - distWp) / 58.0f, 0.0f, 1.0f);
+                const float berthSmooth = berthBlend * berthBlend * (3.0f - 2.0f * berthBlend);
+                const float dBerth = wrapAngle(2.18f - targetYaw);
+                targetYaw = wrapAngle(targetYaw + dBerth * berthSmooth);
+            }
+            const float yawErr = wrapAngle(targetYaw - m_ghostRaid.shipYaw);
+            const float maxTurn = 0.62f * dt;
+            m_ghostRaid.shipYaw = wrapAngle(m_ghostRaid.shipYaw + clampf(yawErr, -maxTurn, maxTurn));
+
+            // Advance along the heading (or directly toward the final berth once swinging broadside)
+            Vec2 moveDir = (wpIdx == 3 && distWp < 58.0f && distWp > 0.1f)
+                ? (toWp / distWp)
+                : Vec2{std::sin(m_ghostRaid.shipYaw), std::cos(m_ghostRaid.shipYaw)};
+            const float stepDist = (wpIdx == 3) ? std::min(distWp, cruiseSpd * dt) : (cruiseSpd * dt);
+            Vec2 nextXZ{m_ghostRaid.shipPos.x + moveDir.x * stepDist, m_ghostRaid.shipPos.z + moveDir.y * stepDist};
+            if (m_city && wpIdx < 3) {
+                // Keep deep-water hull clearance away from southern coastal headlands
+                const Vec2 probeXZ{nextXZ.x + moveDir.x * 16.0f, nextXZ.y + moveDir.y * 16.0f};
+                if (!m_city->isWater(probeXZ.x, probeXZ.y) || m_city->getWaterDepth(probeXZ.x, probeXZ.y) < 2.2f) {
+                    nextXZ.y += 10.0f * dt;
+                }
+            }
+            m_ghostRaid.shipPos.x = nextXZ.x;
+            m_ghostRaid.shipPos.z = nextXZ.y;
+            m_ghostRaid.shipPos.y = sampleOceanWaveHeight(m_ghostRaid.shipPos.x, m_ghostRaid.shipPos.z, m_simTime);
+            m_ghostRaid.shipPitch = wavePitch - 0.022f * unfurlRamp;
+            m_ghostRaid.shipRoll  = waveRoll + clampf(yawErr * 0.14f, -0.09f, 0.09f);
 
             // Giant GPU ocean wake impulse + eerie emerald sea mist pouring from bow!
             if (rand01() < dt * 12.0f && m_pendingOceanImpulses.size() < 16) {
@@ -14935,7 +15022,11 @@ void GameWorld::updatePirateChestAndGhostShip(float dt, const InputState& input)
                     Vec4(sFwd.x * 12.0f, -8.5f, sFwd.z * 12.0f, -1.6f)
                 });
             }
-            if (m_ghostRaid.shipPos.z <= targetZ + 0.25f) {
+
+            const float newDistWp = Vec2{wp.x - m_ghostRaid.shipPos.x, wp.y - m_ghostRaid.shipPos.z}.length();
+            if (wpIdx < 3 && newDistWp < 38.0f) {
+                m_ghostRaid.shipWaypointIdx = wpIdx + 1;
+            } else if (wpIdx == 3 && newDistWp <= 2.5f) {
                 m_ghostRaid.shipPhase = 2; // Arrived at Port! Unleash Ghost Pirates!
                 m_ghostRaid.piratesLanded = true;
                 g_aux.camShake = std::max(g_aux.camShake, 0.95f);
@@ -15208,7 +15299,9 @@ void GameWorld::updatePirateChestAndGhostShip(float dt, const InputState& input)
     m_hud.ghostPiratesRemaining = piratesRemaining;
     m_hud.ghostPiratesTotal     = static_cast<int>(m_ghostRaid.pirates.size());
     if (m_ghostRaid.shipPhase == 1) {
-        m_hud.ghostRaidStatusText = "PIRATE GHOST SHIP  -  ARRIVING AT HARBOR PORT!!";
+        m_hud.ghostRaidStatusText = (m_ghostRaid.shipWaypointIdx < 2)
+            ? "PIRATE GHOST SHIP  -  SAILING FROM TREASURE CAVE TO PORT!"
+            : "PIRATE GHOST SHIP  -  SAILING INTO HARBOR PORT!!";
     } else if (m_ghostRaid.shipPhase == 3) {
         m_hud.ghostRaidStatusText = "PIRATE GHOST SHIP SINKING!  (" + std::to_string(piratesRemaining) + " GHOST PIRATES LEFT)";
     } else if (m_ghostRaid.shipSunk) {

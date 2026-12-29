@@ -529,6 +529,8 @@ struct PirateGhostRaidState {
     bool  shipActive = false;
     bool  shipSunk = false;
     int   shipPhase = 0; // 0=Dormant, 1=SailingToPort, 2=DockedRaiding, 3=Sinking
+    int   shipWaypointIdx = 0; // Waypoint index along coastal route from Fairgrounds Cave -> Harbor Port
+    float shipVoyageTimer = 0.0f;
     Vec3  shipPos{};
     Vec3  prevShipPos{};
     float shipYaw = 0.0f;

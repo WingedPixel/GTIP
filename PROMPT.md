@@ -23,7 +23,7 @@
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
 > **Token Measurement Note**: Exact per-turn API token counts (`input_tokens` uncached, `cache_read_tokens` prompt-cached, and `output_tokens` including reasoning & tool calls) are parsed directly from Antigravity's `transcript.jsonl` logs for the main coordinator and all spawned subagents via `tools/prompt_tokens.py`.
-> **Cumulative Exact API Usage (125 logged turns + 55 subagents, 3,817 API turns)**: **`1,011,704,560`** input (`33,785,944` uncached + `977,918,616` cached) / **`6,533,514`** output / **`1,018,238,074`** total tokens (Main coordinator: `928,127,795` in / `4,750,372` out; Subagents: `83,576,765` in / `1,783,142` out).
+> **Cumulative Exact API Usage (126 logged turns + 55 subagents, 3,836 API turns)**: **`1,015,158,703`** input (`33,853,590` uncached + `981,305,113` cached) / **`6,547,549`** output / **`1,021,706,252`** total tokens (Main coordinator: `931,581,938` in / `4,764,407` out; Subagents: `83,576,765` in / `1,783,142` out).
 
 ---
 
@@ -4151,7 +4151,7 @@ Instrumented the entire GTIP startup path (`src/main.cpp`, `src/world/city.cpp`,
 - **Duration**: `~7m 22s` (Reduced movement speed, turn rate, and animation stride cadence across all 4 large boss monsters in `src/game/game_world.cpp` so they feel appropriately colossal and weighty: Abominable Snow Monster cave exit `11.5 -> 6.5 m/s`, island wade `28.0 -> 12.5 m/s`, city march `10.5–16.5 -> 5.6–8.0 m/s`, turn `0.95 -> 0.62 rad/s`, walk cadence `2.65 -> 1.55`; Giant Lava Monster volcano approach `26.0 -> 14.5 m/s`, city march `15.5 -> 9.5 m/s`, turn `0.95 -> 0.68 rad/s`, walk cadence `2.35 -> 1.65`; Ocean Kaiju water `14.5 -> 10.0 m/s`, land `16.8 -> 11.0 m/s`, turn `0.82 -> 0.62 rad/s`, walk cadence `1.85/2.15 -> 1.35/1.55`; Magical Pharaoh Mummy water flight `19–28 -> 13.5–19 m/s`, land `6.2–13.5 -> 5.2–9.0 m/s`, turn `2.8 -> 2.1 rad/s`, walk cadence `5.4 -> 4.2`; rebuilt Release x64 `GTIP.exe` (`0` warnings, `0` errors), validated `--snow-demo city` (`68.4 FPS`) and `--lava-boss-demo city` (`109.5 FPS`) with `ValErrors=0, ValWarnings=0`, logged exact API tokens, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `116 chars` / `21 words` (`~28 est. input tokens`)
-- **Exact API Tokens**: `1,591,808` input (`44,976` uncached + `1,546,832` cached) / `10,310` output (`1,602,118` total across `11` API turns)
+- **Exact API Tokens**: `2,065,855` input (`52,040` uncached + `2,013,815` cached) / `11,308` output (`2,077,163` total across `14` API turns)
 
 #### Exact Prompt
 ```text
@@ -4168,6 +4168,30 @@ Slowed down the **Abominable Snow Monster** significantly and dialed back the **
 - **Magical Pharaoh Mummy**: Water flight `19.0–28.0 -> 13.5–19.0 m/s`, land `6.2–13.5 -> 5.2–9.0 m/s`, turn `2.8 -> 2.1 rad/s`, walk cadence `5.4 -> 4.2`.
 
 Rebuilt Release x64 `GTIP.exe` (`0` warnings, `0` errors) and passed headless Vulkan 1.4 validation for both `--snow-demo city` (`68.4 FPS`) and `--lava-boss-demo city` (`109.5 FPS`, `ValErrors=0`, `ValWarnings=0`).
+```
+
+---
+
+### Prompt #119 — Spawn Pirate Ghost Ship Outside Fairgrounds Treasure Cave & Sail Along Coast into Harbor Port
+- **Timestamp (Start)**: `2026-12-29T18:08:56-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-29T18:18:00-05:00`
+- **Duration**: `~9m 04s` (Updated `PirateGhostRaidState` in `src/game/game_world.h` and `summonPirateGhostShip` / `updatePirateChestAndGhostShip` in `src/game/game_world.cpp` so opening the Fairgrounds Treasure Cave chest spawns the glowing spectral Pirate Ghost Ship directly outside the cave mouth in deep open water with a ring of emerald sea mist in full dramatic profile, smoothly unfurls sails and accelerates from `3.0 -> 22.0 m/s`, and navigates a 4-waypoint deep-water coastal route around the southern headland (`(-210, 755)` -> `(26, 710)` -> `(26, 445)` -> `(26, 260)`) with natural turn heel, shoreline depth safety clearance, and smooth final broadside berthing into Harbor Port to unleash the 24 Ghost Pirates; added `--ghost-ship-demo cave` and updated HUD status/banner text; rebuilt Release x64 `GTIP.exe` (`0` warnings, `0` errors), visually verified `build/validation/ghost_ship_outside_cave.png` right outside the cave mouth (`55.4 FPS`, `ValErrors=0`, `ValWarnings=0`) and `--ghost-ship-demo port` (`ValErrors=0`, `ValWarnings=0`), logged exact API tokens, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `85 chars` / `16 words` (`~21 est. input tokens`)
+- **Exact API Tokens**: `2,980,096` input (`60,582` uncached + `2,919,514` cached) / `13,037` output (`2,993,133` total across `16` API turns)
+
+#### Exact Prompt
+```text
+have the ghost ship raid spawn the ship outside the treasure cave and then sail into port
+```
+
+#### Assistant Response
+```text
+Updated the Pirate Ghost Ship raid in `src/game/game_world.h` and `src/game/game_world.cpp` so opening the cursed chest inside the Fairgrounds Treasure Cave now spawns the Ghost Ship right outside the cave mouth in deep water and sails it around the coast into Harbor Port:
+
+- **Spawn Outside the Treasure Cave**: `summonPirateGhostShip(false)` projects straight seaward out of the Fairgrounds Cave mouth (with automatic deep-water depth/shoreline clearance) and materializes the spectral galleon in full glowing profile amidst a ring of emerald sea mist so you see it immediately when looking or stepping out of the cave.
+- **4-Waypoint Deep-Water Coastal Voyage to Port**: Smoothly ramps sail speed from `3.0 -> 22.0 m/s` outside the cave, then sails East past the Fairgrounds cliffs and Sunset Pier (`(-210, 755)`), sweeps around the southern headland into the wide Harbor Bay entrance (`(26, 710)`), turns North straight up the open Harbor shipping channel (`(26, 445)`), and slows smoothly into a broadside berth at Harbor Port (`(26, 260)`) to unleash all 24 Ghost Pirates (with turn heel, wake impulses, shallow-water avoidance, and live HUD status updates).
+- **Verification**: Rebuilt Release x64 `GTIP.exe` (`0` warnings, `0` errors), visually confirmed the ship spawned right outside the Fairgrounds Treasure Cave in `build/validation/ghost_ship_outside_cave.png` (`55.4 FPS`, `ValErrors=0`, `ValWarnings=0`), and verified `--ghost-ship-demo port` (`ValErrors=0`, `ValWarnings=0`).
 ```
 
 ---
