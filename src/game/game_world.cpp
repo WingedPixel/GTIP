@@ -32,7 +32,7 @@ constexpr float kStoreInteractRadius = 5.5f;
 constexpr float kStoreAbortRadius = 7.2f;
 constexpr float kStoreCooldownSeconds = 90.0f;
 constexpr float kStoreAlarmSeconds = 45.0f;
-constexpr float kWorldOuterLimit = CityWorld::CITY_HALF_EXTENT + 260.0f;
+constexpr float kWorldOuterLimit = 1220.0f;
 
 struct WeaponSpec {
     const char* name;
@@ -222,6 +222,7 @@ struct WorldAuxState {
     std::string pirateChestPrompt;
     std::string volcanoGemPrompt;
     std::string pyramidPrompt;
+    std::string snowDiamondPrompt;
     float camShake = 0.0f;
     std::vector<ExplosionLight> explosionLights;
 
@@ -247,6 +248,7 @@ struct WorldAuxState {
         pirateChestPrompt.clear();
         volcanoGemPrompt.clear();
         pyramidPrompt.clear();
+        snowDiamondPrompt.clear();
         camShake = 0.0f;
         explosionLights.clear();
     }
@@ -980,6 +982,23 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
             m_pyramid.gemPos[gi]       = dp.gemPositions[gi];
             m_pyramid.gemName[gi]      = dp.gemNames[gi];
         }
+    }
+
+    // Initialize Eastern Snow & Ice Island Icy Cave Magic Diamond & Frozen Abominable Snow Monster!
+    m_snowBoss = SnowBossState{};
+    if (m_city && m_city->snowIsland().valid) {
+        const auto& si = m_city->snowIsland();
+        m_snowBoss.diamondActive = true;
+        m_snowBoss.diamondTaken  = false;
+        m_snowBoss.diamondPos    = si.diamondPos;
+        m_snowBoss.frozenInCave  = true;
+        m_snowBoss.pos           = si.frozenYetiPos;
+        m_snowBoss.prevPos       = si.frozenYetiPos;
+        m_snowBoss.yaw           = -HALF_PI; // Facing West (-X) out through the icy cave mouth!
+        m_snowBoss.prevYaw       = -HALF_PI;
+        m_snowBoss.scale         = 4.2f;
+        m_snowBoss.prevScale     = 4.2f;
+        m_snowBoss.targetScale   = 4.2f;
     }
 
     // Initialize camera facing skyline behind player
@@ -3389,6 +3408,7 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
     updateVolcanoAndEruptions(dt);
     updateVolcanoGemAndLavaMonster(dt, (casinoSessionActive || m_debugFlyMode || gfx.debugMenuOpen) ? InputState{} : input);
     updateDesertPyramidAndMummy(dt, (casinoSessionActive || m_debugFlyMode || gfx.debugMenuOpen) ? InputState{} : input);
+    updateSnowIslandAndYeti(dt, (casinoSessionActive || m_debugFlyMode || gfx.debugMenuOpen) ? InputState{} : input);
     updatePoliceSystem(dt);
     rebuildDynamicSpatialGrids();
     if (!casinoSessionActive && m_casinoActiveGame == 0 && m_activeRideType < 0) {
@@ -3753,6 +3773,8 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
             m_hud.interactPrompt = g_aux.volcanoGemPrompt;
         } else if (!g_aux.pyramidPrompt.empty()) {
             m_hud.interactPrompt = g_aux.pyramidPrompt;
+        } else if (!g_aux.snowDiamondPrompt.empty()) {
+            m_hud.interactPrompt = g_aux.snowDiamondPrompt;
         } else if (m_activeVehicleIdx < 0 && !g_aux.storeInteractPrompt.empty()) {
             m_hud.interactPrompt = g_aux.storeInteractPrompt;
         } else if (!g_aux.miniGameInteractPrompt.empty()) {
@@ -8333,6 +8355,10 @@ bool GameWorld::isCityAttackActive() const {
     for (const auto& sk : m_pyramid.skeletons) {
         if (sk.alive) return true;
     }
+    if (m_snowBoss.active && !m_snowBoss.defeated && m_snowBoss.phase != 3) return true;
+    for (const auto& sm : m_snowBoss.snowmen) {
+        if (sm.alive) return true;
+    }
     return false;
 }
 
@@ -8347,7 +8373,14 @@ bool GameWorld::getPoliceDefenseTarget(const Vec3& fromPos, bool preferWaterTarg
         outStandOffDist = preferWaterTarget ? 74.0f : 58.0f;
         return true;
     }
-    // Priority 2: Colossal Giant Lava Monster rampaging in the city
+    // Priority 2: Colossal Abominable Snow Monster & Giant Lava Monster rampaging in the city
+    if (m_snowBoss.active && !m_snowBoss.defeated && m_snowBoss.phase != 3) {
+        outMovePos = m_snowBoss.pos;
+        outAimPos = m_snowBoss.pos + Vec3{0.0f, m_snowBoss.scale * 1.15f, 0.0f};
+        outTargetKind = 4;
+        outStandOffDist = clampf(32.0f + m_snowBoss.scale * 1.25f, 36.0f, 82.0f);
+        return true;
+    }
     if (m_lavaBoss.active && !m_lavaBoss.defeated && m_lavaBoss.phase != 3) {
         outMovePos = m_lavaBoss.pos;
         outAimPos = m_lavaBoss.pos + Vec3{0.0f, 34.0f, 0.0f};
@@ -11848,6 +11881,62 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
                     hitNormal = -stepDir;
                 }
             }
+            bool hitSnowWeak = false;
+            {
+                float snt = 0.0f;
+                bool sWeak = false;
+                if (rayHitSnowMonster(proj.prevPos, stepDir, bestT, snt, sWeak)) {
+                    bestT = snt;
+                    hitKind = 15;
+                    hitSnowWeak = sWeak;
+                    hitNormal = -stepDir;
+                }
+            }
+            for (int smi = 0; smi < static_cast<int>(m_snowBoss.snowmen.size()); ++smi) {
+                const auto& sm = m_snowBoss.snowmen[static_cast<size_t>(smi)];
+                if (!sm.alive) continue;
+                float smt = 0.0f;
+                if (rayCylinderHit(proj.prevPos, stepDir, sm.pos, 0.72f * sm.scale, 2.05f * sm.scale, bestT, smt)) {
+                    bestT = smt;
+                    hitKind = 16;
+                    hitIdx = smi;
+                    hitNormal = -stepDir;
+                }
+            }
+
+            if (hitKind == 15) {
+                Vec3 hitPos = proj.prevPos + stepDir * bestT;
+                if (proj.fromPlayer) {
+                    const bool isExpl = (proj.kind >= 1 && proj.kind <= 6);
+                    const float critMul = hitSnowWeak ? 1.55f : 1.0f;
+                    // Flamethrower deals extra 1.85x fiery melt damage to the Snow Monster!
+                    const float yDmg = (proj.kind == 7)
+                        ? (proj.damage * 1.85f)
+                        : ((isExpl ? std::max(proj.damage * 2.4f, 480.0f) : std::max(proj.damage * 2.2f, 55.0f)) * critMul);
+                    damageSnowMonster(yDmg, hitPos, true);
+                    if (isExpl) spawnExplosion(hitPos, 1.25f, true);
+                } else {
+                    damageSnowMonster(5.0f, hitPos, false);
+                }
+                m_projectiles[i] = m_projectiles.back();
+                m_projectiles.pop_back();
+                continue;
+            }
+            if (hitKind == 16 && hitIdx >= 0 && hitIdx < static_cast<int>(m_snowBoss.snowmen.size())) {
+                Vec3 hitPos = proj.prevPos + stepDir * bestT;
+                if (proj.fromPlayer) {
+                    const bool isExpl = (proj.kind >= 1 && proj.kind <= 6);
+                    const float smDmg = (proj.kind == 7) ? (proj.damage * 1.95f)
+                                      : (isExpl ? std::max(proj.damage * 2.0f, 180.0f) : proj.damage * 1.25f);
+                    damageEvilSnowman(hitIdx, smDmg, hitPos, true);
+                    if (isExpl) spawnExplosion(hitPos, 0.95f, true);
+                } else {
+                    damageEvilSnowman(hitIdx, 3.5f, hitPos, false);
+                }
+                m_projectiles[i] = m_projectiles.back();
+                m_projectiles.pop_back();
+                continue;
+            }
 
             if (hitKind == 13) {
                 Vec3 hitPos = proj.prevPos + stepDir * bestT;
@@ -12338,6 +12427,17 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
                 0.22f,
                 1.0f
             );
+        } else if (proj.kind == 9) {
+            // Frost Snowball / Giant Glacier Boulder thrown by Abominable Snow Monster or Evil Snowman!
+            const bool giantBall = (proj.damage > 10.0f);
+            spawnParticle(
+                proj.pos,
+                Vec3{randRange(-1.8f, 1.8f), randRange(-0.5f, 1.8f), randRange(-1.8f, 1.8f)},
+                (rand01() < 0.65f) ? Vec4{0.92f, 0.97f, 1.00f, 0.94f} : Vec4{0.42f, 0.88f, 1.00f, 0.92f},
+                giantBall ? randRange(1.4f, 2.8f) : randRange(0.28f, 0.56f),
+                giantBall ? 0.35f : 0.18f,
+                0.0f
+            );
         } else if (proj.kind >= 1) {
             // Rocket / Tank Shell / Jet Missile glowing motor flame + billowing smoke contrail!
             spawnParticle(
@@ -12591,6 +12691,26 @@ void GameWorld::fireWeapon(bool fromPlayer, const Vec3& origin, const Vec3& dir,
                     hitIdx = ski;
                 }
             }
+            {
+                float snt = 0.0f;
+                bool sWeak = false;
+                if (rayHitSnowMonster(origin, dir, bestT, snt, sWeak)) {
+                    bestT = snt;
+                    hitNormal = normalize(-dir);
+                    hitKind = 13;
+                }
+            }
+            for (int smi = 0; smi < static_cast<int>(m_snowBoss.snowmen.size()); ++smi) {
+                const auto& sm = m_snowBoss.snowmen[static_cast<size_t>(smi)];
+                if (!sm.alive) continue;
+                float smt = 0.0f;
+                if (rayCylinderHit(origin, dir, sm.pos, 0.76f * sm.scale, 2.05f * sm.scale, bestT, smt)) {
+                    bestT = smt;
+                    hitNormal = normalize(-dir);
+                    hitKind = 14;
+                    hitIdx = smi;
+                }
+            }
         }
 
         const Vec3 hitPos = origin + dir * bestT;
@@ -12613,6 +12733,10 @@ void GameWorld::fireWeapon(bool fromPlayer, const Vec3& origin, const Vec3& dir,
             damageMummy(spec.damage * 2.4f, hitPos, true);
         } else if (hitKind == 12 && hitIdx >= 0 && hitIdx < static_cast<int>(m_pyramid.skeletons.size())) {
             damageSkeleton(hitIdx, spec.damage * 1.5f, hitPos, true);
+        } else if (hitKind == 13) {
+            damageSnowMonster(spec.damage * 3.4f, hitPos, true);
+        } else if (hitKind == 14 && hitIdx >= 0 && hitIdx < static_cast<int>(m_snowBoss.snowmen.size())) {
+            damageEvilSnowman(hitIdx, spec.damage * 1.6f, hitPos, true);
         } else if (hitKind == 2 && hitIdx >= 0 && hitIdx < static_cast<int>(m_vehicles.size())) {
             Vehicle& v = m_vehicles[static_cast<size_t>(hitIdx)];
             v.health -= spec.damage * 1.15f;
@@ -13706,6 +13830,26 @@ void GameWorld::spawnExplosion(const Vec3& pos, float scale, bool fromPlayer) {
             if (dS < 12.0f * scale) {
                 const float falloff = clampf(1.0f - dS / (12.0f * scale), 0.25f, 1.0f);
                 damageSkeleton(ski, 175.0f * scale * falloff, sk.pos + Vec3{0.0f, 1.1f, 0.0f}, true);
+            }
+        }
+    }
+    // Splash damage against the Colossal Abominable Snow Monster & Evil Snowmen!
+    if (fromPlayer && m_snowBoss.active && !m_snowBoss.defeated && m_snowBoss.phase != 3) {
+        const float ys = m_snowBoss.scale;
+        const float dY = distanceXZ(pos, m_snowBoss.pos);
+        if (dY < (14.0f + ys * 1.35f) * clampf(scale, 0.8f, 1.8f) &&
+            pos.y >= m_snowBoss.pos.y - 10.0f && pos.y <= m_snowBoss.pos.y + ys * 2.2f + 10.0f) {
+            damageSnowMonster(380.0f * scale, pos, true);
+        }
+    }
+    if (fromPlayer && !m_snowBoss.snowmen.empty()) {
+        for (int smi = 0; smi < static_cast<int>(m_snowBoss.snowmen.size()); ++smi) {
+            const auto& sm = m_snowBoss.snowmen[static_cast<size_t>(smi)];
+            if (!sm.alive) continue;
+            const float dS = distance(sm.pos, pos);
+            if (dS < 13.0f * scale) {
+                const float falloff = clampf(1.0f - dS / (13.0f * scale), 0.25f, 1.0f);
+                damageEvilSnowman(smi, 185.0f * scale * falloff, sm.pos + Vec3{0.0f, 1.1f, 0.0f}, true);
             }
         }
     }
@@ -16740,6 +16884,502 @@ void GameWorld::updateDesertPyramidAndMummy(float dt, const InputState& input) {
 }
 
 // ============================================================================
+// Eastern Snow & Ice Island: Large Icy Cave Magic Diamond, Colossal 85m
+// Shrinking Abominable Snow Monster (Largest Monster!) & Evil Snowmen!
+// ============================================================================
+void GameWorld::triggerSnowDemo(const std::string& mode) {
+    if (!m_city || !m_city->snowIsland().valid) return;
+    const auto& si = m_city->snowIsland();
+    if (mode == "cave") {
+        // Place player right outside the Large Icy Cave mouth looking straight at the Magic Diamond & Frozen Yeti!
+        m_playerPos = si.caveMouthPos + Vec3{-16.0f, 0.0f, 0.0f};
+        m_playerPos.y = std::max(si.floorY, m_city->getGroundHeight(m_playerPos.x, m_playerPos.z));
+        m_playerPrevPos = m_playerPos;
+        m_playerYaw = HALF_PI;
+        m_playerPrevYaw = m_playerYaw;
+    } else if (mode == "city") {
+        awakenSnowMonster(true);
+        // Simulate a couple player hits so Evil Snowmen are also visibly swarming around the 85m Snow Monster!
+        damageSnowMonster(1800.0f, m_snowBoss.pos + Vec3{6.0f, 32.0f, 10.0f}, true);
+        spawnEvilSnowmen(m_snowBoss.pos + Vec3{0.0f, 4.0f, 22.0f}, 5);
+    }
+}
+
+void GameWorld::awakenSnowMonster(bool instantCityRampage) {
+    if (!m_city || !m_city->snowIsland().valid) return;
+    if (m_snowBoss.active && !m_snowBoss.defeated) return;
+    const auto& si = m_city->snowIsland();
+
+    m_snowBoss.diamondActive = false;
+    m_snowBoss.diamondTaken  = true;
+    m_snowBoss.frozenInCave  = false;
+    m_snowBoss.active        = true;
+    m_snowBoss.defeated      = false;
+    m_snowBoss.health        = m_snowBoss.maxHealth;
+    m_snowBoss.damageFlash   = 0.0f;
+    m_snowBoss.phaseTimer    = 0.0f;
+    m_snowBoss.throwCooldown = 3.2f;
+    m_snowBoss.meleeCooldown = 0.0f;
+    m_snowBoss.snowmanSpawnCooldown = 0.0f;
+    m_snowBoss.collapseProgress = 0.0f;
+    m_snowBoss.targetBldgIdx = -1;
+    m_snowBoss.buildingsSmashed = 0;
+    m_snowBoss.snowmen.clear();
+
+    if (instantCityRampage) {
+        const float yx = 36.0f, yz = 22.0f;
+        const float yy = std::max(CityWorld::GROUND_LEVEL, m_city->getGroundHeight(yx, yz));
+        m_snowBoss.pos         = {yx, yy, yz};
+        m_snowBoss.prevPos     = m_snowBoss.pos;
+        m_snowBoss.yaw         = -HALF_PI;
+        m_snowBoss.prevYaw     = -HALF_PI;
+        m_snowBoss.scale       = 46.0f; // 46.0x * 1.85m = 85.1m TALL — LARGEST MONSTER IN GTIP!
+        m_snowBoss.prevScale   = 46.0f;
+        m_snowBoss.targetScale = 46.0f;
+        m_snowBoss.phase       = 2;
+    } else {
+        m_snowBoss.pos         = si.frozenYetiPos;
+        m_snowBoss.prevPos     = si.frozenYetiPos;
+        m_snowBoss.yaw         = -HALF_PI; // Bursting West (-X) out of the Ice Cave straight toward Downtown!
+        m_snowBoss.prevYaw     = -HALF_PI;
+        m_snowBoss.scale       = 4.2f;
+        m_snowBoss.prevScale   = 4.2f;
+        m_snowBoss.targetScale = 46.0f; // Grows enormously into an 85.1m colossal snow titan!
+        m_snowBoss.phase       = 1;
+    }
+
+    m_playerCash += 15000;
+    m_hud.score  += 3500;
+    g_aux.camShake = 2.0f;
+    m_hud.statusBanner = "YOU TOOK THE MAGIC DIAMOND! (+$15,000)  THE ABOMINABLE SNOW MONSTER AWAKENS & GROWS TO COLOSSAL SIZE!!";
+    m_bannerTimer = 7.8f;
+    if (m_audio) {
+        m_audio->playThunder(1.50f);
+        m_audio->playCasinoWin(si.diamondPos);
+        m_audio->playBuildingCollapse(si.frozenYetiPos, true);
+    }
+    // Massive glacial ice prison shatter burst!
+    for (int k = 0; k < 36; ++k) {
+        spawnParticle(si.frozenYetiPos + Vec3{randRange(-5.0f, 5.0f), randRange(0.8f, 9.0f), randRange(-5.0f, 5.0f)},
+                      {randRange(-12.0f, 12.0f), randRange(4.0f, 16.0f), randRange(-12.0f, 12.0f)},
+                      (k & 1) ? Vec4{0.86f, 0.96f, 1.00f, 0.98f} : Vec4{0.34f, 0.90f, 1.00f, 0.98f},
+                      randRange(0.65f, 1.85f), randRange(0.75f, 1.65f), (k & 1) ? 0.0f : 1.0f);
+    }
+}
+
+bool GameWorld::rayHitSnowMonster(const Vec3& orig, const Vec3& dir, float maxDist, float& outT, bool& outWeakspot) const {
+    if (!m_snowBoss.active || m_snowBoss.defeated || m_snowBoss.phase == 3) return false;
+    const float sc = m_snowBoss.scale;
+    const Vec3 centers[3] = {
+        m_snowBoss.pos + Vec3{0.0f, 1.72f * sc, 0.0f}, // Horned Snow Monster Head (1.55x crit!)
+        m_snowBoss.pos + Vec3{0.0f, 1.22f * sc, 0.0f}, // Massive Shaggy Chest & Shoulders
+        m_snowBoss.pos + Vec3{0.0f, 0.56f * sc, 0.0f}, // Colossal Yeti Legs & Waist
+    };
+    const float radii[3] = {0.36f * sc, 0.58f * sc, 0.52f * sc};
+    bool hit = false;
+    float bestT = maxDist;
+    bool bestWeak = false;
+    for (int i = 0; i < 3; ++i) {
+        float t = 0.0f;
+        if (raySphereHit(orig, dir, centers[i], radii[i], bestT, t)) {
+            bestT = t;
+            bestWeak = (i == 0);
+            hit = true;
+        }
+    }
+    if (hit) {
+        outT = bestT;
+        outWeakspot = bestWeak;
+    }
+    return hit;
+}
+
+void GameWorld::spawnEvilSnowmen(const Vec3& spawnOrigin, int count) {
+    if (!m_city) return;
+    int aliveCnt = 0;
+    for (const auto& sm : m_snowBoss.snowmen) {
+        if (sm.alive) ++aliveCnt;
+    }
+    for (int s = 0; s < count && aliveCnt < 18; ++s) {
+        const float ang = randRange(0.0f, TWO_PI);
+        const float rad = randRange(6.0f, 18.0f);
+        Vec2 sxz{spawnOrigin.x + std::cos(ang) * rad, spawnOrigin.z + std::sin(ang) * rad};
+        if (m_city->isWater(sxz.x, sxz.y)) {
+            // Spawn near the player on dry ground if the giant Yeti was wading across the strait!
+            sxz = {m_playerPos.x + std::cos(ang) * 14.0f, m_playerPos.z + std::sin(ang) * 14.0f};
+            if (m_city->isWater(sxz.x, sxz.y)) continue;
+        }
+        float sy = std::max(0.25f, m_city->getGroundHeight(sxz.x, sxz.y));
+        m_city->resolveCircleCollision(sxz, 0.60f, sy, 2.0f);
+
+        EvilSnowman sm{};
+        sm.id = g_aux.nextEntityId++;
+        sm.pos = {sxz.x, std::max(0.25f, m_city->getGroundHeight(sxz.x, sxz.y)), sxz.y};
+        sm.prevPos = sm.pos;
+        sm.yaw = yawFromDirXZ(m_playerPos.x - sm.pos.x, m_playerPos.z - sm.pos.z);
+        sm.prevYaw = sm.yaw;
+        sm.scale = randRange(1.02f, 1.24f);
+        sm.health = 85.0f;
+        sm.throwCooldown = randRange(1.4f, 2.8f);
+        sm.meleeCooldown = 0.6f;
+        sm.alive = true;
+
+        bool reused = false;
+        for (auto& existing : m_snowBoss.snowmen) {
+            if (!existing.alive) {
+                existing = sm;
+                reused = true;
+                break;
+            }
+        }
+        if (!reused) m_snowBoss.snowmen.push_back(sm);
+        ++aliveCnt;
+
+        for (int k = 0; k < 10; ++k) {
+            spawnParticle(sm.pos + Vec3{randRange(-0.7f, 0.7f), randRange(0.2f, 1.8f), randRange(-0.7f, 0.7f)},
+                          {randRange(-3.5f, 3.5f), randRange(2.0f, 6.5f), randRange(-3.5f, 3.5f)},
+                          (k & 1) ? Vec4{0.94f, 0.98f, 1.00f, 0.96f} : Vec4{0.38f, 0.88f, 1.00f, 0.94f},
+                          randRange(0.26f, 0.62f), randRange(0.45f, 0.95f), 0.0f);
+        }
+    }
+}
+
+void GameWorld::damageSnowMonster(float dmg, const Vec3& hitPos, bool fromPlayer) {
+    if (!m_snowBoss.active || m_snowBoss.defeated || m_snowBoss.phase == 3) return;
+    const float prevFlash = m_snowBoss.damageFlash;
+    m_snowBoss.health = std::max(0.0f, m_snowBoss.health - dmg);
+    m_snowBoss.damageFlash = fromPlayer ? 1.0f : std::max(m_snowBoss.damageFlash, 0.22f);
+
+    if (fromPlayer) {
+        m_hud.hitMarkerTimer = 0.22f;
+        if (m_audio && prevFlash < 0.70f) m_audio->playImpact(0.92f, hitPos, true);
+
+        // Core Mechanic #1: When hit, the Abominable Snow Monster SHRINKS A BIT (from 46x = 85.1m down to 7.5x = 13.9m)!
+        if (m_snowBoss.phase == 2 && m_snowBoss.health > 0.0f) {
+            const float hpFrac = clampf(m_snowBoss.health / std::max(1.0f, m_snowBoss.maxHealth), 0.0f, 1.0f);
+            const float hpMappedScale = lerpf(7.5f, 46.0f, hpFrac);
+            const float hitShrink = clampf(0.24f + dmg * 0.0018f, 0.22f, 1.15f);
+            m_snowBoss.targetScale = std::max(7.5f, std::min(m_snowBoss.targetScale - hitShrink, hpMappedScale + 1.5f));
+        }
+
+        // Core Mechanic #2: When hit, the Abominable Snow Monster SPAWNS EVIL SNOWMEN!
+        if (m_snowBoss.health > 0.0f && m_snowBoss.snowmanSpawnCooldown <= 0.0f) {
+            m_snowBoss.snowmanSpawnCooldown = 0.90f;
+            const int cnt = (dmg >= 280.0f) ? 2 : 1;
+            spawnEvilSnowmen(Vec3{hitPos.x, m_snowBoss.pos.y, hitPos.z}, cnt);
+        }
+    }
+
+    const int sparkCnt = fromPlayer ? 9 : 2;
+    for (int k = 0; k < sparkCnt; ++k) {
+        spawnParticle(hitPos, {randRange(-10.0f, 10.0f), randRange(2.5f, 12.0f), randRange(-10.0f, 10.0f)},
+                      (k < 4) ? Vec4{0.94f, 0.98f, 1.00f, 0.98f} : Vec4{0.36f, 0.90f, 1.00f, 0.98f},
+                      fromPlayer ? randRange(0.65f, 1.60f) : randRange(0.32f, 0.72f),
+                      fromPlayer ? randRange(0.38f, 0.80f) : 0.25f, (k & 1) ? 0.0f : 1.0f);
+    }
+
+    if (m_snowBoss.health <= 0.0f) {
+        m_snowBoss.phase = 3;
+        m_snowBoss.collapseProgress = 0.0f;
+        m_playerCash += 60000;
+        m_hud.score  += 30000;
+        g_aux.camShake = 2.0f;
+        m_hud.statusBanner = "ABOMINABLE SNOW MONSTER MELTED & DEFEATED!!  +$60,000 BOUNTY  +30,000 PTS!";
+        m_bannerTimer = 8.0f;
+        if (m_audio) {
+            m_audio->playBuildingCollapse(m_snowBoss.pos, true);
+            m_audio->playThunder(1.45f);
+        }
+        spawnExplosion(m_snowBoss.pos + Vec3{0.0f, m_snowBoss.scale * 1.1f, 0.0f}, 2.4f, false);
+        for (auto& sm : m_snowBoss.snowmen) sm.alive = false;
+    }
+}
+
+void GameWorld::damageEvilSnowman(int idx, float dmg, const Vec3& hitPos, bool fromPlayer) {
+    if (idx < 0 || idx >= static_cast<int>(m_snowBoss.snowmen.size())) return;
+    auto& sm = m_snowBoss.snowmen[static_cast<size_t>(idx)];
+    if (!sm.alive) return;
+    sm.health -= dmg;
+    sm.damageFlash = fromPlayer ? 1.0f : std::max(sm.damageFlash, 0.25f);
+    if (fromPlayer) m_hud.hitMarkerTimer = 0.16f;
+    const int sp = fromPlayer ? 6 : 2;
+    for (int k = 0; k < sp; ++k) {
+        spawnParticle(hitPos, {randRange(-4.5f, 4.5f), randRange(1.5f, 6.0f), randRange(-4.5f, 4.5f)},
+                      (k & 1) ? Vec4{0.96f, 0.99f, 1.00f, 0.96f} : Vec4{0.42f, 0.90f, 1.00f, 0.94f},
+                      randRange(0.18f, 0.42f), randRange(0.32f, 0.65f), 0.0f);
+    }
+    if (sm.health <= 0.0f) {
+        sm.alive = false;
+        if (fromPlayer) {
+            m_playerCash += 250;
+            m_hud.score  += 300;
+            if (m_audio) m_audio->playImpact(0.70f, hitPos, true);
+        }
+        for (int k = 0; k < 16; ++k) {
+            spawnParticle(sm.pos + Vec3{randRange(-0.5f, 0.5f), randRange(0.3f, 1.8f), randRange(-0.5f, 0.5f)},
+                          {randRange(-5.5f, 5.5f), randRange(2.5f, 8.5f), randRange(-5.5f, 5.5f)},
+                          (k == 0) ? Vec4{1.00f, 0.48f, 0.06f, 1.0f} : Vec4{0.95f, 0.98f, 1.00f, 0.96f},
+                          randRange(0.22f, 0.50f), randRange(0.42f, 0.90f), 0.0f);
+        }
+    }
+}
+
+void GameWorld::updateSnowIslandAndYeti(float dt, const InputState& input) {
+    g_aux.snowDiamondPrompt.clear();
+    if (!m_city || !m_city->snowIsland().valid) return;
+    const auto& si = m_city->snowIsland();
+
+    // 1. Magic Diamond inside the Large Icy Cave!
+    if (m_snowBoss.diamondActive) {
+        m_snowBoss.prevDiamondSpin = m_snowBoss.diamondSpin;
+        m_snowBoss.diamondSpin = wrapAngle(m_snowBoss.diamondSpin + dt * 2.0f);
+        const float dDiam = distance(m_playerPos, m_snowBoss.diamondPos);
+        if (dDiam < 60.0f && rand01() < dt * 10.0f) {
+            spawnParticle(m_snowBoss.diamondPos + Vec3{randRange(-0.7f, 0.7f), randRange(0.5f, 2.1f), randRange(-0.7f, 0.7f)},
+                          {randRange(-0.4f, 0.4f), randRange(0.8f, 2.4f), randRange(-0.4f, 0.4f)},
+                          (rand01() < 0.55f) ? Vec4{9.5f, 10.0f, 11.5f, 0.98f} : Vec4{3.2f, 9.2f, 11.5f, 0.96f},
+                          randRange(0.12f, 0.28f), randRange(0.55f, 1.20f), 1.0f);
+        }
+        if (dDiam < 6.8f) {
+            g_aux.snowDiamondPrompt = "PRESS [E] TO TAKE THE MAGIC DIAMOND";
+            if (input.wasPressed('E')) {
+                awakenSnowMonster(false);
+            }
+        }
+    }
+
+    // Ambient falling frost crystals inside & around the Eastern Snow Island
+    if (distanceXZ(si.islandCenter, m_camera.position) < 260.0f && rand01() < dt * 14.0f) {
+        spawnParticle(m_camera.position + Vec3{randRange(-32.0f, 32.0f), randRange(6.0f, 22.0f), randRange(-32.0f, 32.0f)},
+                      {randRange(-1.5f, 1.5f), randRange(-2.6f, -1.2f), randRange(-1.5f, 1.5f)},
+                      {0.92f, 0.97f, 1.00f, 0.78f}, randRange(0.16f, 0.34f), randRange(2.0f, 3.8f), 0.0f);
+    }
+
+    m_hud.hasIceDiamond = m_snowBoss.diamondTaken;
+    if (!m_snowBoss.active || m_snowBoss.defeated) {
+        m_hud.snowBossActive = false;
+        m_hud.evilSnowmanCount = 0;
+        return;
+    }
+
+    // 2. Colossal Shrinking Abominable Snow Monster AI!
+    auto& sb = m_snowBoss;
+    sb.prevPos       = sb.pos;
+    sb.prevYaw       = sb.yaw;
+    sb.prevPitch     = sb.pitch;
+    sb.prevWalkPhase = sb.walkPhase;
+    sb.prevStrideAmp = sb.strideAmp;
+    sb.prevScale     = sb.scale;
+    if (sb.damageFlash > 0.0f) sb.damageFlash = std::max(0.0f, sb.damageFlash - dt * 2.8f);
+    if (sb.snowmanSpawnCooldown > 0.0f) sb.snowmanSpawnCooldown = std::max(0.0f, sb.snowmanSpawnCooldown - dt);
+    if (sb.throwCooldown > 0.0f) sb.throwCooldown -= dt;
+    if (sb.meleeCooldown > 0.0f) sb.meleeCooldown -= dt;
+
+    // Smooth scale animation (grows hugely in Phase 1 -> shrinks bit-by-bit as player hits it in Phase 2!)
+    sb.scale = lerpf(sb.scale, sb.targetScale, clampf(dt * (sb.phase == 1 ? 1.15f : 3.6f), 0.0f, 1.0f));
+
+    if (sb.phase == 1) {
+        sb.phaseTimer += dt;
+        // Stride West out of the Icy Cave while swelling to 85.1m tall!
+        sb.pos.x -= dt * 11.5f;
+        sb.pos.y = std::max(0.5f, m_city->getGroundHeight(sb.pos.x, sb.pos.z));
+        sb.yaw = -HALF_PI;
+        sb.strideAmp = 0.85f;
+        sb.walkPhase += dt * 2.8f;
+        if (rand01() < dt * 22.0f) {
+            spawnParticle(sb.pos + Vec3{randRange(-sb.scale * 0.4f, sb.scale * 0.4f), randRange(2.0f, sb.scale * 1.5f), randRange(-sb.scale * 0.4f, sb.scale * 0.4f)},
+                          {randRange(-6.0f, 6.0f), randRange(3.0f, 11.0f), randRange(-6.0f, 6.0f)},
+                          {0.82f, 0.96f, 1.00f, 0.86f}, randRange(1.2f, 3.6f), 1.1f, 0.0f);
+        }
+        if (sb.phaseTimer >= 4.2f) {
+            sb.phase = 2;
+            sb.scale = sb.targetScale;
+            sb.prevScale = sb.scale;
+            m_hud.statusBanner = "THE 85M ABOMINABLE SNOW MONSTER IS ATTACKING THE CITY!! HIT IT TO SHRINK IT!";
+            m_bannerTimer = 6.5f;
+        }
+    } else if (sb.phase == 3) {
+        sb.collapseProgress = std::min(1.0f, sb.collapseProgress + dt / 5.2f);
+        sb.pitch = sb.collapseProgress * 1.48f;
+        sb.pos.y -= dt * 2.4f;
+        if (rand01() < dt * 16.0f) {
+            spawnParticle(sb.pos + Vec3{randRange(-12.0f, 12.0f), randRange(2.0f, 22.0f), randRange(-12.0f, 12.0f)},
+                          {randRange(-6.0f, 6.0f), randRange(4.0f, 12.0f), randRange(-6.0f, 6.0f)},
+                          {0.86f, 0.96f, 1.00f, 0.90f}, randRange(1.6f, 4.2f), 1.2f, 0.0f);
+        }
+        if (sb.collapseProgress >= 1.0f) {
+            sb.defeated = true;
+            sb.active = false;
+        }
+    } else {
+        // Phase 2: Colossal Snow Monster marches from the Eastern Snow Island straight into Downtown!
+        auto& bldgs = m_city->destructibleBuildings();
+        if (sb.targetBldgIdx < 0 || sb.targetBldgIdx >= static_cast<int>(bldgs.size()) || bldgs[static_cast<size_t>(sb.targetBldgIdx)].state != 0) {
+            sb.targetBldgIdx = -1;
+            float bestD = 1e30f;
+            for (int bi = 0; bi < static_cast<int>(bldgs.size()); ++bi) {
+                const auto& db = bldgs[static_cast<size_t>(bi)];
+                if (db.state != 0) continue;
+                const float d = distanceXZ(sb.pos, db.center);
+                if (d < bestD && std::abs(db.center.x) < 260.0f && std::abs(db.center.z) < 260.0f) {
+                    bestD = d;
+                    sb.targetBldgIdx = bi;
+                    sb.targetPos = db.center;
+                }
+            }
+            if (sb.targetBldgIdx < 0) sb.targetPos = {0.0f, CityWorld::GROUND_LEVEL, 0.0f};
+        }
+
+        const Vec2 toGoal{sb.targetPos.x - sb.pos.x, sb.targetPos.z - sb.pos.z};
+        const float goalDist = toGoal.length();
+        if (goalDist > 4.0f) {
+            sb.yaw = approachAngle(sb.yaw, yawFromDirXZ(toGoal.x, toGoal.y), dt * 0.95f);
+        }
+        const Vec3 fwd = forwardFromYaw(sb.yaw);
+        const float marchSpd = (sb.pos.x > 420.0f) ? 28.0f : clampf(9.5f + sb.scale * 0.16f, 10.5f, 16.5f);
+        sb.pos.x += fwd.x * marchSpd * dt;
+        sb.pos.z += fwd.z * marchSpd * dt;
+
+        const bool inWater = m_city->isWater(sb.pos.x, sb.pos.z);
+        const float gh = m_city->getGroundHeight(sb.pos.x, sb.pos.z);
+        const float tgtY = inWater ? std::max(-4.5f, gh) : std::max(CityWorld::GROUND_LEVEL, gh);
+        sb.pos.y = lerpf(sb.pos.y, tgtY, clampf(dt * 4.5f, 0.0f, 1.0f));
+        sb.strideAmp = 1.05f;
+        const float prevStep = std::floor(sb.walkPhase / PI);
+        sb.walkPhase += dt * (2.65f / std::max(1.0f, std::sqrt(sb.scale / 22.0f)));
+        if (std::floor(sb.walkPhase / PI) > prevStep) {
+            const float dCam = distanceXZ(sb.pos, m_camera.position);
+            if (dCam < 380.0f) {
+                g_aux.camShake = std::max(g_aux.camShake, clampf(1.25f - dCam / 360.0f, 0.18f, 1.05f));
+                if (m_audio) m_audio->playImpact(1.25f, sb.pos, true);
+            }
+            const float stompR = 6.0f + sb.scale * 0.55f;
+            smashPropsAlongMotion(sb.pos, fwd * 18.0f, stompR, true, false);
+            for (int k = 0; k < 10; ++k) {
+                const float a = (TWO_PI * float(k)) / 10.0f;
+                spawnParticle(sb.pos + Vec3{std::cos(a) * stompR * 0.45f, 1.6f, std::sin(a) * stompR * 0.45f},
+                              {std::cos(a) * 10.0f, randRange(2.5f, 7.5f), std::sin(a) * 10.0f},
+                              {0.88f, 0.96f, 1.00f, 0.78f}, randRange(1.2f, 2.8f), 0.95f, 0.0f);
+            }
+        }
+
+        // Smash target skyscraper once within scaled reach!
+        if (sb.targetBldgIdx >= 0 && goalDist < (12.0f + sb.scale * 0.85f)) {
+            auto& db = bldgs[static_cast<size_t>(sb.targetBldgIdx)];
+            if (db.state == 0) {
+                db.health = 0.0f;
+                db.state = 1;
+                db.collapseTiltYaw = sb.yaw;
+                ++sb.buildingsSmashed;
+                ++m_buildingsDestroyed;
+                if (m_audio) m_audio->playBuildingCollapse(db.center, true);
+                spawnBuildingRubble(db.center, db.scale, 18, false);
+            }
+            sb.targetBldgIdx = -1;
+        }
+
+        // Moderate-Damage Giant Frost Snowball Boulder Throw toward Player!
+        const float distPlayer = distanceXZ(sb.pos, m_playerPos);
+        if (!m_debugFlyMode && distPlayer < 290.0f && sb.throwCooldown <= 0.0f) {
+            sb.throwCooldown = randRange(3.2f, 4.6f);
+            const Vec3 handPos = sb.pos + fwd * (0.40f * sb.scale) + Vec3{0.0f, 1.32f * sb.scale, 0.0f};
+            const Vec3 aimDir = normalize((m_playerPos + Vec3{randRange(-3.5f, 3.5f), 1.2f, randRange(-3.5f, 3.5f)}) - handPos);
+            Projectile ball{};
+            ball.pos         = handPos;
+            ball.prevPos     = handPos;
+            ball.vel         = aimDir * 58.0f;
+            ball.life        = 5.2f;
+            ball.damage      = 14.0f; // Moderate damage as requested!
+            ball.blastRadius = 0.0f;
+            ball.kind        = 9; // Giant Frost Snowball Boulder!
+            ball.fromPlayer  = false;
+            ball.fromPolice  = false;
+            m_projectiles.push_back(ball);
+            if (m_audio && distPlayer < 320.0f) m_audio->playImpact(0.95f, handPos, true);
+        }
+
+        // Moderate-Damage Close Frost Stomp!
+        if (!m_debugFlyMode && distPlayer < (5.5f + sb.scale * 0.65f) && sb.meleeCooldown <= 0.0f) {
+            sb.meleeCooldown = 1.85f;
+            m_hud.health = std::max(0.0f, m_hud.health - 13.0f);
+            m_hud.damageFlashTimer = 0.35f;
+            g_aux.camShake = std::max(g_aux.camShake, 0.85f);
+            if (m_audio) m_audio->playImpact(1.0f, m_playerPos, true);
+        }
+    }
+
+    // 3. Update Spawned Evil Snowmen!
+    int aliveSnowmen = 0;
+    for (auto& sm : sb.snowmen) {
+        if (!sm.alive) continue;
+        ++aliveSnowmen;
+        sm.prevPos       = sm.pos;
+        sm.prevYaw       = sm.yaw;
+        sm.prevWalkPhase = sm.walkPhase;
+        sm.prevStrideAmp = sm.strideAmp;
+        if (sm.damageFlash > 0.0f) sm.damageFlash = std::max(0.0f, sm.damageFlash - dt * 4.0f);
+        if (sm.throwCooldown > 0.0f) sm.throwCooldown -= dt;
+        if (sm.meleeCooldown > 0.0f) sm.meleeCooldown -= dt;
+
+        const float distP = distanceXZ(sm.pos, m_playerPos);
+        const Vec2 toP{m_playerPos.x - sm.pos.x, m_playerPos.z - sm.pos.z};
+        if (distP > 1.0f) sm.yaw = approachAngle(sm.yaw, yawFromDirXZ(toP.x, toP.y), dt * 6.0f);
+        const Vec3 fwd = forwardFromYaw(sm.yaw);
+        if (distP > 3.2f && distP < 280.0f) {
+            Vec2 nextXZ{sm.pos.x + fwd.x * 4.8f * dt, sm.pos.z + fwd.z * 4.8f * dt};
+            if (!m_city->isWater(nextXZ.x, nextXZ.y)) {
+                float sy = std::max(0.20f, m_city->getGroundHeight(nextXZ.x, nextXZ.y));
+                m_city->resolveCircleCollision(nextXZ, 0.52f, sy, 2.0f);
+                sm.pos.x = nextXZ.x;
+                sm.pos.z = nextXZ.y;
+                sm.pos.y = std::max(0.20f, m_city->getGroundHeight(nextXZ.x, nextXZ.y));
+                sm.strideAmp = lerpf(sm.strideAmp, 1.05f, clampf(dt * 8.0f, 0.0f, 1.0f));
+                sm.walkPhase += dt * 7.2f;
+                if (sm.walkPhase > TWO_PI * 100.0f) sm.walkPhase -= TWO_PI * 100.0f;
+            }
+        } else {
+            sm.strideAmp = lerpf(sm.strideAmp, 0.15f, clampf(dt * 8.0f, 0.0f, 1.0f));
+        }
+
+        // Evil Snowman throws frosty snowballs at mid-range or slashes up close!
+        if (!m_debugFlyMode && distP <= 2.8f && sm.meleeCooldown <= 0.0f) {
+            sm.meleeCooldown = 1.35f;
+            m_hud.health = std::max(0.0f, m_hud.health - 7.0f);
+            m_hud.damageFlashTimer = 0.22f;
+            if (m_audio) m_audio->playImpact(0.60f, m_playerPos, true);
+        } else if (!m_debugFlyMode && distP > 6.0f && distP < 48.0f && sm.throwCooldown <= 0.0f) {
+            sm.throwCooldown = randRange(2.4f, 3.8f);
+            const Vec3 hand = sm.pos + Vec3{0.0f, 1.45f * sm.scale, 0.0f};
+            const Vec3 aim = normalize((m_playerPos + Vec3{randRange(-0.8f, 0.8f), 1.0f, randRange(-0.8f, 0.8f)}) - hand);
+            Projectile sbBall{};
+            sbBall.pos = hand;
+            sbBall.prevPos = hand;
+            sbBall.vel = aim * 44.0f;
+            sbBall.life = 1.8f;
+            sbBall.damage = 6.0f;
+            sbBall.kind = 9;
+            sbBall.fromPlayer = false;
+            sbBall.fromPolice = false;
+            m_projectiles.push_back(sbBall);
+        }
+    }
+
+    // Sync Abominable Snow Monster Boss Bar HUD!
+    m_hud.snowBossActive    = sb.active && !sb.defeated;
+    m_hud.snowBossHealth    = sb.health;
+    m_hud.snowBossMaxHealth = sb.maxHealth;
+    m_hud.snowBossHeightM   = sb.scale * 1.85f;
+    m_hud.evilSnowmanCount  = aliveSnowmen;
+    if (sb.phase == 1) {
+        m_hud.snowBossStatusText = "ABOMINABLE SNOW MONSTER  -  AWAKENING & GROWING GIANT!!";
+    } else if (sb.phase == 3) {
+        m_hud.snowBossStatusText = "ABOMINABLE SNOW MONSTER  -  MELTING AWAY!";
+    } else {
+        m_hud.snowBossStatusText = "ABOMINABLE SNOW MONSTER  -  HIT IT TO SHRINK IT! (" + std::to_string(sb.buildingsSmashed) + " SMASHED)";
+    }
+}
+
+// ============================================================================
 // GameWorld::appendCharacterInstances (Modular 4-part GPU-Skinned Humanoid + Ragdoll!)
 // ============================================================================
 void GameWorld::appendCharacterInstances(
@@ -18043,6 +18683,96 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         m_dynamicInstances.push_back(si);
     }
 
+    // ---- 3b9. Eastern Snow & Ice Island: Magic Diamond, Frozen/Awakened 85m Abominable Snow Monster & Evil Snowmen! ----
+    if (m_city && m_city->snowIsland().valid) {
+        const auto& si = m_city->snowIsland();
+        m_hud.blips.push_back({si.caveCenter.x, si.caveCenter.z, 46u});
+
+        if (m_snowBoss.diamondActive) {
+            m_hud.blips.push_back({m_snowBoss.diamondPos.x, m_snowBoss.diamondPos.z, 47u});
+            if (distanceSqXZ(m_snowBoss.diamondPos, m_camera.position) < 320.0f * 320.0f) {
+                const float hoverY     = 0.24f * std::sin(m_snowBoss.diamondSpin * 1.4f);
+                const float prevHoverY = 0.24f * std::sin(m_snowBoss.prevDiamondSpin * 1.4f);
+                const float dPulse     = 0.84f + 0.16f * std::sin(m_snowBoss.diamondSpin * 2.5f);
+                RenderInstance di{};
+                di.mesh = MeshID::IceMagicDiamond;
+                di.model     = Mat4::trs(m_snowBoss.diamondPos + Vec3{0.0f, hoverY, 0.0f},     m_snowBoss.diamondSpin,     0.0f, 0.0f, {1.25f, 1.25f, 1.25f});
+                di.prevModel = Mat4::trs(m_snowBoss.diamondPos + Vec3{0.0f, prevHoverY, 0.0f}, m_snowBoss.prevDiamondSpin, 0.0f, 0.0f, {1.25f, 1.25f, 1.25f});
+                di.albedoTint = {0.82f, 0.96f, 1.00f, -1.0f};
+                di.pbrParams  = {0.08f, 0.25f, 7.2f * dPulse, static_cast<float>(MaterialType::EmissiveNeon)};
+                di.castShadow = false;
+                m_dynamicInstances.push_back(di);
+            }
+        }
+
+        // Render Frozen Yeti encased in Crystalline Glacial Ice Prison inside the Ice Cave!
+        if (m_snowBoss.frozenInCave && distanceSqXZ(m_snowBoss.pos, m_camera.position) < 360.0f * 360.0f) {
+            RenderInstance prism{};
+            prism.mesh = MeshID::IcePrison;
+            prism.model     = Mat4::trs(m_snowBoss.pos, m_snowBoss.yaw, 0.0f, 0.0f, {1.0f, 1.0f, 1.0f});
+            prism.prevModel = prism.model;
+            prism.albedoTint = {0.74f, 0.94f, 1.00f, -1.0f};
+            prism.pbrParams  = {0.14f, 0.18f, 1.35f, static_cast<float>(MaterialType::Concrete)};
+            prism.castShadow = true;
+            m_dynamicInstances.push_back(prism);
+        }
+    }
+
+    // Render Abominable Snow Monster (Frozen 4.2x in Cave OR Awakened 85.1m Shrinking Colossal Boss!)
+    if ((m_snowBoss.frozenInCave || (m_snowBoss.active && !m_snowBoss.defeated))) {
+        const auto& sb = m_snowBoss;
+        const bool shouldDraw = sb.active || (distanceSqXZ(sb.pos, m_camera.position) < 360.0f * 360.0f);
+        if (shouldDraw) {
+            const Mat4 mod     = Mat4::trs(sb.pos,     sb.yaw,     sb.pitch,     0.0f, {sb.scale,     sb.scale,     sb.scale});
+            const Mat4 prevMod = Mat4::trs(sb.prevPos, sb.prevYaw, sb.prevPitch, 0.0f, {sb.prevScale, sb.prevScale, sb.prevScale});
+            const Vec4 anim     = {sb.walkPhase,     sb.strideAmp,     0.0f, 1.0f};
+            const Vec4 prevAnim = {sb.prevWalkPhase, sb.prevStrideAmp, 0.0f, 1.0f};
+            const float eyePulse = 0.85f + 0.15f * std::sin(m_simTime * 5.2f);
+
+            RenderInstance yb{};
+            yb.mesh = MeshID::YetiBody;
+            yb.model = mod;
+            yb.prevModel = prevMod;
+            yb.albedoTint = {0.96f + 0.35f * sb.damageFlash, 0.98f + 0.2f * sb.damageFlash, 1.00f, -1.0f};
+            yb.pbrParams  = {0.72f, 0.06f, sb.damageFlash * 2.4f, static_cast<float>(MaterialType::FabricSkin)};
+            yb.animParams = anim;
+            yb.prevAnimParams = prevAnim;
+            yb.castShadow = true;
+            m_dynamicInstances.push_back(yb);
+
+            RenderInstance yc{};
+            yc.mesh = MeshID::YetiCore;
+            yc.model = mod;
+            yc.prevModel = prevMod;
+            yc.albedoTint = {0.42f + 0.5f * sb.damageFlash, 0.94f, 1.00f, -1.0f};
+            yc.pbrParams  = {0.14f, 0.0f, (sb.frozenInCave ? 3.2f : 7.6f) * eyePulse + 3.5f * sb.damageFlash, static_cast<float>(MaterialType::EmissiveNeon)};
+            yc.animParams = anim;
+            yc.prevAnimParams = prevAnim;
+            yc.castShadow = false;
+            m_dynamicInstances.push_back(yc);
+        }
+        if (sb.active && !sb.defeated) {
+            m_hud.blips.push_back({sb.pos.x, sb.pos.z, 48u});
+        }
+    }
+
+    // Render 10-Bone GPU-Skinned Evil Snowmen!
+    for (const auto& sm : m_snowBoss.snowmen) {
+        if (!sm.alive) continue;
+        m_hud.blips.push_back({sm.pos.x, sm.pos.z, 49u});
+        if (distanceSqXZ(sm.pos, m_camera.position) > 260.0f * 260.0f) continue;
+        RenderInstance si{};
+        si.mesh = MeshID::EvilSnowman;
+        si.model     = Mat4::trs(sm.pos,     sm.yaw,     0.0f, 0.0f, {sm.scale, sm.scale, sm.scale});
+        si.prevModel = Mat4::trs(sm.prevPos, sm.prevYaw, 0.0f, 0.0f, {sm.scale, sm.scale, sm.scale});
+        si.albedoTint = {0.98f + 0.35f * sm.damageFlash, 0.96f, 0.98f, -1.0f};
+        si.pbrParams  = {0.78f, 0.04f, sm.damageFlash * 2.2f, static_cast<float>(MaterialType::Concrete)};
+        si.animParams     = {sm.walkPhase,     sm.strideAmp,     0.18f, 1.0f};
+        si.prevAnimParams = {sm.prevWalkPhase, sm.prevStrideAmp, 0.18f, 1.0f};
+        si.castShadow = (distanceSqXZ(sm.pos, m_camera.position) < 110.0f * 110.0f);
+        m_dynamicInstances.push_back(si);
+    }
+
     // ---- 3c. Live Tumbling Knocked-Over Street Props & Demolished Building Rubble ----
     for (const auto& fp : m_fallingProps) {
         const float distSq = distanceSqXZ(fp.pos, m_camera.position);
@@ -19067,6 +19797,23 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
             pushLight({
                 {flPos.x, flPos.y, flPos.z, 34.0f},
                 {1.00f, 0.50f, 0.10f, 52.0f * flFlicker},
+                {0.0f, 0.0f, 0.0f, -2.0f}
+            });
+        }
+        // Eastern Snow Island Magic Diamond & Colossal Abominable Snow Monster Frost Glow Lights!
+        if (m_snowBoss.diamondActive && distanceXZ(m_snowBoss.diamondPos, m_camera.position) < 160.0f) {
+            const float dPulse = 0.84f + 0.16f * std::sin(m_snowBoss.diamondSpin * 2.4f);
+            pushLight({
+                {m_snowBoss.diamondPos.x, m_snowBoss.diamondPos.y + 1.5f, m_snowBoss.diamondPos.z, 48.0f},
+                {0.46f, 0.92f, 1.00f, 48.0f * dPulse},
+                {0.0f, 0.0f, 0.0f, -2.0f}
+            });
+        }
+        if (m_snowBoss.active && !m_snowBoss.defeated && distanceXZ(m_snowBoss.pos, m_camera.position) < 680.0f) {
+            const float yPulse = 0.86f + 0.14f * std::sin(m_simTime * 4.8f);
+            pushLight({
+                {m_snowBoss.pos.x, m_snowBoss.pos.y + m_snowBoss.scale * 1.25f, m_snowBoss.pos.z, clampf(45.0f + m_snowBoss.scale * 4.5f, 45.0f, 230.0f)},
+                {0.40f, 0.90f, 1.00f, 95.0f * yPulse},
                 {0.0f, 0.0f, 0.0f, -2.0f}
             });
         }

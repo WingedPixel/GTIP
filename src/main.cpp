@@ -440,6 +440,7 @@ struct CliOptions {
     bool volcanoDemo = false;
     std::string lavaBossDemo;  // "", "cave", or "city"
     std::string pyramidDemo;   // "", "island", or "mummy"
+    std::string snowDemo;      // "", "cave", or "city"
 };
 
 // ============================================================================
@@ -581,6 +582,12 @@ const char* meshIdToString(gtip::MeshID id) {
         case MeshID::MummyCore:            return "MummyCore";
         case MeshID::SkeletonBody:         return "SkeletonBody";
         case MeshID::WeaponFlamethrower:   return "WeaponFlamethrower";
+        case MeshID::IceCave:              return "IceCave";
+        case MeshID::IceMagicDiamond:      return "IceMagicDiamond";
+        case MeshID::IcePrison:            return "IcePrison";
+        case MeshID::YetiBody:             return "YetiBody";
+        case MeshID::YetiCore:             return "YetiCore";
+        case MeshID::EvilSnowman:          return "EvilSnowman";
         case MeshID::WaterGrid:            return "WaterGrid";
         case MeshID::TerrainPatch:      return "TerrainPatch";
         case MeshID::DecalCube:         return "DecalCube";
@@ -1133,6 +1140,8 @@ CliOptions parseCli(const wchar_t* fullCmdLine) {
             opt.lavaBossDemo = nextVal();
         } else if (a == "--pyramid-demo") {
             opt.pyramidDemo = nextVal();
+        } else if (a == "--snow-demo") {
+            opt.snowDemo = nextVal();
         }
     }
     return opt;
@@ -1315,6 +1324,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR /*lp
     }
     if (!cli.pyramidDemo.empty()) {
         game.triggerPyramidDemo(cli.pyramidDemo);
+    }
+    if (!cli.snowDemo.empty()) {
+        game.triggerSnowDemo(cli.snowDemo);
     }
     if (cli.hasCustomCamPos) {
         game.setValidationCamera(cli.customCamPos,

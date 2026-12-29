@@ -152,7 +152,7 @@ struct Projectile {
     float blastRadius = 0.0f;
     float yaw = 0.0f;
     float pitch = 0.0f;
-    uint8_t kind = 0; // 0=bullet, 1=RPG rocket, 2=120mm tank shell, 3=jet AGM missile, 4=helicopter bomb, 5=dragon fireball, 6=water dragon lightning bolt, 7=flamethrower jet, 8=mummy curse bolt
+    uint8_t kind = 0; // 0=bullet, 1=RPG rocket, 2=120mm tank shell, 3=jet AGM missile, 4=helicopter bomb, 5=dragon fireball, 6=water dragon lightning bolt, 7=flamethrower jet, 8=mummy curse bolt, 9=frost snowball boulder
     bool fromPlayer = true;
     bool fromPolice = false;
 };
@@ -729,6 +729,62 @@ struct DesertPyramidState {
     std::vector<PyramidSkeleton> skeletons;
 };
 
+struct EvilSnowman {
+    uint32_t id = 0;
+    Vec3  pos{};
+    Vec3  prevPos{};
+    float yaw = 0.0f;
+    float prevYaw = 0.0f;
+    float walkPhase = 0.0f;
+    float prevWalkPhase = 0.0f;
+    float strideAmp = 0.0f;
+    float prevStrideAmp = 0.0f;
+    float health = 85.0f;
+    float scale = 1.1f;
+    float throwCooldown = 2.0f;
+    float meleeCooldown = 0.6f;
+    float damageFlash = 0.0f;
+    bool  alive = true;
+};
+
+struct SnowBossState {
+    bool  diamondActive = false;
+    bool  diamondTaken = false;
+    Vec3  diamondPos{};
+    float diamondSpin = 0.0f;
+    float prevDiamondSpin = 0.0f;
+
+    bool  frozenInCave = true;
+    bool  active = false;
+    bool  defeated = false;
+    uint8_t phase = 0; // 0=frozen in cave, 1=awakening & growing giant, 2=attacking city, 3=collapsing
+    Vec3  pos{};
+    Vec3  prevPos{};
+    float yaw = 0.0f;
+    float prevYaw = 0.0f;
+    float pitch = 0.0f;
+    float prevPitch = 0.0f;
+    float walkPhase = 0.0f;
+    float prevWalkPhase = 0.0f;
+    float strideAmp = 0.0f;
+    float prevStrideAmp = 0.0f;
+    float scale = 4.2f;       // Frozen 4.2x (~7.8m) -> Awakens to 46.0x (~85.1m, LARGEST monster!) -> Shrinks on hits!
+    float prevScale = 4.2f;
+    float targetScale = 4.2f;
+    float health = 32000.0f;
+    float maxHealth = 32000.0f;
+    float damageFlash = 0.0f;
+    float phaseTimer = 0.0f;
+    float throwCooldown = 3.2f;
+    float meleeCooldown = 0.0f;
+    float snowmanSpawnCooldown = 0.0f;
+    float collapseProgress = 0.0f;
+    int   targetBldgIdx = -1;
+    Vec3  targetPos{};
+    int   buildingsSmashed = 0;
+    std::vector<EvilSnowman> snowmen;
+};
+
 struct Particle {
     Vec3 pos;
     Vec3 vel;
@@ -751,6 +807,7 @@ public:
     void triggerVolcanoDemo(); // Active volcanic eruption showcase for automated visual verification
     void triggerLavaBossDemo(const std::string& mode); // "cave" or "city" for automated visual verification
     void triggerPyramidDemo(const std::string& mode); // "island" or "mummy" for automated visual verification
+    void triggerSnowDemo(const std::string& mode);    // "cave" or "city" for automated visual verification
     Vec3 volcanoGemPos() const { return m_lavaBoss.gemPos; }
     Vec3 pirateEggPos() const { return m_kaiju.eggPos; }
     Vec3 fairgroundsChestPos() const { return m_ghostRaid.chestPos; }
@@ -975,8 +1032,8 @@ private:
     // Zero-allocation per-frame 64x64 flat spatial hash for dynamic vehicles & pedestrians
     static constexpr int DYN_GRID_DIM = 64;
     static constexpr int DYN_GRID_CELLS = DYN_GRID_DIM * DYN_GRID_DIM;
-    static constexpr float DYN_GRID_MIN = -1000.0f;
-    static constexpr float DYN_GRID_INV_CELL = static_cast<float>(DYN_GRID_DIM) / 2000.0f;
+    static constexpr float DYN_GRID_MIN = -1200.0f;
+    static constexpr float DYN_GRID_INV_CELL = static_cast<float>(DYN_GRID_DIM) / 2400.0f;
 
     struct FlatSpatialGrid {
         std::array<int32_t, DYN_GRID_CELLS> head{};
@@ -1026,6 +1083,7 @@ private:
     VolcanoState m_volcano{};
     LavaBossState m_lavaBoss{};
     DesertPyramidState m_pyramid{};
+    SnowBossState m_snowBoss{};
 
     void rebuildDynamicSpatialGrids();
 
@@ -1078,6 +1136,12 @@ private:
     void damageMummy(float dmg, const Vec3& hitPos, bool fromPlayer);
     void damageSkeleton(int idx, float dmg, const Vec3& hitPos, bool fromPlayer);
     void spawnPyramidSkeletons(const Vec3& spawnOrigin, int count);
+    void updateSnowIslandAndYeti(float dt, const InputState& input);
+    void awakenSnowMonster(bool instantCityRampage = false);
+    bool rayHitSnowMonster(const Vec3& orig, const Vec3& dir, float maxDist, float& outT, bool& outWeakspot) const;
+    void damageSnowMonster(float dmg, const Vec3& hitPos, bool fromPlayer);
+    void damageEvilSnowman(int idx, float dmg, const Vec3& hitPos, bool fromPlayer);
+    void spawnEvilSnowmen(const Vec3& spawnOrigin, int count);
     int  findNearestFairgroundRide(Vec3& outBoardPos, float& outDist) const;
     bool tryBoardOrExitFairgroundRide();
     void exitFairgroundRide(bool showBanner);

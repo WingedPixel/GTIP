@@ -307,7 +307,20 @@ inline float evaluateSolidLandSignedDist(float x, float z) {
                         + std::sin(dAng * 7.0f - 0.30f) * 2.4f;
     const float desertIslandSD = dCoastR - dDist;
 
-    return std::max(std::max(mainIslandSD, volcanoIslandSD), desertIslandSD);
+    // 6. Larger Offshore Eastern Snow & Ice Island ("Frostpeak Glacier") at (+1015, 95)!
+    //    Opposite side of the city from the Western Desert Pyramid Island, larger glacial footprint (r ~ 138m),
+    //    separated from the eastern mainland shoreline by a ~90m deep icy ocean strait!
+    const float sdx = x - 1015.0f;
+    const float sdz = z - 95.0f;
+    const float sDist = std::sqrt(sdx * sdx + sdz * sdz);
+    const float sAng = std::atan2(sdz, sdx);
+    const float sCoastR = 138.0f
+                        + std::sin(sAng * 3.0f + 0.72f) * 12.0f
+                        + std::cos(sAng * 5.0f - 0.48f) * 8.0f
+                        + std::sin(sAng * 8.0f + 1.25f) * 4.2f;
+    const float snowIslandSD = sCoastR - sDist;
+
+    return std::max(std::max(std::max(mainIslandSD, volcanoIslandSD), desertIslandSD), snowIslandSD);
 }
 
 struct Rng {
@@ -883,6 +896,38 @@ void CityWorld::buildBaseHeightmap(uint32_t seed) {
                             dh = lerpf(dh, pathRamp, pathSide * 0.92f);
                         }
                         coarseH[idx] = clampf(dh, -12.0f, 24.0f);
+                        coarseBiome[idx] = kBiomeSand;
+                        continue;
+                    }
+                }
+
+                // Larger Offshore Eastern Snow & Ice Island ("Frostpeak Glacier" at +1015, 95):
+                // Sweeping snow-blanketed alpine glacier ridges encircling a flat central valley (y = 7.6m) + West approach!
+                {
+                    const float sdx = wx - 1015.0f;
+                    const float sdz = wz - 95.0f;
+                    const float sDist = std::sqrt(sdx * sdx + sdz * sdz);
+                    if (sDist < 168.0f) {
+                        const float sAng = std::atan2(sdz, sdx);
+                        const float sCoastR = 138.0f
+                                            + std::sin(sAng * 3.0f + 0.72f) * 12.0f
+                                            + std::cos(sAng * 5.0f - 0.48f) * 8.0f
+                                            + std::sin(sAng * 8.0f + 1.25f) * 4.2f;
+                        const float shoreT = smoothstep(0.0f, 26.0f, sCoastR - sDist);
+                        const float ridgeRing = smoothstep(38.0f, 76.0f, sDist) * (1.0f - smoothstep(104.0f, sCoastR - 8.0f, sDist));
+                        const float glacierRidge = terrainRidgedFbm(wx * 0.018f, wz * 0.018f, seed + 1777u, 4);
+                        const float snowRoll     = terrainFbm(wx * 0.028f, wz * 0.028f, seed + 1889u, 3);
+                        float sh = lerpf(0.25f, 7.6f + ridgeRing * (7.5f + glacierRidge * 14.5f + snowRoll * 5.2f), shoreT);
+                        // Flatten central glacial cavern courtyard (r < 42m) to y = 7.6m for the Large Icy Cave!
+                        const float valleyMask = 1.0f - smoothstep(36.0f, 54.0f, sDist);
+                        sh = lerpf(sh, 7.6f, valleyMask);
+                        // Gentle walkable West snow approach (sdx in [-132..-22], |sdz| < 18) from west beach into the Ice Cave!
+                        if (sdx < -18.0f && sdx > -(sCoastR - 2.0f)) {
+                            const float pathSide = 1.0f - smoothstep(10.0f, 22.0f, std::abs(sdz));
+                            const float pathRamp = lerpf(7.6f, 0.40f, smoothstep(40.0f, sCoastR - 6.0f, -sdx));
+                            sh = lerpf(sh, pathRamp, pathSide * 0.92f);
+                        }
+                        coarseH[idx] = clampf(sh, -14.0f, 38.0f);
                         coarseBiome[idx] = kBiomeSand;
                         continue;
                     }
@@ -2722,6 +2767,19 @@ void CityWorld::generate(uint32_t seed) {
     m_desertPyramid.gemNames[1]     = "EMERALD OF WHISPERING PINES";
     m_desertPyramid.gemNames[2]     = "SAPPHIRE OF CORAL COAST";
     m_desertPyramid.gemNames[3]     = "AMETHYST OF THE GRAVEYARD";
+    m_snowIsland = SnowIslandInfo{};
+    m_snowIsland.valid         = true;
+    m_snowIsland.islandCenter  = {1015.0f, 0.0f, 95.0f};
+    m_snowIsland.caveCenter    = {1015.0f, 7.6f, 95.0f};
+    m_snowIsland.floorY        = 7.72f;
+    m_snowIsland.caveMouthPos  = {993.0f, 7.72f, 95.0f};
+    m_snowIsland.diamondPos    = {1007.0f, 8.20f, 95.0f};
+    m_snowIsland.frozenYetiPos = {1022.0f, 7.72f, 95.0f};
+    m_snowIsland.caveYaw       = -HALF_PI; // West-facing cavern entrance (-X) toward the city!
+    m_snowIsland.halfW         = 21.0f;
+    m_snowIsland.halfD         = 22.0f;
+    m_snowIsland.height        = 24.0f;
+    m_snowIsland.islandRadius  = 138.0f;
     m_coralReefZones.clear();
     m_undergroundBase = UndergroundBaseInfo{};
     m_school = SchoolInfo{};
@@ -6563,6 +6621,118 @@ void CityWorld::generate(uint32_t seed) {
                     {0.78f, 0.62f, 0.38f}, MaterialType::Concrete, 0.92f, 0.02f, 0.0f, true
                 ));
             }
+        }
+    }
+
+    // Emit the Larger Eastern Snow & Ice Island ("Frostpeak Glacier"), Large Icy Cave, Frost Pines, Ice Spires & Sea Icebergs!
+    if (m_snowIsland.valid) {
+        auto& si = m_snowIsland;
+        const float baseY = std::max(7.4f, getGroundHeight(si.caveCenter.x, si.caveCenter.z));
+        si.caveCenter.y    = baseY;
+        si.floorY          = baseY + 0.14f;
+        si.caveMouthPos    = {si.caveCenter.x - si.halfD + 0.5f, si.floorY, si.caveCenter.z};
+        si.diamondPos      = {si.caveCenter.x - 7.5f, si.floorY + 0.72f, si.caveCenter.z};
+        si.frozenYetiPos   = {si.caveCenter.x + 7.2f, si.floorY, si.caveCenter.z};
+
+        // 1. Monumental Walk-In Glacial Ice Cave (42m wide x 24m tall x 44m deep, West-facing entrance at yaw = -HALF_PI!)
+        //    Uses FabricSkin material so glacial ice walls render smooth & frosty without concrete tile grid lines!
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::IceCave,
+            Mat4::trs(si.caveCenter, si.caveYaw, 0.0f, 0.0f, {si.halfW * 2.0f, si.height, si.halfD * 2.0f}),
+            {0.92f, 0.97f, 1.00f}, MaterialType::FabricSkin, 0.26f, 0.10f, 0.0f, true
+        ));
+
+        // Exact visual-matched walk-in Ice Cave Colliders!
+        // Inner icy cavern spans X in [cx - 21 .. cx + 16], Z in [cz - 15 .. cz + 15], West entrance open for Z in [cz - 8.5 .. cz + 8.5], Y < floorY + 13.5
+        const float cx = si.caveCenter.x;
+        const float cz = si.caveCenter.z;
+        const float y0 = baseY - 2.0f;
+        const float yTop = baseY + si.height;
+        // East back glacial wall
+        addCollider({{cx + 15.5f, y0, cz - si.halfW}, {cx + si.halfD, yTop, cz + si.halfW}}, DistrictType::BeachCoast);
+        // North glacial wall
+        addCollider({{cx - si.halfD, y0, cz - si.halfW}, {cx + 16.0f, yTop, cz - 14.5f}}, DistrictType::BeachCoast);
+        // South glacial wall
+        addCollider({{cx - si.halfD, y0, cz + 14.5f}, {cx + 16.0f, yTop, cz + si.halfW}}, DistrictType::BeachCoast);
+        // West entrance North & South ice pillars (leaving 17m wide arched mouth open!)
+        addCollider({{cx - si.halfD, y0, cz - 14.5f}, {cx - 14.5f, yTop, cz - 8.4f}}, DistrictType::BeachCoast);
+        addCollider({{cx - si.halfD, y0, cz + 8.4f},  {cx - 14.5f, yTop, cz + 14.5f}}, DistrictType::BeachCoast);
+        // Upper Ice Cave Vault Ceiling above 13.5m height
+        addCollider({{cx - si.halfD, si.floorY + 13.5f, cz - 15.0f}, {cx + 16.0f, yTop, cz + 15.0f}}, DistrictType::BeachCoast);
+
+        BuildingInteriorBox iceInt{};
+        iceInt.center    = si.caveCenter;
+        iceInt.floorY    = baseY;
+        iceInt.floorTopY = si.floorY;
+        iceInt.roofY     = si.floorY + 14.5f;
+        iceInt.halfW     = 20.5f;
+        iceInt.halfD     = 14.5f;
+        iceInt.maxRadius = 26.0f;
+        iceInt.cosYaw    = 1.0f;
+        iceInt.sinYaw    = 0.0f;
+        m_allBuildingInteriors.push_back(iceInt);
+
+        // Glowing Glacial Cyan Ice Lantern Crystals flanking the cavern entrance & interior walls!
+        for (float side : {-1.0f, 1.0f}) {
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::TrafficSignalBulb,
+                Mat4::trs({cx - 19.5f, si.floorY + 5.8f, cz + side * 9.8f}, 0.0f, 0.0f, 0.0f, Vec3(2.8f)),
+                {0.34f, 0.90f, 1.00f}, MaterialType::EmissiveNeon, 0.14f, 0.0f, 6.8f, false
+            ));
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::TrafficSignalBulb,
+                Mat4::trs({cx + 4.0f, si.floorY + 7.5f, cz + side * 12.8f}, 0.0f, 0.0f, 0.0f, Vec3(2.4f)),
+                {0.52f, 0.94f, 1.00f}, MaterialType::EmissiveNeon, 0.14f, 0.0f, 6.4f, false
+            ));
+        }
+
+        // 2. Snow-Blanketed Alpine Pines & Towering Glacial Ice Spires across the Snow Island!
+        for (int ti = 0; ti < 34; ++ti) {
+            const float ang = (TWO_PI * float(ti)) / 34.0f + 0.11f;
+            // Keep wide West entrance approach corridor completely clear!
+            const float westDelta = std::abs(std::atan2(std::sin(ang - PI), std::cos(ang - PI)));
+            if (westDelta < 0.38f) continue;
+            const float rad = 52.0f + float(ti % 4) * 18.5f;
+            const float tx = cx + std::cos(ang) * rad;
+            const float tz = cz + std::sin(ang) * rad;
+            const float gy = getGroundHeight(tx, tz);
+            if (gy < 1.5f) continue;
+            if ((ti % 3) != 0) {
+                const float sc = 1.05f + 0.32f * float(ti % 4);
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::PineTrunk,
+                    Mat4::trs({tx, gy - 0.35f, tz}, ang, 0.0f, 0.0f, Vec3(sc)),
+                    {0.34f, 0.28f, 0.26f}, MaterialType::WoodMetal, 0.88f, 0.0f, 0.0f, true
+                ));
+                // Frosted snow-laden pine foliage!
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::PineCanopy,
+                    Mat4::trs({tx, gy - 0.35f, tz}, ang, 0.0f, 0.0f, Vec3(sc)),
+                    {0.78f, 0.90f, 0.98f}, MaterialType::Foliage, 0.72f, 0.0f, 0.0f, true
+                ));
+            } else {
+                // Crystalline blue-white glacial ice spire embedded in the snow ridges (RubbleChunk honors ice-blue tint!)
+                const float bs = 2.6f + float(ti % 3) * 1.5f;
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::RubbleChunk,
+                    Mat4::trs({tx, gy + bs * 0.25f, tz}, ang * 1.9f, 0.0f, 0.0f, {bs * 1.15f, bs * 1.65f, bs}),
+                    {0.66f, 0.90f, 1.00f}, MaterialType::FabricSkin, 0.22f, 0.12f, 0.0f, true
+                ));
+            }
+        }
+
+        // 3. Floating Glacial Sea Icebergs dotting the icy strait between the Eastern coast and Snow Island!
+        const Vec2 bergs[7] = {
+            {845.0f,  42.0f}, {862.0f, 148.0f}, {836.0f, 196.0f},
+            {905.0f, -68.0f}, {922.0f, 265.0f}, {1165.0f, 35.0f}, {828.0f, -18.0f}
+        };
+        for (int bi = 0; bi < 7; ++bi) {
+            const float bs = 4.6f + float(bi % 3) * 2.4f;
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::RubbleChunk,
+                Mat4::trs({bergs[bi].x, 0.45f, bergs[bi].y}, float(bi) * 1.1f, 0.0f, 0.0f, {bs * 1.75f, bs * 0.85f, bs * 1.45f}),
+                {0.84f, 0.95f, 1.00f}, MaterialType::FabricSkin, 0.20f, 0.08f, 0.0f, true
+            ));
         }
     }
 

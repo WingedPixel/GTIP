@@ -5288,6 +5288,27 @@ struct VulkanRenderer::Impl {
                     // Undead Skeleton Warrior spawned by Mummy: bone-ivory dot w/ cursed violet ring!
                     hb.addCircle(bx, by, 4.2f, 8, Vec4{0.42f, 0.14f, 0.68f, 0.94f});
                     hb.addCircle(bx, by, 2.7f, 8, Vec4{0.94f, 0.92f, 0.82f, 0.99f});
+                } else if (b.kind == 46) {
+                    // Eastern Snow & Ice Island Glacial Cave: frosty white-cyan mountain peak triangle!
+                    hb.pushTri({bx, by - 7.8f}, {bx + 7.6f, by + 5.8f}, {bx - 7.6f, by + 5.8f}, Vec4{0.08f, 0.18f, 0.28f, 0.96f});
+                    hb.pushTri({bx, by - 6.2f}, {bx + 6.0f, by + 4.8f}, {bx - 6.0f, by + 4.8f}, Vec4{0.82f, 0.95f, 1.00f, 0.99f});
+                    hb.addCircle(bx, by + 1.0f, 2.2f, 8, Vec4{0.24f, 0.86f, 1.00f, 1.00f});
+                } else if (b.kind == 47) {
+                    // Icy Cave Sparkling Magic Diamond: pulsing brilliant diamond-white & cyan gem!
+                    const float p01 = 0.5f + 0.5f * std::sin(simTime * 6.0f);
+                    hb.addDiamond(bx, by, 7.6f + 1.6f * p01, Vec4{0.10f, 0.34f, 0.52f, 0.96f});
+                    hb.addDiamond(bx, by, 5.6f, Vec4{0.58f, 0.94f, 1.00f, 0.99f});
+                    hb.addDiamond(bx, by, 2.8f, Vec4{1.00f, 1.00f, 1.00f, 1.00f});
+                } else if (b.kind == 48) {
+                    // COLOSSAL ABOMINABLE SNOW MONSTER (LARGEST MONSTER!): pulsing frost-white & glacier-cyan diamond + 'Y'!
+                    const float p01 = 0.5f + 0.5f * std::sin(simTime * 7.2f);
+                    hb.addDiamond(bx, by, 10.8f + 2.4f * p01, Vec4{0.34f, 0.92f, 1.00f, 0.98f});
+                    hb.addDiamond(bx, by, 8.6f, Vec4{0.92f, 0.97f, 1.00f, 0.99f});
+                    hb.addText(bx - 2.8f, by - 3.6f, 1.12f, "Y", Vec4{0.06f, 0.22f, 0.42f, 1.0f}, false);
+                } else if (b.kind == 49) {
+                    // Evil Snowman spawned from Snow Monster: bright white dot w/ crimson outline!
+                    hb.addCircle(bx, by, 4.3f, 8, Vec4{0.88f, 0.14f, 0.16f, 0.95f});
+                    hb.addCircle(bx, by, 2.8f, 8, Vec4{0.96f, 0.98f, 1.00f, 0.99f});
                 }
             }
 
@@ -5547,6 +5568,48 @@ struct VulkanRenderer::Impl {
             hb.addText(W * 0.5f - mw * 0.5f, gy + 3.0f, 1.28f, mumBuf, Vec4{0.98f, 0.96f, 1.00f, 0.98f});
         }
 
+        // 5e2. Top-Center: Colossal Abominable Snow Monster Boss Bar (Largest Monster — Shrinks When Hit + Evil Snowmen!)
+        if (hud.snowBossActive && hud.snowBossMaxHealth > 1.0f) {
+            const float bw = std::min(580.0f, W * 0.48f);
+            const float bh = 48.0f;
+            const float bx = W * 0.5f - bw * 0.5f;
+            int stackIdx = 0;
+            if (hud.kaijuActive && hud.kaijuMaxHealth > 1.0f) ++stackIdx;
+            if (hud.ghostRaidActive) ++stackIdx;
+            if (hud.lavaBossActive && hud.lavaBossMaxHealth > 1.0f) ++stackIdx;
+            if (hud.mummyActive && hud.mummyMaxHealth > 1.0f) ++stackIdx;
+            const float by = 92.0f + float(stackIdx) * 56.0f;
+            const float hpR = clampf(hud.snowBossHealth / hud.snowBossMaxHealth, 0.0f, 1.0f);
+            const float pulse = 0.65f + 0.35f * std::sin(simTime * 5.6f);
+
+            hb.addRect(bx, by, bw, bh, Vec4{0.03f, 0.08f, 0.14f, 0.90f});
+            hb.addRect(bx, by, bw, 2.5f, Vec4{0.48f, 0.92f * pulse + 0.08f, 1.00f, 0.98f});
+            hb.addRectOutline(bx, by, bw, bh, 1.2f, Vec4{0.68f, 0.95f, 1.00f, 0.70f});
+
+            const std::string title = hud.snowBossStatusText.empty()
+                ? "ABOMINABLE SNOW MONSTER  -  ATTACKING THE CITY!"
+                : hud.snowBossStatusText;
+            const float tw = hb.measureText(title, 1.38f);
+            hb.addText(W * 0.5f - tw * 0.5f, by + 6.0f, 1.38f, title, Vec4{0.82f, 0.97f, 1.00f, 1.0f});
+
+            const float gx = bx + 14.0f;
+            const float gy = by + 24.0f;
+            const float gw = bw - 28.0f;
+            const float gh = 16.0f;
+            hb.addRect(gx, gy, gw, gh, Vec4{0.06f, 0.14f, 0.22f, 0.92f});
+            hb.addRect(gx, gy, gw * hpR, gh, Vec4{0.28f, 0.78f, 0.98f, 0.98f});
+            hb.addRect(gx, gy, gw * hpR, 3.5f, Vec4{0.92f, 0.99f, 1.00f, 0.90f});
+
+            char snowBuf[112];
+            std::snprintf(snowBuf, sizeof(snowBuf), "HP %d / %d  |  HEIGHT %.1fM  |  EVIL SNOWMEN: %d",
+                          static_cast<int>(std::ceil(hud.snowBossHealth)),
+                          static_cast<int>(hud.snowBossMaxHealth),
+                          hud.snowBossHeightM,
+                          hud.evilSnowmanCount);
+            const float sw = hb.measureText(snowBuf, 1.26f);
+            hb.addText(W * 0.5f - sw * 0.5f, gy + 3.0f, 1.26f, snowBuf, Vec4{0.98f, 0.99f, 1.00f, 0.99f});
+        }
+
         // 5f. Top-Center On-Screen Ancient Gem Compass (Points Directly to Closest Uncollected Pyramid Gem!)
         if (hud.compassActive && hud.casinoGameType == 0) {
             int bossRows = 0;
@@ -5554,6 +5617,7 @@ struct VulkanRenderer::Impl {
             if (hud.ghostRaidActive) ++bossRows;
             if (hud.lavaBossActive && hud.lavaBossMaxHealth > 1.0f) ++bossRows;
             if (hud.mummyActive && hud.mummyMaxHealth > 1.0f) ++bossRows;
+            if (hud.snowBossActive && hud.snowBossMaxHealth > 1.0f) ++bossRows;
 
             const float dialR = 34.0f;
             const float dialCx = W * 0.5f;

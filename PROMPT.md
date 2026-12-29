@@ -23,7 +23,7 @@
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
 > **Token Measurement Note**: Exact per-turn API token counts (`input_tokens` uncached, `cache_read_tokens` prompt-cached, and `output_tokens` including reasoning & tool calls) are parsed directly from Antigravity's `transcript.jsonl` logs for the main coordinator and all spawned subagents via `tools/prompt_tokens.py`.
-> **Cumulative Exact API Usage (122 logged turns + 55 subagents, 3,745 API turns)**: **`991,946,806`** input (`33,452,939` uncached + `958,493,867` cached) / **`6,434,034`** output / **`998,380,840`** total tokens (Main coordinator: `908,370,041` in / `4,650,892` out; Subagents: `83,576,765` in / `1,783,142` out).
+> **Cumulative Exact API Usage (123 logged turns + 55 subagents, 3,769 API turns)**: **`1,002,927,098`** input (`33,559,294` uncached + `969,367,804` cached) / **`6,492,647`** output / **`1,009,419,745`** total tokens (Main coordinator: `919,350,333` in / `4,709,505` out; Subagents: `83,576,765` in / `1,783,142` out).
 
 ---
 
@@ -4055,7 +4055,7 @@ Updated the **Spectral Ghost Pirates** in `src/game/game_world.cpp` so they acti
 - **Duration**: `~8m 33s` (Updated `updateDesertPyramidAndMummy()` in `src/game/game_world.cpp` so collecting all 4 Pyramid Gems no longer auto-unlocks the door or spawns the Magical Mummy remotely — instead the On-Screen Compass redirects back to the Haunted Pyramid door (`ALL 4 GEMS FOUND! RETURN TO PYRAMID DOOR [E]`), and pressing `[E]` at the door manually unlocks it, slides it open, and awakens the Magical Pharaoh Mummy right in front of the player; extended `CityWorld::BridgeSpec`, `sampleBridgeSurface()`, and `isUnderRoofOrBridge()` in `src/world/city.h` & `src/world/city.cpp` to support East-West spans (`alongX = true`) and built the drivable Western Desert Island Arch Bridge along `z = 120.0` (`102 m` main steel-sandstone arch span over the western strait + smooth `54 m` West desert plateau ramp & `34 m` East mainland bluff ramp + concrete abutments, parapets, guardrails & street lamps); rebuilt Release x64 `GTIP.exe` (`0` warnings, `0` errors), visually verified and polished both ramp grades via Vulkan-validated captures (`145–173 FPS`, `ValErrors=0`, `ValWarnings=0`), logged exact API tokens, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `114 chars` / `22 words` (`~25 est. input tokens`)
-- **Exact API Tokens**: `6,089,282` input (`52,662` uncached + `6,036,620` cached) / `15,933` output (`6,105,215` total across `15` API turns)
+- **Exact API Tokens**: `8,187,122` input (`63,833` uncached + `8,123,289` cached) / `16,841` output (`8,203,963` total across `20` API turns)
 
 #### Exact Prompt
 ```text
@@ -4074,6 +4074,37 @@ Updated the **Haunted Pyramid** quest so the **Magical Mummy** only awakens when
   - Extended `BridgeSpec`, `sampleBridgeSurface()`, and `isUnderRoofOrBridge()` to support East-West bridge spans (`alongX = true`).
   - Built a drivable `102 m` steel-and-sandstone arch bridge along `z = 120` directly aligned with the Haunted Pyramid, complete with a smooth `54 m` West desert approach ramp, `34 m` East mainland bluff ramp, stone abutments, ramp parapets, elevated deck guardrails (leaving clear ocean channel underneath for boats), and street lamps.
 - **Verification**: Release x64 `GTIP.exe` compiled cleanly (`0` warnings, `0` errors), and Vulkan-validated overview & on-deck bridge captures (`145–173 FPS`, `ValErrors=0`, `ValWarnings=0`) confirmed smooth ramp transitions and a straight sightline down the arch bridge into the Haunted Pyramid.
+```
+
+---
+
+### Prompt #116 — Larger Eastern Snow & Ice Island, Glacial Icy Cave, Magic Diamond, Colossal 85 m Shrinking Abominable Snow Monster & Evil Snowmen
+- **Timestamp (Start)**: `2026-12-29T17:52:58-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-29T18:03:00-05:00`
+- **Duration**: `~10m 02s` (Expanded world terrain & spatial grid bounds cleanly to `±1200 m` (`TERRAIN_SPAN = 2400 m`, `kWorldOuterLimit = 1220 m`) and sculpted a larger offshore Eastern Snow & Ice Island ("Frostpeak Glacier" at `+1015, 95`, `r ≈ 138 m`) on the opposite side of the city from the Western Desert Pyramid Island, with powder-snow & glacial-blue terrain shading in `shaders/rvt_bake_tile.comp`, snow-dusted alpine pines, crystalline ice spires, and floating sea icebergs; built a monumental walk-in `42×24×44 m` `IceCave` mesh with peaked snowy crown, sealed interior ice vault ceiling, hanging icicles, frozen specular floor, visual-matched walk-in colliders, sparkling `IceMagicDiamond` on a crystal pedestal, and `IcePrison`-encased frozen `YetiBody`/`YetiCore` Abominable Snow Monster; taking the Magic Diamond with `[E]` shatters the ice prison and awakens the Abominable Snow Monster, which grows enormously from `7.8 m` (`4.2×`) up to **`85.1 m` (`46.0×` — largest monster in GTIP!)** with **`32,000 HP`** and moderate damage (`14` dmg frost snowball throws, `13` dmg close stomp), marching into Downtown to smash skyscrapers; every player hit visibly shrinks the Snow Monster (`46×` down toward `7.5×`) with dynamically scaled hit spheres and spawns 10-bone GPU-skinned `EvilSnowman` minions (top hat, carrot nose, red eyes, twig arms, snowball throws), with extra `1.85×` Flamethrower melt bonus; added dedicated Snow Boss HUD bar, minimap blips `46–49`, police defense priority, and `--snow-demo cave|city`; rebuilt Release x64 `GTIP.exe` (`0` warnings, `0` errors), passed all 6/6 headless Vulkan 1.4 validation scenarios + 3 custom Snow Island / Ice Cave / 83 m Snow Boss captures (`101–115 FPS`, `ValErrors=0`, `ValWarnings=0`), logged exact API tokens, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `372 chars` / `72 words` (`~88 est. input tokens`)
+- **Exact API Tokens**: `8,882,452` input (`95,184` uncached + `8,787,268` cached) / `57,705` output (`8,940,157` total across `19` API turns)
+
+#### Exact Prompt
+```text
+add a new island on the oppsite side of the city as the pyramid. this is a larger snow and ice island. there is a large icy cave in the middle. inside the cave is a magic diamond and a frozen abonimal snow monster. if you take the diamond the snow monster will wake up grow a lot - it is the largest monster - and attack the city.  the snow monster has lots of hitpoints but does moderate damage.  when hit it will shrink a bit and spawn evil snowmen.
+```
+
+#### Assistant Response
+```text
+Added a larger **Eastern Snow & Ice Island** on the opposite side of the city from the Western Desert Pyramid Island, with a walk-in **Large Icy Cave**, a sparkling **Magic Diamond**, the frozen -> **`85.1 m` Colossal Shrinking Abominable Snow Monster** (now the largest monster in the game!), and **Evil Snowmen**!
+
+### Changes Made
+- **Larger Eastern Snow & Ice Island & Large Icy Cave** (`src/world/city.h`, `src/world/city.cpp`, `shaders/rvt_bake_tile.comp`, `src/world/mesh_generator.cpp`):
+  - Expanded world terrain and spatial grid bounds to `±1200 m` and sculpted the larger Snow & Ice Island (`+1015, 95`, `r ≈ 138 m`) with powder snow, glacial turquoise-blue ridges, snow-dusted alpine pines, crystalline ice spires, and floating sea icebergs across the eastern strait.
+  - Built the monumental `42×24×44 m` walk-in `IceCave` in the center of the island with a snow-capped glacier peak, jagged hanging icicles, sealed overhead ice vault ceiling, glistening frozen floor, and visual-matched walk-in colliders.
+- **Magic Diamond & Frozen -> `85.1 m` Colossal Abominable Snow Monster** (`src/core/types.h`, `src/game/game_world.h/.cpp`, `src/renderer/vulkan_renderer.cpp`, `src/main.cpp`):
+  - Inside the cave sits the levitating royal-cut `IceMagicDiamond` in front of the frozen `YetiBody` + emissive `YetiCore` encased in `IcePrison` crystal pillars.
+  - Taking the Magic Diamond (`[E]`, `+$15,000`) shatters the ice prison and awakens the **Abominable Snow Monster**, which swells dramatically from `7.8 m` (`4.2×`) up to **`85.1 m` (`46.0×` — taller than the `68.5 m` Lava Monster and `48 m` Ocean Kaiju!)** and marches straight into Downtown smashing buildings.
+  - **High HP (`32,000`), Moderate Damage, Shrinks When Hit & Spawns Evil Snowmen**: Throws moderate-damage frost snowballs (`14 dmg`) and close stomps (`13 dmg`). Every time you damage it, it **visibly shrinks bit by bit** (`46×` down toward `7.5×` with live-scaled hit spheres) and **spawns Evil Snowmen** (`EvilSnowman` — 3 snowballs, black top hat, carrot nose, glowing red eyes, twig arms, snowball attacks); the Pyramid Flamethrower deals `1.85×` fiery melt bonus!
+  - Added the icy top-center Snow Boss HUD bar (`HP`, live `HEIGHT`, `EVIL SNOWMEN` count), minimap blips `46–49`, and police city-defense integration.
+- **Verification**: Release x64 `GTIP.exe` built cleanly (`0` warnings, `0` errors), all **6/6** headless Vulkan 1.4 validation scenarios passed (`ValErrors=0`, `ValWarnings=0`), and `--snow-demo cave|city` Vulkan-validated captures (`101–115 FPS`) confirmed the Snow Island, sealed glistening Ice Cave interior, Magic Diamond, frozen Yeti, and awakened `83+ m` Snow Monster with Evil Snowmen in Downtown.
 ```
 
 ---

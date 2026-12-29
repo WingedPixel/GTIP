@@ -8748,6 +8748,286 @@ MeshData buildWeaponFlamethrower() {
     return std::move(mb.data);
 }
 
+// ============================================================================
+// Monumental Glacial Ice Cave (Normalized [-0.5..+0.5] XZ, [0..1] Y, Mouth on +Z)
+//   Jagged frosted glacier mountain shell + wide icicle-draped arched mouth +
+//   hollow walk-in frozen cavern & crystalline Magic Diamond pedestal!
+// ============================================================================
+MeshData buildIceCave() {
+    MeshBuilder mb;
+    const Vec3 snowCap{0.93f, 0.97f, 1.00f};
+    const Vec3 iceLight{0.72f, 0.90f, 1.00f};
+    const Vec3 iceMid{0.44f, 0.74f, 0.94f};
+    const Vec3 iceDeep{0.22f, 0.52f, 0.78f};
+
+    // Inner hollow chamber: X in [-0.35..+0.35], Z in [-0.35..+0.50], Y in [0.006..0.58]
+    // Wide arched mouth on +Z: X in [-0.20..+0.20], Y in [0.006..0.54]
+    constexpr float chX = 0.35f;
+    constexpr float chZ = 0.35f;
+    constexpr float mouthX = 0.20f;
+    constexpr float vaultY = 0.58f;
+
+    // 1. Glistening Frozen Cavern Floor Slab
+    mb.addBox({-0.46f, -0.03f, -0.46f}, {0.46f, 0.006f, 0.52f}, iceLight, 4.0f, 4.0f, 0.82f, 0.98f, false);
+
+    // 2. Thick Faceted Glacial Walls (Back -Z, Left -X, Right +X, Front Mouth Jambs +Z)
+    mb.addBox({-0.50f, 0.0f, -0.50f}, {0.50f, vaultY, -chZ}, iceMid, 4.0f, 2.5f, 0.76f, 0.96f, false);
+    mb.addBox({-0.50f, 0.0f, -chZ},   {-chX,  vaultY, 0.48f}, iceMid, 3.5f, 2.5f, 0.76f, 0.96f, false);
+    mb.addBox({ chX,   0.0f, -chZ},   {0.50f, vaultY, 0.48f}, iceMid, 3.5f, 2.5f, 0.76f, 0.96f, false);
+    mb.addBox({-chX,   0.0f,  0.34f}, {-mouthX, vaultY, 0.50f}, iceLight, 2.0f, 2.5f, 0.80f, 0.98f, false);
+    mb.addBox({ mouthX,0.0f,  0.34f}, { chX,    vaultY, 0.50f}, iceLight, 2.0f, 2.5f, 0.80f, 0.98f, false);
+
+    // 3. Stepped Snow-Capped Glacier Peak Roof Vault + Downward-Facing Interior Ice Ceiling!
+    mb.addBox({-0.48f, vaultY - 0.02f, -0.48f}, {0.48f, 0.74f, 0.50f}, iceLight, 4.0f, 1.5f, 0.82f, 0.98f, false);
+    mb.addBox({-0.38f, 0.73f, -0.38f},          {0.38f, 0.88f, 0.38f}, snowCap,  3.5f, 1.2f, 0.86f, 1.00f, false);
+    mb.addBox({-0.24f, 0.87f, -0.24f},          {0.24f, 0.98f, 0.24f}, snowCap,  2.5f, 1.0f, 0.90f, 1.00f, false);
+    // Pointed glacial mountain peak crown on top of the Ice Cave (y = 0.98 .. 1.18)!
+    {
+        const Vec3 pk{0.0f, 1.18f, -0.04f};
+        const Vec3 c[4] = {{-0.34f, 0.86f, -0.34f}, {0.34f, 0.86f, -0.34f}, {0.34f, 0.86f, 0.34f}, {-0.34f, 0.86f, 0.34f}};
+        for (int f = 0; f < 4; ++f) {
+            const Vec3& a = c[f];
+            const Vec3& b = c[(f + 1) & 3];
+            mb.addTri(pk, b, a, {0.5f, 1.0f}, {1.0f, 0.0f}, {0.0f, 0.0f}, (f & 1) ? snowCap : iceLight, 1.0f, 0.94f, 0.94f, normalize(cross(b - pk, a - pk)));
+        }
+    }
+    // Explicit inward/downward-facing (-Y) ice vault ceiling quad so looking up inside the cavern is 100% sealed!
+    {
+        const float cy = vaultY - 0.015f;
+        const Vec3 c0{-0.37f, cy, -0.37f};
+        const Vec3 c1{ 0.37f, cy, -0.37f};
+        const Vec3 c2{ 0.37f, cy,  0.50f};
+        const Vec3 c3{-0.37f, cy,  0.50f};
+        mb.addTri(c0, c1, c2, {0,0}, {1,0}, {1,1}, iceMid,   0.82f, 0.86f, 0.86f, {0.0f, -1.0f, 0.0f});
+        mb.addTri(c0, c2, c3, {0,0}, {1,1}, {0,1}, iceLight, 0.82f, 0.86f, 0.86f, {0.0f, -1.0f, 0.0f});
+    }
+
+    // 4. Jagged Exterior Glacial Buttress Spires & Dramatic Hanging Icicle Teeth across Mouth Arch!
+    for (float sx : {-1.0f, 1.0f}) {
+        mb.addBox({sx * 0.26f - 0.08f, 0.0f, 0.44f}, {sx * 0.26f + 0.08f, 0.68f, 0.55f}, iceDeep, 1.0f, 2.5f, 0.76f, 0.96f, false);
+        mb.addBox({sx * 0.42f - 0.10f, 0.0f, -0.10f}, {sx * 0.42f + 0.10f, 0.80f, 0.18f}, iceMid, 1.2f, 2.8f, 0.78f, 0.96f, false);
+    }
+    // 7 jagged hanging icicles framing the top of the +Z entrance arch!
+    for (int ic = 0; ic < 7; ++ic) {
+        const float ix = lerpf(-mouthX + 0.025f, mouthX - 0.025f, float(ic) / 6.0f);
+        const float len = 0.09f + 0.06f * float((ic + 1) % 3);
+        const float r = 0.024f;
+        const Vec3 tip{ix, vaultY - 0.02f - len, 0.48f};
+        const Vec3 b0{ix - r, vaultY - 0.01f, 0.48f - r};
+        const Vec3 b1{ix + r, vaultY - 0.01f, 0.48f - r};
+        const Vec3 b2{ix + r, vaultY - 0.01f, 0.48f + r};
+        const Vec3 b3{ix - r, vaultY - 0.01f, 0.48f + r};
+        mb.addTri(tip, b0, b1, {0.5f,0}, {0,1}, {1,1}, iceLight, 1.0f, 0.94f, 0.94f, normalize(cross(b0 - tip, b1 - tip)));
+        mb.addTri(tip, b1, b2, {0.5f,0}, {0,1}, {1,1}, snowCap,  1.0f, 0.96f, 0.96f, normalize(cross(b1 - tip, b2 - tip)));
+        mb.addTri(tip, b2, b3, {0.5f,0}, {0,1}, {1,1}, iceLight, 1.0f, 0.94f, 0.94f, normalize(cross(b2 - tip, b3 - tip)));
+        mb.addTri(tip, b3, b0, {0.5f,0}, {0,1}, {1,1}, iceMid,   1.0f, 0.92f, 0.92f, normalize(cross(b3 - tip, b0 - tip)));
+    }
+
+    // 5. Sculpted Crystalline Ice Pedestal inside the cavern for the Magic Diamond (at local z = +0.17)
+    mb.addBox({-0.055f, 0.006f, 0.12f}, {0.055f, 0.036f, 0.22f}, iceDeep,  1.0f, 0.4f, 0.80f, 0.98f, false);
+    mb.addBox({-0.035f, 0.036f, 0.14f}, {0.035f, 0.068f, 0.20f}, iceLight, 0.8f, 0.4f, 0.88f, 1.00f, false);
+
+    return std::move(mb.data);
+}
+
+// ============================================================================
+// Sparkling Royal Brilliant-Cut Magic Diamond (10-Sided Crown + Pavilion + Frost Shards)
+// ============================================================================
+MeshData buildIceMagicDiamond() {
+    MeshBuilder mb;
+    const Vec3 dPure{0.96f, 0.99f, 1.00f};
+    const Vec3 dCyan{0.48f, 0.92f, 1.00f};
+    const Vec3 dDeep{0.26f, 0.72f, 1.00f};
+
+    constexpr int kSides = 10;
+    const float tableY  = 1.92f;
+    const float girdleY = 1.48f;
+    const float tipY    = 0.36f;
+    const float tableR  = 0.42f;
+    const float girdleR = 0.72f;
+    const Vec3 pTop{0.0f, tableY + 0.05f, 0.0f};
+    const Vec3 pBot{0.0f, tipY, 0.0f};
+
+    for (int i = 0; i < kSides; ++i) {
+        const float a0 = (TWO_PI * float(i)) / float(kSides);
+        const float a1 = (TWO_PI * float(i + 1)) / float(kSides);
+        const Vec3 t0{std::cos(a0) * tableR,  tableY,  std::sin(a0) * tableR};
+        const Vec3 t1{std::cos(a1) * tableR,  tableY,  std::sin(a1) * tableR};
+        const Vec3 g0{std::cos(a0) * girdleR, girdleY, std::sin(a0) * girdleR};
+        const Vec3 g1{std::cos(a1) * girdleR, girdleY, std::sin(a1) * girdleR};
+        const Vec3 crownCol = (i & 1) ? dPure : dCyan;
+        const Vec3 pavCol   = (i & 1) ? dCyan : dDeep;
+        // Flat sparkling table cap
+        mb.addTri(pTop, t1, t0, {0.5f,1}, {1,0}, {0,0}, dPure, 1.0f, 1.0f, 1.0f, {0.0f, 1.0f, 0.0f});
+        // Angled crown bezel quad
+        const Vec3 nCr = normalize(cross(g1 - t0, g0 - t0));
+        mb.addTri(t0, t1, g1, {0,1}, {1,1}, {1,0}, crownCol, 1.0f, 0.96f, 0.96f, nCr);
+        mb.addTri(t0, g1, g0, {0,1}, {1,0}, {0,0}, crownCol, 1.0f, 0.96f, 0.96f, nCr);
+        // Deep tapered brilliant-cut pavilion facets
+        const Vec3 nPv = normalize(cross(g0 - pBot, g1 - pBot));
+        mb.addTri(pBot, g0, g1, {0.5f,0}, {0,1}, {1,1}, pavCol, 0.96f, 1.0f, 1.0f, nPv);
+    }
+
+    // 4 Orbiting Diamond Frost Shards
+    for (int s = 0; s < 4; ++s) {
+        const float a = (TWO_PI * float(s)) / 4.0f;
+        const Vec3 sc{std::cos(a) * 1.08f, 1.32f + 0.16f * ((s & 1) ? 1.0f : -1.0f), std::sin(a) * 1.08f};
+        mb.addBox(sc - Vec3{0.08f, 0.24f, 0.08f}, sc + Vec3{0.08f, 0.24f, 0.08f}, (s & 1) ? dPure : dCyan, 0.5f, 0.8f, 1.0f, 1.0f, false);
+    }
+    return std::move(mb.data);
+}
+
+// ============================================================================
+// Faceted Glacial Ice Prison Encasing the Frozen Abominable Snow Monster!
+// ============================================================================
+MeshData buildIcePrison() {
+    MeshBuilder mb;
+    const Vec3 icePrism{0.58f, 0.88f, 1.00f};
+    const Vec3 iceEdge{0.84f, 0.96f, 1.00f};
+    // Semi-open jagged crystalline ice encasement pillars framing the frozen Yeti so you clearly see it inside!
+    mb.addBox({-3.6f, 0.0f, -3.2f}, {3.6f, 0.85f, 3.2f}, iceEdge, 2.0f, 0.6f, 0.84f, 1.0f, false);
+    for (int i = 0; i < 6; ++i) {
+        const float a = (TWO_PI * float(i)) / 6.0f + 0.35f;
+        const float rx = std::cos(a) * 2.85f;
+        const float rz = std::sin(a) * 2.45f;
+        const float h = 6.2f + float(i % 3) * 1.6f;
+        const float w = 0.72f + float(i % 2) * 0.24f;
+        mb.addBox({rx - w, 0.0f, rz - w}, {rx + w, h, rz + w}, (i & 1) ? icePrism : iceEdge, 1.0f, 2.2f, 0.80f, 0.98f, false);
+    }
+    return std::move(mb.data);
+}
+
+// ============================================================================
+// 10-Bone GPU-Skinned Abominable Snow Monster (Yeti Titan — Largest Monster!)
+//   Canonical 1.85m T-Pose (frozen 4.2x = 7.8m -> awakens to 46.0x = 85.1m TALL!)
+// ============================================================================
+MeshData buildYetiBody() {
+    MeshBuilder mb;
+    const Vec3 furWhite{0.93f, 0.96f, 1.00f};
+    const Vec3 furFrost{0.76f, 0.88f, 0.97f};
+    const Vec3 skinGlacier{0.44f, 0.68f, 0.88f};
+    const Vec3 iceSpike{0.54f, 0.86f, 1.00f};
+    const Vec3 hornDark{0.18f, 0.28f, 0.42f};
+    auto bSingle = [](float id) -> Vec4 { return {id, 1.0f, 0.0f, 0.0f}; };
+
+    // 0. Shaggy Snow-White Pelvis & Furred Belt (Bone 0)
+    mb.addBox({-0.27f, 0.78f, -0.19f}, {0.27f, 1.03f, 0.19f}, furFrost, 1.6f, 1.0f, 0.78f, 0.96f, false, bSingle(0.0f));
+
+    // 1. Hulking Broad Shaggy Snow-Beast Torso, Humped Fur Shoulders & Glacier Ice Spikes (Bone 1)
+    mb.addBox({-0.39f, 0.98f, -0.25f}, {0.39f, 1.52f, 0.25f}, furWhite, 2.2f, 1.8f, 0.82f, 0.98f, false, bSingle(1.0f));
+    mb.addBox({-0.30f, 1.04f,  0.18f}, {0.30f, 1.44f, 0.30f}, furFrost, 1.6f, 1.2f, 0.80f, 0.98f, false, bSingle(1.0f));
+    // Giant shaggy snow-ape shoulder humps + jagged ice crystal ridge spikes!
+    for (float sx : {-1.0f, 1.0f}) {
+        mb.addBox({sx * 0.24f - 0.18f, 1.42f, -0.23f}, {sx * 0.24f + 0.18f, 1.64f, 0.23f}, furWhite, 1.4f, 1.0f, 0.84f, 1.00f, false, bSingle(1.0f));
+        mb.addBox({sx * 0.30f - 0.06f, 1.60f, -0.08f}, {sx * 0.30f + 0.06f, 1.86f, 0.08f}, iceSpike, 0.6f, 1.2f, 0.88f, 1.00f, false, bSingle(1.0f));
+    }
+    for (int sp = 0; sp < 4; ++sp) {
+        const float sy = 1.06f + float(sp) * 0.14f;
+        mb.addBox({-0.07f, sy, -0.40f}, {0.07f, sy + 0.12f, -0.22f}, iceSpike, 0.5f, 0.5f, 0.84f, 1.00f, false, bSingle(1.0f));
+    }
+
+    // 2. Horned Snarling Abominable Yeti Head, Frost Beard & Curved Ice Horns (Bone 2)
+    mb.addBox({-0.18f, 1.54f, -0.17f}, {0.18f, 1.86f, 0.18f}, furWhite, 1.2f, 1.2f, 0.84f, 1.00f, false, bSingle(2.0f));
+    mb.addBox({-0.14f, 1.58f,  0.14f}, {0.14f, 1.78f, 0.21f}, skinGlacier, 1.0f, 0.8f, 0.78f, 0.96f, false, bSingle(2.0f));
+    mb.addBox({-0.16f, 1.44f,  0.08f}, {0.16f, 1.58f, 0.20f}, furFrost, 1.0f, 0.6f, 0.82f, 0.98f, false, bSingle(2.0f)); // Shaggy frost beard!
+    for (float sx : {-1.0f, 1.0f}) {
+        mb.addBox({sx * 0.17f - 0.045f, 1.78f, -0.06f}, {sx * 0.17f + 0.045f, 2.04f, 0.07f}, hornDark, 0.5f, 1.0f, 0.80f, 0.98f, false, bSingle(2.0f));
+    }
+
+    // 3..6. Massive Shaggy Gorilla-Like Arms & Huge Frost-Clawed Smash Fists (Canonical T-Pose along +-X!)
+    for (int side = 0; side < 2; ++side) {
+        const float sx = (side == 0) ? -1.0f : 1.0f;
+        const Vec4 bUp  = bSingle(side == 0 ? 3.0f : 5.0f);
+        const Vec4 bLow = bSingle(side == 0 ? 4.0f : 6.0f);
+        mb.addBox({std::min(sx * 0.20f, sx * 0.50f), 1.25f, -0.14f}, {std::max(sx * 0.20f, sx * 0.50f), 1.53f, 0.14f}, furWhite, 1.4f, 1.0f, 0.82f, 0.98f, false, bUp);
+        mb.addBox({std::min(sx * 0.50f, sx * 0.82f), 1.21f, -0.16f}, {std::max(sx * 0.50f, sx * 0.82f), 1.55f, 0.16f}, furFrost, 1.4f, 1.0f, 0.80f, 0.98f, false, bLow);
+        mb.addBox({std::min(sx * 0.79f, sx * 1.02f), 1.18f, -0.19f}, {std::max(sx * 0.79f, sx * 1.02f), 1.58f, 0.19f}, skinGlacier, 1.2f, 1.0f, 0.78f, 0.96f, false, bLow);
+    }
+
+    // 7..10. Thick Pillar Snow-Beast Thighs, Shaggy Calves & Giant Stomping Yeti Feet (Bones 7..10)
+    for (int side = 0; side < 2; ++side) {
+        const float sx = (side == 0) ? -1.0f : 1.0f;
+        const float cx = sx * 0.15f;
+        const Vec4 bThigh = bSingle(side == 0 ? 7.0f : 9.0f);
+        const Vec4 bCalf  = bSingle(side == 0 ? 8.0f : 10.0f);
+        mb.addBox({cx - 0.14f, 0.48f, -0.15f}, {cx + 0.14f, 0.90f, 0.15f}, furWhite, 1.2f, 1.4f, 0.82f, 0.98f, false, bThigh);
+        mb.addBox({cx - 0.15f, 0.08f, -0.16f}, {cx + 0.15f, 0.48f, 0.16f}, furFrost, 1.2f, 1.4f, 0.80f, 0.98f, false, bCalf);
+        mb.addBox({cx - 0.17f, 0.00f, -0.17f}, {cx + 0.17f, 0.13f, 0.25f}, skinGlacier, 1.2f, 0.6f, 0.78f, 0.96f, false, bCalf);
+    }
+    return std::move(mb.data);
+}
+
+// ============================================================================
+// 10-Bone GPU-Skinned Abominable Snow Monster Emissive Core (Glowing Ice Eyes & Frost Veins!)
+// ============================================================================
+MeshData buildYetiCore() {
+    MeshBuilder mb;
+    const Vec3 iceGlow{0.34f, 0.94f, 1.00f};
+    const Vec3 iceHot{0.85f, 0.98f, 1.00f};
+    auto bSingle = [](float id) -> Vec4 { return {id, 1.0f, 0.0f, 0.0f}; };
+
+    // Glowing Frost Crystal Heart on Chest (Bone 1)
+    mb.addBox({-0.12f, 1.18f, 0.27f}, {0.12f, 1.40f, 0.33f}, iceGlow, 0.8f, 0.8f, 1.0f, 1.0f, false, bSingle(1.0f));
+    // Blazing Glacial Cyan Eyes & Roaring Frost Maw (Bone 2)
+    mb.addBox({-0.11f, 1.70f, 0.19f}, {-0.03f, 1.75f, 0.23f}, iceHot,  0.4f, 0.4f, 1.0f, 1.0f, false, bSingle(2.0f));
+    mb.addBox({ 0.03f, 1.70f, 0.19f}, { 0.11f, 1.75f, 0.23f}, iceHot,  0.4f, 0.4f, 1.0f, 1.0f, false, bSingle(2.0f));
+    mb.addBox({-0.09f, 1.59f, 0.19f}, { 0.09f, 1.65f, 0.23f}, iceGlow, 0.6f, 0.4f, 1.0f, 1.0f, false, bSingle(2.0f));
+    return std::move(mb.data);
+}
+
+// ============================================================================
+// 10-Bone GPU-Skinned Evil Snowman (3 Snowballs, Top Hat, Carrot Nose, Red Eyes, Twig Arms!)
+// ============================================================================
+MeshData buildEvilSnowman() {
+    MeshBuilder mb;
+    const Vec3 snowPure{0.94f, 0.97f, 1.00f};
+    const Vec3 snowShade{0.82f, 0.90f, 0.98f};
+    const Vec3 coalBlack{0.08f, 0.08f, 0.10f};
+    const Vec3 scarfRed{0.88f, 0.12f, 0.14f};
+    const Vec3 carrotOrange{1.00f, 0.46f, 0.06f};
+    const Vec3 twigWood{0.34f, 0.22f, 0.12f};
+    auto bSingle = [](float id) -> Vec4 { return {id, 1.0f, 0.0f, 0.0f}; };
+
+    // 0. Stout Lower Snowball Base (Bones 0 + 7/9 subtle waddle)
+    mb.addEllipsoid({0.0f, 0.46f, 0.0f}, {0.42f, 0.45f, 0.42f}, 8, 12, snowShade, 0.02f, 9101u, 0.84f, 1.00f, bSingle(0.0f));
+
+    // 1. Mid Snowball Torso + Crimson Scarf + 3 Coal Buttons (Bone 1)
+    mb.addEllipsoid({0.0f, 1.08f, 0.0f}, {0.33f, 0.32f, 0.33f}, 8, 12, snowPure, 0.02f, 9102u, 0.86f, 1.00f, bSingle(1.0f));
+    for (int cb = 0; cb < 3; ++cb) {
+        const float by = 0.94f + float(cb) * 0.12f;
+        mb.addBox({-0.035f, by - 0.035f, 0.30f}, {0.035f, by + 0.035f, 0.36f}, coalBlack, 0.3f, 0.3f, 0.65f, 0.85f, false, bSingle(1.0f));
+    }
+    // Red winter scarf wrapped around neck + trailing scarf tail
+    mb.addBox({-0.26f, 1.34f, -0.25f}, {0.26f, 1.44f, 0.26f}, scarfRed, 1.0f, 0.4f, 0.80f, 0.98f, false, bSingle(1.0f));
+    mb.addBox({ 0.10f, 1.05f,  0.24f}, {0.21f, 1.38f, 0.31f}, scarfRed, 0.4f, 1.0f, 0.80f, 0.98f, false, bSingle(1.0f));
+
+    // 2. Sinister Snowman Head, Glowing Crimson Eyes, Carrot Nose & Black Top Hat (Bone 2)
+    mb.addEllipsoid({0.0f, 1.62f, 0.0f}, {0.24f, 0.23f, 0.24f}, 8, 12, snowPure, 0.015f, 9103u, 0.88f, 1.00f, bSingle(2.0f));
+    // Angry glowing red eyes & dark scowling brow
+    mb.addBox({-0.11f, 1.65f, 0.21f}, {-0.04f, 1.71f, 0.26f}, scarfRed, 0.3f, 0.3f, 1.00f, 1.00f, false, bSingle(2.0f));
+    mb.addBox({ 0.04f, 1.65f, 0.21f}, { 0.11f, 1.71f, 0.26f}, scarfRed, 0.3f, 0.3f, 1.00f, 1.00f, false, bSingle(2.0f));
+    // Pointed Orange Carrot Nose jutting forward (+Z)!
+    mb.addBox({-0.035f, 1.57f, 0.22f}, {0.035f, 1.63f, 0.44f}, carrotOrange, 0.4f, 0.8f, 0.86f, 1.00f, false, bSingle(2.0f));
+    // Jagged sinister coal grin
+    mb.addBox({-0.11f, 1.50f, 0.21f}, {0.11f, 1.54f, 0.26f}, coalBlack, 0.6f, 0.2f, 0.65f, 0.85f, false, bSingle(2.0f));
+    // Jaunty Black Top Hat + Crimson Hatband!
+    mb.addBox({-0.30f, 1.80f, -0.30f}, {0.30f, 1.86f, 0.30f}, coalBlack, 1.0f, 0.3f, 0.65f, 0.85f, false, bSingle(2.0f));
+    mb.addBox({-0.19f, 1.86f, -0.19f}, {0.19f, 1.93f, 0.19f}, scarfRed,  0.8f, 0.3f, 0.82f, 0.98f, false, bSingle(2.0f));
+    mb.addBox({-0.18f, 1.93f, -0.18f}, {0.18f, 2.18f, 0.18f}, coalBlack, 0.8f, 0.8f, 0.65f, 0.85f, false, bSingle(2.0f));
+
+    // 3..6. Gnarled Dark-Wood Twig Arms & Forked Claw Twigs (Canonical T-Pose!)
+    for (int side = 0; side < 2; ++side) {
+        const float sx = (side == 0) ? -1.0f : 1.0f;
+        const Vec4 bUp  = bSingle(side == 0 ? 3.0f : 5.0f);
+        const Vec4 bLow = bSingle(side == 0 ? 4.0f : 6.0f);
+        mb.addBox({std::min(sx * 0.26f, sx * 0.56f), 1.35f, -0.032f}, {std::max(sx * 0.26f, sx * 0.56f), 1.42f, 0.032f}, twigWood, 0.8f, 0.4f, 0.72f, 0.92f, false, bUp);
+        mb.addBox({std::min(sx * 0.56f, sx * 0.86f), 1.36f, -0.026f}, {std::max(sx * 0.56f, sx * 0.86f), 1.41f, 0.026f}, twigWood, 0.8f, 0.4f, 0.72f, 0.92f, false, bLow);
+        mb.addBox({std::min(sx * 0.82f, sx * 0.96f), 1.38f, -0.02f},  {std::max(sx * 0.82f, sx * 0.96f), 1.48f, 0.02f},  twigWood, 0.4f, 0.4f, 0.72f, 0.92f, false, bLow);
+    }
+
+    return std::move(mb.data);
+}
+
 std::vector<MeshData> MeshGenerator::generateAllMeshes() {
     std::vector<MeshData> meshes(static_cast<size_t>(MeshID::Count));
 
@@ -8900,6 +9180,12 @@ std::vector<MeshData> MeshGenerator::generateAllMeshes() {
     meshes[size_t(MeshID::MummyCore)]            = buildMummyCore();
     meshes[size_t(MeshID::SkeletonBody)]         = buildSkeletonBody();
     meshes[size_t(MeshID::WeaponFlamethrower)]   = buildWeaponFlamethrower();
+    meshes[size_t(MeshID::IceCave)]              = buildIceCave();
+    meshes[size_t(MeshID::IceMagicDiamond)]      = buildIceMagicDiamond();
+    meshes[size_t(MeshID::IcePrison)]            = buildIcePrison();
+    meshes[size_t(MeshID::YetiBody)]             = buildYetiBody();
+    meshes[size_t(MeshID::YetiCore)]             = buildYetiCore();
+    meshes[size_t(MeshID::EvilSnowman)]          = buildEvilSnowman();
     meshes[size_t(MeshID::WaterGrid)]            = buildWaterGrid();
     meshes[size_t(MeshID::TerrainPatch)]      = buildTerrainPatch();
     meshes[size_t(MeshID::DecalCube)]         = buildDecalCube();

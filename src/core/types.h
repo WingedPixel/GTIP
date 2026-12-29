@@ -168,6 +168,12 @@ enum class MeshID : uint32_t {
     MummyCore,
     SkeletonBody,
     WeaponFlamethrower,
+    IceCave,
+    IceMagicDiamond,
+    IcePrison,
+    YetiBody,
+    YetiCore,
+    EvilSnowman,
     WaterGrid,
     TerrainPatch,
     DecalCube,
@@ -517,6 +523,15 @@ struct HUDState {
     float mummyHeightM = 2.5f;
     int skeletonCount = 0;
     std::string mummyStatusText;
+
+    // Eastern Snow & Ice Island -> Icy Cave Magic Diamond, 85m Shrinking Abominable Snow Monster & Evil Snowmen!
+    bool hasIceDiamond = false;
+    bool snowBossActive = false;
+    float snowBossHealth = 0.0f;
+    float snowBossMaxHealth = 32000.0f;
+    float snowBossHeightM = 85.0f;
+    int evilSnowmanCount = 0;
+    std::string snowBossStatusText;
 
     std::vector<MinimapBlip> blips;
 };

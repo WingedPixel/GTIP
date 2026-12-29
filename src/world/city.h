@@ -276,6 +276,21 @@ struct DesertPyramidInfo {
     std::string gemNames[4];
 };
 
+struct SnowIslandInfo {
+    bool valid = false;
+    Vec3 islandCenter{1015.0f, 0.0f, 95.0f};   // Larger offshore Eastern Snow & Ice Island center
+    Vec3 caveCenter{1015.0f, 7.6f, 95.0f};     // Large Icy Cave center in the middle of the Snow Island
+    Vec3 caveMouthPos{993.0f, 7.6f, 95.0f};    // West-facing arched glacial cavern entrance (-X toward city!)
+    Vec3 diamondPos{1007.0f, 8.2f, 95.0f};     // Sparkling Magic Diamond inside the Icy Cave
+    Vec3 frozenYetiPos{1022.0f, 7.72f, 95.0f}; // Frozen Abominable Snow Monster encased in ice at back of cave
+    float floorY = 7.72f;
+    float caveYaw = -1.57079633f;              // -PI/2: local +Z cave mouth faces West (-X) toward the city!
+    float halfW = 21.0f;                       // 42m wide monumental icy cavern
+    float halfD = 22.0f;                       // 44m deep icy cavern
+    float height = 24.0f;                      // 24m tall vaulted glacial cavern
+    float islandRadius = 138.0f;               // Larger than the 86m Western Desert Island!
+};
+
 struct EnterableBuildingInfo {
     uint32_t id = 0;
     std::string name;
@@ -427,9 +442,9 @@ public:
     static constexpr float GROUND_LEVEL = 2.4f;
 
     // Dynamically tessellated CDLOD Quadtree Heightmap Terrain constants
-    static constexpr int   HEIGHTMAP_RES = 4096;   // 0.488m / texel across 2000m world!
-    static constexpr float TERRAIN_MIN   = -1000.0f;
-    static constexpr float TERRAIN_SPAN  = 2000.0f;
+    static constexpr int   HEIGHTMAP_RES = 4096;   // 0.586m / texel across 2400m world!
+    static constexpr float TERRAIN_MIN   = -1200.0f;
+    static constexpr float TERRAIN_SPAN  = 2400.0f;
     static constexpr int   QUADTREE_MAX_LEVEL = 7;
 
     struct BuildingPad {
@@ -536,6 +551,7 @@ public:
     const DragonCaveInfo& waterDragonCave() const { return m_waterDragonCave; }
     const VolcanoInfo& volcano() const { return m_volcano; }
     const DesertPyramidInfo& desertPyramid() const { return m_desertPyramid; }
+    const SnowIslandInfo& snowIsland() const { return m_snowIsland; }
     const std::vector<CoralReefZone>& coralReefZones() const { return m_coralReefZones; }
     const UndergroundBaseInfo& undergroundBase() const { return m_undergroundBase; }
     const SchoolInfo& school() const { return m_school; }
@@ -580,6 +596,7 @@ private:
     DragonCaveInfo m_waterDragonCave;
     VolcanoInfo m_volcano;
     DesertPyramidInfo m_desertPyramid;
+    SnowIslandInfo m_snowIsland;
     std::vector<CoralReefZone> m_coralReefZones;
     UndergroundBaseInfo m_undergroundBase;
     SchoolInfo m_school;
@@ -612,13 +629,13 @@ private:
 
     // Spatial hash grids for fast collision, raycast & static entity culling
     static constexpr int GRID_DIM = 64;
-    static constexpr float GRID_MIN = -1000.0f;
-    static constexpr float GRID_CELL = 2000.0f / GRID_DIM;
+    static constexpr float GRID_MIN = -1200.0f;
+    static constexpr float GRID_CELL = 2400.0f / GRID_DIM;
     std::vector<std::vector<uint32_t>> m_spatialGrid;
     std::vector<std::vector<uint32_t>> m_propGrid;      // 64x64 grid over m_destructibleProps
 
     static constexpr int COARSE_GRID_DIM = 16;
-    static constexpr float COARSE_GRID_CELL = 2000.0f / COARSE_GRID_DIM;
+    static constexpr float COARSE_GRID_CELL = 2400.0f / COARSE_GRID_DIM;
     std::vector<std::vector<uint32_t>> m_decalGrid;     // 16x16 grid over m_staticDecals
     std::vector<std::vector<uint32_t>> m_lampGrid;      // 16x16 grid over m_streetLamps
     std::vector<std::vector<uint32_t>> m_signalGrid;    // 16x16 grid over m_trafficSignals
