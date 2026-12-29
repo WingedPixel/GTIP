@@ -435,6 +435,7 @@ struct CliOptions {
     bool debugMenuOpen = false;
     float timeOfDay = -1.0f;
     std::string kaijuDemo; // "", "ocean", or "city"
+    std::string ghostShipDemo; // "", "chest", "port", or "raid"
 };
 
 // ============================================================================
@@ -560,6 +561,12 @@ const char* meshIdToString(gtip::MeshID id) {
         case MeshID::GraveyardGhost:       return "GraveyardGhost";
         case MeshID::KaijuEgg:             return "KaijuEgg";
         case MeshID::KaijuTitan:           return "KaijuTitan";
+        case MeshID::PirateChestBase:      return "PirateChestBase";
+        case MeshID::PirateChestLid:       return "PirateChestLid";
+        case MeshID::GhostShipHull:        return "GhostShipHull";
+        case MeshID::GhostShipSails:       return "GhostShipSails";
+        case MeshID::PirateTricorn:        return "PirateTricorn";
+        case MeshID::PirateCutlass:        return "PirateCutlass";
         case MeshID::WaterGrid:            return "WaterGrid";
         case MeshID::TerrainPatch:      return "TerrainPatch";
         case MeshID::DecalCube:         return "DecalCube";
@@ -1102,6 +1109,8 @@ CliOptions parseCli(const wchar_t* fullCmdLine) {
             opt.timeOfDay = static_cast<float>(std::atof(nextVal().c_str()));
         } else if (a == "--kaiju-demo") {
             opt.kaijuDemo = nextVal();
+        } else if (a == "--ghost-ship-demo") {
+            opt.ghostShipDemo = nextVal();
         }
     }
     return opt;
@@ -1263,9 +1272,15 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR /*lp
         const auto ep = game.pirateEggPos();
         logApp("Pirate Cave Kaiju Egg: pos=(" + std::to_string(ep.x) + "," +
                std::to_string(ep.y) + "," + std::to_string(ep.z) + ")");
+        const auto cp = game.fairgroundsChestPos();
+        logApp("Fairgrounds Cave Pirate Treasure Chest: pos=(" + std::to_string(cp.x) + "," +
+               std::to_string(cp.y) + "," + std::to_string(cp.z) + ")");
     }
     if (!cli.kaijuDemo.empty()) {
         game.triggerKaijuDemo(cli.kaijuDemo);
+    }
+    if (!cli.ghostShipDemo.empty()) {
+        game.triggerGhostShipDemo(cli.ghostShipDemo);
     }
     if (cli.hasCustomCamPos) {
         game.setValidationCamera(cli.customCamPos,

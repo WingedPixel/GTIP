@@ -152,6 +152,12 @@ enum class MeshID : uint32_t {
     WaterDragonWingMembrane,
     KaijuEgg,
     KaijuTitan,
+    PirateChestBase,
+    PirateChestLid,
+    GhostShipHull,
+    GhostShipSails,
+    PirateTricorn,
+    PirateCutlass,
     WaterGrid,
     TerrainPatch,
     DecalCube,
@@ -467,6 +473,14 @@ struct HUDState {
     float kaijuHealth = 0.0f;
     float kaijuMaxHealth = 17000.0f;
     std::string kaijuStatusText;
+
+    // Fairgrounds Cave Cursed Treasure Chest -> Arriving Pirate Ghost Ship & Ghost Pirate City Raid!
+    bool ghostRaidActive = false;
+    float ghostShipHealth = 0.0f;
+    float ghostShipMaxHealth = 4500.0f;
+    int ghostPiratesRemaining = 0;
+    int ghostPiratesTotal = 0;
+    std::string ghostRaidStatusText;
 
     std::vector<MinimapBlip> blips;
 };

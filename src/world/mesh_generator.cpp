@@ -7873,6 +7873,368 @@ MeshData buildSlidingDoorGlass() {
     return std::move(mb.data);
 }
 
+// ============================================================================
+// Interactive Fairgrounds Cave Cursed Pirate Treasure Chest (Base + Overflowing Gold!)
+//   Width: 1.68m (X in [-0.84, 0.84]), Height: 0.78m (Y in [0, 0.78]), Depth: 1.06m (Z in [-0.53, 0.53])
+//   Front (+Z) faces the cave mouth. Back hinge sits at (0, 0.78, -0.53).
+// ============================================================================
+MeshData buildPirateChestBase() {
+    MeshBuilder mb;
+    const Vec3 oakDark{0.24f, 0.14f, 0.07f};
+    const Vec3 oakMid{0.34f, 0.20f, 0.10f};
+    const Vec3 oakInside{0.16f, 0.09f, 0.05f};
+    const Vec3 goldBright{0.98f, 0.80f, 0.20f};
+    const Vec3 goldAged{0.82f, 0.62f, 0.16f};
+    const Vec3 ironBand{0.18f, 0.19f, 0.21f};
+    const Vec3 rubyRed{0.92f, 0.10f, 0.18f};
+    const Vec3 emeraldGem{0.14f, 0.96f, 0.58f};
+    const Vec3 sapphireGem{0.16f, 0.48f, 0.98f};
+
+    // 1. Thick timber bottom plinth + hollow-walled wooden chest body
+    mb.addBox({-0.84f, 0.00f, -0.53f}, { 0.84f, 0.14f,  0.53f}, oakDark, 2.0f, 1.5f, 0.60f, 0.82f);
+    mb.addBox({-0.82f, 0.12f,  0.42f}, { 0.82f, 0.78f,  0.52f}, oakMid,  2.2f, 1.2f, 0.72f, 0.92f);
+    mb.addBox({-0.82f, 0.12f, -0.52f}, { 0.82f, 0.78f, -0.42f}, oakMid,  2.2f, 1.2f, 0.72f, 0.92f);
+    mb.addBox({-0.82f, 0.12f, -0.44f}, {-0.72f, 0.78f,  0.44f}, oakMid,  1.4f, 1.2f, 0.72f, 0.92f);
+    mb.addBox({ 0.72f, 0.12f, -0.44f}, { 0.82f, 0.78f,  0.44f}, oakMid,  1.4f, 1.2f, 0.72f, 0.92f);
+    mb.addBox({-0.72f, 0.14f, -0.42f}, { 0.72f, 0.42f,  0.42f}, oakInside, 1.5f, 1.5f, 0.48f, 0.68f);
+
+    // 2. Riveted Gold & Iron Corner Strapping Bands + Rim Trim
+    for (float sx : {-0.815f, -0.28f, 0.28f, 0.815f}) {
+        const bool isEdge = (std::abs(sx) > 0.7f);
+        const float halfW = isEdge ? 0.055f : 0.042f;
+        const Vec3 bandCol = isEdge ? goldAged : ironBand;
+        mb.addBox({sx - halfW, 0.02f,  0.512f}, {sx + halfW, 0.785f,  0.545f}, bandCol, 0.2f, 1.4f, 0.82f, 1.0f);
+        mb.addBox({sx - halfW, 0.02f, -0.545f}, {sx + halfW, 0.785f, -0.512f}, bandCol, 0.2f, 1.4f, 0.82f, 1.0f);
+    }
+    mb.addBox({-0.855f, 0.72f, -0.548f}, { 0.855f, 0.785f,  0.548f}, goldAged, 3.0f, 0.2f, 0.84f, 1.0f);
+    mb.addBox({-0.860f, 0.00f, -0.550f}, { 0.860f, 0.095f,  0.550f}, goldAged, 3.0f, 0.2f, 0.70f, 0.92f);
+
+    // 3. Ornate Front Gold Skull-Lock Escutcheon & Heavy Side Carry Rings
+    mb.addBox({-0.14f, 0.46f, 0.528f}, {0.14f, 0.76f, 0.568f}, goldBright, 0.5f, 0.6f, 0.88f, 1.0f);
+    mb.addBox({-0.03f, 0.54f, 0.564f}, {0.03f, 0.66f, 0.580f}, ironBand,   0.2f, 0.3f, 0.45f, 0.65f);
+    for (float side : {-1.0f, 1.0f}) {
+        const float rx = side * 0.845f;
+        mb.addBox({rx - 0.025f, 0.38f, -0.14f}, {rx + 0.025f, 0.52f, 0.14f}, goldAged, 0.2f, 0.2f, 0.80f, 0.98f);
+        mb.addCylinder({rx + side * 0.04f, 0.42f, -0.11f}, {rx + side * 0.04f, 0.42f, 0.11f}, 0.024f, 0.024f, 8, goldBright, true, true);
+    }
+
+    // 4. Overflowing Mound of Gleaming Gold Doubloons, Ingots, Goblets & Cursed Emeralds Inside!
+    mb.addEllipsoid({0.0f, 0.66f, 0.0f}, {0.68f, 0.22f, 0.38f}, 8, 12, goldBright, 0.08f, 777u, 0.88f, 1.0f);
+    for (int i = 0; i < 18; ++i) {
+        const float a = float(i) * 2.39996f;
+        const float r = 0.14f + 0.44f * std::sqrt(float(i + 1) / 19.0f);
+        const float cx = std::cos(a) * r * 1.15f;
+        const float cz = std::sin(a) * r * 0.66f;
+        const float cy = 0.72f + (1.0f - r) * 0.16f;
+        const Vec3 coinCol = (i % 5 == 0) ? emeraldGem : ((i % 4 == 0) ? rubyRed : ((i % 7 == 0) ? sapphireGem : goldBright));
+        mb.addEllipsoid({cx, cy, cz}, {0.095f, 0.055f, 0.095f}, 5, 8, coinCol, 0.04f, uint32_t(810 + i), 0.92f, 1.0f);
+    }
+    mb.addCylinder({-0.32f, 0.76f,  0.08f}, {-0.26f, 0.96f,  0.14f}, 0.055f, 0.092f, 10, goldBright, true, true);
+    mb.addCylinder({ 0.30f, 0.78f, -0.06f}, { 0.36f, 0.95f, -0.02f}, 0.052f, 0.085f, 10, goldAged,   true, true);
+    mb.addBox({-0.12f, 0.78f, -0.18f}, {0.14f, 0.87f, -0.04f}, goldBright, 0.4f, 0.2f, 0.92f, 1.0f);
+    mb.addEllipsoid({0.0f, 0.92f, 0.06f}, {0.11f, 0.13f, 0.11f}, 6, 8, emeraldGem, 0.02f, 999u, 0.96f, 1.0f);
+
+    return std::move(mb.data);
+}
+
+// ============================================================================
+// Hinged Barrel-Vaulted Pirate Treasure Chest Lid (Origin at Back Hinge!)
+//   Local origin (0,0,0) = rear hinge axis (chest local: (0, 0.78, -0.53)).
+//   Extends forward Z in [0, 1.06], curving up Y in [0, 0.36].
+// ============================================================================
+MeshData buildPirateChestLid() {
+    MeshBuilder mb;
+    const Vec3 oakDark{0.24f, 0.14f, 0.07f};
+    const Vec3 oakMid{0.34f, 0.20f, 0.10f};
+    const Vec3 goldAged{0.84f, 0.64f, 0.18f};
+    const Vec3 goldBright{0.98f, 0.80f, 0.22f};
+    const Vec3 ironBand{0.18f, 0.19f, 0.21f};
+
+    constexpr int kSegs = 10;
+    const float halfX = 0.84f;
+    const float depthZ = 1.06f;
+    const float archH = 0.36f;
+
+    auto archPt = [&](int i, float rScale) -> Vec2 {
+        const float a = PI * float(i) / float(kSegs);
+        const float z = depthZ * 0.5f + std::cos(a) * (depthZ * 0.5f) * rScale;
+        const float y = std::sin(a) * archH * rScale;
+        return {z, y};
+    };
+
+    for (int i = 0; i < kSegs; ++i) {
+        const Vec2 o0 = archPt(i, 1.0f);
+        const Vec2 o1 = archPt(i + 1, 1.0f);
+        const Vec2 in0 = archPt(i, 0.86f);
+        const Vec2 in1 = archPt(i + 1, 0.86f);
+
+        const Vec3 p0{-halfX, o0.y, o0.x}, p1{halfX, o0.y, o0.x};
+        const Vec3 p2{ halfX, o1.y, o1.x}, p3{-halfX, o1.y, o1.x};
+        const Vec3 nOut = normalize(cross(p2 - p0, p1 - p0));
+        mb.addQuad(p0, p3, p2, p1, {0,0}, {0,1}, {2,1}, {2,0}, oakMid, 0.78f, 0.78f, 0.94f, 0.94f, nOut);
+
+        const Vec3 q0{-halfX * 0.92f, in0.y, in0.x}, q1{halfX * 0.92f, in0.y, in0.x};
+        const Vec3 q2{ halfX * 0.92f, in1.y, in1.x}, q3{-halfX * 0.92f, in1.y, in1.x};
+        mb.addQuad(q0, q1, q2, q3, {0,0}, {2,0}, {2,1}, {0,1}, oakDark, 0.55f, 0.55f, 0.68f, 0.68f, -nOut);
+
+        for (float sx : {-1.0f, 1.0f}) {
+            const float x = sx * halfX;
+            const Vec3 c{x, 0.0f, depthZ * 0.5f};
+            const Vec3 a0{x, o0.y, o0.x}, a1{x, o1.y, o1.x};
+            if (sx > 0.0f) mb.addTri(c, a0, a1, {0.5f,0}, {0,1}, {1,1}, oakDark, 0.75f, 0.85f, 0.85f, {1,0,0});
+            else           mb.addTri(c, a1, a0, {0.5f,0}, {1,1}, {0,1}, oakDark, 0.75f, 0.85f, 0.85f, {-1,0,0});
+        }
+
+        for (float bx : {-0.815f, -0.28f, 0.28f, 0.815f}) {
+            const bool isEdge = (std::abs(bx) > 0.7f);
+            const float hw = isEdge ? 0.055f : 0.042f;
+            const Vec3 bCol = isEdge ? goldAged : ironBand;
+            const Vec2 b0 = archPt(i, 1.032f);
+            const Vec2 b1 = archPt(i + 1, 1.032f);
+            const Vec3 s0{bx - hw, b0.y, b0.x}, s1{bx + hw, b0.y, b0.x};
+            const Vec3 s2{bx + hw, b1.y, b1.x}, s3{bx - hw, b1.y, b1.x};
+            mb.addQuad(s0, s3, s2, s1, {0,0}, {0,1}, {1,1}, {1,0}, bCol, 0.86f, 0.86f, 1.0f, 1.0f, nOut);
+        }
+    }
+
+    mb.addBox({-0.09f, -0.08f, depthZ - 0.02f}, {0.09f, 0.06f, depthZ + 0.045f}, goldBright, 0.3f, 0.3f, 0.88f, 1.0f);
+    mb.addBox({-0.855f, -0.02f, -0.02f}, {0.855f, 0.055f, depthZ + 0.025f}, goldAged, 2.0f, 0.2f, 0.80f, 0.96f);
+
+    return std::move(mb.data);
+}
+
+// ============================================================================
+// Colossal 18th-Century Spectral Pirate Ghost Ship Hull (46m Galleon!)
+//   Forward (+Z): Bow tip + bowsprit (+30m). Aft (-Z): Tiered stern cabin (-20m).
+//   Waterline at Y = 0.0. Tallest mainmast truck at Y = 28.8m!
+// ============================================================================
+MeshData buildGhostShipHull() {
+    MeshBuilder mb;
+    const Vec3 hullDark{0.10f, 0.14f, 0.13f};
+    const Vec3 hullMid{0.16f, 0.22f, 0.20f};
+    const Vec3 deckWood{0.22f, 0.26f, 0.22f};
+    const Vec3 trimGold{0.62f, 0.56f, 0.26f};
+    const Vec3 cannonBronze{0.24f, 0.28f, 0.24f};
+    const Vec3 mastWood{0.18f, 0.20f, 0.18f};
+    const Vec3 ghostGlow{0.18f, 0.98f, 0.68f};
+    const Vec3 skullBone{0.76f, 0.94f, 0.86f};
+
+    struct Station { float z, halfW, keelY, gunwaleY; };
+    const Station st[] = {
+        { -19.5f, 4.4f, -0.8f,  7.4f },
+        { -16.0f, 5.4f, -1.8f,  7.1f },
+        { -11.0f, 6.2f, -2.4f,  6.2f },
+        {  -5.5f, 6.6f, -2.7f,  4.8f },
+        {   1.0f, 6.7f, -2.7f,  4.6f },
+        {   7.5f, 6.4f, -2.5f,  4.9f },
+        {  12.5f, 5.4f, -2.1f,  5.8f },
+        {  16.8f, 3.6f, -1.5f,  6.4f },
+        {  20.2f, 1.3f, -0.6f,  6.8f },
+        {  22.2f, 0.22f, 1.2f,  7.2f },
+    };
+    constexpr int kSt = static_cast<int>(sizeof(st) / sizeof(st[0]));
+    for (int i = 0; i + 1 < kSt; ++i) {
+        const auto& a = st[i];
+        const auto& b = st[i + 1];
+        const float midYa = lerpf(a.keelY, a.gunwaleY, 0.52f);
+        const float midYb = lerpf(b.keelY, b.gunwaleY, 0.52f);
+        const float midWa = a.halfW * 1.08f;
+        const float midWb = b.halfW * 1.08f;
+
+        for (float s : {-1.0f, 1.0f}) {
+            Vec3 p0{s * a.halfW * 0.22f, a.keelY, a.z};
+            Vec3 p1{s * midWa,           midYa,   a.z};
+            Vec3 p2{s * midWb,           midYb,   b.z};
+            Vec3 p3{s * b.halfW * 0.22f, b.keelY, b.z};
+            Vec3 nL = normalize(cross(p2 - p0, p1 - p0)) * s;
+            if (s > 0.0f) mb.addQuad(p0, p3, p2, p1, {0,0}, {2,0}, {2,1}, {0,1}, hullDark, 0.55f, 0.55f, 0.80f, 0.80f, nL);
+            else          mb.addQuad(p0, p1, p2, p3, {0,0}, {0,1}, {2,1}, {2,0}, hullDark, 0.55f, 0.55f, 0.80f, 0.80f, nL);
+
+            Vec3 u0{s * midWa,   midYa,      a.z};
+            Vec3 u1{s * a.halfW, a.gunwaleY, a.z};
+            Vec3 u2{s * b.halfW, b.gunwaleY, b.z};
+            Vec3 u3{s * midWb,   midYb,      b.z};
+            Vec3 nU = normalize(cross(u2 - u0, u1 - u0)) * s;
+            if (s > 0.0f) mb.addQuad(u0, u3, u2, u1, {0,0}, {2,0}, {2,1}, {0,1}, hullMid, 0.72f, 0.72f, 0.94f, 0.94f, nU);
+            else          mb.addQuad(u0, u1, u2, u3, {0,0}, {0,1}, {2,1}, {2,0}, hullMid, 0.72f, 0.72f, 0.94f, 0.94f, nU);
+
+            const Vec3 w0{s * (midWa + 0.14f), midYa + 0.4f, a.z};
+            const Vec3 w1{s * (midWb + 0.14f), midYb + 0.4f, b.z};
+            mb.addCylinder(w0, w1, 0.16f, 0.16f, 6, trimGold, false, true);
+        }
+        const float dYa = a.gunwaleY - 1.15f;
+        const float dYb = b.gunwaleY - 1.15f;
+        mb.addQuad({-a.halfW * 0.95f, dYa, a.z}, {a.halfW * 0.95f, dYa, a.z},
+                   { b.halfW * 0.95f, dYb, b.z}, {-b.halfW * 0.95f, dYb, b.z},
+                   {0,0}, {3,0}, {3,2}, {0,2}, deckWood, 0.78f, 0.78f, 0.92f, 0.92f, {0,1,0});
+    }
+
+    // Raised Stern Castle, Captain's Cabin & Glowing Spectral Gallery Windows
+    mb.addBox({-4.6f, 5.2f, -19.8f}, {4.6f, 9.6f, -12.0f}, hullMid,  3.0f, 1.5f, 0.76f, 0.95f);
+    mb.addBox({-4.9f, 9.4f, -20.1f}, {4.9f, 9.9f, -11.7f}, trimGold, 3.0f, 0.3f, 0.85f, 1.00f);
+    for (int w = -2; w <= 2; ++w) {
+        const float wx = float(w) * 1.45f;
+        mb.addBox({wx - 0.45f, 6.2f, -20.02f}, {wx + 0.45f, 8.6f, -19.72f}, ghostGlow, 1.0f, 1.0f, 0.95f, 1.0f);
+    }
+    for (float lx : {-2.6f, 0.0f, 2.6f}) {
+        const float ly = (lx == 0.0f) ? 10.6f : 10.1f;
+        mb.addCylinder({lx, 9.6f, -19.6f}, {lx, ly, -19.6f}, 0.10f, 0.08f, 6, trimGold, true, true);
+        mb.addEllipsoid({lx, ly + 0.55f, -19.6f}, {0.42f, 0.62f, 0.42f}, 6, 8, ghostGlow, 0.0f, 1u, 1.0f, 1.0f);
+    }
+    mb.addCylinder({0.0f, 9.8f, -13.2f}, {0.0f, 11.1f, -13.2f}, 0.14f, 0.14f, 8, trimGold, true, true);
+    mb.addCylinder({0.0f, 11.1f, -13.0f}, {0.0f, 11.1f, -13.4f}, 0.85f, 0.85f, 10, trimGold, true, true);
+
+    // Long Angled Bowsprit (+Z) & Glowing Cursed Skull Figurehead!
+    mb.addCylinder({0.0f, 6.2f, 18.0f}, {0.0f, 11.6f, 30.5f}, 0.48f, 0.22f, 8, mastWood, true, true);
+    mb.addEllipsoid({0.0f, 6.9f, 22.8f}, {0.82f, 1.05f, 0.95f}, 8, 10, skullBone, 0.04f, 333u, 0.92f, 1.0f);
+    mb.addEllipsoid({-0.30f, 7.1f, 23.6f}, {0.22f, 0.24f, 0.16f}, 6, 6, ghostGlow, 0.0f, 1u, 1.0f, 1.0f);
+    mb.addEllipsoid({ 0.30f, 7.1f, 23.6f}, {0.22f, 0.24f, 0.16f}, 6, 6, ghostGlow, 0.0f, 1u, 1.0f, 1.0f);
+
+    // 12 Protruding Broadside Pirate Cannons (6 Port + 6 Starboard)
+    for (int c = 0; c < 6; ++c) {
+        const float cz = -8.5f + float(c) * 3.8f;
+        for (float s : {-1.0f, 1.0f}) {
+            mb.addCylinder({s * 5.8f, 3.3f, cz}, {s * 7.65f, 3.45f, cz}, 0.30f, 0.22f, 8, cannonBronze, true, true);
+        }
+    }
+
+    // Three Towering Galleon Masts (Foremast, Mainmast, Mizzenmast) + Yardarms + Crow's Nests!
+    struct MastSpec { float z, baseY, topY, baseR, yardW; };
+    const MastSpec masts[3] = {
+        {  11.0f, 4.4f, 24.5f, 0.54f, 13.5f },
+        {  -0.5f, 3.6f, 28.8f, 0.64f, 16.5f },
+        { -13.0f, 8.8f, 23.0f, 0.44f, 11.0f },
+    };
+    for (const auto& m : masts) {
+        mb.addCylinder({0.0f, m.baseY, m.z}, {0.0f, m.topY, m.z}, m.baseR, m.baseR * 0.34f, 10, mastWood, true, true);
+        const float nestY = lerpf(m.baseY, m.topY, 0.62f);
+        mb.addCylinder({0.0f, nestY, m.z}, {0.0f, nestY + 1.15f, m.z}, 1.35f, 1.55f, 10, hullDark, true, true);
+        mb.addEllipsoid({0.0f, nestY + 1.5f, m.z + 1.25f}, {0.26f, 0.36f, 0.26f}, 6, 6, ghostGlow, 0.0f, 1u, 1.0f, 1.0f);
+        const float yLow = lerpf(m.baseY, m.topY, 0.34f);
+        const float yMid = lerpf(m.baseY, m.topY, 0.64f);
+        const float yHi  = lerpf(m.baseY, m.topY, 0.86f);
+        mb.addCylinder({-m.yardW * 0.50f, yLow, m.z + 0.5f}, {m.yardW * 0.50f, yLow, m.z + 0.5f}, 0.24f, 0.24f, 8, mastWood, true, true);
+        mb.addCylinder({-m.yardW * 0.40f, yMid, m.z + 0.4f}, {m.yardW * 0.40f, yMid, m.z + 0.4f}, 0.19f, 0.19f, 8, mastWood, true, true);
+        mb.addCylinder({-m.yardW * 0.27f, yHi,  m.z + 0.3f}, {m.yardW * 0.27f, yHi,  m.z + 0.3f}, 0.14f, 0.14f, 8, mastWood, true, true);
+    }
+
+    return std::move(mb.data);
+}
+
+// ============================================================================
+// Glowing Tattered Spectral Ghost Ship Sails & Mainmast Jolly Roger Flag!
+// ============================================================================
+MeshData buildGhostShipSails() {
+    MeshBuilder mb;
+    const Vec3 sailTop{0.58f, 1.00f, 0.84f};
+    const Vec3 sailHem{0.16f, 0.82f, 0.62f};
+    const Vec3 flagBlack{0.12f, 0.45f, 0.38f};
+    const Vec3 skullGlow{0.85f, 1.00f, 0.94f};
+
+    auto addBillowingSail = [&](float z, float yTop, float yBot, float halfWTop, float halfWBot, float bellyZ) {
+        constexpr int kCols = 6;
+        constexpr int kRows = 5;
+        std::vector<std::vector<Vec3>> g(kRows + 1, std::vector<Vec3>(kCols + 1));
+        for (int r = 0; r <= kRows; ++r) {
+            const float v = float(r) / float(kRows);
+            const float hw = lerpf(halfWTop, halfWBot, v);
+            const float billow = std::sin(v * PI) * bellyZ;
+            for (int c = 0; c <= kCols; ++c) {
+                const float u = float(c) / float(kCols);
+                const float x = lerpf(-hw, hw, u);
+                const float xBelly = std::sin(u * PI);
+                const float tatter = (r == kRows) ? (std::abs(std::sin(u * PI * 3.5f)) * 1.15f) : 0.0f;
+                const float y = lerpf(yTop, yBot, v) + tatter;
+                g[r][c] = {x, y, z + billow * (0.45f + 0.55f * xBelly)};
+            }
+        }
+        for (int r = 0; r < kRows; ++r) {
+            const Vec3 col = lerp(sailTop, sailHem, float(r + 0.5f) / float(kRows));
+            for (int c = 0; c < kCols; ++c) {
+                const Vec3& p0 = g[r][c];
+                const Vec3& p1 = g[r][c + 1];
+                const Vec3& p2 = g[r + 1][c + 1];
+                const Vec3& p3 = g[r + 1][c];
+                const Vec3 n = normalize(cross(p1 - p0, p3 - p0));
+                mb.addQuad(p0, p1, p2, p3, {0,0}, {1,0}, {1,1}, {0,1}, col, 0.90f, 0.90f, 0.98f, 0.98f, n);
+                mb.addQuad(p3, p2, p1, p0, {0,0}, {1,0}, {1,1}, {0,1}, col * 0.85f, 0.84f, 0.84f, 0.92f, 0.92f, -n);
+            }
+        }
+    };
+
+    addBillowingSail( 11.6f, 16.9f, 11.2f, 5.4f, 6.2f, 2.2f);
+    addBillowingSail( 11.4f, 21.8f, 17.5f, 3.6f, 4.9f, 1.6f);
+    addBillowingSail(  0.1f, 12.1f,  6.4f, 7.6f, 8.2f, 2.8f);
+    addBillowingSail(  0.0f, 19.6f, 13.0f, 6.2f, 7.1f, 2.4f);
+    addBillowingSail( -0.1f, 25.1f, 20.4f, 4.2f, 5.4f, 1.8f);
+    addBillowingSail(-12.5f, 17.5f, 13.0f, 4.2f, 5.1f, 1.8f);
+    addBillowingSail(-12.6f, 21.1f, 18.0f, 2.9f, 3.8f, 1.3f);
+
+    {
+        const Vec3 j0{0.0f, 11.6f, 29.8f};
+        const Vec3 j1{0.0f, 22.8f, 11.5f};
+        const Vec3 j2{0.95f, 12.5f, 16.5f};
+        const Vec3 nJ = normalize(cross(j1 - j0, j2 - j0));
+        mb.addTri(j0, j1, j2, {0,0}, {1,0}, {0.5f,1}, sailTop, 0.92f, 0.95f, 0.92f, nJ);
+        mb.addTri(j0, j2, j1, {0,0}, {0.5f,1}, {1,0}, sailTop * 0.88f, 0.88f, 0.90f, 0.88f, -nJ);
+    }
+
+    {
+        const Vec3 f0{0.0f, 28.8f, -0.5f}, f1{0.0f, 26.8f, -0.5f};
+        const Vec3 f2{0.6f, 27.1f, -5.2f}, f3{0.6f, 28.9f, -5.2f};
+        mb.addQuad(f0, f1, f2, f3, {0,0}, {0,1}, {1,1}, {1,0}, flagBlack, 0.92f, 0.92f, 0.98f, 0.98f, {1,0,0});
+        mb.addQuad(f3, f2, f1, f0, {0,0}, {0,1}, {1,1}, {1,0}, flagBlack, 0.92f, 0.92f, 0.98f, 0.98f, {-1,0,0});
+        mb.addEllipsoid({0.25f, 28.0f, -2.4f}, {0.12f, 0.42f, 0.36f}, 6, 6, skullGlow, 0.0f, 1u, 1.0f, 1.0f);
+    }
+
+    return std::move(mb.data);
+}
+
+// ============================================================================
+// Pirate Captain Tricorn Hat (Fits Snugly on 11-Bone Human Head at Y = 1.69m)
+// ============================================================================
+MeshData buildPirateTricorn() {
+    MeshBuilder mb;
+    const Vec3 leatherDark{0.10f, 0.14f, 0.13f};
+    const Vec3 trimGold{0.92f, 0.76f, 0.24f};
+    const Vec3 skullGlow{0.72f, 1.00f, 0.90f};
+    const Vec3 plumeCol{0.18f, 0.96f, 0.68f};
+
+    mb.addEllipsoid({0.0f, 0.075f, -0.01f}, {0.135f, 0.105f, 0.145f}, 7, 10, leatherDark, 0.02f, 201u, 0.80f, 0.95f);
+    mb.addBox({-0.24f, 0.01f, -0.17f}, { 0.24f, 0.045f,  0.22f}, leatherDark, 1.0f, 1.0f, 0.78f, 0.92f);
+    mb.addBox({-0.25f, 0.04f, -0.16f}, {-0.18f, 0.145f,  0.14f}, leatherDark, 0.5f, 0.5f, 0.80f, 0.94f);
+    mb.addBox({ 0.18f, 0.04f, -0.16f}, { 0.25f, 0.145f,  0.14f}, leatherDark, 0.5f, 0.5f, 0.80f, 0.94f);
+    mb.addBox({-0.20f, 0.04f, -0.19f}, { 0.20f, 0.155f, -0.13f}, leatherDark, 0.8f, 0.5f, 0.80f, 0.94f);
+    mb.addBox({-0.255f, 0.138f, -0.16f}, {-0.175f, 0.156f,  0.14f}, trimGold, 0.4f, 0.2f, 0.92f, 1.0f);
+    mb.addBox({ 0.175f, 0.138f, -0.16f}, { 0.255f, 0.156f,  0.14f}, trimGold, 0.4f, 0.2f, 0.92f, 1.0f);
+    mb.addBox({-0.205f, 0.148f, -0.195f},{ 0.205f, 0.166f, -0.125f}, trimGold, 0.6f, 0.2f, 0.92f, 1.0f);
+    mb.addEllipsoid({0.0f, 0.095f, 0.155f}, {0.036f, 0.042f, 0.025f}, 6, 6, skullGlow, 0.0f, 1u, 1.0f, 1.0f);
+    mb.addCylinder({-0.16f, 0.12f, -0.02f}, {-0.28f, 0.26f, -0.22f}, 0.028f, 0.008f, 6, plumeCol, true, true);
+
+    return std::move(mb.data);
+}
+
+// ============================================================================
+// Glowing Spectral Pirate Cutlass Saber (0.92m, +Z Forward from Grip)
+// ============================================================================
+MeshData buildPirateCutlass() {
+    MeshBuilder mb;
+    const Vec3 gripDark{0.18f, 0.12f, 0.08f};
+    const Vec3 guardGold{0.94f, 0.76f, 0.22f};
+    const Vec3 bladeGlow{0.42f, 1.00f, 0.84f};
+
+    mb.addCylinder({0.0f, 0.0f, -0.13f}, {0.0f, 0.0f, 0.04f}, 0.020f, 0.022f, 8, gripDark, true, true);
+    mb.addEllipsoid({0.0f, 0.0f, -0.145f}, {0.032f, 0.032f, 0.032f}, 6, 6, guardGold, 0.0f, 1u, 0.92f, 1.0f);
+    mb.addBox({-0.028f, -0.068f, 0.035f}, {0.028f, 0.065f, 0.065f}, guardGold, 0.2f, 0.4f, 0.92f, 1.0f);
+    mb.addCylinder({0.0f, -0.065f, 0.045f}, {0.0f, -0.055f, -0.135f}, 0.011f, 0.011f, 6, guardGold, true, true);
+
+    mb.addBox({-0.008f, -0.026f, 0.06f}, {0.008f, 0.028f, 0.42f}, bladeGlow, 0.2f, 1.0f, 0.94f, 1.0f);
+    mb.addBox({-0.007f, -0.016f, 0.40f}, {0.007f, 0.042f, 0.72f}, bladeGlow, 0.2f, 1.0f, 0.95f, 1.0f);
+    mb.addCylinder({0.0f, 0.018f, 0.71f}, {0.0f, 0.048f, 0.88f}, 0.024f, 0.003f, 6, bladeGlow, true, true);
+
+    return std::move(mb.data);
+}
+
 std::vector<MeshData> MeshGenerator::generateAllMeshes() {
     std::vector<MeshData> meshes(static_cast<size_t>(MeshID::Count));
 
@@ -8009,6 +8371,12 @@ std::vector<MeshData> MeshGenerator::generateAllMeshes() {
     meshes[size_t(MeshID::WaterDragonWingMembrane)] = buildDragonWing(true);
     meshes[size_t(MeshID::KaijuEgg)]             = buildFireball();
     meshes[size_t(MeshID::KaijuTitan)]           = buildAnimalElephant();
+    meshes[size_t(MeshID::PirateChestBase)]      = buildPirateChestBase();
+    meshes[size_t(MeshID::PirateChestLid)]       = buildPirateChestLid();
+    meshes[size_t(MeshID::GhostShipHull)]        = buildGhostShipHull();
+    meshes[size_t(MeshID::GhostShipSails)]       = buildGhostShipSails();
+    meshes[size_t(MeshID::PirateTricorn)]        = buildPirateTricorn();
+    meshes[size_t(MeshID::PirateCutlass)]        = buildPirateCutlass();
     meshes[size_t(MeshID::WaterGrid)]            = buildWaterGrid();
     meshes[size_t(MeshID::TerrainPatch)]      = buildTerrainPatch();
     meshes[size_t(MeshID::DecalCube)]         = buildDecalCube();

@@ -5042,8 +5042,8 @@ struct VulkanRenderer::Impl {
                 const float dist = rp.length();
                 const float maxR = radarR - 7.0f;
                 if (dist > maxR) {
-                    if (b.kind == 5 || b.kind == 6 || (b.kind >= 8 && b.kind <= 32)) {
-                        // Clamp Landmarks, Heavy Military Vehicles, Emergency Services, Hotel & Casino, Mini-Game Depots, Sea Caves, Underground Base, School, Pirate Egg & Kaiju Boss to radar rim!
+                    if (b.kind == 5 || b.kind == 6 || (b.kind >= 8 && b.kind <= 34)) {
+                        // Clamp Landmarks, Heavy Military Vehicles, Emergency Services, Hotel & Casino, Mini-Game Depots, Sea Caves, Underground Base, School, Pirate Egg, Kaiju Boss, Treasure Chest & Ghost Ship to radar rim!
                         rp = rp * (maxR / dist);
                     } else {
                         continue;
@@ -5216,6 +5216,23 @@ struct VulkanRenderer::Impl {
                     hb.addDiamond(bx, by, 10.2f + 2.2f * p01, Vec4{0.08f, 0.96f, 1.00f, 0.96f});
                     hb.addDiamond(bx, by, 8.2f, Vec4{0.94f, 0.10f, 0.16f, 0.99f});
                     hb.addText(bx - 2.8f, by - 3.6f, 1.10f, "K", Vec4{1.00f, 0.98f, 0.85f, 1.0f}, false);
+                } else if (b.kind == 33) {
+                    // Fairgrounds Cave Cursed Pirate Treasure Chest: gleaming gold chest box w/ dark trim & emerald lock!
+                    const float p01 = 0.5f + 0.5f * std::sin(simTime * 5.0f);
+                    hb.addRect(bx - 6.8f, by - 5.6f, 13.6f, 11.2f, Vec4{0.08f, 0.05f, 0.02f, 0.96f});
+                    hb.addRect(bx - 5.6f, by - 4.4f, 11.2f,  8.8f, Vec4{0.98f, 0.78f, 0.16f, 0.99f});
+                    hb.addRect(bx - 5.6f, by - 0.6f, 11.2f,  1.6f, Vec4{0.24f, 0.14f, 0.06f, 0.95f});
+                    hb.addCircle(bx, by + 0.2f, 2.0f + 0.6f * p01, 8, Vec4{0.14f, 0.98f, 0.66f, 1.00f});
+                } else if (b.kind == 34) {
+                    // SPECTRAL PIRATE GHOST SHIP: pulsing eerie emerald-cyan diamond + 'P' glyph!
+                    const float p01 = 0.5f + 0.5f * std::sin(simTime * 6.5f);
+                    hb.addDiamond(bx, by, 10.0f + 2.0f * p01, Vec4{0.04f, 0.24f, 0.18f, 0.96f});
+                    hb.addDiamond(bx, by, 8.0f, Vec4{0.16f, 0.98f, 0.68f, 0.99f});
+                    hb.addText(bx - 2.6f, by - 3.6f, 1.08f, "P", Vec4{0.03f, 0.12f, 0.09f, 1.0f}, false);
+                } else if (b.kind == 35) {
+                    // Ghost Pirate Raider attacking the city: glowing seafoam-emerald dot!
+                    hb.addCircle(bx, by, 4.2f, 8, Vec4{0.03f, 0.14f, 0.10f, 0.92f});
+                    hb.addCircle(bx, by, 3.0f, 8, Vec4{0.22f, 1.00f, 0.72f, 0.99f});
                 }
             }
 
@@ -5345,6 +5362,53 @@ struct VulkanRenderer::Impl {
                           static_cast<int>(std::round(hpR * 100.0f)));
             const float hpw = hb.measureText(hpBuf, 1.35f);
             hb.addText(W * 0.5f - hpw * 0.5f, gy + 3.0f, 1.35f, hpBuf, Vec4{0.98f, 0.99f, 1.00f, 0.98f});
+        }
+
+        // 5c. Top-Center: Spectral Pirate Ghost Ship & Ghost Pirate City Raid Bar!
+        if (hud.ghostRaidActive) {
+            const float bw = std::min(560.0f, W * 0.46f);
+            const float bh = 48.0f;
+            const float bx = W * 0.5f - bw * 0.5f;
+            const float by = (hud.kaijuActive && hud.kaijuMaxHealth > 1.0f) ? 148.0f : 92.0f;
+            const float shipR = (hud.ghostShipMaxHealth > 1.0f)
+                ? clampf(hud.ghostShipHealth / hud.ghostShipMaxHealth, 0.0f, 1.0f)
+                : 0.0f;
+            const float pirateR = (hud.ghostPiratesTotal > 0)
+                ? clampf(static_cast<float>(hud.ghostPiratesRemaining) / static_cast<float>(hud.ghostPiratesTotal), 0.0f, 1.0f)
+                : 0.0f;
+            const float barR = (hud.ghostShipHealth > 0.0f) ? shipR : pirateR;
+            const float pulse = 0.65f + 0.35f * std::sin(simTime * 5.2f);
+
+            hb.addRect(bx, by, bw, bh, Vec4{0.03f, 0.09f, 0.08f, 0.88f});
+            hb.addRect(bx, by, bw, 2.5f, Vec4{0.16f, 0.98f * pulse, 0.68f, 0.98f});
+            hb.addRectOutline(bx, by, bw, bh, 1.2f, Vec4{0.18f, 0.96f, 0.68f, 0.58f});
+
+            const std::string title = hud.ghostRaidStatusText.empty()
+                ? "PIRATE GHOST SHIP  -  CITY UNDER ATTACK!"
+                : hud.ghostRaidStatusText;
+            const float tw = hb.measureText(title, 1.40f);
+            hb.addText(W * 0.5f - tw * 0.5f, by + 6.0f, 1.40f, title, Vec4{0.34f, 1.00f, 0.76f, 1.0f});
+
+            const float gx = bx + 14.0f;
+            const float gy = by + 24.0f;
+            const float gw = bw - 28.0f;
+            const float gh = 16.0f;
+            hb.addRect(gx, gy, gw, gh, Vec4{0.08f, 0.14f, 0.13f, 0.92f});
+            hb.addRect(gx, gy, gw * barR, gh, Vec4{0.12f, 0.82f, 0.56f, 0.96f});
+            hb.addRect(gx, gy, gw * barR, 3.5f, Vec4{0.62f, 1.00f, 0.86f, 0.78f});
+
+            char raidBuf[96];
+            if (hud.ghostShipHealth > 0.0f) {
+                std::snprintf(raidBuf, sizeof(raidBuf), "GHOST SHIP HP %d / %d  |  PIRATES %d / %d",
+                              static_cast<int>(std::ceil(hud.ghostShipHealth)),
+                              static_cast<int>(hud.ghostShipMaxHealth),
+                              hud.ghostPiratesRemaining, hud.ghostPiratesTotal);
+            } else {
+                std::snprintf(raidBuf, sizeof(raidBuf), "GHOST SHIP SUNK  |  GHOST PIRATES REMAINING: %d / %d",
+                              hud.ghostPiratesRemaining, hud.ghostPiratesTotal);
+            }
+            const float rw = hb.measureText(raidBuf, 1.30f);
+            hb.addText(W * 0.5f - rw * 0.5f, gy + 3.0f, 1.30f, raidBuf, Vec4{0.96f, 1.00f, 0.98f, 0.98f});
         }
 
         // 5. Center: Dynamic Crosshair, Hitmarker, Interaction Prompt & Status Banner

@@ -23,7 +23,7 @@
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
 > **Token Measurement Note**: Exact per-turn API token counts (`input_tokens` uncached, `cache_read_tokens` prompt-cached, and `output_tokens` including reasoning & tool calls) are parsed directly from Antigravity's `transcript.jsonl` logs for the main coordinator and all spawned subagents via `tools/prompt_tokens.py`.
-> **Cumulative Exact API Usage (113 logged turns + 55 subagents, 3,499 API turns)**: **`916,973,018`** input (`31,688,179` uncached + `885,284,839` cached) / **`6,043,164`** output / **`923,016,182`** total tokens (Main coordinator: `833,396,253` in / `4,260,022` out; Subagents: `83,576,765` in / `1,783,142` out).
+> **Cumulative Exact API Usage (114 logged turns + 55 subagents, 3,543 API turns)**: **`925,591,437`** input (`31,880,818` uncached + `893,710,619` cached) / **`6,114,587`** output / **`931,706,024`** total tokens (Main coordinator: `842,014,672` in / `4,331,445` out; Subagents: `83,576,765` in / `1,783,142` out).
 
 ---
 
@@ -3768,7 +3768,7 @@ Fixed the hit-detection bug that caused projectiles to pass straight through the
 - **Duration**: `~1m 08s` (Doubled `KaijuState::health` and `maxHealth` in `src/game/game_world.h` from `8,500` to `17,000` and synced `HUDState::kaijuMaxHealth` default in `src/core/types.h` to `17,000`; rebuilt Release x64 `GTIP.exe` with 0 warnings/errors, ran headless Vulkan 1.4 validation, logged exact API tokens in `PROMPT.md`, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `25 chars` / `4 words` (`~6 est. input tokens`)
-- **Exact API Tokens**: `756,853` input (`17,967` uncached + `738,886` cached) / `2,315` output (`759,168` total across `7` API turns)
+- **Exact API Tokens**: `1,318,917` input (`29,311` uncached + `1,289,606` cached) / `2,989` output (`1,321,906` total across `12` API turns)
 
 #### Exact Prompt
 ```text
@@ -3778,6 +3778,44 @@ double the kaiju's health
 #### Assistant Response
 ```text
 Doubled the **Ocean Kaiju Titan**'s health pool from **`8,500 HP`** to **`17,000 HP`** in `src/game/game_world.h` and `src/core/types.h`, rebuilt Release x64 `GTIP.exe` (`0` warnings, `0` errors), verified headless Vulkan 1.4 validation (`ValErrors=0`, `ValWarnings=0`), logged in `PROMPT.md`, and pushed to `origin/main`.
+```
+
+---
+
+### Prompt #107 — Fairgrounds Cave Interactive Pirate Treasure Chest, Arriving Spectral Ghost Ship & Ghost Pirate City Raid
+- **Timestamp (Start)**: `2026-12-28T19:28:14-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-28T19:41:00-05:00`
+- **Duration**: `~12m 46s` (Sculpted 6 procedural 3D meshes in `src/world/mesh_generator.cpp` — ornate gold-banded `PirateChestBase` overflowing with gold doubloons/chalices/gems, hinged curved `PirateChestLid`, colossal 46m 3-masted 18th-century `GhostShipHull` with 12 broadside cannons, skull figurehead & glowing stern cabin, billowing tattered glowing `GhostShipSails` + Jolly Roger flag, `PirateTricorn` hat w/ emerald plume, and glowing `PirateCutlass` saber; placed the interactive Cursed Treasure Chest inside the Fairgrounds Coastal Sea Cave at `(-384.3, 1.77, 614.1)` with `[E]` opening animation, cursed emerald/gold particle eruption & `+$10,000` plunder; built the multi-phase Pirate Ghost Ship arrival sailing straight up the open Harbor Port channel `(26, y, 535 -> 260)` with live wave buoyancy, GPU ocean wake impulses, and emerald broadside cannonballs; spawned 24 glowing spectral 11-bone animated Ghost Pirates — 4 Captains + 20 cutlass/flintlock raiders — surging across the Harbor piers into Downtown attacking civilians, police & the player and fully killable alongside the 4,500 HP destructible Ghost Ship; added Chest/Ship/Pirate minimap beacons + top-center Ghost Ship Raid HUD bar; visually verified all 3 live Vulkan 1.4 renders, seated the Tricorn hat snugly at `1.56 * scale`, passed 6/6 headless Vulkan 1.4 validation + active-raid validation at 197.9 FPS with 0 errors/warnings, logged exact API tokens, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `148 chars` / `28 words` (`~37 est. input tokens`)
+- **Exact API Tokens**: `8,056,355` input (`181,295` uncached + `7,875,060` cached) / `70,749` output (`8,127,104` total across `39` API turns)
+
+#### Exact Prompt
+```text
+add an interactive treasure chest to the cave by the fair grounds.  if the player uses the chest a pirate ghost ship will arrive at the port and ghost pirates will attack the city.
+```
+
+#### Assistant Response
+```text
+Added an interactive **Cursed Pirate Treasure Chest** inside the coastal sea cave next to the **Fairgrounds / Amusement Park**, triggering a colossal **Spectral Pirate Ghost Ship** arrival at the **Harbor Port** and a **24-raider Ghost Pirate invasion** across the piers and city streets. Rebuilt Release x64 `GTIP.exe` (`0` warnings, `0` errors), visually verified all 3 live Vulkan 1.4 renders, passed **6/6 headless Vulkan 1.4 validation scenarios** + active-raid validation (`ValErrors=0`, `ValWarnings=0`), logged in `PROMPT.md`, and pushed to `origin/main`.
+
+### 1. Six New 3D Pirate & Ghost Ship Meshes (`src/core/types.h`, `src/world/mesh_generator.cpp`)
+- **`PirateChestBase` & `PirateChestLid`**: Dark oak treasure chest reinforced with riveted gold/iron straps, front skull lockplate, side carry rings, an overflowing mound of gold doubloons, chalices, rubies, sapphires & a glowing cursed emerald, and a hinged curved lid that swings wide open (`~104°`) when used.
+- **`GhostShipHull` & `GhostShipSails`**: Towering `46 m` 3-masted 18th-century Pirate Galleon with curved tumblehome hull, gilded wales, 12 broadside cannons, glowing skull figurehead, tiered Captain's stern cabin with glowing emerald gallery windows & 3 stern ghost lanterns, crow's nests, billowing tattered spectral sails, bowsprit jib, and mainmast Jolly Roger banner.
+- **`PirateTricorn` & `PirateCutlass`**: Upturned 3-cornered pirate tricorn hat with gold trim, skull medallion & emerald plume, plus a curved gold-guarded glowing spectral cutlass saber.
+
+### 2. Fairgrounds Cave Interactive Treasure Chest (`src/game/game_world.h`, `src/game/game_world.cpp`, `src/main.cpp`)
+- Placed inside the coastal sea cave directly beside the Fairgrounds (`(-384.3, 1.77, 614.1)`) with a gleaming gold/emerald treasure chest beacon on the minimap (`blip kind = 33`), golden-emerald sparkles, and a dynamic chest light.
+- Approach and press **`[E]`** (`"PRESS [E] TO OPEN THE CURSED PIRATE TREASURE CHEST"`) to swing the hinged lid open, erupt cursed emerald mist & gold sparks, claim **`+$10,000`** plunder, and summon the Ghost Ship to the Harbor Port.
+
+### 3. Arriving Pirate Ghost Ship & 24 Attacking Ghost Pirates (`src/game/game_world.cpp`, `src/renderer/vulkan_renderer.cpp`)
+- **Ghost Ship Port Arrival**: Spawns offshore south of Harbor Bay (`(26, y, 535)`), sails straight north up the open Harbor Port channel on live Gerstner ocean waves kicking up real GPU ocean wakes and emerald sea mist, berths broadside right off the Harbor Marina piers (`(26, y, 260)`), and fires cursed emerald cannonballs toward the waterfront.
+- **24 Spectral Ghost Pirates**: 4 towering **Cursed Pirate Captains** (`175 HP`, `+$500`) and 20 spectral raiders (`95 HP`, `+$250`) materialize across the Harbor piers & promenade, charge into Harbor Marina & Downtown attacking civilians, police, and the player with slashing spectral cutlasses & cursed flintlock bolts, and are fully killable by every weapon, vehicle, dragon, and explosion.
+- **Destructible Ghost Ship & Raid HUD**: The `4,500 HP` Ghost Ship can be sunk with heavy ordnance, dragons, laser gun, or small arms (`+$15,000` sink bonus; `+$25,000` full curse-broken bounty once all pirates are banished). Added a top-center **Pirate Ghost Ship Raid HUD Bar** showing live ship HP & remaining pirates plus pulsing minimap icons (`kind = 33` Chest, `34` Ghost Ship `'P'`, `35` Ghost Pirates).
+
+### 4. Verification
+- **Visual Captures**: Verified `verify_fairgrounds_chest.png` (`127 FPS`), `verify_ghost_ship_port.png` (`124.8 FPS`), and `verify_ghost_pirates_close.png` (`197.9 FPS` with `VK_LAYER_KHRONOS_validation` ON, `ValErrors=0`, `ValWarnings=0`).
+- **Headless Vulkan 1.4 Validation (`6/6 PASS`)**: `city_clear` (`118.6 FPS`), `ocean_waves` (`83.1 FPS`), `rainy_city` (`60.8 FPS`), `wire_overlay` (`173.9 FPS`), `rvt_pages` (`68.5 FPS`), `debug_dropdown` (`71.2 FPS`), `ValErrors=0`, `ValWarnings=0`.
 ```
 
 ---

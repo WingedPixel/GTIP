@@ -217,6 +217,7 @@ struct WorldAuxState {
     std::string miniGameInteractPrompt;
     std::string rideInteractPrompt;
     std::string kaijuEggPrompt;
+    std::string pirateChestPrompt;
     float camShake = 0.0f;
     std::vector<ExplosionLight> explosionLights;
 
@@ -239,6 +240,7 @@ struct WorldAuxState {
         miniGameInteractPrompt.clear();
         rideInteractPrompt.clear();
         kaijuEggPrompt.clear();
+        pirateChestPrompt.clear();
         camShake = 0.0f;
         explosionLights.clear();
     }
@@ -868,6 +870,30 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
         m_kaiju.eggPos    = pc.center - caveFwd * 3.8f + caveRight * 0.35f;
         m_kaiju.eggPos.y  = pc.floorY + 0.16f;
         m_kaiju.eggYaw    = pc.yaw;
+    }
+
+    // Place the Interactive Cursed Pirate Treasure Chest inside the Fairgrounds Coastal Sea Cave!
+    m_ghostRaid = PirateGhostRaidState{};
+    if (m_city && !m_city->seaCaves().empty()) {
+        size_t bestCaveIdx = m_city->seaCaves().size() - 1;
+        if (m_city->amusementPark().valid) {
+            float bestD = 1e9f;
+            for (size_t ci = 0; ci < m_city->seaCaves().size(); ++ci) {
+                const float d = distanceXZ(m_city->seaCaves()[ci].center, m_city->amusementPark().center);
+                if (d < bestD) {
+                    bestD = d;
+                    bestCaveIdx = ci;
+                }
+            }
+        }
+        const auto& fc = m_city->seaCaves()[bestCaveIdx];
+        const Vec3 caveFwd   = forwardFromYaw(fc.yaw);
+        const Vec3 caveRight = rightFromYaw(fc.yaw);
+        m_ghostRaid.chestActive = true;
+        m_ghostRaid.chestOpened = false;
+        m_ghostRaid.chestPos    = fc.center - caveFwd * 3.8f - caveRight * 0.45f;
+        m_ghostRaid.chestPos.y  = fc.floorY + 0.122f;
+        m_ghostRaid.chestYaw    = fc.yaw;
     }
 
     // Initialize camera facing skyline behind player
@@ -3272,6 +3298,7 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
     updateAutomaticDoors(dt);
     updateAmusementPark(dt);
     updatePirateEggAndKaiju(dt, (casinoSessionActive || m_debugFlyMode || gfx.debugMenuOpen) ? InputState{} : input);
+    updatePirateChestAndGhostShip(dt, (casinoSessionActive || m_debugFlyMode || gfx.debugMenuOpen) ? InputState{} : input);
     updatePoliceSystem(dt);
     rebuildDynamicSpatialGrids();
     if (!casinoSessionActive && m_casinoActiveGame == 0 && m_activeRideType < 0) {
@@ -3625,6 +3652,8 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
             }
         } else if (!g_aux.kaijuEggPrompt.empty()) {
             m_hud.interactPrompt = g_aux.kaijuEggPrompt;
+        } else if (!g_aux.pirateChestPrompt.empty()) {
+            m_hud.interactPrompt = g_aux.pirateChestPrompt;
         } else if (m_activeVehicleIdx < 0 && !g_aux.storeInteractPrompt.empty()) {
             m_hud.interactPrompt = g_aux.storeInteractPrompt;
         } else if (!g_aux.miniGameInteractPrompt.empty()) {
@@ -6232,6 +6261,15 @@ void GameWorld::updateDragonPhysics(Vehicle& d, float dt, const InputState& inpu
                 if (rayHitKaiju(jawPos, breathDir, 72.0f, kt, kWeak)) {
                     damageKaiju(240.0f * (kWeak ? 1.5f : 1.0f), jawPos + breathDir * kt, true);
                 }
+                float st = 0.0f;
+                if (rayHitGhostShip(jawPos, breathDir, 78.0f, st)) {
+                    damageGhostShip(260.0f, jawPos + breathDir * st, true);
+                }
+                for (int gi = 0; gi < static_cast<int>(m_ghostRaid.pirates.size()); ++gi) {
+                    const auto& gp = m_ghostRaid.pirates[static_cast<size_t>(gi)];
+                    if (!gp.spawned || !gp.alive) continue;
+                    if (distance(gp.pos, shockPt) < 15.0f) damageGhostPirate(gi, 140.0f, gp.pos + Vec3{0.0f, 1.0f, 0.0f}, true);
+                }
                 if (m_audio) m_audio->playThunder(0.68f);
             }
         } else {
@@ -6257,6 +6295,15 @@ void GameWorld::updateDragonPhysics(Vehicle& d, float dt, const InputState& inpu
                 bool kWeak = false;
                 if (rayHitKaiju(jawPos, breathDir, 72.0f, kt, kWeak)) {
                     damageKaiju(210.0f * (kWeak ? 1.5f : 1.0f), jawPos + breathDir * kt, true);
+                }
+                float st = 0.0f;
+                if (rayHitGhostShip(jawPos, breathDir, 78.0f, st)) {
+                    damageGhostShip(230.0f, jawPos + breathDir * st, true);
+                }
+                for (int gi = 0; gi < static_cast<int>(m_ghostRaid.pirates.size()); ++gi) {
+                    const auto& gp = m_ghostRaid.pirates[static_cast<size_t>(gi)];
+                    if (!gp.spawned || !gp.alive) continue;
+                    if (distance(gp.pos, scorchPt) < 13.5f) damageGhostPirate(gi, 130.0f, gp.pos + Vec3{0.0f, 1.0f, 0.0f}, true);
                 }
                 if (m_audio) m_audio->playImpact(0.55f);
             }
@@ -10841,6 +10888,17 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
                 if (rayHitKaiju(aimOrigin, m_camera.forward, aimDist, kt, kWeak)) {
                     aimDist = kt;
                 }
+                float st = 0.0f;
+                if (rayHitGhostShip(aimOrigin, m_camera.forward, aimDist, st)) {
+                    aimDist = st;
+                }
+                for (const auto& gp : m_ghostRaid.pirates) {
+                    if (!gp.spawned || !gp.alive) continue;
+                    float gt = 0.0f;
+                    if (rayCylinderHit(aimOrigin, m_camera.forward, gp.pos, 0.65f, 1.95f * gp.heightScale, aimDist, gt)) {
+                        aimDist = gt;
+                    }
+                }
             }
             for (int i = 0; i < static_cast<int>(m_vehicles.size()); ++i) {
                 if (i == m_activeVehicleIdx) continue;
@@ -11039,10 +11097,42 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
                 hitKaijuWeakspot = kWeak;
                 hitNormal = -stepDir;
             }
+            for (int gi = 0; gi < static_cast<int>(m_ghostRaid.pirates.size()); ++gi) {
+                const GhostPirate& gp = m_ghostRaid.pirates[static_cast<size_t>(gi)];
+                if (!gp.spawned || !gp.alive) continue;
+                float gt = 0.0f;
+                if (rayCylinderHit(proj.prevPos, stepDir, gp.pos, 0.68f, 1.95f * gp.heightScale, bestT, gt)) {
+                    bestT = gt;
+                    hitKind = 8;
+                    hitIdx = gi;
+                    hitNormal = -stepDir;
+                }
+            }
+            float st = 0.0f;
+            if (rayHitGhostShip(proj.prevPos, stepDir, bestT, st)) {
+                bestT = st;
+                hitKind = 9;
+                hitNormal = -stepDir;
+            }
         }
 
         if (hitKind != 0) {
             Vec3 hitPos = proj.prevPos + stepDir * bestT;
+            if (hitKind == 9) {
+                const float sDmg = (proj.kind >= 1) ? std::max(proj.damage * 2.2f, 420.0f) : std::max(proj.damage * 1.8f, 45.0f);
+                damageGhostShip(sDmg, hitPos, true);
+                if (proj.kind >= 1) spawnExplosion(hitPos, (proj.kind == 4) ? 1.45f : 1.10f, true);
+                m_projectiles[i] = m_projectiles.back();
+                m_projectiles.pop_back();
+                continue;
+            }
+            if (hitKind == 8 && hitIdx >= 0 && hitIdx < static_cast<int>(m_ghostRaid.pirates.size())) {
+                damageGhostPirate(hitIdx, proj.damage * 1.15f, hitPos, true);
+                if (proj.kind >= 1) spawnExplosion(hitPos, 1.05f, true);
+                m_projectiles[i] = m_projectiles.back();
+                m_projectiles.pop_back();
+                continue;
+            }
             if (hitKind == 7) {
                 const float critMul = hitKaijuWeakspot ? 1.75f : 1.0f;
                 const float baseDmg = (proj.kind >= 1)
@@ -11524,7 +11614,7 @@ void GameWorld::fireWeapon(bool fromPlayer, const Vec3& origin, const Vec3& dir,
             }
         }
 
-        // Check Colossal Ocean Kaiju Titan boss hit for Laser Gun!
+        // Check Colossal Ocean Kaiju Titan, Pirate Ghost Ship & Ghost Pirates for Laser Gun!
         bool laserKaijuWeak = false;
         if (fromPlayer) {
             float kt = 0.0f;
@@ -11535,6 +11625,23 @@ void GameWorld::fireWeapon(bool fromPlayer, const Vec3& origin, const Vec3& dir,
                 hitKind = 5;
                 laserKaijuWeak = kWeak;
             }
+            for (int gi = 0; gi < static_cast<int>(m_ghostRaid.pirates.size()); ++gi) {
+                const GhostPirate& gp = m_ghostRaid.pirates[static_cast<size_t>(gi)];
+                if (!gp.spawned || !gp.alive) continue;
+                float gt = 0.0f;
+                if (rayCylinderHit(origin, dir, gp.pos, 0.72f, 1.98f * gp.heightScale, bestT, gt)) {
+                    bestT = gt;
+                    hitNormal = normalize(-dir);
+                    hitKind = 6;
+                    hitIdx = gi;
+                }
+            }
+            float st = 0.0f;
+            if (rayHitGhostShip(origin, dir, bestT, st)) {
+                bestT = st;
+                hitNormal = normalize(-dir);
+                hitKind = 7;
+            }
         }
 
         const Vec3 hitPos = origin + dir * bestT;
@@ -11543,6 +11650,10 @@ void GameWorld::fireWeapon(bool fromPlayer, const Vec3& origin, const Vec3& dir,
         // Apply high-energy plasma impact effects!
         if (hitKind == 5) {
             damageKaiju(spec.damage * 3.2f * (laserKaijuWeak ? 1.75f : 1.0f), hitPos, true);
+        } else if (hitKind == 6 && hitIdx >= 0 && hitIdx < static_cast<int>(m_ghostRaid.pirates.size())) {
+            damageGhostPirate(hitIdx, spec.damage * 1.4f, hitPos, true);
+        } else if (hitKind == 7) {
+            damageGhostShip(spec.damage * 2.8f, hitPos, true);
         } else if (hitKind == 2 && hitIdx >= 0 && hitIdx < static_cast<int>(m_vehicles.size())) {
             Vehicle& v = m_vehicles[static_cast<size_t>(hitIdx)];
             v.health -= spec.damage * 1.15f;
@@ -12302,6 +12413,24 @@ void GameWorld::spawnExplosion(const Vec3& pos, float scale, bool fromPlayer) {
         const float dK = distanceXZ(pos, m_kaiju.pos);
         if (dK < 34.0f * clampf(scale, 0.8f, 1.8f) && pos.y >= m_kaiju.pos.y - 10.0f && pos.y <= m_kaiju.pos.y + 58.0f) {
             damageKaiju(360.0f * scale, pos, true);
+        }
+    }
+    // Splash damage against the Spectral Pirate Ghost Ship & Ghost Pirates!
+    if (fromPlayer && m_ghostRaid.shipActive && !m_ghostRaid.shipSunk && m_ghostRaid.shipPhase != 3) {
+        const float dS = distanceXZ(pos, m_ghostRaid.shipPos);
+        if (dS < 32.0f * clampf(scale, 0.8f, 1.8f) && pos.y >= m_ghostRaid.shipPos.y - 6.0f && pos.y <= m_ghostRaid.shipPos.y + 34.0f) {
+            damageGhostShip(340.0f * scale, pos, true);
+        }
+    }
+    if (fromPlayer && !m_ghostRaid.pirates.empty()) {
+        for (int gi = 0; gi < static_cast<int>(m_ghostRaid.pirates.size()); ++gi) {
+            const auto& gp = m_ghostRaid.pirates[static_cast<size_t>(gi)];
+            if (!gp.spawned || !gp.alive) continue;
+            const float dG = distance(gp.pos, pos);
+            if (dG < 12.5f * scale) {
+                const float falloff = clampf(1.0f - dG / (12.5f * scale), 0.25f, 1.0f);
+                damageGhostPirate(gi, 180.0f * scale * falloff, gp.pos + Vec3{0.0f, 1.0f, 0.0f}, true);
+            }
         }
     }
 
@@ -13086,6 +13215,559 @@ void GameWorld::updatePirateEggAndKaiju(float dt, const InputState& input) {
 }
 
 // ============================================================================
+// Fairgrounds Cave Cursed Pirate Treasure Chest -> Arriving Ghost Ship & Ghost Pirate Raid!
+// ============================================================================
+void GameWorld::triggerGhostShipDemo(const std::string& mode) {
+    if (mode == "chest") {
+        m_ghostRaid.chestOpened = true;
+        m_ghostRaid.chestOpenProgress = 1.0f;
+        m_ghostRaid.prevChestOpenProgress = 1.0f;
+    } else if (mode == "port" || mode == "raid") {
+        summonPirateGhostShip(mode == "raid");
+        if (mode == "port") {
+            m_ghostRaid.shipPos.z = 318.0f;
+            m_ghostRaid.prevShipPos = m_ghostRaid.shipPos;
+        }
+    }
+}
+
+void GameWorld::summonPirateGhostShip(bool instantDockedRaid) {
+    m_ghostRaid.chestOpened = true;
+    m_ghostRaid.shipActive = true;
+    m_ghostRaid.shipSunk = false;
+    m_ghostRaid.raidCompleted = false;
+    m_ghostRaid.shipHealth = m_ghostRaid.shipMaxHealth;
+    m_ghostRaid.shipDamageFlash = 0.0f;
+    m_ghostRaid.sinkProgress = 0.0f;
+    m_ghostRaid.cannonTimer = 2.6f;
+    m_ghostRaid.hornTimer = 0.0f;
+    m_ghostRaid.piratesLanded = false;
+    m_ghostRaid.pirates.clear();
+
+    const float waveY = sampleOceanWaveHeight(26.0f, instantDockedRaid ? 260.0f : 535.0f, m_simTime);
+    if (instantDockedRaid) {
+        m_ghostRaid.shipPhase = 2; // Docked at Harbor Port & raiding the city!
+        m_ghostRaid.shipPos = {26.0f, waveY, 260.0f};
+        m_ghostRaid.prevShipPos = m_ghostRaid.shipPos;
+        m_ghostRaid.shipYaw = 2.18f;
+        m_ghostRaid.prevShipYaw = m_ghostRaid.shipYaw;
+        m_ghostRaid.chestOpenProgress = 1.0f;
+        m_ghostRaid.prevChestOpenProgress = 1.0f;
+    } else {
+        m_ghostRaid.shipPhase = 1; // Sailing dramatically north up the open Harbor Port channel!
+        m_ghostRaid.shipPos = {26.0f, waveY, 535.0f};
+        m_ghostRaid.prevShipPos = m_ghostRaid.shipPos;
+        m_ghostRaid.shipYaw = PI; // Bow (+Z) pointing straight North (-Z) into Harbor Port!
+        m_ghostRaid.prevShipYaw = PI;
+    }
+
+    // Spawn 24 Spectral Ghost Pirates (4 towering Cursed Captains + 20 cutlass/flintlock raiders!)
+    static const Vec2 kPortLandingPts[8] = {
+        { -6.0f, 224.0f}, { 58.0f, 224.0f}, { -6.0f, 200.0f}, { 58.0f, 200.0f},
+        { 14.0f, 178.0f}, { 38.0f, 178.0f}, {-66.0f, 218.0f}, {122.0f, 218.0f}
+    };
+    static const Vec2 kCityRaidWaypoints[10] = {
+        { 24.0f, 150.0f}, {-24.0f, 146.0f}, { 80.0f, 146.0f}, {  0.0f,  96.0f}, { 56.0f,  96.0f},
+        {-54.0f,  96.0f}, {  0.0f,  36.0f}, { 64.0f,  36.0f}, {-64.0f,  36.0f}, { 16.0f, -24.0f}
+    };
+    m_ghostRaid.pirates.reserve(24);
+    for (int i = 0; i < 24; ++i) {
+        GhostPirate gp{};
+        gp.id = g_aux.nextEntityId++;
+        const Vec2 lp = kPortLandingPts[i % 8];
+        const float ox = randRange(-2.6f, 2.6f);
+        const float oz = randRange(-2.6f, 2.6f);
+        float py = CityWorld::GROUND_LEVEL;
+        if (m_city) {
+            if (!m_city->sampleSupportSurface(lp.x + ox, lp.y + oz, 4.0f, py)) {
+                py = std::max(CityWorld::GROUND_LEVEL, m_city->getGroundHeight(lp.x + ox, lp.y + oz));
+            }
+        }
+        gp.isCaptain = (i % 6 == 0);
+        gp.heightScale = gp.isCaptain ? 1.14f : randRange(0.96f, 1.06f);
+        gp.health = gp.isCaptain ? 175.0f : 95.0f;
+        gp.pos = {lp.x + ox, py, lp.y + oz};
+        gp.prevPos = gp.pos;
+        gp.yaw = PI + randRange(-0.45f, 0.45f);
+        gp.prevYaw = gp.yaw;
+        gp.walkPhase = randRange(0.0f, TWO_PI);
+        gp.prevWalkPhase = gp.walkPhase;
+        gp.targetXZ = kCityRaidWaypoints[i % 10] + Vec2{randRange(-14.0f, 14.0f), randRange(-14.0f, 14.0f)};
+        gp.stateTimer = randRange(4.0f, 9.0f);
+        gp.shotCooldown = randRange(1.2f, 3.2f);
+        gp.spawnDelay = instantDockedRaid ? 0.0f : (0.35f * float(i));
+        gp.spawned = instantDockedRaid;
+        if (instantDockedRaid) {
+            // Spread pirates visually right across the Harbor piers & Harbor Promenade for instant raid showcases!
+            const Vec2 spreadPos = (i < 8)
+                ? (lp + Vec2{ox, oz})
+                : (kCityRaidWaypoints[i % 6] + Vec2{randRange(-12.0f, 12.0f), randRange(-8.0f, 8.0f)});
+            float sy = CityWorld::GROUND_LEVEL;
+            if (m_city && !m_city->sampleSupportSurface(spreadPos.x, spreadPos.y, 4.0f, sy)) {
+                sy = std::max(CityWorld::GROUND_LEVEL, m_city->getGroundHeight(spreadPos.x, spreadPos.y));
+            }
+            gp.pos = {spreadPos.x, sy, spreadPos.y};
+            gp.prevPos = gp.pos;
+        }
+        m_ghostRaid.pirates.push_back(gp);
+    }
+    if (instantDockedRaid) m_ghostRaid.piratesLanded = true;
+
+    m_playerCash += 10000;
+    m_hud.score  += 2000;
+    g_aux.camShake = 1.15f;
+    m_hud.statusBanner = instantDockedRaid
+        ? "THE PIRATE GHOST SHIP HAS ARRIVED AT THE PORT — GHOST PIRATES ARE ATTACKING THE CITY!!"
+        : "CURSED TREASURE UNLOCKED! (+$10,000)  A PIRATE GHOST SHIP IS SAILING INTO THE PORT!!";
+    m_bannerTimer = 7.0f;
+
+    // Erupt cursed emerald mist & golden treasure sparks from the opened chest!
+    for (int k = 0; k < 28; ++k) {
+        const bool isGold = (k % 2 == 0);
+        spawnParticle(
+            m_ghostRaid.chestPos + Vec3{randRange(-0.6f, 0.6f), randRange(0.5f, 1.0f), randRange(-0.4f, 0.4f)},
+            {randRange(-2.5f, 2.5f), randRange(2.2f, 6.4f), randRange(-2.5f, 2.5f)},
+            isGold ? Vec4{1.00f, 0.84f, 0.18f, 1.0f} : Vec4{0.14f, 0.98f, 0.68f, 0.96f},
+            randRange(0.18f, 0.46f), randRange(0.85f, 1.75f), 1.0f
+        );
+    }
+    if (m_audio) {
+        m_audio->playThunder(1.35f);
+        m_audio->playCasinoWin(m_ghostRaid.chestPos);
+    }
+    if (m_pendingOceanImpulses.size() < 16) {
+        m_pendingOceanImpulses.push_back(GpuOceanInteractor{
+            Vec4(m_ghostRaid.shipPos.x, 0.0f, m_ghostRaid.shipPos.z, 22.0f),
+            Vec4(0.0f, -12.0f, 0.0f, -2.0f)
+        });
+    }
+}
+
+bool GameWorld::rayHitGhostShip(const Vec3& orig, const Vec3& dir, float maxDist, float& outT) const {
+    if (!m_ghostRaid.shipActive || m_ghostRaid.shipSunk || m_ghostRaid.shipPhase == 3) return false;
+    const Vec3 fwd = forwardFromYaw(m_ghostRaid.shipYaw);
+    const Vec3 centers[3] = {
+        m_ghostRaid.shipPos + fwd * 12.0f + Vec3{0.0f, 7.5f, 0.0f},  // Bow & foremast
+        m_ghostRaid.shipPos               + Vec3{0.0f, 11.5f, 0.0f}, // Midships & mainmast
+        m_ghostRaid.shipPos - fwd * 13.0f + Vec3{0.0f, 9.0f, 0.0f},  // Stern quarterdeck & mizzen
+    };
+    const float radii[3] = { 10.5f, 13.5f, 11.0f };
+    bool hit = false;
+    float bestT = maxDist;
+    for (int i = 0; i < 3; ++i) {
+        float t = 0.0f;
+        if (raySphereHit(orig, dir, centers[i], radii[i], bestT, t)) {
+            bestT = t;
+            hit = true;
+        }
+    }
+    if (hit) {
+        outT = bestT;
+        return true;
+    }
+    return false;
+}
+
+void GameWorld::damageGhostShip(float dmg, const Vec3& hitPos, bool fromPlayer) {
+    if (!m_ghostRaid.shipActive || m_ghostRaid.shipSunk || m_ghostRaid.shipPhase == 3) return;
+    const float prevFlash = m_ghostRaid.shipDamageFlash;
+    m_ghostRaid.shipHealth = std::max(0.0f, m_ghostRaid.shipHealth - dmg);
+    m_ghostRaid.shipDamageFlash = 1.0f;
+    if (fromPlayer) {
+        m_hud.hitMarkerTimer = 0.22f;
+        if (m_audio && prevFlash < 0.72f) m_audio->playImpact(0.90f, hitPos, true);
+    }
+    for (int k = 0; k < 7; ++k) {
+        spawnParticle(hitPos, {randRange(-9.0f, 9.0f), randRange(2.0f, 10.0f), randRange(-9.0f, 9.0f)},
+                      {0.18f, 0.98f, 0.68f, 1.0f}, randRange(0.45f, 1.15f), randRange(0.35f, 0.75f), 1.0f);
+    }
+    if (m_ghostRaid.shipHealth <= 0.0f) {
+        m_ghostRaid.shipPhase = 3; // Sinking into the abyss!
+        m_ghostRaid.sinkProgress = 0.0f;
+        m_playerCash += 15000;
+        m_hud.score  += 10000;
+        g_aux.camShake = 1.65f;
+        m_hud.statusBanner = "PIRATE GHOST SHIP SUNK!!  +$15,000 BOUNTY!  FINISH OFF ANY REMAINING GHOST PIRATES!";
+        m_bannerTimer = 6.5f;
+        if (m_audio) {
+            m_audio->playThunder(1.40f);
+            m_audio->playSplash(m_ghostRaid.shipPos, 1.45f);
+        }
+        spawnExplosion(m_ghostRaid.shipPos + Vec3{0.0f, 9.0f, 0.0f}, 2.0f, false);
+    }
+}
+
+void GameWorld::damageGhostPirate(int pirateIdx, float dmg, const Vec3& hitPos, bool fromPlayer) {
+    if (pirateIdx < 0 || pirateIdx >= static_cast<int>(m_ghostRaid.pirates.size())) return;
+    GhostPirate& gp = m_ghostRaid.pirates[static_cast<size_t>(pirateIdx)];
+    if (!gp.spawned || !gp.alive) return;
+    gp.health -= dmg;
+    if (fromPlayer) m_hud.hitMarkerTimer = 0.18f;
+    for (int k = 0; k < 8; ++k) {
+        spawnParticle(hitPos, {randRange(-3.5f, 3.5f), randRange(1.2f, 4.8f), randRange(-3.5f, 3.5f)},
+                      {0.18f, 0.98f, 0.68f, 0.96f}, randRange(0.14f, 0.34f), randRange(0.32f, 0.70f), 1.0f);
+    }
+    if (gp.health <= 0.0f) {
+        gp.alive = false;
+        gp.dissolving = true;
+        gp.dissolveProgress = 0.0f;
+        const int reward = gp.isCaptain ? 500 : 250;
+        if (fromPlayer) {
+            m_playerCash += reward;
+            m_hud.score  += gp.isCaptain ? 650 : 350;
+            m_hud.statusBanner = gp.isCaptain
+                ? "GHOST PIRATE CAPTAIN BANISHED! +$500"
+                : "GHOST PIRATE BANISHED! +$250";
+            m_bannerTimer = 2.0f;
+            if (m_audio) m_audio->playImpact(0.70f, hitPos, true);
+        }
+        for (int k = 0; k < 16; ++k) {
+            spawnParticle(gp.pos + Vec3{randRange(-0.4f, 0.4f), randRange(0.3f, 1.7f), randRange(-0.4f, 0.4f)},
+                          {randRange(-3.2f, 3.2f), randRange(2.0f, 6.5f), randRange(-3.2f, 3.2f)},
+                          (k < 6) ? Vec4{1.00f, 0.86f, 0.24f, 1.0f} : Vec4{0.16f, 0.98f, 0.68f, 0.98f},
+                          randRange(0.18f, 0.45f), randRange(0.45f, 0.95f), 1.0f);
+        }
+    }
+}
+
+void GameWorld::updatePirateChestAndGhostShip(float dt, const InputState& input) {
+    g_aux.pirateChestPrompt.clear();
+
+    // 1. Fairgrounds Sea Cave Interactive Cursed Pirate Treasure Chest!
+    if (m_ghostRaid.chestActive) {
+        m_ghostRaid.chestPulsePhase += dt * 3.1f;
+        m_ghostRaid.prevChestOpenProgress = m_ghostRaid.chestOpenProgress;
+        if (m_ghostRaid.chestOpened) {
+            m_ghostRaid.chestOpenProgress = std::min(1.0f, m_ghostRaid.chestOpenProgress + dt * 1.65f);
+        }
+        const float distChest = distance(m_playerPos, m_ghostRaid.chestPos);
+        if (distChest < 52.0f && rand01() < dt * (m_ghostRaid.chestOpened ? 5.0f : 9.0f)) {
+            const bool goldSpark = (rand01() < 0.55f);
+            spawnParticle(
+                m_ghostRaid.chestPos + Vec3{randRange(-0.75f, 0.75f), randRange(0.45f, 1.15f), randRange(-0.45f, 0.45f)},
+                {randRange(-0.35f, 0.35f), randRange(0.65f, 1.75f), randRange(-0.35f, 0.35f)},
+                goldSpark ? Vec4{1.00f, 0.84f, 0.20f, 0.96f} : Vec4{0.16f, 0.98f, 0.68f, 0.92f},
+                randRange(0.10f, 0.24f), randRange(0.65f, 1.35f), 1.0f
+            );
+        }
+        if (!m_ghostRaid.chestOpened && distChest < 6.4f) {
+            g_aux.pirateChestPrompt = "PRESS [E] TO OPEN THE CURSED PIRATE TREASURE CHEST";
+            if (input.wasPressed('E')) {
+                summonPirateGhostShip(false);
+            }
+        }
+    }
+
+    // Count living / remaining Ghost Pirates
+    int piratesRemaining = 0;
+    for (const auto& gp : m_ghostRaid.pirates) {
+        if (gp.alive) ++piratesRemaining;
+    }
+
+    const bool raidRunning = m_ghostRaid.shipActive || piratesRemaining > 0;
+    if (!raidRunning) {
+        m_hud.ghostRaidActive = false;
+        m_hud.ghostShipHealth = 0.0f;
+        m_hud.ghostPiratesRemaining = 0;
+        m_hud.ghostPiratesTotal = 0;
+        m_hud.ghostRaidStatusText.clear();
+        return;
+    }
+
+    // 2. Spectral Pirate Ghost Ship Navigation, Wave Buoyancy & Harbor Bombardment!
+    if (m_ghostRaid.shipActive && !m_ghostRaid.shipSunk) {
+        m_ghostRaid.prevShipPos   = m_ghostRaid.shipPos;
+        m_ghostRaid.prevShipYaw   = m_ghostRaid.shipYaw;
+        m_ghostRaid.prevShipPitch = m_ghostRaid.shipPitch;
+        m_ghostRaid.prevShipRoll  = m_ghostRaid.shipRoll;
+        m_ghostRaid.shipDamageFlash = std::max(0.0f, m_ghostRaid.shipDamageFlash - dt * 3.2f);
+
+        const float waveY = sampleOceanWaveHeight(m_ghostRaid.shipPos.x, m_ghostRaid.shipPos.z, m_simTime);
+        const float wavePitch = 0.032f * std::sin(m_simTime * 1.35f + 0.4f);
+        const float waveRoll  = 0.048f * std::cos(m_simTime * 1.05f);
+
+        if (m_ghostRaid.shipPhase == 1) {
+            // Sailing dramatically north up the open Harbor Port channel (z: 535 -> 260)!
+            const float targetZ = 260.0f;
+            const float sailSpd = 22.0f;
+            m_ghostRaid.shipPos.z = std::max(targetZ, m_ghostRaid.shipPos.z - sailSpd * dt);
+            m_ghostRaid.shipPos.y = waveY;
+            m_ghostRaid.shipPitch = wavePitch - 0.025f;
+            m_ghostRaid.shipRoll  = waveRoll;
+            // Begin smoothly turning broadside as we glide into the Harbor berth
+            const float berthBlend = clampf((315.0f - m_ghostRaid.shipPos.z) / 55.0f, 0.0f, 1.0f);
+            m_ghostRaid.shipYaw = lerpf(PI, 2.18f, berthBlend * berthBlend * (3.0f - 2.0f * berthBlend));
+
+            // Giant GPU ocean wake impulse + eerie emerald sea mist pouring from bow!
+            if (rand01() < dt * 12.0f && m_pendingOceanImpulses.size() < 16) {
+                const Vec3 sFwd = forwardFromYaw(m_ghostRaid.shipYaw);
+                const Vec3 bow = m_ghostRaid.shipPos + sFwd * 19.0f;
+                m_pendingOceanImpulses.push_back(GpuOceanInteractor{
+                    Vec4(bow.x, 0.0f, bow.z, 16.0f),
+                    Vec4(sFwd.x * 12.0f, -8.5f, sFwd.z * 12.0f, -1.6f)
+                });
+            }
+            if (m_ghostRaid.shipPos.z <= targetZ + 0.25f) {
+                m_ghostRaid.shipPhase = 2; // Arrived at Port! Unleash Ghost Pirates!
+                m_ghostRaid.piratesLanded = true;
+                g_aux.camShake = std::max(g_aux.camShake, 0.95f);
+                m_hud.statusBanner = "THE PIRATE GHOST SHIP HAS ARRIVED AT THE PORT — GHOST PIRATES ARE ATTACKING THE CITY!!";
+                m_bannerTimer = 7.0f;
+                if (m_audio) {
+                    m_audio->playThunder(1.40f);
+                    m_audio->playSplash(m_ghostRaid.shipPos, 1.30f);
+                }
+            }
+        } else if (m_ghostRaid.shipPhase == 2) {
+            // Berthed ominously at Harbor Port, bobbing on waves & firing cursed emerald broadside cannonballs!
+            m_ghostRaid.shipPos.y = waveY;
+            m_ghostRaid.shipYaw   = approachAngle(m_ghostRaid.shipYaw, 2.18f, dt * 0.65f);
+            m_ghostRaid.shipPitch = wavePitch;
+            m_ghostRaid.shipRoll  = waveRoll;
+
+            m_ghostRaid.cannonTimer -= dt;
+            if (m_ghostRaid.cannonTimer <= 0.0f) {
+                m_ghostRaid.cannonTimer = randRange(3.8f, 5.8f);
+                // Fire a blazing emerald-green spectral cannonball toward the waterfront or player!
+                const Vec3 sFwd = forwardFromYaw(m_ghostRaid.shipYaw);
+                const Vec3 sRight = rightFromYaw(m_ghostRaid.shipYaw);
+                const Vec3 gunPos = m_ghostRaid.shipPos + sRight * 7.4f + sFwd * randRange(-7.0f, 7.0f) + Vec3{0.0f, 3.8f, 0.0f};
+                Vec3 tgt = (distanceXZ(m_playerPos, m_ghostRaid.shipPos) < 220.0f && !m_debugFlyMode)
+                    ? (m_playerPos + Vec3{randRange(-8.0f, 8.0f), 0.5f, randRange(-8.0f, 8.0f)})
+                    : Vec3{randRange(-48.0f, 96.0f), 1.5f, randRange(90.0f, 178.0f)};
+                Vec3 toTgt = tgt - gunPos;
+                const float horizD = std::max(12.0f, std::sqrt(toTgt.x * toTgt.x + toTgt.z * toTgt.z));
+                const float flightT = clampf(horizD / 62.0f, 0.45f, 2.8f);
+                Vec3 cVel{toTgt.x / flightT, (toTgt.y + 0.5f * kGravity * flightT * flightT) / flightT, toTgt.z / flightT};
+
+                Projectile cb{};
+                cb.pos = gunPos;
+                cb.prevPos = gunPos;
+                cb.vel = cVel;
+                cb.life = flightT + 0.35f;
+                cb.damage = 75.0f;
+                cb.blastRadius = 11.0f;
+                cb.kind = 1; // Explosive cannonball arc
+                cb.fromPlayer = false;
+                m_projectiles.push_back(cb);
+
+                if (m_audio && distanceXZ(m_ghostRaid.shipPos, m_camera.position) < 420.0f) {
+                    m_audio->playGunshot(4);
+                }
+                for (int s = 0; s < 10; ++s) {
+                    spawnParticle(gunPos, sRight * randRange(6.0f, 16.0f) + Vec3{randRange(-2.5f, 2.5f), randRange(1.0f, 5.0f), randRange(-2.5f, 2.5f)},
+                                  {0.18f, 0.98f, 0.68f, 1.0f}, randRange(0.55f, 1.35f), randRange(0.35f, 0.75f), 1.0f);
+                }
+            }
+        } else if (m_ghostRaid.shipPhase == 3) {
+            // Sinking beneath the harbor waves in swirling spectral green fire!
+            m_ghostRaid.sinkProgress = std::min(1.0f, m_ghostRaid.sinkProgress + dt / 6.5f);
+            const float e = m_ghostRaid.sinkProgress * m_ghostRaid.sinkProgress;
+            m_ghostRaid.shipPos.y = waveY - e * 28.0f;
+            m_ghostRaid.shipPitch = e * 0.58f;
+            m_ghostRaid.shipRoll  = e * 0.65f;
+            if (rand01() < dt * 10.0f) {
+                spawnParticle(
+                    m_ghostRaid.shipPos + Vec3{randRange(-12.0f, 12.0f), randRange(1.0f, 14.0f), randRange(-16.0f, 16.0f)},
+                    {randRange(-5.0f, 5.0f), randRange(6.0f, 16.0f), randRange(-5.0f, 5.0f)},
+                    {0.18f, 0.98f, 0.68f, 0.96f}, randRange(1.4f, 3.4f), randRange(0.75f, 1.55f), 1.0f
+                );
+            }
+            if (m_ghostRaid.sinkProgress >= 1.0f) {
+                m_ghostRaid.shipSunk = true;
+                m_ghostRaid.shipActive = false;
+            }
+        }
+
+        // Ambient eerie emerald ghost-ship sea mist & lantern embers rising around the hull
+        if (distanceXZ(m_ghostRaid.shipPos, m_camera.position) < 420.0f && rand01() < dt * 14.0f) {
+            spawnParticle(
+                m_ghostRaid.shipPos + Vec3{randRange(-14.0f, 14.0f), randRange(0.4f, 5.5f), randRange(-18.0f, 18.0f)},
+                {randRange(-1.8f, 1.8f), randRange(0.8f, 2.8f), randRange(-1.8f, 1.8f)},
+                {0.16f, 0.94f, 0.68f, 0.52f}, randRange(2.4f, 5.2f), randRange(1.4f, 2.8f), 0.0f
+            );
+        }
+    }
+
+    // 3. 24 Spectral Ghost Pirates Swarming Ashore & Attacking the City + Player!
+    if (m_ghostRaid.piratesLanded) {
+        for (auto& gp : m_ghostRaid.pirates) {
+            gp.prevPos = gp.pos;
+            gp.prevYaw = gp.yaw;
+            gp.prevWalkPhase = gp.walkPhase;
+            gp.prevStrideAmp = gp.strideAmp;
+            gp.prevSwingPhase = gp.swingPhase;
+
+            if (!gp.spawned) {
+                gp.spawnDelay -= dt;
+                if (gp.spawnDelay <= 0.0f) {
+                    gp.spawned = true;
+                    // Materialize in a flash of emerald spectral fog right on the Port piers!
+                    if (distanceXZ(gp.pos, m_camera.position) < 220.0f) {
+                        for (int k = 0; k < 8; ++k) {
+                            spawnParticle(gp.pos + Vec3{randRange(-0.5f, 0.5f), randRange(0.2f, 1.6f), randRange(-0.5f, 0.5f)},
+                                          {randRange(-1.6f, 1.6f), randRange(1.5f, 4.2f), randRange(-1.6f, 1.6f)},
+                                          {0.18f, 0.98f, 0.68f, 0.95f}, randRange(0.22f, 0.52f), randRange(0.45f, 0.95f), 1.0f);
+                        }
+                    }
+                }
+                continue;
+            }
+            if (!gp.alive) {
+                if (gp.dissolving) {
+                    gp.dissolveProgress = std::min(1.0f, gp.dissolveProgress + dt * 1.4f);
+                    if (gp.dissolveProgress >= 1.0f) gp.dissolving = false;
+                }
+                continue;
+            }
+
+            if (gp.attackCooldown > 0.0f) gp.attackCooldown = std::max(0.0f, gp.attackCooldown - dt);
+            if (gp.shotCooldown   > 0.0f) gp.shotCooldown   = std::max(0.0f, gp.shotCooldown   - dt);
+            if (gp.swingPhase     > 0.0f) gp.swingPhase     = std::max(0.0f, gp.swingPhase - dt * 3.8f);
+
+            const float distPlayer = distanceXZ(gp.pos, m_playerPos);
+            const bool chasePlayer = (!m_debugFlyMode && distPlayer < 68.0f);
+
+            // Also hunt nearest civilian or cop in the city streets!
+            int targetPedIdx = -1;
+            float bestPedD = 32.0f;
+            if (!chasePlayer) {
+                m_pedGrid.query(gp.pos.x - 32.0f, gp.pos.z - 32.0f, gp.pos.x + 32.0f, gp.pos.z + 32.0f, [&](int32_t pi) {
+                    if (pi < 0 || static_cast<size_t>(pi) >= m_peds.size()) return;
+                    const Pedestrian& p = m_peds[static_cast<size_t>(pi)];
+                    if (!p.alive || p.inAmbulance) return;
+                    const float d = distanceXZ(gp.pos, p.pos);
+                    if (d < bestPedD) {
+                        bestPedD = d;
+                        targetPedIdx = pi;
+                    }
+                });
+            }
+
+            Vec2 desiredXZ = gp.targetXZ;
+            if (chasePlayer) {
+                desiredXZ = {m_playerPos.x, m_playerPos.z};
+            } else if (targetPedIdx >= 0) {
+                const auto& tp = m_peds[static_cast<size_t>(targetPedIdx)];
+                desiredXZ = {tp.pos.x, tp.pos.z};
+            } else {
+                gp.stateTimer -= dt;
+                if (gp.stateTimer <= 0.0f || distanceXZ(gp.pos, {gp.targetXZ.x, gp.pos.y, gp.targetXZ.y}) < 4.5f) {
+                    // Push northward from the Port into Harbor Marina & Downtown City Streets!
+                    gp.targetXZ = {randRange(-95.0f, 135.0f), randRange(-65.0f, 168.0f)};
+                    gp.stateTimer = randRange(5.0f, 11.0f);
+                }
+            }
+
+            Vec2 toTgt{desiredXZ.x - gp.pos.x, desiredXZ.y - gp.pos.z};
+            const float dTgt = toTgt.length();
+            if (dTgt > 1.25f) {
+                const Vec2 dir = toTgt / dTgt;
+                const float spd = (chasePlayer || targetPedIdx >= 0) ? (gp.isCaptain ? 5.1f : 4.5f) : 3.2f;
+                gp.yaw = approachAngle(gp.yaw, yawFromDirXZ(dir.x, dir.y), 5.2f * dt);
+                Vec2 nextXZ{gp.pos.x + std::sin(gp.yaw) * spd * dt, gp.pos.z + std::cos(gp.yaw) * spd * dt};
+                if (m_city) {
+                    m_city->resolveCircleCollision(nextXZ, 0.44f, gp.pos.y, 1.85f);
+                    float surfY = gp.pos.y;
+                    if (m_city->sampleSupportSurface(nextXZ.x, nextXZ.y, gp.pos.y + 1.5f, surfY)) {
+                        gp.pos.x = nextXZ.x;
+                        gp.pos.z = nextXZ.y;
+                        gp.pos.y = surfY;
+                    } else if (!m_city->isWater(nextXZ.x, nextXZ.y)) {
+                        gp.pos.x = nextXZ.x;
+                        gp.pos.z = nextXZ.y;
+                        gp.pos.y = std::max(CityWorld::GROUND_LEVEL, m_city->getGroundHeight(nextXZ.x, nextXZ.y));
+                    } else {
+                        // Gently steer inland toward Harbor Promenade if near quay edge
+                        gp.targetXZ = {clampf(gp.pos.x, -70.0f, 120.0f), 162.0f};
+                    }
+                }
+                gp.walkPhase += spd * dt * 2.45f;
+                if (gp.walkPhase > TWO_PI * 100.0f) gp.walkPhase -= TWO_PI * 100.0f;
+                gp.strideAmp = lerpf(gp.strideAmp, 1.05f, clampf(dt * 6.0f, 0.0f, 1.0f));
+            } else {
+                gp.strideAmp = lerpf(gp.strideAmp, 0.15f, clampf(dt * 5.0f, 0.0f, 1.0f));
+            }
+
+            // Cutlass Melee Slash & Cursed Flintlock Bolt against Player!
+            if (chasePlayer && m_activeVehicleIdx < 0 && distPlayer < 2.25f && gp.attackCooldown <= 0.0f) {
+                gp.attackCooldown = 1.15f;
+                gp.swingPhase = 1.0f;
+                const float dmg = gp.isCaptain ? 14.0f : 9.0f;
+                if (m_hud.armor > 0.0f) m_hud.armor = std::max(0.0f, m_hud.armor - dmg);
+                else m_hud.health = std::max(0.0f, m_hud.health - dmg);
+                m_hud.damageFlashTimer = 0.28f;
+                if (m_audio) m_audio->playImpact(0.75f, m_playerPos, true);
+            } else if (chasePlayer && distPlayer > 8.0f && distPlayer < 46.0f && gp.shotCooldown <= 0.0f) {
+                gp.shotCooldown = gp.isCaptain ? randRange(1.8f, 2.8f) : randRange(2.8f, 4.4f);
+                const Vec3 muzzle = gp.pos + Vec3{0.0f, 1.38f * gp.heightScale, 0.0f};
+                const Vec3 aim = normalize((m_playerPos + Vec3{randRange(-0.9f, 0.9f), 1.1f, randRange(-0.9f, 0.9f)}) - muzzle);
+                Projectile bolt{};
+                bolt.pos = muzzle;
+                bolt.prevPos = muzzle;
+                bolt.vel = aim * 88.0f;
+                bolt.life = 1.4f;
+                bolt.damage = gp.isCaptain ? 11.0f : 7.0f;
+                bolt.fromPlayer = false;
+                m_projectiles.push_back(bolt);
+                if (m_audio && distPlayer < 95.0f) m_audio->playGunshot(0);
+            }
+
+            // Cutlass Attack on City Civilians & Police + Street Panic!
+            if (targetPedIdx >= 0 && targetPedIdx < static_cast<int>(m_peds.size())) {
+                Pedestrian& tp = m_peds[static_cast<size_t>(targetPedIdx)];
+                if (bestPedD < 18.0f) {
+                    tp.panicked = true;
+                    tp.stateTimer = 6.0f;
+                }
+                if (bestPedD < 2.1f && gp.attackCooldown <= 0.0f) {
+                    gp.attackCooldown = 1.25f;
+                    gp.swingPhase = 1.0f;
+                    tp.health -= 42.0f;
+                    if (tp.health <= 0.0f) {
+                        const Vec3 slashFwd = forwardFromYaw(gp.yaw);
+                        triggerPedRagdoll(tp, slashFwd * 6.5f + Vec3{0.0f, 2.5f, 0.0f}, 1.4f, true);
+                    }
+                }
+            }
+
+            // Rising spectral emerald ectoplasm trail wisps around active raiders
+            if (distanceXZ(gp.pos, m_camera.position) < 95.0f && rand01() < dt * 4.5f) {
+                spawnParticle(gp.pos + Vec3{randRange(-0.32f, 0.32f), randRange(0.3f, 1.7f), randRange(-0.32f, 0.32f)},
+                              {randRange(-0.35f, 0.35f), randRange(0.7f, 1.8f), randRange(-0.35f, 0.35f)},
+                              {0.18f, 0.98f, 0.68f, 0.72f}, randRange(0.12f, 0.26f), randRange(0.40f, 0.85f), 1.0f);
+            }
+        }
+    }
+
+    // Check full raid victory (Ghost Ship sunk AND all 24 Ghost Pirates banished!)
+    if (m_ghostRaid.shipSunk && piratesRemaining == 0 && !m_ghostRaid.raidCompleted) {
+        m_ghostRaid.raidCompleted = true;
+        m_playerCash += 25000;
+        m_hud.score  += 15000;
+        m_hud.statusBanner = "PIRATE CURSE BROKEN!! GHOST SHIP & CREW BANISHED!  +$25,000 BOUNTY!";
+        m_bannerTimer = 7.5f;
+        if (m_audio) m_audio->playCasinoWin(m_playerPos);
+    }
+
+    // Sync Ghost Ship Raid HUD fields
+    m_hud.ghostRaidActive       = true;
+    m_hud.ghostShipHealth       = m_ghostRaid.shipSunk ? 0.0f : m_ghostRaid.shipHealth;
+    m_hud.ghostShipMaxHealth    = m_ghostRaid.shipMaxHealth;
+    m_hud.ghostPiratesRemaining = piratesRemaining;
+    m_hud.ghostPiratesTotal     = static_cast<int>(m_ghostRaid.pirates.size());
+    if (m_ghostRaid.shipPhase == 1) {
+        m_hud.ghostRaidStatusText = "PIRATE GHOST SHIP  -  ARRIVING AT HARBOR PORT!!";
+    } else if (m_ghostRaid.shipPhase == 3) {
+        m_hud.ghostRaidStatusText = "PIRATE GHOST SHIP SINKING!  (" + std::to_string(piratesRemaining) + " GHOST PIRATES LEFT)";
+    } else if (m_ghostRaid.shipSunk) {
+        m_hud.ghostRaidStatusText = "GHOST PIRATES RAIDING CITY!  (" + std::to_string(piratesRemaining) + " PIRATES LEFT)";
+    } else {
+        m_hud.ghostRaidStatusText = "PIRATE GHOST SHIP AT PORT  -  " + std::to_string(piratesRemaining) + " GHOST PIRATES ATTACKING CITY!";
+    }
+}
+
+// ============================================================================
 // GameWorld::appendCharacterInstances (Modular 4-part GPU-Skinned Humanoid + Ragdoll!)
 // ============================================================================
 void GameWorld::appendCharacterInstances(
@@ -13099,7 +13781,8 @@ void GameWorld::appendCharacterInstances(
     float ragBlend, float prevRagBlend,
     float ragFlailPhase, float prevRagFlailPhase,
     float ragFlailAmp, float prevRagFlailAmp, float ragPoseSeed,
-    bool isSwimming)
+    bool isSwimming,
+    float spectralEmissive)
 {
     const Vec3 scaleVec{heightScale, heightScale, heightScale};
     Mat4 model;
@@ -13140,15 +13823,15 @@ void GameWorld::appendCharacterInstances(
         head.model = model;
         head.prevModel = prevModel;
         head.albedoTint = {skinCol.x, skinCol.y, skinCol.z, -1.0f};
-        head.pbrParams = {0.56f, 0.0f, 0.0f, static_cast<float>(MaterialType::FabricSkin)};
+        head.pbrParams = {0.56f, 0.0f, spectralEmissive, static_cast<float>(MaterialType::FabricSkin)};
         head.animParams = skinAnim;
         head.prevAnimParams = prevSkinAnim;
-        head.castShadow = castShad;
+        head.castShadow = castShad && (spectralEmissive <= 0.01f);
         m_dynamicInstances.push_back(head);
     }
 
-    // 2. Hair / Police Cap (0=Short, 1=Long, 2=Cap)
-    {
+    // 2. Hair / Police Cap (0=Short, 1=Long, 2=Cap, 255=Skip for Tricorn Hat)
+    if (hairStyle != 255) {
         RenderInstance hair{};
         if (hairStyle == 1) hair.mesh = MeshID::CharHairLong;
         else if (hairStyle == 2) hair.mesh = MeshID::CharCap;
@@ -13156,10 +13839,10 @@ void GameWorld::appendCharacterInstances(
         hair.model = model;
         hair.prevModel = prevModel;
         hair.albedoTint = {hairCol.x, hairCol.y, hairCol.z, -1.0f};
-        hair.pbrParams = {hairStyle == 2 ? 0.66f : 0.72f, 0.0f, 0.0f, static_cast<float>(MaterialType::FabricSkin)};
+        hair.pbrParams = {hairStyle == 2 ? 0.66f : 0.72f, 0.0f, spectralEmissive, static_cast<float>(MaterialType::FabricSkin)};
         hair.animParams = skinAnim;
         hair.prevAnimParams = prevSkinAnim;
-        hair.castShadow = castShad;
+        hair.castShadow = castShad && (spectralEmissive <= 0.01f);
         m_dynamicInstances.push_back(hair);
     }
 
@@ -13170,10 +13853,10 @@ void GameWorld::appendCharacterInstances(
         torso.model = model;
         torso.prevModel = prevModel;
         torso.albedoTint = {shirtCol.x, shirtCol.y, shirtCol.z, -1.0f};
-        torso.pbrParams = {torsoStyle == 1 ? 0.54f : 0.78f, torsoStyle == 1 ? 0.06f : 0.0f, 0.0f, static_cast<float>(MaterialType::FabricSkin)};
+        torso.pbrParams = {torsoStyle == 1 ? 0.54f : 0.78f, torsoStyle == 1 ? 0.06f : 0.0f, spectralEmissive, static_cast<float>(MaterialType::FabricSkin)};
         torso.animParams = skinAnim;
         torso.prevAnimParams = prevSkinAnim;
-        torso.castShadow = castShad;
+        torso.castShadow = castShad && (spectralEmissive <= 0.01f);
         m_dynamicInstances.push_back(torso);
     }
 
@@ -13184,10 +13867,10 @@ void GameWorld::appendCharacterInstances(
         legs.model = model;
         legs.prevModel = prevModel;
         legs.albedoTint = {pantsCol.x, pantsCol.y, pantsCol.z, -1.0f};
-        legs.pbrParams = {0.82f, 0.0f, 0.0f, static_cast<float>(MaterialType::FabricSkin)};
+        legs.pbrParams = {0.82f, 0.0f, spectralEmissive, static_cast<float>(MaterialType::FabricSkin)};
         legs.animParams = skinAnim;
         legs.prevAnimParams = prevSkinAnim;
-        legs.castShadow = castShad;
+        legs.castShadow = castShad && (spectralEmissive <= 0.01f);
         m_dynamicInstances.push_back(legs);
     }
 
@@ -13993,6 +14676,143 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
 
         // Colossal pulsing Crimson/Cyan Kaiju Boss minimap icon!
         m_hud.blips.push_back({m_kaiju.pos.x, m_kaiju.pos.z, 32u});
+    }
+
+    // ---- 3b4. Fairgrounds Cave Interactive Pirate Treasure Chest, Spectral Ghost Ship & Ghost Pirates! ----
+    if (m_ghostRaid.chestActive) {
+        const float cPulse = 0.60f + 0.40f * std::sin(m_ghostRaid.chestPulsePhase);
+        const Mat4 baseM = Mat4::trs(m_ghostRaid.chestPos, m_ghostRaid.chestYaw, 0.0f, 0.0f, {1.0f, 1.0f, 1.0f});
+        RenderInstance cb{};
+        cb.mesh = MeshID::PirateChestBase;
+        cb.model = baseM;
+        cb.prevModel = baseM;
+        cb.albedoTint = {1.0f, 1.0f, 1.0f, -1.0f};
+        cb.pbrParams = {0.42f, 0.55f, m_ghostRaid.chestOpened ? (0.45f + 0.40f * cPulse) : (0.18f * cPulse), static_cast<float>(MaterialType::WoodMetal)};
+        cb.animParams = {0.0f, 1.0f, 0.0f, 0.0f}; // indoorBone tag keeps cave chest dry!
+        cb.prevAnimParams = cb.animParams;
+        cb.castShadow = true;
+        m_dynamicInstances.push_back(cb);
+
+        // Hinged curved chest lid rotating smoothly open around rear hinge (0, 0.78, -0.53)!
+        const float openAng     = m_ghostRaid.chestOpenProgress     * (1.82f); // ~104 deg wide open!
+        const float prevOpenAng = m_ghostRaid.prevChestOpenProgress * (1.82f);
+        const Mat4 hingeM       = Mat4::translate({0.0f, 0.78f, -0.53f});
+        RenderInstance cl{};
+        cl.mesh = MeshID::PirateChestLid;
+        cl.model     = baseM * hingeM * Mat4::rotateX(-openAng);
+        cl.prevModel = baseM * hingeM * Mat4::rotateX(-prevOpenAng);
+        cl.albedoTint = {1.0f, 1.0f, 1.0f, -1.0f};
+        cl.pbrParams = {0.44f, 0.52f, 0.10f * cPulse, static_cast<float>(MaterialType::WoodMetal)};
+        cl.animParams = {0.0f, 1.0f, 0.0f, 0.0f};
+        cl.prevAnimParams = cl.animParams;
+        cl.castShadow = true;
+        m_dynamicInstances.push_back(cl);
+
+        // Minimap beacon for the Fairgrounds Cave Pirate Treasure Chest while unopened!
+        if (!m_ghostRaid.chestOpened) {
+            m_hud.blips.push_back({m_ghostRaid.chestPos.x, m_ghostRaid.chestPos.z, 33u});
+        }
+    }
+
+    if (m_ghostRaid.shipActive && !m_ghostRaid.shipSunk) {
+        const float shipPulse = 0.78f + 0.22f * std::sin(m_simTime * 3.2f);
+        const float dmgFlash  = m_ghostRaid.shipDamageFlash;
+        const Mat4 shipM     = Mat4::trs(m_ghostRaid.shipPos,     m_ghostRaid.shipYaw,     m_ghostRaid.shipPitch,     m_ghostRaid.shipRoll,     {1.0f, 1.0f, 1.0f});
+        const Mat4 prevShipM = Mat4::trs(m_ghostRaid.prevShipPos, m_ghostRaid.prevShipYaw, m_ghostRaid.prevShipPitch, m_ghostRaid.prevShipRoll, {1.0f, 1.0f, 1.0f});
+
+        RenderInstance hull{};
+        hull.mesh = MeshID::GhostShipHull;
+        hull.model = shipM;
+        hull.prevModel = prevShipM;
+        hull.albedoTint = {0.82f + 0.55f * dmgFlash, 1.00f + 0.35f * dmgFlash, 0.92f + 0.45f * dmgFlash, -1.0f};
+        hull.pbrParams = {0.62f, 0.18f, 0.42f * shipPulse + 3.2f * dmgFlash, static_cast<float>(MaterialType::WoodMetal)};
+        hull.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
+        hull.prevAnimParams = hull.animParams;
+        hull.castShadow = true;
+        m_dynamicInstances.push_back(hull);
+
+        RenderInstance sails{};
+        sails.mesh = MeshID::GhostShipSails;
+        sails.model = shipM;
+        sails.prevModel = prevShipM;
+        sails.albedoTint = {0.36f + 0.60f * dmgFlash, 1.00f, 0.78f + 0.22f * dmgFlash, -1.0f};
+        sails.pbrParams = {0.22f, 0.0f, 3.2f * shipPulse + 4.0f * dmgFlash, static_cast<float>(MaterialType::EmissiveNeon)};
+        sails.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
+        sails.prevAnimParams = sails.animParams;
+        sails.castShadow = false;
+        m_dynamicInstances.push_back(sails);
+
+        // Pulsing Spectral Ghost Ship minimap beacon!
+        m_hud.blips.push_back({m_ghostRaid.shipPos.x, m_ghostRaid.shipPos.z, 34u});
+    }
+
+    // Spectral Ghost Pirates raiding the Port & City Streets!
+    for (const auto& gp : m_ghostRaid.pirates) {
+        if (!gp.spawned || (!gp.alive && !gp.dissolving)) continue;
+        const float distSq = distanceSqXZ(gp.pos, m_camera.position);
+        if (distSq > 260.0f * 260.0f) continue;
+
+        const float fade = gp.alive ? 1.0f : clampf(1.0f - gp.dissolveProgress, 0.0f, 1.0f);
+        if (fade <= 0.02f) continue;
+        const float pulse = 0.80f + 0.20f * std::sin(m_simTime * 4.2f + static_cast<float>(gp.id) * 0.7f);
+        const float scale = gp.heightScale * (gp.alive ? 1.0f : (0.55f + 0.45f * fade));
+        const Vec3 gSkin  = gp.isCaptain ? Vec3{0.34f, 1.00f, 0.78f} : Vec3{0.26f, 0.96f, 0.72f};
+        const Vec3 gCoat  = gp.isCaptain ? Vec3{0.18f, 0.82f, 0.62f} : Vec3{0.14f, 0.68f, 0.56f};
+        const Vec3 gPants = Vec3{0.10f, 0.46f, 0.42f};
+        const float armPitch = 0.45f + 0.85f * gp.swingPhase;
+        const float prevArmPitch = 0.45f + 0.85f * gp.prevSwingPhase;
+
+        appendCharacterInstances(
+            gp.pos, gp.prevPos, gp.yaw, gp.prevYaw,
+            gp.walkPhase, gp.prevWalkPhase, gp.strideAmp, gp.prevStrideAmp,
+            armPitch, prevArmPitch, scale,
+            gSkin, gCoat, gPants, gSkin,
+            255u, 1u, false,
+            false, 0.0f, 0.0f, 0.0f, 0.0f,
+            0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+            false,
+            (gp.isCaptain ? 2.85f : 2.15f) * pulse * fade
+        );
+
+        // Sculpted Pirate Tricorn Hat perched cleanly on the Ghost Pirate's head!
+        const float bobY     = std::abs(std::sin(gp.walkPhase))     * 0.035f * clampf(gp.strideAmp, 0.0f, 1.2f);
+        const float prevBobY = std::abs(std::sin(gp.prevWalkPhase)) * 0.035f * clampf(gp.prevStrideAmp, 0.0f, 1.2f);
+        const Vec3 hatPos     = gp.pos     + Vec3{0.0f, (1.56f + bobY)     * scale, 0.0f};
+        const Vec3 prevHatPos = gp.prevPos + Vec3{0.0f, (1.56f + prevBobY) * scale, 0.0f};
+        RenderInstance hat{};
+        hat.mesh = MeshID::PirateTricorn;
+        hat.model     = Mat4::trs(hatPos,     gp.yaw,     0.0f, 0.0f, {scale, scale, scale});
+        hat.prevModel = Mat4::trs(prevHatPos, gp.prevYaw, 0.0f, 0.0f, {scale, scale, scale});
+        hat.albedoTint = {0.42f, 1.00f, 0.82f, -1.0f};
+        hat.pbrParams = {0.46f, 0.25f, 1.35f * pulse * fade, static_cast<float>(MaterialType::WoodMetal)};
+        hat.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
+        hat.prevAnimParams = hat.animParams;
+        hat.castShadow = false;
+        m_dynamicInstances.push_back(hat);
+
+        // Glowing Spectral Pirate Cutlass Saber held & slashed in right hand!
+        const Vec3 pFwd   = forwardFromYaw(gp.yaw);
+        const Vec3 pRight = rightFromYaw(gp.yaw);
+        const Vec3 prevPFwd   = forwardFromYaw(gp.prevYaw);
+        const Vec3 prevPRight = rightFromYaw(gp.prevYaw);
+        const Vec3 cutPos     = gp.pos     + Vec3{0.0f, (1.18f + bobY)     * scale, 0.0f} + pRight     * (0.29f * scale) + pFwd     * (0.30f * scale);
+        const Vec3 prevCutPos = gp.prevPos + Vec3{0.0f, (1.18f + prevBobY) * scale, 0.0f} + prevPRight * (0.29f * scale) + prevPFwd * (0.30f * scale);
+        const float slashPitch     = -0.25f + gp.swingPhase     * 1.35f;
+        const float prevSlashPitch = -0.25f + gp.prevSwingPhase * 1.35f;
+        RenderInstance cut{};
+        cut.mesh = MeshID::PirateCutlass;
+        cut.model     = Mat4::trs(cutPos,     gp.yaw,     slashPitch,     0.15f, {scale, scale, scale});
+        cut.prevModel = Mat4::trs(prevCutPos, gp.prevYaw, prevSlashPitch, 0.15f, {scale, scale, scale});
+        cut.albedoTint = {0.45f, 1.00f, 0.84f, -1.0f};
+        cut.pbrParams = {0.16f, 0.40f, 3.6f * pulse * fade, static_cast<float>(MaterialType::EmissiveNeon)};
+        cut.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
+        cut.prevAnimParams = cut.animParams;
+        cut.castShadow = false;
+        m_dynamicInstances.push_back(cut);
+
+        if (gp.alive) {
+            m_hud.blips.push_back({gp.pos.x, gp.pos.z, 35u});
+        }
     }
 
     // ---- 3c. Live Tumbling Knocked-Over Street Props & Demolished Building Rubble ----
@@ -14891,6 +15711,24 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
             pushLight({
                 {m_kaiju.eggPos.x, m_kaiju.eggPos.y + 1.15f, m_kaiju.eggPos.z, 22.0f},
                 {0.10f, 0.94f, 1.00f, 24.0f * ePulse},
+                {0.0f, 0.0f, 0.0f, -2.0f}
+            });
+        }
+        // Gleaming Golden-Emerald Light on the Fairgrounds Cave Pirate Treasure Chest!
+        if (m_ghostRaid.chestActive && distanceXZ(m_ghostRaid.chestPos, m_camera.position) < 120.0f) {
+            const float cPulse = 0.75f + 0.25f * std::sin(m_ghostRaid.chestPulsePhase);
+            pushLight({
+                {m_ghostRaid.chestPos.x, m_ghostRaid.chestPos.y + 1.25f, m_ghostRaid.chestPos.z, 24.0f},
+                m_ghostRaid.chestOpened ? Vec4{0.18f, 0.98f, 0.68f, 28.0f * cPulse} : Vec4{1.00f, 0.80f, 0.24f, 22.0f * cPulse},
+                {0.0f, 0.0f, 0.0f, -2.0f}
+            });
+        }
+        // Massive Eerie Emerald Spectral Glow Illuminating the Harbor around the Pirate Ghost Ship!
+        if (m_ghostRaid.shipActive && !m_ghostRaid.shipSunk && distanceXZ(m_ghostRaid.shipPos, m_camera.position) < 480.0f) {
+            const float sPulse = 0.82f + 0.18f * std::sin(m_simTime * 3.2f);
+            pushLight({
+                {m_ghostRaid.shipPos.x, m_ghostRaid.shipPos.y + 15.0f, m_ghostRaid.shipPos.z, 130.0f},
+                {0.16f, 0.98f, 0.68f, 65.0f * sPulse},
                 {0.0f, 0.0f, 0.0f, -2.0f}
             });
         }

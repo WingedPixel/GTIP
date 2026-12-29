@@ -488,6 +488,65 @@ struct KaijuState {
     int   buildingsSmashed = 0;
 };
 
+struct GhostPirate {
+    uint32_t id = 0;
+    Vec3  pos{};
+    Vec3  prevPos{};
+    float yaw = 0.0f;
+    float prevYaw = 0.0f;
+    float walkPhase = 0.0f;
+    float prevWalkPhase = 0.0f;
+    float strideAmp = 0.0f;
+    float prevStrideAmp = 0.0f;
+    float swingPhase = 0.0f;
+    float prevSwingPhase = 0.0f;
+    float health = 95.0f;
+    float attackCooldown = 0.0f;
+    float shotCooldown = 0.0f;
+    float stateTimer = 0.0f;
+    float spawnDelay = 0.0f;
+    float heightScale = 1.0f;
+    bool  spawned = false;
+    bool  alive = true;
+    bool  isCaptain = false;
+    bool  dissolving = false;
+    float dissolveProgress = 0.0f;
+    Vec2  targetXZ{};
+};
+
+struct PirateGhostRaidState {
+    // Interactive Fairgrounds Sea Cave Treasure Chest
+    bool  chestActive = false;
+    bool  chestOpened = false;
+    Vec3  chestPos{};
+    float chestYaw = 0.0f;
+    float chestOpenProgress = 0.0f;
+    float prevChestOpenProgress = 0.0f;
+    float chestPulsePhase = 0.0f;
+
+    // Spectral Pirate Ghost Ship arriving at Harbor Port
+    bool  shipActive = false;
+    bool  shipSunk = false;
+    int   shipPhase = 0; // 0=Dormant, 1=SailingToPort, 2=DockedRaiding, 3=Sinking
+    Vec3  shipPos{};
+    Vec3  prevShipPos{};
+    float shipYaw = 0.0f;
+    float prevShipYaw = 0.0f;
+    float shipPitch = 0.0f;
+    float prevShipPitch = 0.0f;
+    float shipRoll = 0.0f;
+    float prevShipRoll = 0.0f;
+    float shipHealth = 4500.0f;
+    float shipMaxHealth = 4500.0f;
+    float shipDamageFlash = 0.0f;
+    float cannonTimer = 2.8f;
+    float hornTimer = 0.0f;
+    float sinkProgress = 0.0f;
+    bool  piratesLanded = false;
+    bool  raidCompleted = false;
+    std::vector<GhostPirate> pirates;
+};
+
 struct Particle {
     Vec3 pos;
     Vec3 vel;
@@ -505,7 +564,9 @@ public:
     void setValidationCamera(const Vec3& pos, float yaw, float pitch);
     void clearValidationCamera();
     void triggerKaijuDemo(const std::string& mode); // "ocean" or "city" for automated visual verification
+    void triggerGhostShipDemo(const std::string& mode); // "chest", "port", or "raid" for automated visual verification
     Vec3 pirateEggPos() const { return m_kaiju.eggPos; }
+    Vec3 fairgroundsChestPos() const { return m_ghostRaid.chestPos; }
 
     // Frame outputs for Vulkan renderer
     const CameraState& camera() const { return m_camera; }
@@ -770,6 +831,7 @@ private:
     std::vector<uint32_t> m_scratchSignalIndices;
     std::vector<uint32_t> m_scratchLampIndices;
     KaijuState m_kaiju{};
+    PirateGhostRaidState m_ghostRaid{};
 
     void rebuildDynamicSpatialGrids();
 
@@ -801,6 +863,11 @@ private:
     void awakenOceanKaiju(bool instantCityRampage = false);
     bool rayHitKaiju(const Vec3& orig, const Vec3& dir, float maxDist, float& outT, bool& outWeakspot) const;
     void damageKaiju(float dmg, const Vec3& hitPos, bool fromPlayer);
+    void updatePirateChestAndGhostShip(float dt, const InputState& input);
+    void summonPirateGhostShip(bool instantDockedRaid = false);
+    bool rayHitGhostShip(const Vec3& orig, const Vec3& dir, float maxDist, float& outT) const;
+    void damageGhostShip(float dmg, const Vec3& hitPos, bool fromPlayer);
+    void damageGhostPirate(int pirateIdx, float dmg, const Vec3& hitPos, bool fromPlayer);
     int  findNearestFairgroundRide(Vec3& outBoardPos, float& outDist) const;
     bool tryBoardOrExitFairgroundRide();
     void exitFairgroundRide(bool showBanner);
@@ -845,7 +912,8 @@ private:
         float ragBlend = 0.0f, float prevRagBlend = 0.0f,
         float ragFlailPhase = 0.0f, float prevRagFlailPhase = 0.0f,
         float ragFlailAmp = 0.0f, float prevRagFlailAmp = 0.0f, float ragPoseSeed = 0.0f,
-        bool isSwimming = false);
+        bool isSwimming = false,
+        float spectralEmissive = 0.0f);
     void triggerPedRagdoll(Pedestrian& ped, const Vec3& impulseVel, float spinScale, bool killIfDead);
     void buildRenderOutputs(const GraphicsSettings& gfx);
 };
