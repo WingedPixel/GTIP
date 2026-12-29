@@ -477,8 +477,8 @@ struct KaijuState {
     float breathCooldown = 8.5f;
     float breathTimer = 0.0f;
     float roarAudioTimer = 0.0f;
-    float health = 18000.0f;
-    float maxHealth = 18000.0f;
+    float health = 8500.0f;
+    float maxHealth = 8500.0f;
     float damageFlash = 0.0f;
     int   targetBldgIdx = -1;
     Vec3  targetPos{};
@@ -799,6 +799,7 @@ private:
     void updateAmusementPark(float dt);
     void updatePirateEggAndKaiju(float dt, const InputState& input);
     void awakenOceanKaiju(bool instantCityRampage = false);
+    bool rayHitKaiju(const Vec3& orig, const Vec3& dir, float maxDist, float& outT, bool& outWeakspot) const;
     void damageKaiju(float dmg, const Vec3& hitPos, bool fromPlayer);
     int  findNearestFairgroundRide(Vec3& outBoardPos, float& outDist) const;
     bool tryBoardOrExitFairgroundRide();

@@ -5313,8 +5313,8 @@ struct VulkanRenderer::Impl {
 
         // 5b. Top-Center: Colossal Ocean Kaiju Boss Health Bar (visible while Kaiju is attacking the city!)
         if (hud.kaijuActive && hud.kaijuMaxHealth > 1.0f) {
-            const float bw = std::min(520.0f, W * 0.44f);
-            const float bh = 44.0f;
+            const float bw = std::min(560.0f, W * 0.46f);
+            const float bh = 48.0f;
             const float bx = W * 0.5f - bw * 0.5f;
             const float by = 92.0f;
             const float hpR = clampf(hud.kaijuHealth / hud.kaijuMaxHealth, 0.0f, 1.0f);
@@ -5327,15 +5327,24 @@ struct VulkanRenderer::Impl {
             const std::string title = hud.kaijuStatusText.empty()
                 ? "OCEAN KAIJU TITAN  -  CITY UNDER ATTACK!"
                 : hud.kaijuStatusText;
-            const float tw = hb.measureText(title, 1.55f);
-            hb.addText(W * 0.5f - tw * 0.5f, by + 6.0f, 1.55f, title, Vec4{0.34f, 0.98f, 1.00f, 1.0f});
+            const float tw = hb.measureText(title, 1.45f);
+            hb.addText(W * 0.5f - tw * 0.5f, by + 6.0f, 1.45f, title, Vec4{0.34f, 0.98f, 1.00f, 1.0f});
 
             const float gx = bx + 14.0f;
-            const float gy = by + 25.0f;
+            const float gy = by + 24.0f;
             const float gw = bw - 28.0f;
-            hb.addRect(gx, gy, gw, 11.0f, Vec4{0.12f, 0.14f, 0.18f, 0.92f});
-            hb.addRect(gx, gy, gw * hpR, 11.0f, hpR > 0.30f ? Vec4{0.94f, 0.16f, 0.22f, 0.98f} : Vec4{1.00f, 0.55f, 0.10f, 0.98f});
-            hb.addRect(gx, gy, gw * hpR, 3.0f, Vec4{0.30f, 0.96f, 1.00f, 0.72f});
+            const float gh = 16.0f;
+            hb.addRect(gx, gy, gw, gh, Vec4{0.12f, 0.14f, 0.18f, 0.92f});
+            hb.addRect(gx, gy, gw * hpR, gh, hpR > 0.30f ? Vec4{0.94f, 0.16f, 0.22f, 0.98f} : Vec4{1.00f, 0.55f, 0.10f, 0.98f});
+            hb.addRect(gx, gy, gw * hpR, 3.5f, Vec4{0.30f, 0.96f, 1.00f, 0.72f});
+
+            char hpBuf[64];
+            std::snprintf(hpBuf, sizeof(hpBuf), "HP %d / %d  (%d%%)",
+                          static_cast<int>(std::ceil(hud.kaijuHealth)),
+                          static_cast<int>(hud.kaijuMaxHealth),
+                          static_cast<int>(std::round(hpR * 100.0f)));
+            const float hpw = hb.measureText(hpBuf, 1.35f);
+            hb.addText(W * 0.5f - hpw * 0.5f, gy + 3.0f, 1.35f, hpBuf, Vec4{0.98f, 0.99f, 1.00f, 0.98f});
         }
 
         // 5. Center: Dynamic Crosshair, Hitmarker, Interaction Prompt & Status Banner

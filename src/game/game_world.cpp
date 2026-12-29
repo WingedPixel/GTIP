@@ -295,13 +295,16 @@ inline float yawFromDirXZ(float dx, float dz) {
 
 bool raySphereHit(const Vec3& orig, const Vec3& dir, const Vec3& center, float radius, float maxDist, float& outT) {
     Vec3 oc = orig - center;
-    float b = dot(oc, dir);
     float c = dot(oc, oc) - radius * radius;
+    if (c <= 0.0f) {
+        outT = 0.0f;
+        return true;
+    }
+    float b = dot(oc, dir);
+    if (b > 0.0f) return false;
     float disc = b * b - c;
     if (disc < 0.0f) return false;
-    float sqrtD = std::sqrt(disc);
-    float t = -b - sqrtD;
-    if (t < 0.0f) t = -b + sqrtD;
+    float t = -b - std::sqrt(disc);
     if (t >= 0.0f && t <= maxDist) {
         outT = t;
         return true;
@@ -319,29 +322,56 @@ bool rayCylinderHit(const Vec3& orig, const Vec3& dir, const Vec3& basePos, floa
 
     float ox = orig.x - basePos.x;
     float oz = orig.z - basePos.z;
+    const float rSq = radius * radius;
+    const float minY = basePos.y - 0.15f;
+    const float maxY = basePos.y + height + 0.15f;
+
+    // Immediate hit if ray origin starts already inside the cylinder volume
+    if (ox * ox + oz * oz <= rSq && orig.y >= minY && orig.y <= maxY) {
+        outT = 0.0f;
+        return true;
+    }
+
+    float bestT = maxDist + 1.0f;
+    bool hit = false;
+
     float a = dir.x * dir.x + dir.z * dir.z;
-    if (a < 1e-6f) {
-        if (ox * ox + oz * oz <= radius * radius) {
-            float ty = (basePos.y + height * 0.5f - orig.y) / (std::abs(dir.y) > 1e-5f ? dir.y : 1e-5f);
-            if (ty >= 0.0f && ty <= maxDist) {
-                outT = ty;
-                return true;
+    if (a >= 1e-6f) {
+        float b = 2.0f * (ox * dir.x + oz * dir.z);
+        float c = ox * ox + oz * oz - rSq;
+        float disc = b * b - 4.0f * a * c;
+        if (disc >= 0.0f) {
+            float sqrtD = std::sqrt(disc);
+            float t = (-b - sqrtD) / (2.0f * a);
+            if (t < 0.0f) t = (-b + sqrtD) / (2.0f * a);
+            if (t >= 0.0f && t <= maxDist) {
+                float hitY = orig.y + dir.y * t;
+                if (hitY >= minY && hitY <= maxY) {
+                    bestT = t;
+                    hit = true;
+                }
             }
         }
-        return false;
     }
-    float b = 2.0f * (ox * dir.x + oz * dir.z);
-    float c = ox * ox + oz * oz - radius * radius;
-    float disc = b * b - 4.0f * a * c;
-    if (disc < 0.0f) return false;
-    float sqrtD = std::sqrt(disc);
-    float t = (-b - sqrtD) / (2.0f * a);
-    if (t < 0.0f) t = (-b + sqrtD) / (2.0f * a);
-    if (t < 0.0f || t > maxDist) return false;
 
-    float hitY = orig.y + dir.y * t;
-    if (hitY >= basePos.y - 0.15f && hitY <= basePos.y + height + 0.15f) {
-        outT = t;
+    // Top and bottom cap intersections (for steep aerial dives or shooting upward)
+    if (std::abs(dir.y) > 1e-5f) {
+        const float caps[2] = { minY, maxY };
+        for (float capY : caps) {
+            float tCap = (capY - orig.y) / dir.y;
+            if (tCap >= 0.0f && tCap <= maxDist && tCap < bestT) {
+                float hx = ox + dir.x * tCap;
+                float hz = oz + dir.z * tCap;
+                if (hx * hx + hz * hz <= rSq) {
+                    bestT = tCap;
+                    hit = true;
+                }
+            }
+        }
+    }
+
+    if (hit) {
+        outT = bestT;
         return true;
     }
     return false;
@@ -6197,6 +6227,11 @@ void GameWorld::updateDragonPhysics(Vehicle& d, float dt, const InputState& inpu
                 Vec3 shockPt = jawPos + breathDir * 22.0f;
                 damageEnvironmentAt(shockPt, 14.0f, 75.0f, true);
                 smashPropsAlongMotion(jawPos + breathDir * 14.0f, breathDir * 28.0f, 8.5f, true, true);
+                float kt = 0.0f;
+                bool kWeak = false;
+                if (rayHitKaiju(jawPos, breathDir, 72.0f, kt, kWeak)) {
+                    damageKaiju(240.0f * (kWeak ? 1.5f : 1.0f), jawPos + breathDir * kt, true);
+                }
                 if (m_audio) m_audio->playThunder(0.68f);
             }
         } else {
@@ -6218,6 +6253,11 @@ void GameWorld::updateDragonPhysics(Vehicle& d, float dt, const InputState& inpu
                 Vec3 scorchPt = jawPos + breathDir * 16.0f;
                 damageEnvironmentAt(scorchPt, 12.0f, 65.0f, true);
                 smashPropsAlongMotion(jawPos + breathDir * 12.0f, breathDir * 24.0f, 7.5f, true, true);
+                float kt = 0.0f;
+                bool kWeak = false;
+                if (rayHitKaiju(jawPos, breathDir, 72.0f, kt, kWeak)) {
+                    damageKaiju(210.0f * (kWeak ? 1.5f : 1.0f), jawPos + breathDir * kt, true);
+                }
                 if (m_audio) m_audio->playImpact(0.55f);
             }
         }
@@ -10787,12 +10827,19 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
             }
         } else {
             Vec3 aimOrigin = m_camera.position + m_camera.forward * (m_camera.firstPerson ? 0.35f : 1.8f);
-            float aimDist = spec.range;
+            float aimDist = (m_kaiju.active && !m_kaiju.defeated) ? std::max(spec.range, 320.0f) : spec.range;
             if (m_city) {
                 float bd = 0.0f;
                 Vec3 bn{};
                 if (m_city->raycastBuildings(aimOrigin, m_camera.forward, aimDist, bd, bn)) {
                     aimDist = bd;
+                }
+            }
+            {
+                float kt = 0.0f;
+                bool kWeak = false;
+                if (rayHitKaiju(aimOrigin, m_camera.forward, aimDist, kt, kWeak)) {
+                    aimDist = kt;
                 }
             }
             for (int i = 0; i < static_cast<int>(m_vehicles.size()); ++i) {
@@ -10982,11 +11029,14 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
         }
 
         // Boss combat hit detection against the Colossal 48m Ocean Kaiju Titan!
-        if (proj.fromPlayer && m_kaiju.active && !m_kaiju.defeated && m_kaiju.phase >= 1 && m_kaiju.phase <= 4) {
+        bool hitKaijuWeakspot = false;
+        if (proj.fromPlayer) {
             float kt = 0.0f;
-            if (rayCylinderHit(proj.prevPos, stepDir, m_kaiju.pos, 12.5f, 47.5f, bestT, kt)) {
+            bool kWeak = false;
+            if (rayHitKaiju(proj.prevPos, stepDir, bestT, kt, kWeak)) {
                 bestT = kt;
                 hitKind = 7;
+                hitKaijuWeakspot = kWeak;
                 hitNormal = -stepDir;
             }
         }
@@ -10994,14 +11044,18 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
         if (hitKind != 0) {
             Vec3 hitPos = proj.prevPos + stepDir * bestT;
             if (hitKind == 7) {
-                const float kDmg = (proj.kind >= 1) ? std::max(proj.damage * 2.2f, 380.0f) : proj.damage;
-                damageKaiju(kDmg, hitPos, true);
+                const float critMul = hitKaijuWeakspot ? 1.75f : 1.0f;
+                const float baseDmg = (proj.kind >= 1)
+                    ? std::max(proj.damage * 2.4f, 480.0f)
+                    : std::max(proj.damage * 2.2f, 55.0f);
+                damageKaiju(baseDmg * critMul, hitPos, true);
                 if (proj.kind >= 1) {
                     spawnExplosion(hitPos, (proj.kind == 4) ? 1.55f : 1.15f, true);
                 } else {
-                    for (int sp = 0; sp < 4; ++sp) {
-                        spawnParticle(hitPos, hitNormal * randRange(4.0f, 10.0f) + Vec3{randRange(-3.0f, 3.0f), randRange(1.0f, 5.0f), randRange(-3.0f, 3.0f)},
-                                      {0.18f, 0.94f, 1.00f, 1.0f}, randRange(0.28f, 0.55f), 0.35f, 1.0f);
+                    for (int sp = 0; sp < 6; ++sp) {
+                        spawnParticle(hitPos, hitNormal * randRange(4.0f, 12.0f) + Vec3{randRange(-3.5f, 3.5f), randRange(1.0f, 6.0f), randRange(-3.5f, 3.5f)},
+                                      hitKaijuWeakspot ? Vec4{1.00f, 0.92f, 0.25f, 1.0f} : Vec4{0.18f, 0.94f, 1.00f, 1.0f},
+                                      randRange(0.32f, 0.65f), 0.40f, 1.0f);
                     }
                 }
                 m_projectiles[i] = m_projectiles.back();
@@ -11391,10 +11445,10 @@ void GameWorld::fireWeapon(bool fromPlayer, const Vec3& origin, const Vec3& dir,
     }
 
     if (type == WeaponType::LaserGun) {
-        // Instant speed-of-light blazing cyan-plasma laser beam raycast (240m range)!
-        float bestT = spec.range;
+        // Instant speed-of-light blazing cyan-plasma laser beam raycast (240m range, 320m vs Kaiju)!
+        float bestT = (m_kaiju.active && !m_kaiju.defeated) ? std::max(spec.range, 320.0f) : spec.range;
         Vec3 hitNormal = -dir;
-        int hitKind = 0; // 0=none, 1=world/building, 2=vehicle, 3=ped, 4=escapedAnimal
+        int hitKind = 0; // 0=none, 1=world/building, 2=vehicle, 3=ped, 4=escapedAnimal, 5=kaiju
         int hitIdx = -1;
 
         if (m_city) {
@@ -11471,12 +11525,15 @@ void GameWorld::fireWeapon(bool fromPlayer, const Vec3& origin, const Vec3& dir,
         }
 
         // Check Colossal Ocean Kaiju Titan boss hit for Laser Gun!
-        if (fromPlayer && m_kaiju.active && !m_kaiju.defeated && m_kaiju.phase >= 1 && m_kaiju.phase <= 4) {
+        bool laserKaijuWeak = false;
+        if (fromPlayer) {
             float kt = 0.0f;
-            if (rayCylinderHit(origin, dir, m_kaiju.pos, 12.5f, 47.5f, bestT, kt)) {
+            bool kWeak = false;
+            if (rayHitKaiju(origin, dir, bestT, kt, kWeak)) {
                 bestT = kt;
                 hitNormal = normalize(-dir);
                 hitKind = 5;
+                laserKaijuWeak = kWeak;
             }
         }
 
@@ -11485,7 +11542,7 @@ void GameWorld::fireWeapon(bool fromPlayer, const Vec3& origin, const Vec3& dir,
 
         // Apply high-energy plasma impact effects!
         if (hitKind == 5) {
-            damageKaiju(spec.damage * 2.4f, hitPos, true);
+            damageKaiju(spec.damage * 3.2f * (laserKaijuWeak ? 1.75f : 1.0f), hitPos, true);
         } else if (hitKind == 2 && hitIdx >= 0 && hitIdx < static_cast<int>(m_vehicles.size())) {
             Vehicle& v = m_vehicles[static_cast<size_t>(hitIdx)];
             v.health -= spec.damage * 1.15f;
@@ -12241,10 +12298,10 @@ void GameWorld::spawnExplosion(const Vec3& pos, float scale, bool fromPlayer) {
     g_aux.threatTimer = 7.0f;
 
     // Splash damage against the Colossal Ocean Kaiju Titan from player rockets/tank/jet/dragon blasts!
-    if (fromPlayer && m_kaiju.active && !m_kaiju.defeated && m_kaiju.phase >= 1 && m_kaiju.phase <= 4) {
+    if (fromPlayer && m_kaiju.active && !m_kaiju.defeated && m_kaiju.phase != 5) {
         const float dK = distanceXZ(pos, m_kaiju.pos);
-        if (dK < 26.0f * clampf(scale, 0.8f, 1.8f) && pos.y >= m_kaiju.pos.y - 6.0f && pos.y <= m_kaiju.pos.y + 52.0f) {
-            damageKaiju(420.0f * scale, pos, true);
+        if (dK < 34.0f * clampf(scale, 0.8f, 1.8f) && pos.y >= m_kaiju.pos.y - 10.0f && pos.y <= m_kaiju.pos.y + 58.0f) {
+            damageKaiju(360.0f * scale, pos, true);
         }
     }
 
@@ -12647,16 +12704,57 @@ void GameWorld::awakenOceanKaiju(bool instantCityRampage) {
     }
 }
 
+bool GameWorld::rayHitKaiju(const Vec3& orig, const Vec3& dir, float maxDist, float& outT, bool& outWeakspot) const {
+    if (!m_kaiju.active || m_kaiju.defeated || m_kaiju.phase == 5) return false;
+
+    const Vec3 kFwd = forwardFromYaw(m_kaiju.yaw);
+    struct KaijuSphere {
+        Vec3 center;
+        float radius;
+        bool weakspot;
+    };
+    const KaijuSphere spheres[5] = {
+        { m_kaiju.pos + kFwd * 10.5f + Vec3{0.0f, 39.5f, 0.0f}, 11.5f, true  }, // Head & glowing jaws (1.75x crit!)
+        { m_kaiju.pos + kFwd *  2.5f + Vec3{0.0f, 27.5f, 0.0f}, 16.0f, false }, // Upper chest, dorsal spines & arms
+        { m_kaiju.pos                + Vec3{0.0f, 12.0f, 0.0f}, 15.0f, false }, // Lower torso, pelvis & legs
+        { m_kaiju.pos - kFwd * 17.5f + Vec3{0.0f, 10.5f, 0.0f}, 12.5f, false }, // Thick tail base
+        { m_kaiju.pos - kFwd * 30.0f + Vec3{0.0f,  8.5f, 0.0f},  9.0f, false }, // Whipping tail mid/tip
+    };
+
+    bool hit = false;
+    float bestT = maxDist;
+    bool bestWeak = false;
+    for (const auto& s : spheres) {
+        float t = 0.0f;
+        if (raySphereHit(orig, dir, s.center, s.radius, bestT, t)) {
+            bestT = t;
+            bestWeak = s.weakspot;
+            hit = true;
+        }
+    }
+    if (hit) {
+        outT = bestT;
+        outWeakspot = bestWeak;
+        return true;
+    }
+    return false;
+}
+
 void GameWorld::damageKaiju(float dmg, const Vec3& hitPos, bool fromPlayer) {
     if (!m_kaiju.active || m_kaiju.defeated || m_kaiju.phase == 5) return;
+    const float prevFlash = m_kaiju.damageFlash;
     m_kaiju.health = std::max(0.0f, m_kaiju.health - dmg);
     m_kaiju.damageFlash = 1.0f;
     if (fromPlayer) {
-        m_hud.hitMarkerTimer = 0.20f;
+        m_hud.hitMarkerTimer = 0.22f;
+        if (m_audio && prevFlash < 0.72f) {
+            m_audio->playImpact(0.95f, hitPos, true);
+        }
     }
-    for (int k = 0; k < 5; ++k) {
-        spawnParticle(hitPos, {randRange(-9.0f, 9.0f), randRange(2.0f, 11.0f), randRange(-9.0f, 9.0f)},
-                      {0.16f, 0.94f, 1.00f, 1.0f}, randRange(0.45f, 1.15f), randRange(0.30f, 0.65f), 1.0f);
+    for (int k = 0; k < 7; ++k) {
+        spawnParticle(hitPos, {randRange(-10.0f, 10.0f), randRange(2.5f, 12.0f), randRange(-10.0f, 10.0f)},
+                      (k < 2) ? Vec4{1.00f, 0.92f, 0.35f, 1.0f} : Vec4{0.16f, 0.94f, 1.00f, 1.0f},
+                      randRange(0.55f, 1.35f), randRange(0.32f, 0.68f), 1.0f);
     }
     if (m_kaiju.health <= 0.0f) {
         m_kaiju.phase = 5; // Colossal Meltdown Collapse!
@@ -13885,7 +13983,7 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         const float flash = m_kaiju.damageFlash * 0.45f;
         ki.albedoTint = {1.0f + flash, 1.0f + flash * 0.4f, 1.0f + flash * 0.6f, -1.0f};
         const int32_t kLayer = GlbLoader::getVehicleOverride(MeshID::KaijuTitan).albedoTextureLayer;
-        const float dorsalEmi = 0.25f + 0.55f * clampf(m_kaiju.roarAmp, 0.0f, 1.4f) + 0.90f * m_kaiju.beamActive;
+        const float dorsalEmi = 0.25f + 0.55f * clampf(m_kaiju.roarAmp, 0.0f, 1.4f) + 0.90f * m_kaiju.beamActive + 4.20f * m_kaiju.damageFlash;
         ki.pbrParams = {0.42f, 0.14f, dorsalEmi,
                         (kLayer >= 0) ? (16.0f + static_cast<float>(kLayer)) : static_cast<float>(MaterialType::FabricSkin)};
         ki.animParams     = {m_kaiju.walkPhase,     m_kaiju.strideAmp,     m_kaiju.roarAmp,     9.0f};

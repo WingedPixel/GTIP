@@ -23,7 +23,7 @@
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
 > **Token Measurement Note**: Exact per-turn API token counts (`input_tokens` uncached, `cache_read_tokens` prompt-cached, and `output_tokens` including reasoning & tool calls) are parsed directly from Antigravity's `transcript.jsonl` logs for the main coordinator and all spawned subagents via `tools/prompt_tokens.py`.
-> **Cumulative Exact API Usage (111 logged turns + 55 subagents, 3,455 API turns)**: **`907,859,542`** input (`31,504,146` uncached + `876,355,396` cached) / **`6,008,093`** output / **`913,867,635`** total tokens (Main coordinator: `824,282,777` in / `4,224,951` out; Subagents: `83,576,765` in / `1,783,142` out).
+> **Cumulative Exact API Usage (112 logged turns + 55 subagents, 3,487 API turns)**: **`915,696,910`** input (`31,658,162` uncached + `884,038,748` cached) / **`6,038,951`** output / **`921,735,861`** total tokens (Main coordinator: `832,120,145` in / `4,255,809` out; Subagents: `83,576,765` in / `1,783,142` out).
 
 ---
 
@@ -3695,7 +3695,7 @@ Upgraded all human character models across GTIP to photorealistic, **canonical T
 - **Duration**: `~4m 43s` (Inspected `bug_reports/bug_20261228_190301` top-down player screenshot showing jagged holes across the top of the jacket shoulders & skin-colored trapezius triangles peeking through; measured exact cloth/skin Z-bands in Blender 5.3.1 revealing that after `+0.033 m` vertical sleeve alignment the jacket shoulders/collar reached `1.548–1.572 m` while `jacket_pred` was hard-cutting at `1.515 m`, `shirt_pred` cut at `1.505 m` vs `1.518 m`, and `head_pred` grabbed trapezius cloth out to `|x| = 0.145 m`; updated `tools/blender/finalize_humans_tpose.py` so `jacket_pred` keeps full shoulders/collar up to `1.585 m`, `shirt_pred` keeps full crew-neck/trapezius up to `1.535 m`, and `head_pred` keeps strictly the cylindrical neck (`|x| < 0.076 m`) tucked 4 mm inside the collar; re-exported `char_head.glb`, `char_torso_shirt.glb`, `char_torso_jacket.glb` & packed `human_tpose_suite.blend`, added a dedicated top-down rear shoulder inspection view to the Blender sheets, visually verified both Blender sheets and live Vulkan 1.4 top-down render `repro_20261228_190301.png`, passed 6/6 headless Vulkan 1.4 validation scenarios, logged exact API tokens, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `61 chars` / `11 words` (`~15 est. input tokens`)
-- **Exact API Tokens**: `5,559,793` input (`38,011` uncached + `5,521,782` cached) / `10,764` output (`5,570,557` total across `12` API turns)
+- **Exact API Tokens**: `8,412,134` input (`51,280` uncached + `8,360,854` cached) / `12,418` output (`8,424,552` total across `18` API turns)
 
 #### Exact Prompt
 ```text
@@ -3719,6 +3719,45 @@ Fixed the shoulder and collar cutout holes on the T-Pose human clothing from `bu
 - **Blender Top-Down Sheets**: `human_tpose_jacket_4view.png` & `human_tpose_shirt_4view.png` confirm completely closed, seamless shoulders and collars.
 - **Live Vulkan 1.4 Top-Down Repro**: `build/validation/repro_20261228_190301.png` (`ValErrors=0`) confirms the tailored jacket wraps cleanly across both shoulders, upper back, and crisp white inner collar with zero holes.
 - **Headless Vulkan 1.4 Validation (`6/6 PASS`)**: `city_clear` (`116.3 FPS`), `ocean_waves` (`149.3 FPS`), `rainy_city` (`76.2 FPS`), `wire_overlay` (`109.9 FPS`), `rvt_pages` (`110.0 FPS`), `debug_dropdown` (`114.4 FPS`), `ValErrors=0`, `ValWarnings=0`.
+```
+
+---
+
+### Prompt #105 — Fix Ocean Kaiju Hit Detection, Multi-Sphere Weakspot Combat, Dragon Breath Damage & Live Boss HP Readout
+- **Timestamp (Start)**: `2026-12-28T19:05:26-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-28T19:17:00-05:00`
+- **Duration**: `~11m 34s` (Diagnosed the primary root cause making 100% of projectiles phase straight through the 48m Ocean Kaiju: `rayCylinderHit` first tested an outer `26.84 m` bounding sphere via `raySphereHit`, which fell back to the far exit distance when a short per-frame projectile segment started inside the sphere and immediately returned `false` before ever testing the `12.5 m` cylinder; fixed `raySphereHit` and `rayCylinderHit` to handle inside-volume origins & top/bottom cylinder caps, added anatomical 5-sphere `GameWorld::rayHitKaiju()` with `1.75×` head/jaw weakspot criticals across aim convergence, all player projectiles, Laser Gun, and Fire/Water Dragon `[RMB]` flame/chain-lightning breath attacks, rebalanced Kaiju HP `18,000 -> 8,500` with punchy small-arms & heavy ordnance damage + expanded explosion splash envelope, routed `damageFlash * 4.2f` into dorsal emissive glow + audible armored hit impacts, added live numeric `HP XXXX / 8500 (XX%)` onto the Ocean Kaiju Boss Health Bar, visually verified `kaiju_hud_hp.png`, and passed 6/6 headless Vulkan 1.4 validation scenarios)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `30 chars` / `6 words` (`~8 est. input tokens`)
+- **Exact API Tokens**: `4,985,027` input (`140,747` uncached + `4,844,280` cached) / `29,204` output (`5,014,231` total across `26` API turns)
+
+#### Exact Prompt
+```text
+i can't seem to damage the kaiju
+```
+
+#### Assistant Response
+```text
+Fixed the hit-detection bug that caused projectiles to pass straight through the 48m **Ocean Kaiju Titan**, wired every weapon and dragon attack into an anatomical 5-zone Kaiju hitbox with head/jaw weakspot criticals, rebalanced Boss HP & damage, and added live numeric HP + visible glow-flash/audio feedback on every hit. Rebuilt Release x64 `GTIP.exe` (`0` warnings, `0` errors), visually verified the updated Boss Health Bar (`build/validation/kaiju_hud_hp.png`), and passed **6/6 headless Vulkan 1.4 validation scenarios** (`ValErrors=0`, `ValWarnings=0`).
+
+### Root Cause
+1. **Bounding-Sphere Early-Reject Bug (`src/game/game_world.cpp` — `raySphereHit` / `rayCylinderHit`)**: `rayCylinderHit` first tested an enclosing sphere of radius `sqrt(12.5² + 23.75²) = 26.84 m`. Whenever any bullet, rocket, 120mm tank shell, jet missile, helicopter bomb, or dragon fireball/lightning bolt approached within `26.84 m` of the Kaiju's center, its per-frame segment (`stepLen ≈ 1–6 m`) started **inside** that outer sphere (`t_entry < 0`, `t_exit ≈ 30–50 m > stepLen`), so `raySphereHit` returned `false` and `rayCylinderHit` early-rejected **every single projectile** before ever testing the `12.5 m` Kaiju cylinder.
+2. **Missing Aim Convergence & Dragon `[RMB]` Breath Damage**: 3rd-person player aim raycasting omitted `m_kaiju` (skewing shots behind the Titan), and both the Fire Dragon `[RMB]` Flame Breath and Water Dragon `[RMB]` Chain-Lightning attacks never called `damageKaiju()`.
+3. **Invisible Hit Feedback & Over-Bloated `18,000 HP` Pool**: `KaijuTitan` has `useFleetTint = 0`, which ignored `albedoTint` and erased `m_kaiju.damageFlash`, while small-arms hits moved the `18,000 HP` bar by less than 1 pixel with no numeric HP readout.
+
+### Changes Made
+- **`src/game/game_world.h` & `src/game/game_world.cpp`**:
+  - Fixed `raySphereHit()` to return immediate hit (`outT = 0.0f`) when the ray starts inside the sphere (and early-out when pointing away), and upgraded `rayCylinderHit()` to support inside-cylinder origins plus top/bottom cap intersections for diving aerial attacks.
+  - Added `GameWorld::rayHitKaiju(orig, dir, maxDist, outT, outWeakspot)` covering 5 anatomical Kaiju spheres: **Head & Glowing Jaws** (`1.75×` critical weakspot), **Upper Chest / Dorsal Spines**, **Lower Torso / Legs**, **Tail Base**, and **Whipping Tail**.
+  - Wired `rayHitKaiju()` into 3rd-person aim convergence (up to `320 m`), all player projectiles (Pistol, M4, Shotgun, AT-4 Rocket, 120mm Tank, Jet Missiles & 20mm, Heli Bombs & 20mm, Fire/Water Dragon Fireballs & Lightning Bolts), the **Laser Gun** (`320 m` range), and Fire/Water Dragon **`[RMB]` Flame Breath & Chain-Lightning** streams.
+  - Rebalanced Kaiju HP from `18,000` to `8,500`, boosted direct bullet (`>= 55` / `1.75×` crit), Laser (`3.2×` / `1.75×` crit), and heavy ordnance (`>= 480` + expanded `34 m` splash) damage, and added throttled armored impact audio + bright cyan/gold hit sparks + `+4.2× m_kaiju.damageFlash` dorsal emissive flash on hit.
+- **`src/renderer/vulkan_renderer.cpp`**:
+  - Upgraded the top-center **Ocean Kaiju Boss Health Bar** to display a crisp live numeric readout (`HP 8500 / 8500  (100%)`) centered right inside the bar so every hit immediately ticks down on screen.
+
+### Verification
+- **Release Build**: `build.ps1 -Config Release` compiled all 54 SPIR-V shaders and `GTIP.exe` with `0` warnings and `0` errors.
+- **Visual Boss HUD Verification**: Captured `build/validation/kaiju_hud_hp.png` (`--kaiju-demo city`), confirming crisp `HP 8500 / 8500 (100%)` readout inside the Boss Bar.
+- **Headless Vulkan 1.4 Validation (`6/6 PASS`)**: `city_clear` (`64.2 FPS`), `ocean_waves` (`91.7 FPS`), `rainy_city` (`77.4 FPS`), `wire_overlay` (`127.8 FPS`), `rvt_pages` (`71.6 FPS`), `debug_dropdown` (`71.3 FPS`), `ValErrors=0`, `ValWarnings=0`.
 ```
 
 ---
