@@ -23,7 +23,7 @@
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
 > **Token Measurement Note**: Exact per-turn API token counts (`input_tokens` uncached, `cache_read_tokens` prompt-cached, and `output_tokens` including reasoning & tool calls) are parsed directly from Antigravity's `transcript.jsonl` logs for the main coordinator and all spawned subagents via `tools/prompt_tokens.py`.
-> **Cumulative Exact API Usage (120 logged turns + 55 subagents, 3,709 API turns)**: **`977,965,705`** input (`33,344,027` uncached + `944,621,678` cached) / **`6,407,831`** output / **`984,373,536`** total tokens (Main coordinator: `894,388,940` in / `4,624,689` out; Subagents: `83,576,765` in / `1,783,142` out).
+> **Cumulative Exact API Usage (121 logged turns + 55 subagents, 3,725 API turns)**: **`983,931,239`** input (`33,389,150` uncached + `950,542,089` cached) / **`6,417,302`** output / **`990,348,541`** total tokens (Main coordinator: `900,354,474` in / `4,634,160` out; Subagents: `83,576,765` in / `1,783,142` out).
 
 ---
 
@@ -3995,7 +3995,7 @@ Updated the police AI, helicopter spotlight, and projectile combat pipeline so *
 - **Duration**: `~17m 15s` (Added offshore Western Desert Island at `(-892, 0, 120)` with golden wind-rippled Sahara sand dunes in `src/world/city.cpp` & `shaders/rvt_bake_tile.comp`, grounded sandstone obelisks w/ haunted violet-emerald braziers, desert palms & sandstone boulders; built monumental 36×26×36 m walk-in `HauntedPyramid` mesh with carved East portico, hermetically sealed interior burial chamber, visual-matched walk-in colliders, glowing capstone beacon, and sliding `PyramidDoor` with 4 jewel sockets; implemented opt-in `[E]` Pyramid Door 4-Gem Hunt mini-game hiding 4 glowing faceted `PyramidGem`s across the world (`Ruby of Central Park`, `Emerald of Whispering Pines`, `Sapphire of Coral Coast`, `Amethyst of the Graveyard`) tracked by a rotating golden-obsidian On-Screen Compass HUD in `src/renderer/vulkan_renderer.cpp` pointing directly to the closest uncollected gem; added 10-bone GPU-skinned `MummyBody` + `MummyCore` Magical Pharaoh Mummy that awakens when the door unlocks, grows larger every time it takes damage (`1.35×` up to `16.0×` = `29.6 m` tall!), spawns 10-bone GPU-skinned Khopesh-wielding `SkeletonBody` Undead Skeletons as it wanders, flies over water on a violet-gold levitation vortex, and casts cursed arcane bolts; placed the playable `WeaponFlamethrower` (`WeaponType::Flamethrower`, slot `[6]`, continuous HDR flame stream + flickering firelight) on the inner Pyramid altar pedestal; added `--pyramid-demo island|mummy`, visually inspected and polished obelisks/boulders/chamber ceiling, built Release x64 `GTIP.exe` (`0` warnings, `0` errors), passed 6/6 headless Vulkan 1.4 validation + 3 custom pyramid/mummy/interior Vulkan-validated captures with `ValErrors=0`, `ValWarnings=0`, logged exact API tokens, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `460 chars` / `90 words` (`~110 est. input tokens`)
-- **Exact API Tokens**: `12,946,096` input (`268,585` uncached + `12,677,511` cached) / `120,123` output (`13,066,219` total across `45` API turns)
+- **Exact API Tokens**: `14,771,172` input (`280,358` uncached + `14,490,814` cached) / `121,740` output (`14,892,912` total across `50` API turns)
 
 #### Exact Prompt
 ```text
@@ -4019,6 +4019,32 @@ Added the offshore **Western Desert Island** with a walk-in **Haunted Pyramid**,
 - **Ancient Pyramid Flamethrower (`[6]`)**:
   - Resting on the glowing central sandstone altar inside the unlocked Pyramid (`[E]` to pick up), unlocking weapon slot `[6]` (`WeaponFlamethrower`) firing a continuous roaring HDR flame stream (`Projectile::kind == 7`) with flickering dynamic firelight that ignites enemies, vehicles, buildings, and makes the Mummy grow rapidly!
 - **Verification**: Release x64 `GTIP.exe` built cleanly (`0` warnings, `0` errors), all **6/6** headless Vulkan 1.4 validation scenarios passed (`ValErrors=0`, `ValWarnings=0`), and custom `--pyramid-demo island|mummy` Vulkan-validated captures (`98–203 FPS`) confirmed grounded obelisks/boulders, sealed interior ceiling, on-screen compass, growing Mummy, Skeletons, and Flamethrower.
+```
+
+---
+
+### Prompt #114 — Spectral Ghost Pirates Actively Attracted to Player & Persistent Minimap Radar Blips
+- **Timestamp (Start)**: `2026-12-29T17:35:07-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-29T17:42:30-05:00`
+- **Duration**: `~7m 23s` (Updated Ghost Pirate AI in `src/game/game_world.cpp` so all 24 Spectral Ghost Pirates are continuously attracted toward the player from anywhere on the map rather than only within 68 m: added unique flanking spread angles when converging from afar, a brisk far-distance spectral surge speed up to `9.0–9.6 m/s`, corner-sliding + distant spectral obstacle bypass + over-water spectral gliding so stragglers never get stuck on piers or behind buildings, narrowed incidental ped slashing to `< 6 m` so they never wander off after civilians, and moved Ghost Pirate minimap blip emission (`kind 35`) ahead of the `260 m` mesh render cull so every remaining pirate always shows on the radar; rebuilt Release x64 `GTIP.exe` with `0` warnings/`0` errors, verified 360-frame Vulkan-validated `--ghost-ship-demo raid` at `103.3 FPS` with `ValErrors=0`, `ValWarnings=0`, logged exact API tokens, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `74 chars` / `14 words` (`~16 est. input tokens`)
+- **Exact API Tokens**: `4,140,458` input (`33,350` uncached + `4,107,108` cached) / `7,854` output (`4,148,312` total across `11` API turns)
+
+#### Exact Prompt
+```text
+the pirate ghosts should be attracted to the player so they're easier to find
+```
+
+#### Assistant Response
+```text
+Updated the **Spectral Ghost Pirates** in `src/game/game_world.cpp` so they actively converge toward you from anywhere on the map instead of wandering off around Harbor Port!
+
+### Changes Made (`src/game/game_world.cpp`)
+- **Map-Wide Spectral Attraction to the Player**: Removed the `68 m` chase limit so all spawned Ghost Pirates continuously sense and converge on the player with a slight unique flanking spread (`11 m` when far, tightening as they close in) and a brisk far-distance spectral surge (`+4.4 m/s` when `> 55 m` away) so stragglers catch up fast instead of getting lost.
+- **No Stranded Pirates (Water-Glide & Corner Bypass)**: Ghost Pirates now glide spectrally across harbor water (`waveHeight + 0.75 m`) to reach you on any shoreline or island, slide smoothly around building corners up close (and phase past distant outer corners), and only slash civilians directly in their path (`< 6 m`) without abandoning the chase.
+- **Persistent Minimap Blips**: Moved Ghost Pirate minimap blip emission (`kind 35`) ahead of the `260 m` 3D mesh render cull so every remaining Ghost Pirate is always visible on the radar.
+- **Verification**: Release x64 `GTIP.exe` built cleanly (`0` warnings, `0` errors), and a 360-frame Vulkan-validated `--ghost-ship-demo raid` capture (`103.3 FPS`, `ValErrors=0`, `ValWarnings=0`) confirmed the Ghost Pirates swarming straight up Downtown streets toward the player.
 ```
 
 ---

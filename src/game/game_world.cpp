@@ -14910,13 +14910,14 @@ void GameWorld::updatePirateChestAndGhostShip(float dt, const InputState& input)
             if (gp.swingPhase     > 0.0f) gp.swingPhase     = std::max(0.0f, gp.swingPhase - dt * 3.8f);
 
             const float distPlayer = distanceXZ(gp.pos, m_playerPos);
-            const bool chasePlayer = (!m_debugFlyMode && distPlayer < 68.0f);
+            // Spectral Ghost Pirates are ALWAYS drawn toward the cursed treasure thief (the player!) from anywhere in the world!
+            const bool chasePlayer = !m_debugFlyMode;
 
-            // Also hunt nearest civilian or cop in the city streets!
+            // Slash civilians/cops directly in their path (< 6m) without abandoning the hunt for the player!
             int targetPedIdx = -1;
-            float bestPedD = 32.0f;
-            if (!chasePlayer) {
-                m_pedGrid.query(gp.pos.x - 32.0f, gp.pos.z - 32.0f, gp.pos.x + 32.0f, gp.pos.z + 32.0f, [&](int32_t pi) {
+            float bestPedD = 6.0f;
+            if (distPlayer > 12.0f) {
+                m_pedGrid.query(gp.pos.x - 6.5f, gp.pos.z - 6.5f, gp.pos.x + 6.5f, gp.pos.z + 6.5f, [&](int32_t pi) {
                     if (pi < 0 || static_cast<size_t>(pi) >= m_peds.size()) return;
                     const Pedestrian& p = m_peds[static_cast<size_t>(pi)];
                     if (!p.alive || p.inAmbulance) return;
@@ -14930,14 +14931,16 @@ void GameWorld::updatePirateChestAndGhostShip(float dt, const InputState& input)
 
             Vec2 desiredXZ = gp.targetXZ;
             if (chasePlayer) {
-                desiredXZ = {m_playerPos.x, m_playerPos.z};
-            } else if (targetPedIdx >= 0) {
-                const auto& tp = m_peds[static_cast<size_t>(targetPedIdx)];
-                desiredXZ = {tp.pos.x, tp.pos.z};
+                // Slight unique flanking spread when converging from afar so pirates surround the player organically
+                const float flankAng = static_cast<float>(gp.id) * 2.39996f;
+                const float flankR = (distPlayer > 28.0f) ? 11.0f : ((distPlayer > 10.0f) ? 3.5f : 0.0f);
+                desiredXZ = {
+                    m_playerPos.x + std::cos(flankAng) * flankR,
+                    m_playerPos.z + std::sin(flankAng) * flankR
+                };
             } else {
                 gp.stateTimer -= dt;
                 if (gp.stateTimer <= 0.0f || distanceXZ(gp.pos, {gp.targetXZ.x, gp.pos.y, gp.targetXZ.y}) < 4.5f) {
-                    // Push northward from the Port into Harbor Marina & Downtown City Streets!
                     gp.targetXZ = {randRange(-95.0f, 135.0f), randRange(-65.0f, 168.0f)};
                     gp.stateTimer = randRange(5.0f, 11.0f);
                 }
@@ -14947,11 +14950,27 @@ void GameWorld::updatePirateChestAndGhostShip(float dt, const InputState& input)
             const float dTgt = toTgt.length();
             if (dTgt > 1.25f) {
                 const Vec2 dir = toTgt / dTgt;
-                const float spd = (chasePlayer || targetPedIdx >= 0) ? (gp.isCaptain ? 5.1f : 4.5f) : 3.2f;
-                gp.yaw = approachAngle(gp.yaw, yawFromDirXZ(dir.x, dir.y), 5.2f * dt);
-                Vec2 nextXZ{gp.pos.x + std::sin(gp.yaw) * spd * dt, gp.pos.z + std::cos(gp.yaw) * spd * dt};
+                // Brisk spectral surge when far from the player so stragglers always catch up quickly!
+                const float farBoost = smoothstep(55.0f, 180.0f, distPlayer);
+                const float baseSpd = gp.isCaptain ? 5.2f : 4.6f;
+                const float spd = chasePlayer ? lerpf(baseSpd, baseSpd + 4.4f, farBoost) : 3.2f;
+                gp.yaw = approachAngle(gp.yaw, yawFromDirXZ(dir.x, dir.y), 5.6f * dt);
+                const Vec2 stepXZ{std::sin(gp.yaw) * spd * dt, std::cos(gp.yaw) * spd * dt};
+                Vec2 nextXZ{gp.pos.x + stepXZ.x, gp.pos.z + stepXZ.y};
                 if (m_city) {
-                    m_city->resolveCircleCollision(nextXZ, 0.44f, gp.pos.y, 1.85f);
+                    const Vec2 preCol = nextXZ;
+                    // Distant spectral pirates gently phase past outer building corners so they NEVER get permanently stuck!
+                    if (distPlayer < 48.0f) {
+                        m_city->resolveCircleCollision(nextXZ, 0.44f, gp.pos.y, 1.85f);
+                        const float pushed = (nextXZ - preCol).length();
+                        if (pushed > 0.01f) {
+                            // Slide tangentially around building corners toward the player
+                            const float sideSign = ((gp.id & 1u) == 0u) ? 1.0f : -1.0f;
+                            nextXZ.x += (-dir.y * sideSign) * spd * 0.55f * dt;
+                            nextXZ.y += ( dir.x * sideSign) * spd * 0.55f * dt;
+                            m_city->resolveCircleCollision(nextXZ, 0.44f, gp.pos.y, 1.85f);
+                        }
+                    }
                     float surfY = gp.pos.y;
                     if (m_city->sampleSupportSurface(nextXZ.x, nextXZ.y, gp.pos.y + 1.5f, surfY)) {
                         gp.pos.x = nextXZ.x;
@@ -14962,8 +14981,12 @@ void GameWorld::updatePirateChestAndGhostShip(float dt, const InputState& input)
                         gp.pos.z = nextXZ.y;
                         gp.pos.y = std::max(CityWorld::GROUND_LEVEL, m_city->getGroundHeight(nextXZ.x, nextXZ.y));
                     } else {
-                        // Gently steer inland toward Harbor Promenade if near quay edge
-                        gp.targetXZ = {clampf(gp.pos.x, -70.0f, 120.0f), 162.0f};
+                        // Ghost Pirates glide spectrally over harbor water to reach the player on any shore or island!
+                        const float waveHover = sampleOceanWaveHeight(nextXZ.x, nextXZ.y, m_simTime)
+                                              + 0.75f + 0.25f * std::sin(m_simTime * 3.2f + static_cast<float>(gp.id));
+                        gp.pos.x = nextXZ.x;
+                        gp.pos.z = nextXZ.y;
+                        gp.pos.y = lerpf(gp.pos.y, waveHover, clampf(dt * 6.0f, 0.0f, 1.0f));
                     }
                 }
                 gp.walkPhase += spd * dt * 2.45f;
@@ -17693,6 +17716,10 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
     // Spectral Ghost Pirates raiding the Port & City Streets!
     for (const auto& gp : m_ghostRaid.pirates) {
         if (!gp.spawned || (!gp.alive && !gp.dissolving)) continue;
+        // Always push Ghost Pirate radar blips so every remaining pirate is easy to locate on the minimap!
+        if (gp.alive) {
+            m_hud.blips.push_back({gp.pos.x, gp.pos.z, 35u});
+        }
         const float distSq = distanceSqXZ(gp.pos, m_camera.position);
         if (distSq > 260.0f * 260.0f) continue;
 
@@ -17753,10 +17780,6 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         cut.prevAnimParams = cut.animParams;
         cut.castShadow = false;
         m_dynamicInstances.push_back(cut);
-
-        if (gp.alive) {
-            m_hud.blips.push_back({gp.pos.x, gp.pos.z, 35u});
-        }
     }
 
     // ---- 3b5. Four Majestic Wild Sky Dragons Circling High Over the City! ----
