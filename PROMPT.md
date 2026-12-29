@@ -23,7 +23,7 @@
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
 > **Token Measurement Note**: Exact per-turn API token counts (`input_tokens` uncached, `cache_read_tokens` prompt-cached, and `output_tokens` including reasoning & tool calls) are parsed directly from Antigravity's `transcript.jsonl` logs for the main coordinator and all spawned subagents via `tools/prompt_tokens.py`.
-> **Cumulative Exact API Usage (114 logged turns + 55 subagents, 3,543 API turns)**: **`925,591,437`** input (`31,880,818` uncached + `893,710,619` cached) / **`6,114,587`** output / **`931,706,024`** total tokens (Main coordinator: `842,014,672` in / `4,331,445` out; Subagents: `83,576,765` in / `1,783,142` out).
+> **Cumulative Exact API Usage (115 logged turns + 55 subagents, 3,569 API turns)**: **`933,384,133`** input (`32,248,245` uncached + `901,135,888` cached) / **`6,152,794`** output / **`939,536,927`** total tokens (Main coordinator: `849,807,368` in / `4,369,652` out; Subagents: `83,576,765` in / `1,783,142` out).
 
 ---
 
@@ -3788,7 +3788,7 @@ Doubled the **Ocean Kaiju Titan**'s health pool from **`8,500 HP`** to **`17,000
 - **Duration**: `~12m 46s` (Sculpted 6 procedural 3D meshes in `src/world/mesh_generator.cpp` — ornate gold-banded `PirateChestBase` overflowing with gold doubloons/chalices/gems, hinged curved `PirateChestLid`, colossal 46m 3-masted 18th-century `GhostShipHull` with 12 broadside cannons, skull figurehead & glowing stern cabin, billowing tattered glowing `GhostShipSails` + Jolly Roger flag, `PirateTricorn` hat w/ emerald plume, and glowing `PirateCutlass` saber; placed the interactive Cursed Treasure Chest inside the Fairgrounds Coastal Sea Cave at `(-384.3, 1.77, 614.1)` with `[E]` opening animation, cursed emerald/gold particle eruption & `+$10,000` plunder; built the multi-phase Pirate Ghost Ship arrival sailing straight up the open Harbor Port channel `(26, y, 535 -> 260)` with live wave buoyancy, GPU ocean wake impulses, and emerald broadside cannonballs; spawned 24 glowing spectral 11-bone animated Ghost Pirates — 4 Captains + 20 cutlass/flintlock raiders — surging across the Harbor piers into Downtown attacking civilians, police & the player and fully killable alongside the 4,500 HP destructible Ghost Ship; added Chest/Ship/Pirate minimap beacons + top-center Ghost Ship Raid HUD bar; visually verified all 3 live Vulkan 1.4 renders, seated the Tricorn hat snugly at `1.56 * scale`, passed 6/6 headless Vulkan 1.4 validation + active-raid validation at 197.9 FPS with 0 errors/warnings, logged exact API tokens, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `148 chars` / `28 words` (`~37 est. input tokens`)
-- **Exact API Tokens**: `8,056,355` input (`181,295` uncached + `7,875,060` cached) / `70,749` output (`8,127,104` total across `39` API turns)
+- **Exact API Tokens**: `9,355,401` input (`193,123` uncached + `9,162,278` cached) / `72,737` output (`9,428,138` total across `44` API turns)
 
 #### Exact Prompt
 ```text
@@ -3816,6 +3816,46 @@ Added an interactive **Cursed Pirate Treasure Chest** inside the coastal sea cav
 ### 4. Verification
 - **Visual Captures**: Verified `verify_fairgrounds_chest.png` (`127 FPS`), `verify_ghost_ship_port.png` (`124.8 FPS`), and `verify_ghost_pirates_close.png` (`197.9 FPS` with `VK_LAYER_KHRONOS_validation` ON, `ValErrors=0`, `ValWarnings=0`).
 - **Headless Vulkan 1.4 Validation (`6/6 PASS`)**: `city_clear` (`118.6 FPS`), `ocean_waves` (`83.1 FPS`), `rainy_city` (`60.8 FPS`), `wire_overlay` (`173.9 FPS`), `rvt_pages` (`68.5 FPS`), `debug_dropdown` (`71.2 FPS`), `ValErrors=0`, `ValWarnings=0`.
+```
+
+---
+
+### Prompt #108 — Wild Sky Dragons Circling Above the City (Peaceful Until Provoked) & Rideable Climbing Sloths
+- **Timestamp (Start)**: `2026-12-28T20:43:28-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-28T20:51:00-05:00`
+- **Duration**: `~7m 32s` (Added 4 Wild Sky Dragons — 2 Crimson/Gold Fire Dragons & 2 Azure/Jade Serpentine Water Dragons — in `src/game/game_world.h`, `src/game/game_world.cpp`, and `src/renderer/vulkan_renderer.cpp` soaring in wide peaceful orbits at `132–174 m` high above the city skyline with full PBR meshes, backlit SSS wing membranes, banking flight roll, and occasional distant calls; wired `rayHitWildDragon()` + `damageWildDragon()` across aim convergence, all player projectiles, Laser Gun, rideable dragon breath, and explosion splash so they stay 100% peaceful unless attacked, then roar, dive to combat altitude, and retaliate with explosive Fireballs or Lightning Bolts until defeated for `+$8,000` / `+5,000 pts`; enabled all city `AnimalSpecies::Sloth`s as rideable mounts with `[F]` and full player-controlled vertical building & tree climbing — `[W]` walk into or `[SPACE]` grab any tree trunk or building facade, `[W/S]` climb up/down, `[A/D]` spiral tree trunks or shimmy sideways across skyscrapers, `[SHIFT]` fast climb, `[SPACE]` release, piggyback saddle offset so rider never clips walls, and climbing-friendly camera framing; visually verified both features in live Vulkan 1.4 with `VK_LAYER_KHRONOS_validation` ON, passed 6/6 headless Vulkan 1.4 validation scenarios, logged exact API tokens, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `198 chars` / `38 words` (`~50 est. input tokens`)
+- **Exact API Tokens**: `6,493,650` input (`355,599` uncached + `6,138,051` cached) / `36,219` output (`6,529,869` total across `21` API turns)
+
+#### Exact Prompt
+```text
+add wild dragons to the world, 3-4 dragons that circle the city high in the sky. they leave you alone unless you attack them.
+let players ride sloths, when riding a sloth the player can climb just like  a sloth.
+```
+
+#### Assistant Response
+```text
+Added **4 Wild Sky Dragons** circling peacefully high above the city skyline (retaliating only if attacked) and made **Sloths 100% rideable with full vertical tree & skyscraper climbing**! Rebuilt Release x64 `GTIP.exe` (`0` warnings, `0` errors), visually verified both features under `VK_LAYER_KHRONOS_validation`, passed **6/6 headless Vulkan 1.4 validation scenarios** (`ValErrors=0`, `ValWarnings=0`), logged in `PROMPT.md`, and pushed to `origin/main`.
+
+### 1. Four Wild Sky Dragons Circling High Over the City (`src/game/game_world.h`, `src/game/game_world.cpp`, `src/renderer/vulkan_renderer.cpp`)
+- Spawned **4 majestic Wild Dragons** (2 Crimson/Gold Fire Dragons & 2 Azure/Jade Serpentine Water Dragons, `1.22–1.32×` sky scale) soaring in wide clockwise/counter-clockwise orbits at **`132–174 m`** altitude cleanly above Downtown, Harbor Marina, Central Park, and West Midtown.
+- **Peaceful Unless Provoked**: By default they ignore the player, glide with banked turns and rhythmic wingbeats/serpentine undulation, and emit occasional distant sky calls.
+- **Provoked Retaliation**: Attacking a wild dragon with ANY weapon (small arms, RPG, Laser Gun, Tank, Jet, Helicopter, Rideable Dragon, or explosions) via `rayHitWildDragon()` / `damageWildDragon()` provokes it for `45 s` — it roars, dives down toward the player, circles & strafes, and breathes explosive **Fireballs** (`kind = 5`) or crackling **Lightning Bolts** (`kind = 6`). Slaying a wild dragon (`2,200 HP`) sends it spiraling down in flames for **`+$8,000` + `5,000 pts`**.
+- Added sky dragon minimap icons (`kind = 36` peaceful soft-gold diamond in range; `kind = 37` pulsing crimson warning diamond clamped to the radar rim when provoked).
+
+### 2. Rideable Tree- & Building-Climbing Sloths (`src/game/game_world.cpp`)
+- Added `AnimalSpecies::Sloth` to `isRideableAnimalSpecies()` and `findNearestRideableAnimal()` so you can press **`[F]`** near any ground or wall/tree-clinging city sloth to hop on its back.
+- **Full Sloth Climbing Controls**:
+  - **Latch Onto Trees & Buildings**: Walk (`[W]`) into any tree trunk or intact city building facade — or press **`[SPACE]`** nearby — to latch right on and climb vertically just like an AI sloth (all the way up tall Downtown skyscrapers!).
+  - **While Climbing**: **`[W]` / `[S]`** climb up or down (`[SHIFT]` fast-climb `7.4 m/s`), **`[A]` / `[D]`** spiral around tree trunks or shimmy sideways across building walls, **`[SPACE]`** release, and **`[F]`** dismount safely outward from the wall.
+  - Piggyback rider offset keeps the player cleanly on the sloth's outward-facing back with zero wall clipping and free-look climbing camera framing.
+
+### 3. Verification
+- **Visual Captures (`VK_LAYER_KHRONOS_validation` ON)**:
+  - `verify_wild_sky_dragons.png` (`83.4 FPS`, `ValErrors=0`, `ValWarnings=0`): All 4 Wild Fire & Water Dragons soaring cleanly above the Downtown skyscraper rooftops.
+  - `verify_sloth_climbing_ride.png` (`71.1 FPS`, `ValErrors=0`, `ValWarnings=0`): Player riding piggyback on a furry sloth climbing straight up a Downtown glass skyscraper facade.
+- **Headless Vulkan 1.4 Validation (`6/6 PASS`)**: `city_clear` (`106.3 FPS`), `ocean_waves` (`188.5 FPS`), `rainy_city` (`79.2 FPS`), `wire_overlay` (`100.7 FPS`), `rvt_pages` (`103.6 FPS`), `debug_dropdown` (`93.9 FPS`), `ValErrors=0`, `ValWarnings=0`.
 ```
 
 ---

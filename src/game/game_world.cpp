@@ -896,6 +896,59 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
         m_ghostRaid.chestYaw    = fc.yaw;
     }
 
+    // Spawn 4 Majestic Wild Sky Dragons circling high above the city (peaceful unless attacked!)
+    m_wildDragons.clear();
+    {
+        struct SkyDragonSpec {
+            bool isWater;
+            Vec2 center;
+            float radius;
+            float alt;
+            float startAng;
+            float speed;
+            float scale;
+        };
+        const SkyDragonSpec specs[4] = {
+            { false, {  10.0f,  -15.0f }, 155.0f, 132.0f, 0.35f,  0.175f, 1.24f }, // Crimson Fire Dragon over Downtown Skyline
+            { true,  {  45.0f,  110.0f }, 185.0f, 146.0f, 2.20f, -0.155f, 1.28f }, // Azure Sea Lung circling Harbor & Downtown
+            { false, { -55.0f, -130.0f }, 195.0f, 160.0f, 4.10f,  0.145f, 1.32f }, // Elder Fire Dragon high over Central Park & Zoo
+            { true,  { -85.0f,   55.0f }, 215.0f, 174.0f, 5.40f, -0.138f, 1.22f }, // Celestial Water Dragon soaring over West Midtown
+        };
+        m_wildDragons.reserve(4);
+        for (int i = 0; i < 4; ++i) {
+            const auto& sp = specs[i];
+            WildDragon wd{};
+            wd.id = g_aux.nextEntityId++;
+            wd.isWaterDragon = sp.isWater;
+            wd.orbitCenter = sp.center;
+            wd.orbitRadius = sp.radius;
+            wd.orbitAlt = sp.alt;
+            wd.orbitAngle = sp.startAng;
+            wd.orbitSpeed = sp.speed;
+            wd.scale = sp.scale;
+            wd.bobPhase = float(i) * 1.7f;
+            wd.wingFlapPhase = float(i) * 1.4f;
+            wd.prevWingFlapPhase = wd.wingFlapPhase;
+            wd.animAmp = 1.05f;
+            wd.prevAnimAmp = 1.05f;
+            wd.health = 2200.0f;
+            wd.maxHealth = 2200.0f;
+            wd.roarTimer = randRange(8.0f, 18.0f);
+            wd.pos = {
+                sp.center.x + std::cos(sp.startAng) * sp.radius,
+                sp.alt,
+                sp.center.y + std::sin(sp.startAng) * sp.radius
+            };
+            wd.prevPos = wd.pos;
+            const float dirSign = (sp.speed >= 0.0f) ? 1.0f : -1.0f;
+            const float tx = -std::sin(sp.startAng) * dirSign;
+            const float tz =  std::cos(sp.startAng) * dirSign;
+            wd.yaw = yawFromDirXZ(tx, tz);
+            wd.prevYaw = wd.yaw;
+            m_wildDragons.push_back(wd);
+        }
+    }
+
     // Initialize camera facing skyline behind player
     m_camera = CameraState{};
     m_camera.yaw = m_playerYaw;
@@ -3299,6 +3352,7 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
     updateAmusementPark(dt);
     updatePirateEggAndKaiju(dt, (casinoSessionActive || m_debugFlyMode || gfx.debugMenuOpen) ? InputState{} : input);
     updatePirateChestAndGhostShip(dt, (casinoSessionActive || m_debugFlyMode || gfx.debugMenuOpen) ? InputState{} : input);
+    updateWildDragons(dt);
     updatePoliceSystem(dt);
     rebuildDynamicSpatialGrids();
     if (!casinoSessionActive && m_casinoActiveGame == 0 && m_activeRideType < 0) {
@@ -3647,6 +3701,11 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
                 m_hud.interactPrompt = "RIDING GIANT ELEPHANT  |  [SHIFT] STAMPEDE  |  [SPACE] STOMP  |  [V] POV  |  [F] DISMOUNT";
             } else if (sp == AnimalSpecies::Tiger) {
                 m_hud.interactPrompt = "RIDING BENGAL TIGER  |  [SHIFT] PREDATOR SPRINT  |  [SPACE] POUNCE LEAP  |  [V] POV  |  [F] DISMOUNT";
+            } else if (sp == AnimalSpecies::Sloth) {
+                const bool climbing = (m_animals[static_cast<size_t>(m_activeAnimalIdx)].climbState > 0);
+                m_hud.interactPrompt = climbing
+                    ? "CLIMBING ON SLOTH  |  [W/S] CLIMB UP/DN  |  [A/D] SHIMMY / CIRCLE  |  [SHIFT] FAST  |  [SPACE] RELEASE  |  [F] DISMOUNT"
+                    : "RIDING SLOTH  |  [W] WALK INTO BUILDING/TREE TO CLIMB  |  [SPACE] GRAB WALL/TREE  |  [SHIFT] FAST  |  [F] DISMOUNT";
             } else {
                 m_hud.interactPrompt = "RIDING TOWERING GIRAFFE  |  [SHIFT] GALLOP  |  [SPACE] HOP  |  [V] POV  |  [F] DISMOUNT";
             }
@@ -3708,6 +3767,8 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
                         m_hud.interactPrompt = "Press [F] to Ride Giant Elephant (Stampede)";
                     } else if (sp == AnimalSpecies::Tiger) {
                         m_hud.interactPrompt = "Press [F] to Ride Bengal Tiger (Forest Predator)";
+                    } else if (sp == AnimalSpecies::Sloth) {
+                        m_hud.interactPrompt = "Press [F] to Ride Climbing Sloth (Climb Buildings & Trees!)";
                     } else {
                         m_hud.interactPrompt = "Press [F] to Ride Towering Giraffe (Gallop)";
                     }
@@ -6265,6 +6326,11 @@ void GameWorld::updateDragonPhysics(Vehicle& d, float dt, const InputState& inpu
                 if (rayHitGhostShip(jawPos, breathDir, 78.0f, st)) {
                     damageGhostShip(260.0f, jawPos + breathDir * st, true);
                 }
+                float wdt = 0.0f;
+                int wdIdx = -1;
+                if (rayHitWildDragon(jawPos, breathDir, 84.0f, wdt, wdIdx)) {
+                    damageWildDragon(wdIdx, 240.0f, jawPos + breathDir * wdt, true);
+                }
                 for (int gi = 0; gi < static_cast<int>(m_ghostRaid.pirates.size()); ++gi) {
                     const auto& gp = m_ghostRaid.pirates[static_cast<size_t>(gi)];
                     if (!gp.spawned || !gp.alive) continue;
@@ -6299,6 +6365,11 @@ void GameWorld::updateDragonPhysics(Vehicle& d, float dt, const InputState& inpu
                 float st = 0.0f;
                 if (rayHitGhostShip(jawPos, breathDir, 78.0f, st)) {
                     damageGhostShip(230.0f, jawPos + breathDir * st, true);
+                }
+                float wdt = 0.0f;
+                int wdIdx = -1;
+                if (rayHitWildDragon(jawPos, breathDir, 84.0f, wdt, wdIdx)) {
+                    damageWildDragon(wdIdx, 220.0f, jawPos + breathDir * wdt, true);
                 }
                 for (int gi = 0; gi < static_cast<int>(m_ghostRaid.pirates.size()); ++gi) {
                     const auto& gp = m_ghostRaid.pirates[static_cast<size_t>(gi)];
@@ -10874,7 +10945,7 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
             }
         } else {
             Vec3 aimOrigin = m_camera.position + m_camera.forward * (m_camera.firstPerson ? 0.35f : 1.8f);
-            float aimDist = (m_kaiju.active && !m_kaiju.defeated) ? std::max(spec.range, 320.0f) : spec.range;
+            float aimDist = std::max(spec.range, 320.0f);
             if (m_city) {
                 float bd = 0.0f;
                 Vec3 bn{};
@@ -10891,6 +10962,11 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
                 float st = 0.0f;
                 if (rayHitGhostShip(aimOrigin, m_camera.forward, aimDist, st)) {
                     aimDist = st;
+                }
+                float wdt = 0.0f;
+                int wdIdx = -1;
+                if (rayHitWildDragon(aimOrigin, m_camera.forward, aimDist, wdt, wdIdx)) {
+                    aimDist = wdt;
                 }
                 for (const auto& gp : m_ghostRaid.pirates) {
                     if (!gp.spawned || !gp.alive) continue;
@@ -11114,10 +11190,26 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
                 hitKind = 9;
                 hitNormal = -stepDir;
             }
+            float wdt = 0.0f;
+            int wdIdx = -1;
+            if (rayHitWildDragon(proj.prevPos, stepDir, bestT, wdt, wdIdx)) {
+                bestT = wdt;
+                hitKind = 10;
+                hitIdx = wdIdx;
+                hitNormal = -stepDir;
+            }
         }
 
         if (hitKind != 0) {
             Vec3 hitPos = proj.prevPos + stepDir * bestT;
+            if (hitKind == 10 && hitIdx >= 0 && hitIdx < static_cast<int>(m_wildDragons.size())) {
+                const float dDmg = (proj.kind >= 1) ? std::max(proj.damage * 2.2f, 380.0f) : std::max(proj.damage * 1.9f, 48.0f);
+                damageWildDragon(hitIdx, dDmg, hitPos, true);
+                if (proj.kind >= 1) spawnExplosion(hitPos, 1.20f, true);
+                m_projectiles[i] = m_projectiles.back();
+                m_projectiles.pop_back();
+                continue;
+            }
             if (hitKind == 9) {
                 const float sDmg = (proj.kind >= 1) ? std::max(proj.damage * 2.2f, 420.0f) : std::max(proj.damage * 1.8f, 45.0f);
                 damageGhostShip(sDmg, hitPos, true);
@@ -11535,8 +11627,8 @@ void GameWorld::fireWeapon(bool fromPlayer, const Vec3& origin, const Vec3& dir,
     }
 
     if (type == WeaponType::LaserGun) {
-        // Instant speed-of-light blazing cyan-plasma laser beam raycast (240m range, 320m vs Kaiju)!
-        float bestT = (m_kaiju.active && !m_kaiju.defeated) ? std::max(spec.range, 320.0f) : spec.range;
+        // Instant speed-of-light blazing cyan-plasma laser beam raycast (320m range for sky targets)!
+        float bestT = std::max(spec.range, 320.0f);
         Vec3 hitNormal = -dir;
         int hitKind = 0; // 0=none, 1=world/building, 2=vehicle, 3=ped, 4=escapedAnimal, 5=kaiju
         int hitIdx = -1;
@@ -11642,6 +11734,14 @@ void GameWorld::fireWeapon(bool fromPlayer, const Vec3& origin, const Vec3& dir,
                 hitNormal = normalize(-dir);
                 hitKind = 7;
             }
+            float wdt = 0.0f;
+            int wdIdx = -1;
+            if (rayHitWildDragon(origin, dir, bestT, wdt, wdIdx)) {
+                bestT = wdt;
+                hitNormal = normalize(-dir);
+                hitKind = 8;
+                hitIdx = wdIdx;
+            }
         }
 
         const Vec3 hitPos = origin + dir * bestT;
@@ -11654,6 +11754,8 @@ void GameWorld::fireWeapon(bool fromPlayer, const Vec3& origin, const Vec3& dir,
             damageGhostPirate(hitIdx, spec.damage * 1.4f, hitPos, true);
         } else if (hitKind == 7) {
             damageGhostShip(spec.damage * 2.8f, hitPos, true);
+        } else if (hitKind == 8 && hitIdx >= 0 && hitIdx < static_cast<int>(m_wildDragons.size())) {
+            damageWildDragon(hitIdx, spec.damage * 2.8f, hitPos, true);
         } else if (hitKind == 2 && hitIdx >= 0 && hitIdx < static_cast<int>(m_vehicles.size())) {
             Vehicle& v = m_vehicles[static_cast<size_t>(hitIdx)];
             v.health -= spec.damage * 1.15f;
@@ -11792,6 +11894,7 @@ static bool isRideableAnimalSpecies(AnimalSpecies sp) {
     return sp == AnimalSpecies::Elephant ||
            sp == AnimalSpecies::Giraffe ||
            sp == AnimalSpecies::Tiger ||
+           sp == AnimalSpecies::Sloth ||
            sp == AnimalSpecies::DinoTRex ||
            sp == AnimalSpecies::DinoTriceratops ||
            sp == AnimalSpecies::DinoBrachiosaurus;
@@ -11809,9 +11912,10 @@ int GameWorld::findNearestRideableAnimal(float& outDist) const {
     for (int i = 0; i < static_cast<int>(m_animals.size()); ++i) {
         const Animal& a = m_animals[static_cast<size_t>(i)];
         if (!isRideableAnimalSpecies(a.species)) continue;
-        const float maxR = isDinosaurSpecies(a.species) ? 7.6f : 5.6f;
+        const float maxR = isDinosaurSpecies(a.species) ? 7.6f : (a.species == AnimalSpecies::Sloth ? 6.2f : 5.6f);
+        const float maxDY = (a.species == AnimalSpecies::Sloth) ? 7.5f : 6.0f;
         const float d = distanceXZ(a.pos, m_playerPos);
-        if (d < maxR && d < bestD && std::abs(a.pos.y - m_playerPos.y) < 6.0f) {
+        if (d < maxR && d < bestD && std::abs(a.pos.y - m_playerPos.y) < maxDY) {
             bestD = d;
             bestIdx = i;
         }
@@ -11828,15 +11932,37 @@ bool GameWorld::tryMountOrDismountAnimal() {
             case AnimalSpecies::DinoBrachiosaurus: outY = 4.65f * sc; outFwd =  0.35f * sc; break;
             case AnimalSpecies::Elephant:          outY = 2.28f * sc; outFwd =  0.28f * sc; break;
             case AnimalSpecies::Tiger:             outY = 1.18f * sc; outFwd =  0.08f * sc; break;
+            case AnimalSpecies::Sloth:             outY = 0.72f * sc; outFwd = -0.10f * sc; break;
             default:                               outY = 2.52f * sc; outFwd =  0.14f * sc; break;
         }
     };
 
     if (m_activeAnimalIdx >= 0 && m_activeAnimalIdx < static_cast<int>(m_animals.size())) {
         Animal& a = m_animals[static_cast<size_t>(m_activeAnimalIdx)];
+        if (a.species == AnimalSpecies::Sloth && a.climbState > 0) {
+            // Dismount cleanly outward from the building wall or tree trunk!
+            Vec2 exXZ{a.pos.x + a.climbNormalXZ.x * 1.45f, a.pos.z + a.climbNormalXZ.y * 1.45f};
+            if (m_city) m_city->resolveCircleCollision(exXZ, 0.50f, a.pos.y, 1.8f);
+            float gy = m_city ? std::max(0.15f, m_city->getGroundHeight(exXZ.x, exXZ.y)) : CityWorld::GROUND_LEVEL;
+            const float exitY = (a.climbH > 2.2f) ? std::max(gy, a.pos.y) : gy;
+            m_playerPos = {exXZ.x, exitY, exXZ.y};
+            m_playerPrevPos = m_playerPos;
+            m_playerVel = {a.climbNormalXZ.x * 2.2f, (exitY > gy + 0.5f) ? 2.0f : 0.0f, a.climbNormalXZ.y * 2.2f};
+            m_playerGrounded = (exitY <= gy + 0.25f);
+            g_aux.playerSwimming = false;
+            a.stateTimer = 5.0f;
+            m_activeAnimalIdx = -1;
+            m_animalJumpVel = 0.0f;
+            m_animalJumpOffset = 0.0f;
+            m_prevAnimalJumpOffset = 0.0f;
+            m_hud.statusBanner = "DISMOUNTED CLIMBING SLOTH";
+            m_bannerTimer = 2.0f;
+            return true;
+        }
         const float sideDist = (a.species == AnimalSpecies::DinoBrachiosaurus) ? 3.8f
                              : (isDinosaurSpecies(a.species) ? 3.2f
-                             : (a.species == AnimalSpecies::Elephant ? 2.6f : 2.1f));
+                             : (a.species == AnimalSpecies::Elephant ? 2.6f
+                             : (a.species == AnimalSpecies::Sloth ? 1.5f : 2.1f)));
         Vec3 side = leftFromYaw(a.yaw) * sideDist;
         Vec2 exXZ{a.pos.x + side.x, a.pos.z + side.z};
         if (m_city) {
@@ -11860,6 +11986,7 @@ bool GameWorld::tryMountOrDismountAnimal() {
         else if (a.species == AnimalSpecies::DinoBrachiosaurus) m_hud.statusBanner = "DISMOUNTED BRACHIOSAURUS";
         else if (a.species == AnimalSpecies::Elephant)          m_hud.statusBanner = "DISMOUNTED GIANT ELEPHANT";
         else if (a.species == AnimalSpecies::Tiger)             m_hud.statusBanner = "DISMOUNTED ROYAL BENGAL TIGER";
+        else if (a.species == AnimalSpecies::Sloth)             m_hud.statusBanner = "DISMOUNTED CLIMBING SLOTH";
         else                                                    m_hud.statusBanner = "DISMOUNTED TOWERING GIRAFFE";
         m_bannerTimer = 2.0f;
         return true;
@@ -11878,9 +12005,14 @@ bool GameWorld::tryMountOrDismountAnimal() {
     m_animalStompCooldown = 0.0f;
     a.panicked = false;
     a.inZoo = false; // Free to roam anywhere in the city once mounted!
-    float seatY = 2.5f, seatFwd = 0.2f;
-    getSeatOffsets(a.species, a.scale, seatY, seatFwd);
-    m_playerPos = a.pos + Vec3{0.0f, seatY, 0.0f} + forwardFromYaw(a.yaw) * seatFwd;
+    if (a.species == AnimalSpecies::Sloth && a.climbState > 0) {
+        // Piggyback cleanly on the sloth's outward-facing back while vertical on a building or tree!
+        m_playerPos = a.pos + Vec3{a.climbNormalXZ.x * (0.48f * a.scale), 0.14f * a.scale, a.climbNormalXZ.y * (0.48f * a.scale)};
+    } else {
+        float seatY = 2.5f, seatFwd = 0.2f;
+        getSeatOffsets(a.species, a.scale, seatY, seatFwd);
+        m_playerPos = a.pos + Vec3{0.0f, seatY, 0.0f} + forwardFromYaw(a.yaw) * seatFwd;
+    }
     m_playerPrevPos = m_playerPos;
     m_playerYaw = a.yaw;
     m_playerPrevYaw = a.yaw;
@@ -11896,6 +12028,8 @@ bool GameWorld::tryMountOrDismountAnimal() {
         m_hud.statusBanner = "MOUNTED GIANT ELEPHANT!  [WASD] MOVE  [SHIFT] STAMPEDE  [SPACE] STOMP  [F] DISMOUNT";
     } else if (a.species == AnimalSpecies::Tiger) {
         m_hud.statusBanner = "MOUNTED ROYAL BENGAL TIGER!  [WASD] PROWL  [SHIFT] PREDATOR SPRINT  [SPACE] POUNCE LEAP  [F] DISMOUNT";
+    } else if (a.species == AnimalSpecies::Sloth) {
+        m_hud.statusBanner = "MOUNTED SLOTH!  [W/S] WALK / CLIMB BUILDINGS & TREES  [A/D] TURN / SHIMMY  [SPACE] GRAB / RELEASE  [F] DISMOUNT";
     } else {
         m_hud.statusBanner = "MOUNTED TOWERING GIRAFFE!  [WASD] GALLOP  [SHIFT] SPRINT  [SPACE] HOP  [F] DISMOUNT";
     }
@@ -11907,6 +12041,237 @@ bool GameWorld::tryMountOrDismountAnimal() {
 void GameWorld::updateMountedAnimal(float dt, const InputState& input) {
     if (m_activeAnimalIdx < 0 || m_activeAnimalIdx >= static_cast<int>(m_animals.size())) return;
     Animal& a = m_animals[static_cast<size_t>(m_activeAnimalIdx)];
+
+    // ---- Dedicated Player-Controlled Climbing Sloth Physics (Buildings & Trees!) ----
+    if (a.species == AnimalSpecies::Sloth) {
+        float throttle = 0.0f;
+        if (input.isDown('W')) throttle += 1.0f;
+        if (input.isDown('S')) throttle -= 1.0f;
+        float steer = 0.0f;
+        if (input.isDown('A')) steer -= 1.0f;
+        if (input.isDown('D')) steer += 1.0f;
+        const bool fastClimb = input.isDown(VK_SHIFT);
+        const bool spacePressed = input.wasPressed(VK_SPACE);
+
+        auto tryLatchSlothClimb = [&](float extraReach) -> bool {
+            if (!m_city) return false;
+            // 1. Check nearby tree trunks first
+            const auto& trees = m_city->squirrelSpawns();
+            for (const auto& tr : trees) {
+                const float dx = a.pos.x - tr.treePos.x;
+                const float dz = a.pos.z - tr.treePos.z;
+                const float d2 = dx * dx + dz * dz;
+                const float reach = tr.trunkRadius + 1.35f + extraReach;
+                if (d2 < reach * reach && tr.trunkHeight > 2.2f) {
+                    const float d = std::max(0.05f, std::sqrt(d2));
+                    a.climbState = 1;
+                    a.climbIsBuilding = false;
+                    a.climbDestructibleIdx = -1;
+                    a.climbAnchor = tr.treePos;
+                    a.climbNormalXZ = {dx / d, dz / d};
+                    a.climbRadius = tr.trunkRadius;
+                    a.climbMaxH = std::max(3.0f, tr.trunkHeight * 0.98f);
+                    a.climbH = clampf(a.pos.y - tr.treePos.y, 0.25f, a.climbMaxH);
+                    m_hud.statusBanner = "SLOTH CLIMBING TREE!  [W/S] UP/DOWN  [A/D] SPIRAL TRUNK  [SPACE] RELEASE";
+                    m_bannerTimer = 2.6f;
+                    return true;
+                }
+            }
+            // 2. Check nearby intact building facades (skyscrapers, glass towers, midrises, stores, houses!)
+            const auto& bldgs = m_city->destructibleBuildings();
+            for (size_t bi = 0; bi < bldgs.size(); ++bi) {
+                const auto& db = bldgs[bi];
+                if (db.state != 0 || db.scale.y < 5.0f) continue;
+                const float dx = a.pos.x - db.center.x;
+                const float dz = a.pos.z - db.center.z;
+                const float maxR = std::max(db.scale.x, db.scale.z) * 0.65f + 2.4f + extraReach;
+                if (dx * dx + dz * dz > maxR * maxR) continue;
+                const float cY = std::cos(db.yaw), sY = std::sin(db.yaw);
+                const float lx =  dx * cY - dz * sY;
+                const float lz =  dx * sY + dz * cY;
+                const float hx = db.scale.x * 0.485f;
+                const float hz = db.scale.z * 0.485f;
+                const float distX = std::abs(lx) - hx;
+                const float distZ = std::abs(lz) - hz;
+                const float grabPad = 1.45f + extraReach;
+                if (distX < grabPad && distZ < grabPad && (distX > -1.4f || distZ > -1.4f)) {
+                    float clx = lx, clz = lz, lnx = 0.0f, lnz = 0.0f;
+                    if (distX > distZ) {
+                        lnx = (lx >= 0.0f) ? 1.0f : -1.0f;
+                        clx = lnx * hx;
+                        clz = clampf(lz, -hz * 0.92f, hz * 0.92f);
+                    } else {
+                        lnz = (lz >= 0.0f) ? 1.0f : -1.0f;
+                        clz = lnz * hz;
+                        clx = clampf(lx, -hx * 0.92f, hx * 0.92f);
+                    }
+                    const float wx = db.center.x + clx * cY + clz * sY;
+                    const float wz = db.center.z - clx * sY + clz * cY;
+                    const Vec2 wn{lnx * cY + lnz * sY, -lnx * sY + lnz * cY};
+                    a.climbState = 1;
+                    a.climbIsBuilding = true;
+                    a.climbDestructibleIdx = static_cast<int32_t>(bi);
+                    a.climbAnchor = {wx, db.center.y, wz};
+                    a.climbNormalXZ = wn;
+                    a.climbRadius = 0.0f;
+                    a.climbMaxH = std::max(4.5f, db.scale.y - 0.85f); // Climb all the way up skyscrapers!
+                    a.climbH = clampf(a.pos.y - db.center.y, 0.25f, a.climbMaxH);
+                    m_hud.statusBanner = "SLOTH CLIMBING BUILDING!  [W/S] UP/DOWN  [A/D] SHIMMY WALL  [SPACE] RELEASE";
+                    m_bannerTimer = 2.6f;
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        if (a.climbState > 0) {
+            // Verify building still stands
+            bool supportLost = false;
+            if (a.climbIsBuilding && m_city) {
+                const auto& bldgs = m_city->destructibleBuildings();
+                if (a.climbDestructibleIdx < 0 ||
+                    static_cast<size_t>(a.climbDestructibleIdx) >= bldgs.size() ||
+                    bldgs[static_cast<size_t>(a.climbDestructibleIdx)].state != 0) {
+                    supportLost = true;
+                }
+            }
+            if (supportLost || spacePressed) {
+                // Release wall/tree and step out onto ground (or drop safely!)
+                const Vec2 outXZ{a.pos.x + a.climbNormalXZ.x * 1.15f, a.pos.z + a.climbNormalXZ.y * 1.15f};
+                a.climbState = 0;
+                a.climbDestructibleIdx = -1;
+                a.climbH = 0.0f;
+                a.pos.x = outXZ.x;
+                a.pos.z = outXZ.y;
+                if (m_city) {
+                    a.pos.y = std::max(0.15f, m_city->getGroundHeight(a.pos.x, a.pos.z));
+                }
+                a.yaw = yawFromDirXZ(a.climbNormalXZ.x, a.climbNormalXZ.y);
+                m_animalJumpOffset = 0.0f;
+                m_animalJumpVel = 0.0f;
+            } else {
+                const float climbRate = fastClimb ? 7.4f : 3.8f;
+                a.climbH += throttle * climbRate * dt;
+                if (a.climbH <= 0.08f && throttle < -0.05f) {
+                    // Climbed cleanly down to the sidewalk!
+                    a.climbState = 0;
+                    a.climbDestructibleIdx = -1;
+                    a.climbH = 0.0f;
+                    a.pos.x += a.climbNormalXZ.x * 0.95f;
+                    a.pos.z += a.climbNormalXZ.y * 0.95f;
+                    if (m_city) a.pos.y = std::max(0.15f, m_city->getGroundHeight(a.pos.x, a.pos.z));
+                    a.yaw = yawFromDirXZ(a.climbNormalXZ.x, a.climbNormalXZ.y);
+                } else {
+                    a.climbH = clampf(a.climbH, 0.15f, a.climbMaxH);
+                    if (!a.climbIsBuilding) {
+                        // Spiral around the tree trunk with [A]/[D]!
+                        if (std::abs(steer) > 0.01f) {
+                            const float curAng = std::atan2(a.climbNormalXZ.y, a.climbNormalXZ.x);
+                            const float newAng = curAng - steer * (fastClimb ? 2.6f : 1.75f) * dt;
+                            a.climbNormalXZ = {std::cos(newAng), std::sin(newAng)};
+                        }
+                    } else if (m_city && std::abs(steer) > 0.01f) {
+                        // Shimmy smoothly left/right along the building wall facade!
+                        const auto& db = m_city->destructibleBuildings()[static_cast<size_t>(a.climbDestructibleIdx)];
+                        // Tangent pointing right when facing INTO the wall (-climbNormalXZ)
+                        const Vec2 wallRight{-a.climbNormalXZ.y, a.climbNormalXZ.x};
+                        const float shimmySpd = fastClimb ? 5.6f : 3.0f;
+                        const float candX = a.climbAnchor.x + wallRight.x * steer * shimmySpd * dt;
+                        const float candZ = a.climbAnchor.z + wallRight.y * steer * shimmySpd * dt;
+                        // Clamp inside the building facade width
+                        const float cY = std::cos(db.yaw), sY = std::sin(db.yaw);
+                        const float dx = candX - db.center.x, dz = candZ - db.center.z;
+                        const float lx = clampf(dx * cY - dz * sY, -db.scale.x * 0.46f, db.scale.x * 0.46f);
+                        const float lz = clampf(dx * sY + dz * cY, -db.scale.z * 0.46f, db.scale.z * 0.46f);
+                        a.climbAnchor.x = db.center.x + lx * cY + lz * sY;
+                        a.climbAnchor.z = db.center.z - lx * sY + lz * cY;
+                    }
+
+                    const float standOff = a.climbIsBuilding ? (0.28f * a.scale) : (a.climbRadius + 0.22f * a.scale);
+                    a.pos = {
+                        a.climbAnchor.x + a.climbNormalXZ.x * standOff,
+                        a.climbAnchor.y + a.climbH,
+                        a.climbAnchor.z + a.climbNormalXZ.y * standOff
+                    };
+                    const float faceYaw = yawFromDirXZ(-a.climbNormalXZ.x, -a.climbNormalXZ.y);
+                    a.yaw = approachAngle(a.yaw, faceYaw, 8.0f * dt);
+                    a.climbPitch = lerpf(a.climbPitch, -HALF_PI * 0.88f, clampf(dt * 8.0f, 0.0f, 1.0f));
+
+                    const float moveMag = std::abs(throttle) + std::abs(steer) * 0.7f;
+                    a.speed = moveMag * climbRate;
+                    if (moveMag > 0.05f) {
+                        a.walkPhase += moveMag * (fastClimb ? 9.5f : 5.5f) * dt;
+                        if (a.walkPhase > TWO_PI * 100.0f) a.walkPhase -= TWO_PI * 100.0f;
+                        a.strideAmp = lerpf(a.strideAmp, 1.15f, clampf(dt * 8.0f, 0.0f, 1.0f));
+                    } else {
+                        a.strideAmp = lerpf(a.strideAmp, 0.08f, clampf(dt * 6.0f, 0.0f, 1.0f));
+                    }
+                    a.grazePitch = 0.0f;
+                    m_playerPos = a.pos + Vec3{a.climbNormalXZ.x * (0.48f * a.scale), 0.14f * a.scale, a.climbNormalXZ.y * (0.48f * a.scale)};
+                    m_playerVel = {0.0f, throttle * climbRate, 0.0f};
+                    m_playerYaw = a.yaw;
+                    m_playerStrideAmp = 0.0f;
+                    m_playerGrounded = true;
+                    g_aux.playerSwimming = false;
+                    g_aux.playerBoosting = fastClimb;
+                    return;
+                }
+            }
+        }
+
+        // Ground-crawling sloth controls + auto-latch onto trees/buildings!
+        a.climbPitch = lerpf(a.climbPitch, 0.0f, clampf(dt * 8.0f, 0.0f, 1.0f));
+        if (std::abs(steer) > 0.01f) {
+            const float dirSign = (throttle < -0.1f) ? -1.0f : 1.0f;
+            a.yaw = wrapAngle(a.yaw - steer * dirSign * 2.85f * dt);
+        }
+        const float maxSpd = fastClimb ? 7.0f : 3.8f;
+        a.speed = lerpf(a.speed, throttle * maxSpd, clampf(dt * 7.0f, 0.0f, 1.0f));
+        if (std::abs(throttle) < 0.05f && std::abs(a.speed) < 0.12f) a.speed = 0.0f;
+        const Vec3 fwd = forwardFromYaw(a.yaw);
+        Vec2 nextXZ{a.pos.x + fwd.x * a.speed * dt, a.pos.z + fwd.z * a.speed * dt};
+
+        if ((throttle > 0.25f && tryLatchSlothClimb(0.15f)) || (spacePressed && tryLatchSlothClimb(1.25f))) {
+            m_playerPos = a.pos + Vec3{a.climbNormalXZ.x * (0.48f * a.scale), 0.14f * a.scale, a.climbNormalXZ.y * (0.48f * a.scale)};
+            m_playerYaw = a.yaw;
+            return;
+        }
+        if (m_city) {
+            m_city->resolveCircleCollision(nextXZ, 0.52f, a.pos.y, 1.2f);
+            if (!m_city->isWater(nextXZ.x, nextXZ.y)) {
+                a.pos.x = nextXZ.x;
+                a.pos.z = nextXZ.y;
+                float surfY = CityWorld::GROUND_LEVEL;
+                if (m_city->sampleSupportSurface(a.pos.x, a.pos.z, a.pos.y + 1.5f, surfY)) a.pos.y = surfY;
+                else a.pos.y = std::max(0.15f, m_city->getGroundHeight(a.pos.x, a.pos.z));
+            } else {
+                a.speed *= 0.4f;
+            }
+        }
+        if (spacePressed && m_animalJumpOffset <= 0.02f) {
+            m_animalJumpVel = 5.4f;
+        }
+        m_prevAnimalJumpOffset = m_animalJumpOffset;
+        if (m_animalJumpOffset > 0.0f || m_animalJumpVel > 0.0f) {
+            m_animalJumpVel -= 18.5f * dt;
+            m_animalJumpOffset += m_animalJumpVel * dt;
+            if (m_animalJumpOffset <= 0.0f) { m_animalJumpOffset = 0.0f; m_animalJumpVel = 0.0f; }
+        }
+        a.walkPhase += std::abs(a.speed) * dt * 2.15f;
+        if (a.walkPhase > TWO_PI * 100.0f) a.walkPhase -= TWO_PI * 100.0f;
+        a.strideAmp = lerpf(a.strideAmp, clampf(std::abs(a.speed) / 4.2f, 0.0f, 1.3f), clampf(dt * 8.0f, 0.0f, 1.0f));
+        a.grazePitch = 0.0f;
+        const float bob = std::abs(std::sin(a.walkPhase)) * a.strideAmp * 0.045f;
+        m_playerPos = a.pos + Vec3{0.0f, 0.72f * a.scale + m_animalJumpOffset + bob, 0.0f} - fwd * (0.10f * a.scale);
+        m_playerVel = fwd * a.speed;
+        m_playerYaw = a.yaw;
+        m_playerStrideAmp = 0.0f;
+        m_playerGrounded = (m_animalJumpOffset <= 0.02f);
+        g_aux.playerSwimming = false;
+        g_aux.playerBoosting = fastClimb;
+        return;
+    }
+
     const bool isTRex   = (a.species == AnimalSpecies::DinoTRex);
     const bool isTrike  = (a.species == AnimalSpecies::DinoTriceratops);
     const bool isBrach  = (a.species == AnimalSpecies::DinoBrachiosaurus);
@@ -12433,6 +12798,17 @@ void GameWorld::spawnExplosion(const Vec3& pos, float scale, bool fromPlayer) {
             }
         }
     }
+    // Splash damage against Wild Sky Dragons (provokes them if hit!)
+    if (fromPlayer && !m_wildDragons.empty()) {
+        for (int wi = 0; wi < static_cast<int>(m_wildDragons.size()); ++wi) {
+            const auto& wd = m_wildDragons[static_cast<size_t>(wi)];
+            if (!wd.alive) continue;
+            const float dW = distance(wd.pos, pos);
+            if (dW < 22.0f * clampf(scale, 0.8f, 1.8f)) {
+                damageWildDragon(wi, 320.0f * scale, pos, true);
+            }
+        }
+    }
 
     const int fireCnt = static_cast<int>(28.0f * clampf(scale, 0.8f, 1.6f));
     for (int i = 0; i < fireCnt; ++i) {
@@ -12566,7 +12942,8 @@ void GameWorld::updateCamera(float dt, const InputState& input) {
         }
     } else if (m_activeAnimalIdx >= 0 && m_activeAnimalIdx < static_cast<int>(m_animals.size())) {
         const Animal& a = m_animals[static_cast<size_t>(m_activeAnimalIdx)];
-        if (g_aux.camManualLookCooldown <= 0.0f && std::abs(a.speed) > 1.5f) {
+        if (g_aux.camManualLookCooldown <= 0.0f && std::abs(a.speed) > 1.5f &&
+            !(a.species == AnimalSpecies::Sloth && a.climbState > 0)) {
             m_camera.yaw = approachAngle(m_camera.yaw, a.yaw, dt * 2.6f);
             m_camera.pitch = lerpf(m_camera.pitch, -0.16f, clampf(dt * 2.4f, 0.0f, 1.0f));
         }
@@ -12652,11 +13029,12 @@ void GameWorld::updateCamera(float dt, const InputState& input) {
             shoulderOffset = 0.0f;
         } else if (m_activeAnimalIdx >= 0 && m_activeAnimalIdx < static_cast<int>(m_animals.size())) {
             const AnimalSpecies sp = m_animals[static_cast<size_t>(m_activeAnimalIdx)].species;
-            pivot = m_playerPos + Vec3{0.0f, (sp == AnimalSpecies::DinoBrachiosaurus) ? 1.6f : 1.05f, 0.0f};
+            pivot = m_playerPos + Vec3{0.0f, (sp == AnimalSpecies::DinoBrachiosaurus) ? 1.6f : (sp == AnimalSpecies::Sloth ? 0.85f : 1.05f), 0.0f};
             desiredDist = (sp == AnimalSpecies::DinoBrachiosaurus) ? 15.5f
                         : (sp == AnimalSpecies::DinoTRex)          ? 11.4f
                         : (sp == AnimalSpecies::DinoTriceratops)   ? 10.2f
                         : (sp == AnimalSpecies::Tiger)             ?  6.0f
+                        : (sp == AnimalSpecies::Sloth)             ?  4.8f
                         : (sp == AnimalSpecies::Elephant)          ?  7.8f : 7.4f;
             shoulderOffset = 0.0f;
         } else if (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) {
@@ -13768,6 +14146,270 @@ void GameWorld::updatePirateChestAndGhostShip(float dt, const InputState& input)
 }
 
 // ============================================================================
+// Wild Sky Dragons Circling High Over the City (Peaceful Until Attacked!)
+// ============================================================================
+void GameWorld::triggerSkyAndSlothDemo(const std::string& mode) {
+    if (mode == "dragons" && m_wildDragons.size() >= 4) {
+        // Position all 4 wild sky dragons soaring cleanly ABOVE Downtown skyscraper rooftops!
+        m_wildDragons[0].pos = { -28.0f, 126.0f, -15.0f }; m_wildDragons[0].prevPos = m_wildDragons[0].pos; m_wildDragons[0].yaw =  0.75f; m_wildDragons[0].prevYaw =  0.75f; m_wildDragons[0].roll =  0.22f;
+        m_wildDragons[1].pos = {  16.0f, 134.0f, -45.0f }; m_wildDragons[1].prevPos = m_wildDragons[1].pos; m_wildDragons[1].yaw = -0.55f; m_wildDragons[1].prevYaw = -0.55f; m_wildDragons[1].roll = -0.18f;
+        m_wildDragons[2].pos = { -12.0f, 144.0f, -85.0f }; m_wildDragons[2].prevPos = m_wildDragons[2].pos; m_wildDragons[2].yaw =  1.15f; m_wildDragons[2].prevYaw =  1.15f; m_wildDragons[2].roll =  0.16f;
+        m_wildDragons[3].pos = {  48.0f, 130.0f, -25.0f }; m_wildDragons[3].prevPos = m_wildDragons[3].pos; m_wildDragons[3].yaw = -1.25f; m_wildDragons[3].prevYaw = -1.25f; m_wildDragons[3].roll = -0.20f;
+    } else if (mode == "sloth") {
+        // Mount the first building-climbing Downtown sloth so we can verify rider-on-climbing-sloth visually!
+        for (int i = 0; i < static_cast<int>(m_animals.size()); ++i) {
+            auto& a = m_animals[static_cast<size_t>(i)];
+            if (a.species == AnimalSpecies::Sloth && a.climbState > 0 && a.climbIsBuilding) {
+                m_activeAnimalIdx = i;
+                a.climbH = std::max(a.climbH, 7.5f);
+                const float standOff = 0.28f * a.scale;
+                a.pos = {a.climbAnchor.x + a.climbNormalXZ.x * standOff, a.climbAnchor.y + a.climbH, a.climbAnchor.z + a.climbNormalXZ.y * standOff};
+                a.prevPos = a.pos;
+                a.yaw = yawFromDirXZ(-a.climbNormalXZ.x, -a.climbNormalXZ.y);
+                a.prevYaw = a.yaw;
+                a.climbPitch = -HALF_PI * 0.88f;
+                a.prevClimbPitch = a.climbPitch;
+                m_playerPos = a.pos + Vec3{a.climbNormalXZ.x * (0.48f * a.scale), 0.14f * a.scale, a.climbNormalXZ.y * (0.48f * a.scale)};
+                m_playerPrevPos = m_playerPos;
+                m_playerYaw = a.yaw;
+                m_playerPrevYaw = a.yaw;
+                // Position validation camera cleanly behind & beside the climbing sloth + rider!
+                const Vec3 side{-a.climbNormalXZ.y, 0.0f, a.climbNormalXZ.x};
+                const Vec3 camP = a.pos + Vec3{a.climbNormalXZ.x * 5.2f, 1.4f, a.climbNormalXZ.y * 5.2f} + side * 2.4f;
+                const Vec3 toSloth = normalize((a.pos + Vec3{0.0f, 0.45f, 0.0f}) - camP);
+                setValidationCamera(camP, yawFromDirXZ(toSloth.x, toSloth.z), std::asin(clampf(toSloth.y, -0.9f, 0.9f)));
+                break;
+            }
+        }
+    }
+}
+
+bool GameWorld::rayHitWildDragon(const Vec3& orig, const Vec3& dir, float maxDist, float& outT, int& outIdx) const {
+    bool hit = false;
+    float bestT = maxDist;
+    int bestIdx = -1;
+    for (int i = 0; i < static_cast<int>(m_wildDragons.size()); ++i) {
+        const auto& wd = m_wildDragons[static_cast<size_t>(i)];
+        if (!wd.alive) continue;
+        const Vec3 fwd = forwardFromYaw(wd.yaw);
+        const float sc = wd.scale;
+        const Vec3 centers[3] = {
+            wd.pos + fwd * (4.6f * sc) + Vec3{0.0f, 1.2f * sc, 0.0f}, // Head & neck
+            wd.pos                     + Vec3{0.0f, 1.8f * sc, 0.0f}, // Torso & wing roots
+            wd.pos - fwd * (4.8f * sc) + Vec3{0.0f, 1.4f * sc, 0.0f}, // Tail
+        };
+        const float radii[3] = { 3.2f * sc, 4.8f * sc, 3.0f * sc };
+        for (int k = 0; k < 3; ++k) {
+            float t = 0.0f;
+            if (raySphereHit(orig, dir, centers[k], radii[k], bestT, t)) {
+                bestT = t;
+                bestIdx = i;
+                hit = true;
+            }
+        }
+    }
+    if (hit) {
+        outT = bestT;
+        outIdx = bestIdx;
+        return true;
+    }
+    return false;
+}
+
+void GameWorld::damageWildDragon(int idx, float dmg, const Vec3& hitPos, bool fromPlayer) {
+    if (idx < 0 || idx >= static_cast<int>(m_wildDragons.size())) return;
+    WildDragon& wd = m_wildDragons[static_cast<size_t>(idx)];
+    if (!wd.alive) return;
+
+    const float prevFlash = wd.damageFlash;
+    wd.health = std::max(0.0f, wd.health - dmg);
+    wd.damageFlash = 1.0f;
+    if (fromPlayer) {
+        m_hud.hitMarkerTimer = 0.22f;
+        if (!wd.provoked) {
+            wd.provoked = true;
+            wd.attackCooldown = 1.6f;
+            m_hud.statusBanner = wd.isWaterDragon
+                ? "YOU PROVOKED A WILD WATER DRAGON!! IT IS DIVING TO ATTACK!!"
+                : "YOU PROVOKED A WILD FIRE DRAGON!! IT IS DIVING TO ATTACK!!";
+            m_bannerTimer = 4.8f;
+            if (m_audio) m_audio->playAnimalCall(10, wd.pos, 1.35f);
+        } else if (m_audio && prevFlash < 0.65f) {
+            m_audio->playImpact(0.85f, hitPos, true);
+        }
+        wd.aggroTimer = 45.0f; // Stays hostile for 45s after last attack
+    }
+
+    const Vec4 sparkCol = wd.isWaterDragon ? Vec4{0.25f, 0.92f, 1.00f, 1.0f} : Vec4{1.00f, 0.56f, 0.14f, 1.0f};
+    for (int k = 0; k < 8; ++k) {
+        spawnParticle(hitPos, {randRange(-9.0f, 9.0f), randRange(-2.0f, 9.0f), randRange(-9.0f, 9.0f)},
+                      sparkCol, randRange(0.45f, 1.05f), randRange(0.30f, 0.65f), 1.0f);
+    }
+
+    if (wd.health <= 0.0f) {
+        wd.alive = false;
+        wd.provoked = false;
+        wd.fallTimer = 0.0f;
+        wd.vel = forwardFromYaw(wd.yaw) * 18.0f + Vec3{0.0f, -6.0f, 0.0f};
+        if (fromPlayer) {
+            m_playerCash += 8000;
+            m_hud.score  += 5000;
+            m_hud.statusBanner = wd.isWaterDragon
+                ? "WILD WATER DRAGON SLAIN!!  +$8,000 BOUNTY  +5,000 PTS!"
+                : "WILD FIRE DRAGON SLAIN!!  +$8,000 BOUNTY  +5,000 PTS!";
+            m_bannerTimer = 5.5f;
+        }
+        if (m_audio) {
+            m_audio->playAnimalCall(10, wd.pos, 1.40f);
+            m_audio->playExplosion(wd.pos, true);
+        }
+        spawnExplosion(wd.pos, 1.65f, false);
+    }
+}
+
+void GameWorld::updateWildDragons(float dt) {
+    for (auto& wd : m_wildDragons) {
+        wd.prevPos = wd.pos;
+        wd.prevYaw = wd.yaw;
+        wd.prevPitch = wd.pitch;
+        wd.prevRoll = wd.roll;
+        wd.prevWingFlapPhase = wd.wingFlapPhase;
+        wd.prevAnimAmp = wd.animAmp;
+
+        wd.damageFlash = std::max(0.0f, wd.damageFlash - dt * 3.0f);
+        wd.breathTimer = std::max(0.0f, wd.breathTimer - dt);
+
+        // Dramatic crashing fall when slain
+        if (!wd.alive) {
+            if (wd.fallTimer < 5.5f) {
+                wd.fallTimer += dt;
+                wd.vel.y -= 14.5f * dt;
+                wd.pos += wd.vel * dt;
+                wd.pitch = clampf(wd.pitch + dt * 0.55f, -0.6f, 1.1f);
+                wd.roll  = wrapAngle(wd.roll + dt * 2.2f);
+                wd.wingFlapPhase += dt * 2.2f;
+                const float gH = m_city ? std::max(0.0f, m_city->getGroundHeight(wd.pos.x, wd.pos.z)) : 0.0f;
+                if (wd.pos.y <= gH + 1.5f) {
+                    wd.pos.y = gH + 1.5f;
+                    spawnExplosion(wd.pos, 2.0f, false);
+                    wd.fallTimer = 6.0f; // Finished crash
+                } else if (rand01() < dt * 16.0f) {
+                    spawnParticle(wd.pos, {randRange(-4.0f, 4.0f), randRange(1.0f, 5.0f), randRange(-4.0f, 4.0f)},
+                                  wd.isWaterDragon ? Vec4{0.25f, 0.90f, 1.00f, 0.92f} : Vec4{1.00f, 0.45f, 0.10f, 0.92f},
+                                  randRange(0.9f, 2.2f), randRange(0.45f, 0.95f), 1.0f);
+                }
+            }
+            continue;
+        }
+
+        wd.bobPhase += dt;
+        const float flapSpeed = wd.provoked ? (wd.isWaterDragon ? 5.6f : 5.2f) : (wd.isWaterDragon ? 4.0f : 3.5f);
+        wd.wingFlapPhase += dt * flapSpeed;
+        if (wd.wingFlapPhase > TWO_PI * 100.0f) wd.wingFlapPhase -= TWO_PI * 100.0f;
+        wd.animAmp = lerpf(wd.animAmp, wd.provoked ? 1.25f : 0.92f, clampf(dt * 3.5f, 0.0f, 1.0f));
+
+        // Peaceful distant sky calls
+        wd.roarTimer -= dt;
+        if (wd.roarTimer <= 0.0f) {
+            wd.roarTimer = wd.provoked ? randRange(5.0f, 8.5f) : randRange(16.0f, 28.0f);
+            if (m_audio && distance(wd.pos, m_camera.position) < 280.0f) {
+                m_audio->playAnimalCall(10, wd.pos, wd.provoked ? 1.15f : 0.48f);
+            }
+        }
+
+        if (wd.provoked && !m_debugFlyMode) {
+            // Hostile dive & strafe combat against the player who attacked it!
+            wd.aggroTimer -= dt;
+            if (wd.aggroTimer <= 0.0f) {
+                // Calms back down and returns to high sky patrol if player evades long enough
+                wd.provoked = false;
+                continue;
+            }
+            const float hoverAlt = std::max(m_playerPos.y + 26.0f, 36.0f);
+            const float strafeAng = m_simTime * 0.58f + static_cast<float>(wd.id) * 1.4f;
+            const Vec3 targetPt{
+                m_playerPos.x + std::cos(strafeAng) * 58.0f,
+                hoverAlt + std::sin(wd.bobPhase * 1.3f) * 6.5f,
+                m_playerPos.z + std::sin(strafeAng) * 58.0f
+            };
+            Vec3 toT = targetPt - wd.pos;
+            const float distT = toT.length();
+            if (distT > 0.5f) {
+                Vec3 dirT = toT / distT;
+                const float desYaw = yawFromDirXZ(dirT.x, dirT.z);
+                const float dYaw = wrapAngle(desYaw - wd.yaw);
+                wd.yaw = wrapAngle(wd.yaw + clampf(dYaw, -1.65f * dt, 1.65f * dt));
+                const float desPitch = clampf(-std::asin(clampf(dirT.y, -0.7f, 0.7f)), -0.55f, 0.55f);
+                wd.pitch = lerpf(wd.pitch, desPitch, clampf(dt * 3.0f, 0.0f, 1.0f));
+                wd.roll  = lerpf(wd.roll, clampf(-dYaw * 0.85f, -0.62f, 0.62f), clampf(dt * 3.5f, 0.0f, 1.0f));
+                const float spd = 34.0f;
+                const Vec3 fwd3 = normalize(Vec3{
+                    std::sin(wd.yaw) * std::cos(-wd.pitch),
+                    std::sin(-wd.pitch),
+                    std::cos(wd.yaw) * std::cos(-wd.pitch)
+                });
+                wd.vel = fwd3 * spd;
+                wd.pos += wd.vel * dt;
+            }
+
+            // Breathe Fireball or Lightning Bolt at the player when lined up!
+            wd.attackCooldown -= dt;
+            const Vec3 toPlayer = m_playerPos - wd.pos;
+            const float dPlayer = toPlayer.length();
+            if (wd.attackCooldown <= 0.0f && dPlayer < 165.0f && dPlayer > 14.0f) {
+                wd.attackCooldown = wd.isWaterDragon ? randRange(2.4f, 3.6f) : randRange(2.8f, 4.2f);
+                wd.breathTimer = 0.75f;
+                const Vec3 fwd = forwardFromYaw(wd.yaw);
+                const Vec3 jawPos = wd.pos + fwd * (5.8f * wd.scale) + Vec3{0.0f, 1.4f * wd.scale, 0.0f};
+                const Vec3 aimDir = normalize((m_playerPos + Vec3{randRange(-2.5f, 2.5f), 1.0f, randRange(-2.5f, 2.5f)}) - jawPos);
+
+                Projectile shot{};
+                shot.pos = jawPos;
+                shot.prevPos = jawPos;
+                shot.vel = aimDir * (wd.isWaterDragon ? 95.0f : 78.0f);
+                shot.life = 3.2f;
+                shot.damage = 55.0f;
+                shot.blastRadius = 10.0f;
+                shot.yaw = yawFromDirXZ(aimDir.x, aimDir.z);
+                shot.pitch = -std::asin(clampf(aimDir.y, -0.95f, 0.95f));
+                shot.kind = wd.isWaterDragon ? 6 : 5; // 6=Lightning Bolt, 5=Fireball!
+                shot.fromPlayer = false;
+                m_projectiles.push_back(shot);
+
+                if (m_audio) {
+                    if (wd.isWaterDragon) m_audio->playThunder(1.05f);
+                    else                  m_audio->playFireball(jawPos);
+                }
+            }
+        } else {
+            // Peaceful majestic high-altitude soaring circle over the city!
+            wd.orbitAngle = wrapAngle(wd.orbitAngle + wd.orbitSpeed * dt);
+            const float waveR = wd.orbitRadius + std::sin(wd.bobPhase * 0.35f) * 18.0f;
+            const Vec3 targetPos{
+                wd.orbitCenter.x + std::cos(wd.orbitAngle) * waveR,
+                wd.orbitAlt + std::sin(wd.bobPhase * 0.65f) * 9.5f,
+                wd.orbitCenter.y + std::sin(wd.orbitAngle) * waveR
+            };
+            Vec3 toT = targetPos - wd.pos;
+            const float distT = toT.length();
+            if (distT > 0.25f) {
+                Vec3 dirT = toT / distT;
+                const float desYaw = yawFromDirXZ(dirT.x, dirT.z);
+                const float dYaw = wrapAngle(desYaw - wd.yaw);
+                wd.yaw = wrapAngle(wd.yaw + clampf(dYaw, -1.2f * dt, 1.2f * dt));
+                const float desPitch = clampf(-std::asin(clampf(dirT.y, -0.45f, 0.45f)), -0.35f, 0.35f);
+                wd.pitch = lerpf(wd.pitch, desPitch, clampf(dt * 2.2f, 0.0f, 1.0f));
+                const float bankDir = (wd.orbitSpeed >= 0.0f) ? 0.24f : -0.24f;
+                wd.roll  = lerpf(wd.roll, bankDir, clampf(dt * 2.0f, 0.0f, 1.0f));
+                const float cruiseSpd = std::min(36.0f, std::max(24.0f, distT * 1.4f));
+                wd.vel = dirT * cruiseSpd;
+                wd.pos += wd.vel * dt;
+            }
+        }
+    }
+}
+
+// ============================================================================
 // GameWorld::appendCharacterInstances (Modular 4-part GPU-Skinned Humanoid + Ragdoll!)
 // ============================================================================
 void GameWorld::appendCharacterInstances(
@@ -14812,6 +15454,49 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
 
         if (gp.alive) {
             m_hud.blips.push_back({gp.pos.x, gp.pos.z, 35u});
+        }
+    }
+
+    // ---- 3b5. Four Majestic Wild Sky Dragons Circling High Over the City! ----
+    for (const auto& wd : m_wildDragons) {
+        if (!wd.alive && wd.fallTimer >= 5.5f) continue;
+        const MeshID bodyMesh = wd.isWaterDragon ? MeshID::WaterDragonBody : MeshID::DragonBody;
+        const MeshID memMesh  = wd.isWaterDragon ? MeshID::WaterDragonWingMembrane : MeshID::DragonWingMembrane;
+        const GlbVehicleOverrideInfo& glbBody = GlbLoader::getVehicleOverride(bodyMesh);
+        const GlbVehicleOverrideInfo& glbMem  = GlbLoader::getVehicleOverride(memMesh);
+        const Vec3 sc{wd.scale, wd.scale, wd.scale};
+        const Mat4 dModel     = Mat4::trs(wd.pos,     wd.yaw,     wd.pitch,     wd.roll,     sc);
+        const Mat4 prevDModel = Mat4::trs(wd.prevPos, wd.prevYaw, wd.prevPitch, wd.prevRoll, sc);
+        const float skinMode = wd.isWaterDragon ? 8.0f : 7.0f;
+        const float emiGlow  = ((wd.breathTimer > 0.0f) ? 0.65f : 0.14f) + wd.damageFlash * 3.2f;
+
+        RenderInstance body{};
+        body.mesh = bodyMesh;
+        body.model = dModel;
+        body.prevModel = prevDModel;
+        body.albedoTint = {1.0f, 1.0f, 1.0f, -1.0f};
+        body.pbrParams = {0.42f, 0.22f, emiGlow, static_cast<float>(MaterialType::FabricSkin)};
+        body.animParams     = {wd.wingFlapPhase, wd.animAmp, 1.0f, skinMode};
+        body.prevAnimParams = {wd.prevWingFlapPhase, wd.prevAnimAmp, 1.0f, skinMode};
+        body.castShadow = (distanceXZ(wd.pos, m_camera.position) < 280.0f);
+        m_dynamicInstances.push_back(body);
+
+        if (glbBody.loaded && glbMem.loaded && glbMem.albedoTextureLayer >= 0) {
+            RenderInstance mem{};
+            mem.mesh = memMesh;
+            mem.model = dModel;
+            mem.prevModel = prevDModel;
+            mem.albedoTint = wd.isWaterDragon ? Vec4{0.86f, 0.98f, 1.08f, 0.0f} : Vec4{1.06f, 0.92f, 0.80f, 0.0f};
+            mem.pbrParams = {wd.isWaterDragon ? 0.38f : 0.48f, 0.04f, emiGlow * 0.7f, static_cast<float>(16 + glbMem.albedoTextureLayer)};
+            mem.animParams = body.animParams;
+            mem.prevAnimParams = body.prevAnimParams;
+            mem.castShadow = body.castShadow;
+            m_dynamicInstances.push_back(mem);
+        }
+
+        if (wd.alive) {
+            // 36 = Peaceful Wild Sky Dragon, 37 = Enraged Attacking Wild Dragon!
+            m_hud.blips.push_back({wd.pos.x, wd.pos.z, wd.provoked ? 37u : 36u});
         }
     }
 

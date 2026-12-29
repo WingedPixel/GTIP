@@ -547,6 +547,41 @@ struct PirateGhostRaidState {
     std::vector<GhostPirate> pirates;
 };
 
+struct WildDragon {
+    uint32_t id = 0;
+    bool  isWaterDragon = false;
+    Vec3  pos{};
+    Vec3  prevPos{};
+    Vec3  vel{};
+    float yaw = 0.0f;
+    float prevYaw = 0.0f;
+    float pitch = 0.0f;
+    float prevPitch = 0.0f;
+    float roll = 0.0f;
+    float prevRoll = 0.0f;
+    float wingFlapPhase = 0.0f;
+    float prevWingFlapPhase = 0.0f;
+    float animAmp = 1.0f;
+    float prevAnimAmp = 1.0f;
+    float scale = 1.25f;
+    Vec2  orbitCenter{};
+    float orbitRadius = 175.0f;
+    float orbitAlt = 115.0f;
+    float orbitAngle = 0.0f;
+    float orbitSpeed = 0.16f;
+    float bobPhase = 0.0f;
+    float health = 2200.0f;
+    float maxHealth = 2200.0f;
+    float damageFlash = 0.0f;
+    bool  alive = true;
+    bool  provoked = false;
+    float aggroTimer = 0.0f;
+    float attackCooldown = 2.0f;
+    float roarTimer = 0.0f;
+    float breathTimer = 0.0f;
+    float fallTimer = 0.0f;
+};
+
 struct Particle {
     Vec3 pos;
     Vec3 vel;
@@ -565,6 +600,7 @@ public:
     void clearValidationCamera();
     void triggerKaijuDemo(const std::string& mode); // "ocean" or "city" for automated visual verification
     void triggerGhostShipDemo(const std::string& mode); // "chest", "port", or "raid" for automated visual verification
+    void triggerSkyAndSlothDemo(const std::string& mode); // "dragons" or "sloth" for automated visual verification
     Vec3 pirateEggPos() const { return m_kaiju.eggPos; }
     Vec3 fairgroundsChestPos() const { return m_ghostRaid.chestPos; }
 
@@ -832,6 +868,7 @@ private:
     std::vector<uint32_t> m_scratchLampIndices;
     KaijuState m_kaiju{};
     PirateGhostRaidState m_ghostRaid{};
+    std::vector<WildDragon> m_wildDragons;
 
     void rebuildDynamicSpatialGrids();
 
@@ -868,6 +905,9 @@ private:
     bool rayHitGhostShip(const Vec3& orig, const Vec3& dir, float maxDist, float& outT) const;
     void damageGhostShip(float dmg, const Vec3& hitPos, bool fromPlayer);
     void damageGhostPirate(int pirateIdx, float dmg, const Vec3& hitPos, bool fromPlayer);
+    void updateWildDragons(float dt);
+    bool rayHitWildDragon(const Vec3& orig, const Vec3& dir, float maxDist, float& outT, int& outIdx) const;
+    void damageWildDragon(int idx, float dmg, const Vec3& hitPos, bool fromPlayer);
     int  findNearestFairgroundRide(Vec3& outBoardPos, float& outDist) const;
     bool tryBoardOrExitFairgroundRide();
     void exitFairgroundRide(bool showBanner);

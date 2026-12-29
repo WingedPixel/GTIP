@@ -436,6 +436,7 @@ struct CliOptions {
     float timeOfDay = -1.0f;
     std::string kaijuDemo; // "", "ocean", or "city"
     std::string ghostShipDemo; // "", "chest", "port", or "raid"
+    std::string skySlothDemo;  // "", "dragons", or "sloth"
 };
 
 // ============================================================================
@@ -1111,6 +1112,8 @@ CliOptions parseCli(const wchar_t* fullCmdLine) {
             opt.kaijuDemo = nextVal();
         } else if (a == "--ghost-ship-demo") {
             opt.ghostShipDemo = nextVal();
+        } else if (a == "--sky-sloth-demo") {
+            opt.skySlothDemo = nextVal();
         }
     }
     return opt;
@@ -1281,6 +1284,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR /*lp
     }
     if (!cli.ghostShipDemo.empty()) {
         game.triggerGhostShipDemo(cli.ghostShipDemo);
+    }
+    if (!cli.skySlothDemo.empty()) {
+        game.triggerSkyAndSlothDemo(cli.skySlothDemo);
     }
     if (cli.hasCustomCamPos) {
         game.setValidationCamera(cli.customCamPos,

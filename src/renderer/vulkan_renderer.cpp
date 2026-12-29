@@ -5042,8 +5042,8 @@ struct VulkanRenderer::Impl {
                 const float dist = rp.length();
                 const float maxR = radarR - 7.0f;
                 if (dist > maxR) {
-                    if (b.kind == 5 || b.kind == 6 || (b.kind >= 8 && b.kind <= 34)) {
-                        // Clamp Landmarks, Heavy Military Vehicles, Emergency Services, Hotel & Casino, Mini-Game Depots, Sea Caves, Underground Base, School, Pirate Egg, Kaiju Boss, Treasure Chest & Ghost Ship to radar rim!
+                    if (b.kind == 5 || b.kind == 6 || (b.kind >= 8 && b.kind <= 34) || b.kind == 37) {
+                        // Clamp Landmarks, Heavy Military Vehicles, Emergency Services, Hotel & Casino, Mini-Game Depots, Sea Caves, Underground Base, School, Pirate Egg, Kaiju Boss, Treasure Chest, Ghost Ship & Provoked Wild Dragons to radar rim!
                         rp = rp * (maxR / dist);
                     } else {
                         continue;
@@ -5233,6 +5233,15 @@ struct VulkanRenderer::Impl {
                     // Ghost Pirate Raider attacking the city: glowing seafoam-emerald dot!
                     hb.addCircle(bx, by, 4.2f, 8, Vec4{0.03f, 0.14f, 0.10f, 0.92f});
                     hb.addCircle(bx, by, 3.0f, 8, Vec4{0.22f, 1.00f, 0.72f, 0.99f});
+                } else if (b.kind == 36) {
+                    // Peaceful Wild Sky Dragon soaring overhead: soft golden-amber wing diamond!
+                    hb.addDiamond(bx, by, 5.4f, Vec4{0.10f, 0.06f, 0.02f, 0.85f});
+                    hb.addDiamond(bx, by, 4.0f, Vec4{0.96f, 0.76f, 0.28f, 0.92f});
+                } else if (b.kind == 37) {
+                    // Provoked Attacking Wild Sky Dragon: pulsing bright crimson-orange warning diamond!
+                    const float p01 = 0.5f + 0.5f * std::sin(simTime * 8.5f);
+                    hb.addDiamond(bx, by, 7.2f + 1.8f * p01, Vec4{1.00f, 0.82f, 0.18f, 0.98f});
+                    hb.addDiamond(bx, by, 5.6f, Vec4{0.96f, 0.14f, 0.08f, 0.99f});
                 }
             }
 
