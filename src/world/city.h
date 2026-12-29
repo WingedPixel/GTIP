@@ -257,6 +257,25 @@ struct VolcanoInfo {
     float craterRadius = 21.0f;
 };
 
+struct DesertPyramidInfo {
+    bool valid = false;
+    Vec3 islandCenter{-892.0f, 0.0f, 120.0f};   // Offshore Western Desert Island center
+    Vec3 pyramidCenter{-892.0f, 6.2f, 120.0f};  // Monumental Haunted Pyramid center
+    Vec3 doorPos{-874.2f, 6.32f, 120.0f};       // East-facing sealed ancient stone doorway threshold
+    Vec3 interiorCenter{-892.0f, 6.32f, 120.0f};// Hollow inner burial chamber center
+    Vec3 flamethrowerPos{-892.0f, 7.65f, 120.0f};// Ancient altar Flamethrower pickup inside the pyramid
+    float floorY = 6.32f;
+    float pyramidYaw = 1.57079633f;             // +PI/2: local +Z doorway faces East (+X) toward main city!
+    float halfW = 18.0f;
+    float halfD = 18.0f;
+    float height = 26.0f;
+    float islandRadius = 88.0f;
+    float doorHalfW = 2.2f;
+    float doorHeight = 4.6f;
+    Vec3 gemPositions[4]{};
+    std::string gemNames[4];
+};
+
 struct EnterableBuildingInfo {
     uint32_t id = 0;
     std::string name;
@@ -516,6 +535,7 @@ public:
     const DragonCaveInfo& dragonCave() const { return m_dragonCave; }
     const DragonCaveInfo& waterDragonCave() const { return m_waterDragonCave; }
     const VolcanoInfo& volcano() const { return m_volcano; }
+    const DesertPyramidInfo& desertPyramid() const { return m_desertPyramid; }
     const std::vector<CoralReefZone>& coralReefZones() const { return m_coralReefZones; }
     const UndergroundBaseInfo& undergroundBase() const { return m_undergroundBase; }
     const SchoolInfo& school() const { return m_school; }
@@ -559,6 +579,7 @@ private:
     DragonCaveInfo m_dragonCave;
     DragonCaveInfo m_waterDragonCave;
     VolcanoInfo m_volcano;
+    DesertPyramidInfo m_desertPyramid;
     std::vector<CoralReefZone> m_coralReefZones;
     UndergroundBaseInfo m_undergroundBase;
     SchoolInfo m_school;

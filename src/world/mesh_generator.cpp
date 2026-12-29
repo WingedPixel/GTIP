@@ -8399,6 +8399,355 @@ MeshData buildLavaMonsterCore() {
     return std::move(mb.data);
 }
 
+// ============================================================================
+// Haunted Desert Pyramid (Normalized [-0.5..+0.5] XZ, [0..1] Y, Doorway on +Z)
+//   Stepped ancient sandstone exterior + grand carved portico + hollow walk-in
+//   burial chamber with hieroglyph frieze & central Flamethrower altar pedestal!
+// ============================================================================
+MeshData buildHauntedPyramid() {
+    MeshBuilder mb;
+    const Vec3 sandLight{0.86f, 0.72f, 0.45f};
+    const Vec3 sandMid{0.75f, 0.60f, 0.36f};
+    const Vec3 sandDark{0.58f, 0.45f, 0.27f};
+    const Vec3 trimGold{0.92f, 0.74f, 0.24f};
+    const Vec3 trimLapis{0.16f, 0.26f, 0.48f};
+    const Vec3 chamberWall{0.44f, 0.34f, 0.22f};
+    const Vec3 chamberFloor{0.52f, 0.42f, 0.28f};
+
+    // Inner burial chamber dimensions in normalized pyramid space (world scale = 36x26x36):
+    //   Chamber XZ: [-0.194..+0.194] (14m x 14m), Y: [0.005..0.295] (7.5m tall)
+    //   Doorway on +Z: X in [-0.061..+0.061] (4.4m wide), Y in [0.005..0.180] (4.6m tall)
+    constexpr float chH = 0.194f;
+    constexpr float doorHW = 0.061f;
+    constexpr float doorTopY = 0.180f;
+    constexpr float chTopY = 4.0f / 12.0f; // Exact tier-4 boundary so upper pyramid tiers seal hermetically over the burial chamber!
+
+    // 1. Stepped Monumental Sandstone Pyramid Tiers (12 tiers from y=0 to y=1.0)
+    constexpr int kTiers = 12;
+    for (int t = 0; t < kTiers; ++t) {
+        const float y0 = float(t) / float(kTiers);
+        const float y1 = float(t + 1) / float(kTiers);
+        const float half = lerpf(0.50f, 0.055f, y0);
+        const Vec3 col = (t % 3 == 0) ? sandLight : ((t % 3 == 1) ? sandMid : sandDark);
+
+        if (y1 <= chTopY + 0.02f) {
+            // Hollow lower tiers surrounding the walk-in burial chamber & open +Z doorway corridor!
+            // Back (-Z) solid mass
+            mb.addBox({-half, y0, -half}, {half, y1, -chH}, col, 6.0f, 1.5f, 0.72f, 0.96f, false);
+            // Left (-X) solid mass
+            mb.addBox({-half, y0, -chH}, {-chH, y1, half}, col, 4.0f, 1.5f, 0.72f, 0.96f, false);
+            // Right (+X) solid mass
+            mb.addBox({chH, y0, -chH}, {half, y1, half}, col, 4.0f, 1.5f, 0.72f, 0.96f, false);
+            if (y0 < doorTopY - 0.005f) {
+                // Front (+Z) wall split cleanly around the 4.4m-wide open doorway!
+                mb.addBox({-chH, y0, chH}, {-doorHW, y1, half}, col, 2.5f, 1.5f, 0.72f, 0.96f, false);
+                mb.addBox({doorHW, y0, chH}, {chH, y1, half}, col, 2.5f, 1.5f, 0.72f, 0.96f, false);
+            } else {
+                // Solid front lintel above doorway opening
+                mb.addBox({-chH, y0, chH}, {chH, y1, half}, col, 3.0f, 1.5f, 0.72f, 0.96f, false);
+            }
+        } else {
+            // Solid stepped upper pyramid tiers rising to the gilded capstone!
+            mb.addBox({-half, y0, -half}, {half, y1, half}, col, 5.0f, 1.2f, 0.76f, 0.98f, false);
+        }
+    }
+
+    // 2. Smooth Sloped Corner Buttress Ribs & Golden Apex Capstone Collar
+    mb.addBox({-0.065f, 0.91f, -0.065f}, {0.065f, 0.98f, 0.065f}, trimGold, 1.5f, 0.8f, 0.88f, 1.0f, false);
+    // Pointed gilded capstone pyramidion tip (y = 0.98 .. 1.04)
+    {
+        const Vec3 apex{0.0f, 1.04f, 0.0f};
+        const Vec3 c[4] = {{-0.055f, 0.98f, -0.055f}, {0.055f, 0.98f, -0.055f}, {0.055f, 0.98f, 0.055f}, {-0.055f, 0.98f, 0.055f}};
+        for (int f = 0; f < 4; ++f) {
+            const Vec3& a = c[f];
+            const Vec3& b = c[(f + 1) & 3];
+            mb.addTri(apex, b, a, {0.5f, 1.0f}, {1.0f, 0.0f}, {0.0f, 0.0f}, trimGold, 1.0f, 0.92f, 0.92f, normalize(cross(b - apex, a - apex)));
+        }
+    }
+
+    // 3. Grand Carved Entrance Portico Frame on +Z Face (Flanking Pillars + Hieroglyph Lintel)
+    for (float sx : {-1.0f, 1.0f}) {
+        const float px0 = std::min(sx * doorHW, sx * 0.115f);
+        const float px1 = std::max(sx * doorHW, sx * 0.115f);
+        mb.addBox({px0, 0.0f, 0.45f}, {px1, doorTopY + 0.035f, 0.525f}, sandLight, 1.2f, 2.2f, 0.78f, 0.98f, false);
+        mb.addBox({px0 - 0.004f, 0.09f, 0.522f}, {px1 + 0.004f, 0.112f, 0.534f}, trimGold, 0.8f, 0.3f, 0.90f, 1.0f, false);
+    }
+    // Ornate Carved Entablature Lintel spanning over the doorway
+    mb.addBox({-0.130f, doorTopY, 0.44f}, {0.130f, doorTopY + 0.055f, 0.535f}, sandDark, 2.5f, 0.8f, 0.76f, 0.96f, false);
+    mb.addBox({-0.122f, doorTopY + 0.015f, 0.530f}, {0.122f, doorTopY + 0.038f, 0.542f}, trimLapis, 2.0f, 0.4f, 0.82f, 0.98f, false);
+    mb.addBox({-0.025f, doorTopY + 0.010f, 0.535f}, {0.025f, doorTopY + 0.044f, 0.548f}, trimGold, 0.6f, 0.6f, 0.92f, 1.0f, false);
+
+    // 4. Walk-In Inner Burial Chamber Floor, Hieroglyph Walls, Ceiling & Central Flamethrower Altar Pedestal!
+    mb.addBox({-chH, -0.02f, -chH}, {chH, 0.005f, 0.52f}, chamberFloor, 4.0f, 4.0f, 0.74f, 0.92f, false);
+    // Chamber ceiling slab at y = chTopY
+    mb.addBox({-chH, chTopY - 0.015f, -chH}, {chH, chTopY + 0.015f, chH}, chamberWall, 3.0f, 3.0f, 0.58f, 0.76f, false);
+    // Decorative interior gold-and-lapis frieze band running around all 4 inner walls
+    mb.addBox({-chH - 0.004f, 0.145f, -chH - 0.004f}, {chH + 0.004f, 0.162f, -chH + 0.012f}, trimGold, 4.0f, 0.4f, 0.88f, 1.0f, false);
+    for (float sx : {-1.0f, 1.0f}) {
+        const float wx = sx * (chH - 0.008f);
+        mb.addBox({wx - 0.008f, 0.145f, -chH}, {wx + 0.008f, 0.162f, chH}, trimGold, 4.0f, 0.4f, 0.88f, 1.0f, false);
+        // 4 carved inner temple columns framing the Flamethrower altar
+        for (float cz : {-0.115f, 0.115f}) {
+            mb.addBox({sx * 0.12f - 0.016f, 0.005f, cz - 0.016f}, {sx * 0.12f + 0.016f, chTopY - 0.01f, cz + 0.016f}, sandMid, 0.8f, 2.5f, 0.70f, 0.92f, false);
+        }
+    }
+    // Central Stepped Sandstone Flame Altar Pedestal right in the middle of the chamber!
+    mb.addBox({-0.052f, 0.005f, -0.052f}, {0.052f, 0.024f, 0.052f}, sandDark, 1.2f, 0.4f, 0.75f, 0.94f, false);
+    mb.addBox({-0.036f, 0.024f, -0.036f}, {0.036f, 0.044f, 0.036f}, trimGold, 1.0f, 0.4f, 0.86f, 1.00f, false);
+
+    return std::move(mb.data);
+}
+
+// ============================================================================
+// Sealed Ancient Sandstone Pyramid Tomb Door (4.4m W x 4.6m H x 0.68m Thick)
+// ============================================================================
+MeshData buildPyramidDoor() {
+    MeshBuilder mb;
+    const Vec3 stoneBase{0.68f, 0.54f, 0.34f};
+    const Vec3 stoneDark{0.34f, 0.27f, 0.18f};
+    const Vec3 goldTrim{0.92f, 0.74f, 0.22f};
+    const Vec3 lapisTrim{0.14f, 0.28f, 0.54f};
+
+    // Main heavy sandstone monolith door slab (X in [-2.25..+2.25], Y in [0..4.65], Z in [-0.34..+0.34])
+    mb.addBox({-2.25f, 0.0f, -0.34f}, {2.25f, 4.65f, 0.34f}, stoneBase, 2.2f, 2.4f, 0.72f, 0.94f, false);
+    // Sunken carved granite inner panels on both faces
+    mb.addBox({-1.85f, 0.38f,  0.30f}, {1.85f, 4.25f,  0.40f}, stoneDark, 1.8f, 2.0f, 0.65f, 0.86f, false);
+    mb.addBox({-1.85f, 0.38f, -0.40f}, {1.85f, 4.25f, -0.30f}, stoneDark, 1.8f, 2.0f, 0.65f, 0.86f, false);
+    // Golden pharaoh cartouche border & cross-bars
+    mb.addBox({-1.95f, 2.20f, 0.38f}, {1.95f, 2.45f, 0.45f}, goldTrim, 2.0f, 0.3f, 0.88f, 1.0f, false);
+    mb.addBox({-0.14f, 0.45f, 0.38f}, {0.14f, 4.18f, 0.45f}, goldTrim, 0.3f, 2.0f, 0.88f, 1.0f, false);
+    mb.addBox({-1.95f, 4.12f, 0.38f}, {1.95f, 4.32f, 0.46f}, lapisTrim, 2.0f, 0.3f, 0.80f, 0.96f, false);
+    // 4 Carved Diamond Gem Socket Bezels on front face (+Z)
+    const Vec2 sockPos[4] = {{-0.88f, 2.32f}, {0.88f, 2.32f}, {0.0f, 3.22f}, {0.0f, 1.42f}};
+    for (const Vec2& sp : sockPos) {
+        mb.addBox({sp.x - 0.28f, sp.y - 0.28f, 0.40f}, {sp.x + 0.28f, sp.y + 0.28f, 0.50f}, goldTrim, 0.5f, 0.5f, 0.90f, 1.0f, false);
+    }
+    return std::move(mb.data);
+}
+
+// ============================================================================
+// Hidden World Ancient Pyramid Gem (Faceted 8-Sided Crystal + Gold Collar Ring)
+//   Pure neutral-white crystal facets so albedoTint cleanly drives Ruby/Emerald/Sapphire/Amethyst!
+// ============================================================================
+MeshData buildPyramidGem() {
+    MeshBuilder mb;
+    const Vec3 whiteBright{1.00f, 1.00f, 1.00f};
+    const Vec3 whiteFacet{0.86f, 0.88f, 0.94f};
+    constexpr int kSides = 8;
+    const float midY = 0.82f;
+    const float topY = 1.56f;
+    const float botY = 0.14f;
+    const float rad  = 0.38f;
+    const Vec3 pTop{0.0f, topY, 0.0f};
+    const Vec3 pBot{0.0f, botY, 0.0f};
+    for (int i = 0; i < kSides; ++i) {
+        const float a0 = (TWO_PI * float(i)) / float(kSides);
+        const float a1 = (TWO_PI * float(i + 1)) / float(kSides);
+        const Vec3 m0{std::cos(a0) * rad, midY, std::sin(a0) * rad};
+        const Vec3 m1{std::cos(a1) * rad, midY, std::sin(a1) * rad};
+        const Vec3 nUp = normalize(cross(m1 - pTop, m0 - pTop));
+        const Vec3 nDn = normalize(cross(m0 - pBot, m1 - pBot));
+        const Vec3 col = (i & 1) ? whiteBright : whiteFacet;
+        mb.addTri(pTop, m1, m0, {0.5f, 1.0f}, {1.0f, 0.0f}, {0.0f, 0.0f}, col, 1.0f, 0.95f, 0.95f, nUp);
+        mb.addTri(pBot, m0, m1, {0.5f, 0.0f}, {0.0f, 1.0f}, {1.0f, 1.0f}, whiteBright, 0.95f, 1.0f, 1.0f, nDn);
+    }
+    return std::move(mb.data);
+}
+
+// ============================================================================
+// 10-Bone GPU-Skinned Magical Pharaoh Mummy (Body + Tattered Bandages + Nemes Crown)
+//   Canonical 1.85m T-Pose matching evalSingleBone pivots (scales seamlessly as it grows!)
+// ============================================================================
+MeshData buildMummyBody() {
+    MeshBuilder mb;
+    const Vec3 linenLight{0.84f, 0.77f, 0.62f};
+    const Vec3 linenMid{0.68f, 0.60f, 0.46f};
+    const Vec3 linenDark{0.46f, 0.39f, 0.29f};
+    const Vec3 pharaohGold{0.92f, 0.74f, 0.22f};
+    const Vec3 pharaohLapis{0.14f, 0.26f, 0.56f};
+    auto bSingle = [](float id) -> Vec4 { return {id, 1.0f, 0.0f, 0.0f}; };
+
+    // 0. Wrapped Pelvis & Royal Pharaoh Sash Skirt (Bone 0)
+    mb.addBox({-0.19f, 0.80f, -0.14f}, {0.19f, 1.02f, 0.14f}, linenMid, 1.5f, 1.0f, 0.74f, 0.94f, false, bSingle(0.0f));
+    mb.addBox({-0.21f, 0.88f, -0.15f}, {0.21f, 0.96f, 0.15f}, pharaohGold, 1.2f, 0.4f, 0.88f, 1.0f, false, bSingle(0.0f));
+    // Tattered dangling waist linen strip
+    mb.addBox({-0.06f, 0.48f, 0.13f}, {0.06f, 0.90f, 0.16f}, pharaohLapis, 0.4f, 1.4f, 0.78f, 0.96f, false, bSingle(0.0f));
+
+    // 1. Layered Criss-Cross Bandaged Torso + Broad Jeweled Pharaoh Collar (Bone 1)
+    mb.addBox({-0.24f, 1.00f, -0.16f}, {0.24f, 1.48f, 0.16f}, linenLight, 2.0f, 2.0f, 0.76f, 0.96f, false, bSingle(1.0f));
+    for (int b = 0; b < 4; ++b) {
+        const float by = 1.03f + float(b) * 0.11f;
+        mb.addBox({-0.255f, by, -0.172f}, {0.255f, by + 0.055f, 0.172f}, (b & 1) ? linenMid : linenDark, 1.8f, 0.4f, 0.70f, 0.92f, false, bSingle(1.0f));
+    }
+    // Broad Royal Golden & Lapis Collar across chest & shoulders
+    mb.addBox({-0.27f, 1.38f, -0.18f}, {0.27f, 1.49f, 0.19f}, pharaohGold, 1.5f, 0.6f, 0.88f, 1.0f, false, bSingle(1.0f));
+    mb.addBox({-0.23f, 1.33f,  0.14f}, {0.23f, 1.40f, 0.19f}, pharaohLapis, 1.2f, 0.3f, 0.82f, 0.98f, false, bSingle(1.0f));
+
+    // 2. Bandaged Head + Iconic Striped Golden/Lapis Pharaoh Nemes Headdress (Bone 2)
+    mb.addBox({-0.12f, 1.52f, -0.12f}, {0.12f, 1.79f, 0.13f}, linenLight, 1.0f, 1.2f, 0.78f, 0.96f, false, bSingle(2.0f));
+    mb.addBox({-0.13f, 1.59f,  0.10f}, {0.13f, 1.65f, 0.145f}, linenDark, 0.8f, 0.3f, 0.70f, 0.90f, false, bSingle(2.0f));
+    // Nemes Headdress crown & flared striped side lappets!
+    mb.addBox({-0.16f, 1.74f, -0.16f}, {0.16f, 1.89f, 0.15f}, pharaohGold, 1.0f, 0.6f, 0.88f, 1.0f, false, bSingle(2.0f));
+    mb.addBox({-0.04f, 1.85f,  0.12f}, {0.04f, 2.02f, 0.18f}, pharaohGold, 0.4f, 0.8f, 0.92f, 1.0f, false, bSingle(2.0f)); // Cobra Uraeus crest!
+    for (float sx : {-1.0f, 1.0f}) {
+        const float x0 = std::min(sx * 0.12f, sx * 0.25f);
+        const float x1 = std::max(sx * 0.12f, sx * 0.25f);
+        mb.addBox({x0, 1.48f, -0.10f}, {x1, 1.80f, 0.11f}, pharaohLapis, 0.6f, 1.2f, 0.78f, 0.96f, false, bSingle(2.0f));
+        mb.addBox({x0 - 0.005f, 1.62f, -0.105f}, {x1 + 0.005f, 1.68f, 0.115f}, pharaohGold, 0.5f, 0.3f, 0.88f, 1.0f, false, bSingle(2.0f));
+    }
+
+    // 3..6. Bandaged Arms in Canonical T-Pose (+ trailing tattered forearm wraps!)
+    for (int side = 0; side < 2; ++side) {
+        const float sx = (side == 0) ? -1.0f : 1.0f;
+        const Vec4 bUp  = bSingle(side == 0 ? 3.0f : 5.0f);
+        const Vec4 bLow = bSingle(side == 0 ? 4.0f : 6.0f);
+        mb.addBox({std::min(sx * 0.18f, sx * 0.46f), 1.31f, -0.085f}, {std::max(sx * 0.18f, sx * 0.46f), 1.46f, 0.085f}, linenLight, 1.2f, 0.8f, 0.76f, 0.95f, false, bUp);
+        mb.addBox({std::min(sx * 0.46f, sx * 0.76f), 1.31f, -0.078f}, {std::max(sx * 0.46f, sx * 0.76f), 1.45f, 0.078f}, linenMid,   1.2f, 0.8f, 0.74f, 0.94f, false, bLow);
+        // Hanging tattered linen bandage ribbon streaming under each forearm!
+        mb.addBox({std::min(sx * 0.54f, sx * 0.62f), 1.02f, -0.025f}, {std::max(sx * 0.54f, sx * 0.62f), 1.32f, 0.025f}, linenLight, 0.4f, 1.2f, 0.72f, 0.92f, false, bLow);
+        // Clawed bandaged hands
+        mb.addBox({std::min(sx * 0.75f, sx * 0.88f), 1.32f, -0.065f}, {std::max(sx * 0.75f, sx * 0.88f), 1.44f, 0.065f}, linenDark,  0.6f, 0.6f, 0.74f, 0.94f, false, bLow);
+    }
+
+    // 7..10. Bandaged Legs & Wrapped Ancient Sandals (Bones 7..10)
+    for (int side = 0; side < 2; ++side) {
+        const float sx = (side == 0) ? -1.0f : 1.0f;
+        const float cx = sx * 0.115f;
+        const Vec4 bThigh = bSingle(side == 0 ? 7.0f : 9.0f);
+        const Vec4 bCalf  = bSingle(side == 0 ? 8.0f : 10.0f);
+        mb.addBox({cx - 0.095f, 0.48f, -0.10f}, {cx + 0.095f, 0.88f, 0.10f}, linenLight, 1.0f, 1.4f, 0.74f, 0.94f, false, bThigh);
+        mb.addBox({cx - 0.088f, 0.08f, -0.09f}, {cx + 0.088f, 0.48f, 0.09f}, linenMid,   1.0f, 1.4f, 0.72f, 0.92f, false, bCalf);
+        mb.addBox({cx - 0.10f,  0.00f, -0.10f}, {cx + 0.10f,  0.10f, 0.17f}, linenDark,  0.8f, 0.5f, 0.72f, 0.92f, false, bCalf);
+    }
+
+    return std::move(mb.data);
+}
+
+// ============================================================================
+// 10-Bone GPU-Skinned Magical Mummy Emissive Core (Cursed Eyes + Scarab Amulet + Runes!)
+// ============================================================================
+MeshData buildMummyCore() {
+    MeshBuilder mb;
+    const Vec3 curseViolet{0.82f, 0.24f, 1.00f};
+    const Vec3 curseGold{1.00f, 0.82f, 0.22f};
+    const Vec3 curseEmerald{0.20f, 1.00f, 0.72f};
+    auto bSingle = [](float id) -> Vec4 { return {id, 1.0f, 0.0f, 0.0f}; };
+
+    // Glowing Cursed Scarab Heart Amulet on Chest (Bone 1)
+    mb.addBox({-0.085f, 1.18f, 0.155f}, {0.085f, 1.33f, 0.205f}, curseEmerald, 0.6f, 0.6f, 1.0f, 1.0f, false, bSingle(1.0f));
+    mb.addBox({-0.16f,  1.23f, 0.150f}, {0.16f,  1.28f, 0.195f}, curseGold,    0.8f, 0.3f, 1.0f, 1.0f, false, bSingle(1.0f));
+
+    // Blazing Arcane Eyes & Glowing Cobra Forehead Jewel (Bone 2)
+    mb.addBox({-0.085f, 1.66f, 0.122f}, {-0.025f, 1.705f, 0.152f}, curseViolet, 0.4f, 0.4f, 1.0f, 1.0f, false, bSingle(2.0f));
+    mb.addBox({ 0.025f, 1.66f, 0.122f}, { 0.085f, 1.705f, 0.152f}, curseViolet, 0.4f, 0.4f, 1.0f, 1.0f, false, bSingle(2.0f));
+    mb.addBox({-0.025f, 1.88f, 0.165f}, { 0.025f, 1.95f,  0.205f}, curseEmerald, 0.4f, 0.4f, 1.0f, 1.0f, false, bSingle(2.0f));
+
+    // Crackling Cursed Wrist Bracer Runes (Bones 4 & 6)
+    for (int side = 0; side < 2; ++side) {
+        const float sx = (side == 0) ? -1.0f : 1.0f;
+        const Vec4 bLow = bSingle(side == 0 ? 4.0f : 6.0f);
+        mb.addBox({std::min(sx * 0.66f, sx * 0.74f), 1.30f, -0.088f}, {std::max(sx * 0.66f, sx * 0.74f), 1.46f, 0.088f}, curseViolet, 0.5f, 0.5f, 1.0f, 1.0f, false, bLow);
+    }
+
+    return std::move(mb.data);
+}
+
+// ============================================================================
+// 10-Bone GPU-Skinned Undead Skeleton Warrior (Skull, Ribcage, Bones & Khopesh Sword!)
+// ============================================================================
+MeshData buildSkeletonBody() {
+    MeshBuilder mb;
+    const Vec3 boneIvory{0.90f, 0.87f, 0.78f};
+    const Vec3 boneShadow{0.66f, 0.62f, 0.52f};
+    const Vec3 eyeHollow{0.08f, 0.05f, 0.10f};
+    const Vec3 bronzeBlade{0.82f, 0.62f, 0.24f};
+    auto bSingle = [](float id) -> Vec4 { return {id, 1.0f, 0.0f, 0.0f}; };
+
+    // 0. Iliac Pelvis Bone (Bone 0)
+    mb.addBox({-0.16f, 0.84f, -0.09f}, {0.16f, 0.96f, 0.09f}, boneShadow, 1.0f, 0.6f, 0.76f, 0.96f, false, bSingle(0.0f));
+
+    // 1. Spine Column, Clavicles & Sculpted 4-Pair Ribcage (Bone 1)
+    mb.addBox({-0.042f, 0.94f, -0.06f}, {0.042f, 1.50f, 0.03f}, boneShadow, 0.4f, 1.6f, 0.78f, 0.96f, false, bSingle(1.0f));
+    mb.addBox({-0.21f,  1.41f, -0.05f}, {0.21f,  1.47f, 0.07f}, boneIvory,  1.2f, 0.3f, 0.82f, 0.98f, false, bSingle(1.0f));
+    for (int r = 0; r < 4; ++r) {
+        const float ry = 1.07f + float(r) * 0.088f;
+        const float rw = (r == 0) ? 0.13f : ((r == 3) ? 0.16f : 0.185f);
+        mb.addBox({-rw, ry, -0.08f}, {rw, ry + 0.036f, 0.105f}, boneIvory, 1.2f, 0.3f, 0.82f, 0.98f, false, bSingle(1.0f));
+    }
+    // Sternum plate joining ribs in front
+    mb.addBox({-0.035f, 1.15f, 0.085f}, {0.035f, 1.42f, 0.118f}, boneIvory, 0.4f, 0.8f, 0.84f, 0.98f, false, bSingle(1.0f));
+
+    // 2. Sculpted Skull, Hollow Eye Sockets & Jawbone (Bone 2)
+    mb.addBox({-0.11f, 1.58f, -0.11f}, {0.11f, 1.80f, 0.12f}, boneIvory, 0.9f, 0.9f, 0.84f, 1.00f, false, bSingle(2.0f));
+    mb.addBox({-0.075f, 1.51f, -0.06f}, {0.075f, 1.59f, 0.10f}, boneShadow, 0.6f, 0.5f, 0.78f, 0.96f, false, bSingle(2.0f));
+    mb.addBox({-0.075f, 1.66f, 0.105f}, {-0.022f, 1.71f, 0.132f}, eyeHollow, 0.3f, 0.3f, 0.40f, 0.50f, false, bSingle(2.0f));
+    mb.addBox({ 0.022f, 1.66f, 0.105f}, { 0.075f, 1.71f, 0.132f}, eyeHollow, 0.3f, 0.3f, 0.40f, 0.50f, false, bSingle(2.0f));
+
+    // 3..6. Slender Arm Bones + Ancient Curved Khopesh Sword in Right Hand (Bone 6)!
+    for (int side = 0; side < 2; ++side) {
+        const float sx = (side == 0) ? -1.0f : 1.0f;
+        const Vec4 bUp  = bSingle(side == 0 ? 3.0f : 5.0f);
+        const Vec4 bLow = bSingle(side == 0 ? 4.0f : 6.0f);
+        mb.addBox({std::min(sx * 0.19f, sx * 0.46f), 1.35f, -0.036f}, {std::max(sx * 0.19f, sx * 0.46f), 1.42f, 0.036f}, boneIvory, 0.8f, 0.4f, 0.82f, 0.98f, false, bUp);
+        mb.addBox({std::min(sx * 0.46f, sx * 0.76f), 1.355f,-0.032f}, {std::max(sx * 0.46f, sx * 0.76f), 1.415f,0.032f}, boneShadow,0.8f, 0.4f, 0.80f, 0.96f, false, bLow);
+        mb.addBox({std::min(sx * 0.75f, sx * 0.84f), 1.34f, -0.045f}, {std::max(sx * 0.75f, sx * 0.84f), 1.43f, 0.045f}, boneIvory, 0.4f, 0.4f, 0.82f, 0.98f, false, bLow);
+        if (side == 1) {
+            // Ancient Bronze-Gold Curved Egyptian Khopesh Sword gripped in right hand!
+            mb.addBox({0.78f, 1.36f, 0.02f}, {0.84f, 1.42f, 0.28f}, boneShadow,  0.4f, 0.8f, 0.78f, 0.96f, false, bLow);
+            mb.addBox({0.79f, 1.35f, 0.28f}, {0.85f, 1.44f, 0.72f}, bronzeBlade, 0.5f, 1.4f, 0.90f, 1.00f, false, bLow);
+            mb.addBox({0.79f, 1.37f, 0.66f}, {0.93f, 1.45f, 0.92f}, bronzeBlade, 0.6f, 0.8f, 0.92f, 1.00f, false, bLow);
+        }
+    }
+
+    // 7..10. Slender Femur, Kneecaps, Tibia & Skeletal Feet (Bones 7..10)
+    for (int side = 0; side < 2; ++side) {
+        const float sx = (side == 0) ? -1.0f : 1.0f;
+        const float cx = sx * 0.11f;
+        const Vec4 bThigh = bSingle(side == 0 ? 7.0f : 9.0f);
+        const Vec4 bCalf  = bSingle(side == 0 ? 8.0f : 10.0f);
+        mb.addBox({cx - 0.042f, 0.48f, -0.042f}, {cx + 0.042f, 0.88f, 0.042f}, boneIvory,  0.5f, 1.2f, 0.82f, 0.98f, false, bThigh);
+        mb.addBox({cx - 0.052f, 0.44f, -0.052f}, {cx + 0.052f, 0.52f, 0.058f}, boneShadow, 0.4f, 0.4f, 0.80f, 0.96f, false, bThigh);
+        mb.addBox({cx - 0.038f, 0.07f, -0.038f}, {cx + 0.038f, 0.48f, 0.038f}, boneIvory,  0.5f, 1.2f, 0.80f, 0.96f, false, bCalf);
+        mb.addBox({cx - 0.058f, 0.00f, -0.06f},  {cx + 0.058f, 0.07f, 0.14f},  boneShadow, 0.6f, 0.4f, 0.78f, 0.96f, false, bCalf);
+    }
+
+    return std::move(mb.data);
+}
+
+// ============================================================================
+// Heavy Industrial & Ancient-Altar Flamethrower Weapon (Facing +Z, Twin Tanks + Pilot Tip!)
+// ============================================================================
+MeshData buildWeaponFlamethrower() {
+    MeshBuilder mb;
+    const Vec3 tankRed{0.82f, 0.16f, 0.10f};
+    const Vec3 darkSteel{0.18f, 0.19f, 0.22f};
+    const Vec3 brassValve{0.86f, 0.66f, 0.22f};
+    const Vec3 pilotFlame{1.00f, 0.62f, 0.12f};
+
+    // Heavy gunmetal receiver frame, rear stock & pistol grip
+    mb.addBox({-0.058f, -0.050f, -0.24f}, {0.058f, 0.068f, 0.34f}, darkSteel, 1.0f, 0.6f, 0.78f, 0.96f, true);
+    mb.addBox({-0.044f, -0.062f, -0.38f}, {0.044f, 0.045f, -0.22f}, darkSteel, 0.6f, 0.5f, 0.74f, 0.94f, true);
+    mb.addBox({-0.028f, -0.185f, -0.14f}, {0.028f, -0.042f, -0.06f}, darkSteel, 0.4f, 0.5f, 0.72f, 0.92f, true);
+
+    // Twin Underslung Crimson Pressurized Napalm Fuel Canisters + Brass Pressure Manifold!
+    for (float sx : {-0.052f, 0.052f}) {
+        mb.addCylinder({sx, -0.115f, -0.02f}, {sx, -0.115f, 0.34f}, 0.046f, 0.046f, 10, tankRed, true, true, 0.84f, 0.98f);
+        mb.addCylinder({sx, -0.115f,  0.34f}, {sx, -0.115f, 0.38f}, 0.032f, 0.022f, 8,  brassValve, true, true, 0.88f, 1.00f);
+    }
+    mb.addBox({-0.075f, -0.075f, 0.28f}, {0.075f, -0.035f, 0.37f}, brassValve, 0.6f, 0.4f, 0.88f, 1.00f, true);
+
+    // Perforated Heat-Shield Barrel, Brass Cooling Collars & Twin Igniter Nozzle Prongs
+    mb.addCylinder({0.0f, 0.018f, 0.32f}, {0.0f, 0.018f, 0.86f}, 0.034f, 0.028f, 10, darkSteel, false, true, 0.80f, 0.96f);
+    for (float bz : {0.44f, 0.58f, 0.72f}) {
+        mb.addCylinder({0.0f, 0.018f, bz - 0.020f}, {0.0f, 0.018f, bz + 0.020f}, 0.044f, 0.044f, 10, brassValve, true, true, 0.88f, 1.00f);
+    }
+    // Wide flared flame nozzle cone + glowing pilot flame igniter tip!
+    mb.addCylinder({0.0f, 0.018f, 0.84f}, {0.0f, 0.018f, 0.94f}, 0.028f, 0.048f, 10, darkSteel, false, true, 0.78f, 0.95f);
+    mb.addBox({-0.014f, -0.048f, 0.82f}, {0.014f, -0.012f, 0.96f}, brassValve, 0.3f, 0.5f, 0.88f, 1.00f, true);
+    mb.addEllipsoid({0.0f, -0.010f, 0.965f}, {0.028f, 0.036f, 0.036f}, 6, 8, pilotFlame, 0.0f, 1u, 1.00f, 1.00f);
+    return std::move(mb.data);
+}
+
 std::vector<MeshData> MeshGenerator::generateAllMeshes() {
     std::vector<MeshData> meshes(static_cast<size_t>(MeshID::Count));
 
@@ -8544,6 +8893,13 @@ std::vector<MeshData> MeshGenerator::generateAllMeshes() {
     meshes[size_t(MeshID::VolcanoMagicGem)]      = buildVolcanoMagicGem();
     meshes[size_t(MeshID::LavaMonsterRock)]      = buildLavaMonsterRock();
     meshes[size_t(MeshID::LavaMonsterCore)]      = buildLavaMonsterCore();
+    meshes[size_t(MeshID::HauntedPyramid)]       = buildHauntedPyramid();
+    meshes[size_t(MeshID::PyramidDoor)]          = buildPyramidDoor();
+    meshes[size_t(MeshID::PyramidGem)]           = buildPyramidGem();
+    meshes[size_t(MeshID::MummyBody)]            = buildMummyBody();
+    meshes[size_t(MeshID::MummyCore)]            = buildMummyCore();
+    meshes[size_t(MeshID::SkeletonBody)]         = buildSkeletonBody();
+    meshes[size_t(MeshID::WeaponFlamethrower)]   = buildWeaponFlamethrower();
     meshes[size_t(MeshID::WaterGrid)]            = buildWaterGrid();
     meshes[size_t(MeshID::TerrainPatch)]      = buildTerrainPatch();
     meshes[size_t(MeshID::DecalCube)]         = buildDecalCube();

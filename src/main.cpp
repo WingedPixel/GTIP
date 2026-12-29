@@ -439,6 +439,7 @@ struct CliOptions {
     std::string skySlothDemo;  // "", "dragons", or "sloth"
     bool volcanoDemo = false;
     std::string lavaBossDemo;  // "", "cave", or "city"
+    std::string pyramidDemo;   // "", "island", or "mummy"
 };
 
 // ============================================================================
@@ -573,6 +574,13 @@ const char* meshIdToString(gtip::MeshID id) {
         case MeshID::VolcanoMagicGem:      return "VolcanoMagicGem";
         case MeshID::LavaMonsterRock:      return "LavaMonsterRock";
         case MeshID::LavaMonsterCore:      return "LavaMonsterCore";
+        case MeshID::HauntedPyramid:       return "HauntedPyramid";
+        case MeshID::PyramidDoor:          return "PyramidDoor";
+        case MeshID::PyramidGem:           return "PyramidGem";
+        case MeshID::MummyBody:            return "MummyBody";
+        case MeshID::MummyCore:            return "MummyCore";
+        case MeshID::SkeletonBody:         return "SkeletonBody";
+        case MeshID::WeaponFlamethrower:   return "WeaponFlamethrower";
         case MeshID::WaterGrid:            return "WaterGrid";
         case MeshID::TerrainPatch:      return "TerrainPatch";
         case MeshID::DecalCube:         return "DecalCube";
@@ -1123,6 +1131,8 @@ CliOptions parseCli(const wchar_t* fullCmdLine) {
             opt.volcanoDemo = true;
         } else if (a == "--lava-boss-demo") {
             opt.lavaBossDemo = nextVal();
+        } else if (a == "--pyramid-demo") {
+            opt.pyramidDemo = nextVal();
         }
     }
     return opt;
@@ -1302,6 +1312,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR /*lp
     }
     if (!cli.lavaBossDemo.empty()) {
         game.triggerLavaBossDemo(cli.lavaBossDemo);
+    }
+    if (!cli.pyramidDemo.empty()) {
+        game.triggerPyramidDemo(cli.pyramidDemo);
     }
     if (cli.hasCustomCamPos) {
         game.setValidationCamera(cli.customCamPos,

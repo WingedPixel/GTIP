@@ -161,6 +161,13 @@ enum class MeshID : uint32_t {
     VolcanoMagicGem,
     LavaMonsterRock,
     LavaMonsterCore,
+    HauntedPyramid,
+    PyramidDoor,
+    PyramidGem,
+    MummyBody,
+    MummyCore,
+    SkeletonBody,
+    WeaponFlamethrower,
     WaterGrid,
     TerrainPatch,
     DecalCube,
@@ -387,7 +394,8 @@ enum class WeaponType : uint32_t {
     AssaultRifle = 1,
     Shotgun = 2,
     RocketLauncher = 3,
-    LaserGun = 4
+    LaserGun = 4,
+    Flamethrower = 5
 };
 
 struct MinimapBlip {
@@ -492,6 +500,23 @@ struct HUDState {
     float lavaBossMaxHealth = 12000.0f;
     int miniLavaCount = 0;
     std::string lavaBossStatusText;
+
+    // Western Desert Island Haunted Pyramid -> 4-Gem Compass Hunt, Growing Water-Flying Mummy, Skeletons & Flamethrower!
+    bool hasFlamethrower = false;
+    bool compassActive = false;
+    float compassRelAngle = 0.0f;     // Signed angle (rad) from player heading to closest target (0=ahead, +right, -left)
+    float compassWorldBearing = 0.0f; // Player camera heading (rad) for rotating N/E/S/W compass ticks
+    float compassTargetDistM = 0.0f;
+    Vec4 compassColor{1.0f, 0.82f, 0.22f, 1.0f};
+    std::string compassLabel;
+    bool pyramidQuestActive = false;
+    int pyramidGemsFound = 0;
+    bool mummyActive = false;
+    float mummyHealth = 0.0f;
+    float mummyMaxHealth = 6000.0f;
+    float mummyHeightM = 2.5f;
+    int skeletonCount = 0;
+    std::string mummyStatusText;
 
     std::vector<MinimapBlip> blips;
 };

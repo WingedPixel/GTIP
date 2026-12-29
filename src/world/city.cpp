@@ -294,7 +294,20 @@ inline float evaluateSolidLandSignedDist(float x, float z) {
                         + std::sin(vAng * 9.0f + 1.15f) * 3.2f;
     const float volcanoIslandSD = vCoastR - vDist;
 
-    return std::max(mainIslandSD, volcanoIslandSD);
+    // 5. Offshore Western Desert Island ("Sun-Cursed Dunes & Haunted Pyramid") at (-892, 120)!
+    //    Separated from the western mainland shoreline by a scenic ~72m deep ocean strait,
+    //    staying safely inside the [-1000, +1000] CDLOD heightmap!
+    const float ddx = x - (-892.0f);
+    const float ddz = z - 120.0f;
+    const float dDist = std::sqrt(ddx * ddx + ddz * ddz);
+    const float dAng = std::atan2(ddz, ddx);
+    const float dCoastR = 86.0f
+                        + std::sin(dAng * 3.0f - 0.55f) * 7.5f
+                        + std::cos(dAng * 5.0f + 0.80f) * 4.5f
+                        + std::sin(dAng * 7.0f - 0.30f) * 2.4f;
+    const float desertIslandSD = dCoastR - dDist;
+
+    return std::max(std::max(mainIslandSD, volcanoIslandSD), desertIslandSD);
 }
 
 struct Rng {
@@ -836,6 +849,39 @@ void CityWorld::buildBaseHeightmap(uint32_t seed) {
                         }
                         coarseH[idx] = clampf(vh, -18.0f, 136.0f);
                         coarseBiome[idx] = (vNorm > 0.86f) ? kBiomeSand : kBiomeDirt;
+                        continue;
+                    }
+                }
+
+                // Offshore Western Desert Island ("Haunted Pyramid Oasis" at -892, 120):
+                // Golden rolling Sahara dunes ringing a flat sacred central temple plateau (y = 6.2m) + East approach ramp!
+                {
+                    const float ddx = wx - (-892.0f);
+                    const float ddz = wz - 120.0f;
+                    const float dDist = std::sqrt(ddx * ddx + ddz * ddz);
+                    if (dDist < 106.0f) {
+                        const float dAng = std::atan2(ddz, ddx);
+                        const float dCoastR = 86.0f
+                                            + std::sin(dAng * 3.0f - 0.55f) * 7.5f
+                                            + std::cos(dAng * 5.0f + 0.80f) * 4.5f
+                                            + std::sin(dAng * 7.0f - 0.30f) * 2.4f;
+                        const float shoreT = smoothstep(0.0f, 22.0f, dCoastR - dDist);
+                        // Rolling wind-swept sand dunes peaking gently at 9-12m so the 26m Haunted Pyramid dominates the skyline!
+                        const float duneRing = smoothstep(28.0f, 48.0f, dDist) * (1.0f - smoothstep(66.0f, dCoastR - 6.0f, dDist));
+                        const float duneWave = 0.5f + 0.5f * std::sin(wx * 0.068f - wz * 0.044f + terrainFbm(wx * 0.025f, wz * 0.025f, seed + 1231u, 3) * 3.8f);
+                        const float duneFbm  = terrainFbm(wx * 0.032f, wz * 0.032f, seed + 1307u, 3);
+                        float dh = lerpf(0.18f, 6.2f + duneRing * (1.8f + duneWave * 3.4f + duneFbm * 1.6f), shoreT);
+                        // Smoothly flatten the central sacred pyramid courtyard (r < 34m) to y = 6.2m
+                        const float plateauMask = 1.0f - smoothstep(28.0f, 40.0f, dDist);
+                        dh = lerpf(dh, 6.2f, plateauMask);
+                        // Gentle walkable East approach causeway (ddx in [18..76], |ddz| < 14) from eastern beach up to the Pyramid door!
+                        if (ddx > 16.0f && ddx < dCoastR - 2.0f) {
+                            const float pathSide = 1.0f - smoothstep(8.0f, 18.0f, std::abs(ddz));
+                            const float pathRamp = lerpf(6.2f, 0.35f, smoothstep(32.0f, dCoastR - 4.0f, ddx));
+                            dh = lerpf(dh, pathRamp, pathSide * 0.92f);
+                        }
+                        coarseH[idx] = clampf(dh, -12.0f, 24.0f);
+                        coarseBiome[idx] = kBiomeSand;
                         continue;
                     }
                 }
@@ -2653,6 +2699,25 @@ void CityWorld::generate(uint32_t seed) {
     m_volcano.islandRadius = 92.0f;
     m_volcano.rimHeight    = 114.0f;
     m_volcano.craterRadius = 21.0f;
+    m_desertPyramid = DesertPyramidInfo{};
+    m_desertPyramid.valid           = true;
+    m_desertPyramid.islandCenter    = {-892.0f, 0.0f, 120.0f};
+    m_desertPyramid.pyramidCenter   = {-892.0f, 6.2f, 120.0f};
+    m_desertPyramid.floorY          = 6.32f;
+    m_desertPyramid.doorPos         = {-874.2f, 6.32f, 120.0f};
+    m_desertPyramid.interiorCenter  = {-892.0f, 6.32f, 120.0f};
+    m_desertPyramid.flamethrowerPos = {-892.0f, 7.65f, 120.0f};
+    m_desertPyramid.pyramidYaw      = HALF_PI;
+    m_desertPyramid.halfW           = 18.0f;
+    m_desertPyramid.halfD           = 18.0f;
+    m_desertPyramid.height          = 26.0f;
+    m_desertPyramid.islandRadius    = 86.0f;
+    m_desertPyramid.doorHalfW       = 2.2f;
+    m_desertPyramid.doorHeight      = 4.6f;
+    m_desertPyramid.gemNames[0]     = "RUBY OF CENTRAL PARK";
+    m_desertPyramid.gemNames[1]     = "EMERALD OF WHISPERING PINES";
+    m_desertPyramid.gemNames[2]     = "SAPPHIRE OF CORAL COAST";
+    m_desertPyramid.gemNames[3]     = "AMETHYST OF THE GRAVEYARD";
     m_coralReefZones.clear();
     m_undergroundBase = UndergroundBaseInfo{};
     m_school = SchoolInfo{};
@@ -6354,6 +6419,146 @@ void CityWorld::generate(uint32_t seed) {
                 isVolcanoCave ? Vec3{1.00f, 0.28f, 0.08f} : Vec3{1.00f, 0.58f, 0.16f},
                 MaterialType::EmissiveNeon, 0.15f, 0.0f, isVolcanoCave ? 7.2f : 5.2f, false
             ));
+        }
+    }
+
+    // Emit the Western Desert Island Haunted Pyramid, Flanking Obelisks, Cursed Braziers, Palms & Walk-In Chamber!
+    if (m_desertPyramid.valid) {
+        auto& dp = m_desertPyramid;
+        const float baseY = std::max(6.0f, getGroundHeight(dp.pyramidCenter.x, dp.pyramidCenter.z));
+        dp.pyramidCenter.y   = baseY;
+        dp.floorY            = baseY + 0.12f;
+        dp.doorPos           = {dp.pyramidCenter.x + dp.halfW - 0.2f, dp.floorY, dp.pyramidCenter.z};
+        dp.interiorCenter    = {dp.pyramidCenter.x, dp.floorY, dp.pyramidCenter.z};
+        dp.flamethrowerPos   = {dp.pyramidCenter.x, dp.floorY + 1.38f, dp.pyramidCenter.z};
+
+        // Compute exact surface-snapped world positions for the 4 Hidden Pyramid Gems around the entire open world!
+        const Vec2 gemXZ[4] = {
+            { -68.0f,  -86.0f}, // 0: Central Park Scenic Shrine
+            {-392.0f, -412.0f}, // 1: Whispering Pines Forest Trail Clearing
+            { 345.0f,  535.0f}, // 2: Eastern Coastal Beach Promontory
+            {-318.0f, -274.0f}  // 3: Haunted Graveyard Mausoleum Plaza
+        };
+        for (int gi = 0; gi < 4; ++gi) {
+            float gy = std::max(GROUND_LEVEL, getGroundHeight(gemXZ[gi].x, gemXZ[gi].y));
+            dp.gemPositions[gi] = {gemXZ[gi].x, gy, gemXZ[gi].y};
+            // Carved ancient mini-pedestal flush on the ground under each hidden world gem (SidewalkBlock Y in [0..1])!
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::SidewalkBlock,
+                Mat4::trs({gemXZ[gi].x, gy - 0.10f, gemXZ[gi].y}, 0.0f, 0.0f, 0.0f, {1.45f, 0.72f, 1.45f}),
+                {0.78f, 0.64f, 0.40f}, MaterialType::Concrete, 0.86f, 0.04f, 0.0f, true
+            ));
+        }
+
+        // 1. Monumental Haunted Sandstone Pyramid (36m x 26m x 36m, East-facing carved entrance at yaw = +HALF_PI!)
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::HauntedPyramid,
+            Mat4::trs(dp.pyramidCenter, dp.pyramidYaw, 0.0f, 0.0f, {dp.halfW * 2.0f, dp.height, dp.halfD * 2.0f}),
+            {1.0f, 1.0f, 1.0f}, MaterialType::Concrete, 0.88f, 0.04f, 0.0f, true
+        ));
+
+        // Glowing cursed emerald-violet capstone beacon crowning the Pyramid apex (visible across the western sea!)
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::VolcanoMagicGem,
+            Mat4::trs({dp.pyramidCenter.x, baseY + dp.height + 0.25f, dp.pyramidCenter.z}, 0.0f, 0.0f, 0.0f, {2.8f, 2.2f, 2.8f}),
+            {0.28f, 1.00f, 0.78f}, MaterialType::EmissiveNeon, 0.12f, 0.15f, 6.8f, false
+        ));
+
+        // Exact visual-matched walk-in Pyramid Colliders!
+        // Inner burial chamber spans X in [cx - 7.0 .. cx + 7.0], Z in [cz - 7.0 .. cz + 7.0], Y in [floorY .. floorY + 7.6]
+        // East doorway corridor spans X in [cx + 7.0 .. cx + 18.0], Z in [cz - 2.2 .. cz + 2.2], Y in [floorY .. floorY + 4.6]
+        const float px = dp.pyramidCenter.x;
+        const float pz = dp.pyramidCenter.z;
+        const float y0 = baseY - 1.5f;
+        const float yTop = baseY + dp.height;
+        const float yDoorTop = dp.floorY + dp.doorHeight;
+        // West solid mass (behind chamber)
+        addCollider({{px - dp.halfW, y0, pz - dp.halfD}, {px - 7.0f, yTop, pz + dp.halfD}}, DistrictType::BeachCoast);
+        // North solid mass (north of chamber & doorway)
+        addCollider({{px - 7.0f, y0, pz - dp.halfD}, {px + dp.halfW, yTop, pz - 7.0f}}, DistrictType::BeachCoast);
+        // South solid mass (south of chamber & doorway)
+        addCollider({{px - 7.0f, y0, pz + 7.0f}, {px + dp.halfW, yTop, pz + dp.halfD}}, DistrictType::BeachCoast);
+        // East Front Wall North Jamb (north of doorway corridor)
+        addCollider({{px + 7.0f, y0, pz - 7.0f}, {px + dp.halfW, yTop, pz - dp.doorHalfW}}, DistrictType::BeachCoast);
+        // East Front Wall South Jamb (south of doorway corridor)
+        addCollider({{px + 7.0f, y0, pz + dp.doorHalfW}, {px + dp.halfW, yTop, pz + 7.0f}}, DistrictType::BeachCoast);
+        // Upper Pyramid Lintel & Capstone Mass above doorway + chamber ceiling
+        addCollider({{px - 7.0f, yDoorTop, pz - 7.0f}, {px + dp.halfW, yTop, pz + 7.0f}}, DistrictType::BeachCoast);
+
+        // Register interior box so rain & camera collision recognize the burial chamber cleanly!
+        BuildingInteriorBox pInt{};
+        pInt.center    = dp.interiorCenter;
+        pInt.floorY    = baseY;
+        pInt.floorTopY = dp.floorY;
+        pInt.roofY     = dp.floorY + 7.6f;
+        pInt.halfW     = 17.5f;
+        pInt.halfD     = 7.0f;
+        pInt.maxRadius = 19.5f;
+        pInt.cosYaw    = 1.0f;
+        pInt.sinYaw    = 0.0f;
+        m_allBuildingInteriors.push_back(pInt);
+
+        // 2. Twin Ancient Sandstone Obelisks & Cursed Violet-Emerald Braziers flanking the East Temple Approach!
+        for (float side : {-1.0f, 1.0f}) {
+            // Pair of obelisks at x = +24m and x = +38m east of pyramid center
+            for (float ox : {24.0f, 38.0f}) {
+                const float wx = px + ox;
+                const float wz = pz + side * 7.8f;
+                const float gy = std::max(0.4f, getGroundHeight(wx, wz));
+                const float obH = (ox < 30.0f) ? 8.6f : 6.8f;
+                // SidewalkBlock spans Y in [0..1] -> embed base 0.6m into the desert sand so obelisks are 100% grounded!
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::SidewalkBlock,
+                    Mat4::trs({wx, gy - 0.60f, wz}, 0.0f, 0.0f, 0.0f, {1.85f, obH, 1.85f}),
+                    {0.82f, 0.68f, 0.44f}, MaterialType::Concrete, 0.86f, 0.04f, 0.0f, true
+                ));
+                // Glowing haunted brazier orb resting squarely atop each obelisk!
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::TrafficSignalBulb,
+                    Mat4::trs({wx, gy + obH - 0.15f, wz}, 0.0f, 0.0f, 0.0f, Vec3(2.4f)),
+                    (ox < 30.0f) ? Vec3{0.24f, 1.00f, 0.72f} : Vec3{0.84f, 0.30f, 1.00f},
+                    MaterialType::EmissiveNeon, 0.14f, 0.0f, 7.0f, false
+                ));
+                addCollider({{wx - 1.0f, gy - 1.0f, wz - 1.0f}, {wx + 1.0f, gy + obH - 0.6f, wz + 1.0f}}, DistrictType::BeachCoast);
+            }
+            // Inner burial chamber glowing fire sconces!
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::TrafficSignalBulb,
+                Mat4::trs({px - 3.5f, dp.floorY + 3.2f, pz + side * 5.6f}, 0.0f, 0.0f, 0.0f, Vec3(1.8f)),
+                {1.00f, 0.54f, 0.14f}, MaterialType::EmissiveNeon, 0.15f, 0.0f, 6.4f, false
+            ));
+        }
+
+        // 3. Desert Oasis Palms & Weathered Sandstone Boulders around the Western Desert Island dunes!
+        for (int ti = 0; ti < 18; ++ti) {
+            const float ang = (TWO_PI * float(ti)) / 18.0f + 0.18f;
+            // Keep East approach causeway completely clear!
+            if (std::abs(std::atan2(std::sin(ang), std::cos(ang))) < 0.28f) continue;
+            const float rad = 42.0f + float(ti % 3) * 11.5f;
+            const float tx = px + std::cos(ang) * rad;
+            const float tz = pz + std::sin(ang) * rad;
+            const float gy = getGroundHeight(tx, tz);
+            if (gy < 1.2f) continue;
+            if ((ti % 2) == 0) {
+                const float sc = 0.85f + 0.28f * float(ti % 4);
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::PalmTrunk,
+                    Mat4::trs({tx, gy, tz}, ang, 0.0f, 0.0f, Vec3(sc)),
+                    {0.62f, 0.48f, 0.34f}, MaterialType::WoodMetal, 0.88f, 0.0f, 0.0f, true
+                ));
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::PalmFronds,
+                    Mat4::trs({tx, gy, tz}, ang, 0.0f, 0.0f, Vec3(sc)),
+                    {0.34f, 0.52f, 0.22f}, MaterialType::Foliage, 0.82f, 0.0f, 0.0f, true
+                ));
+            } else {
+                const float bs = 1.6f + float(ti % 3) * 0.9f;
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::CliffBoulder,
+                    Mat4::trs({tx, gy - bs * 0.42f, tz}, ang * 1.7f, 0.0f, 0.0f, {bs * 1.25f, bs * 0.80f, bs}),
+                    {0.78f, 0.62f, 0.38f}, MaterialType::Concrete, 0.92f, 0.02f, 0.0f, true
+                ));
+            }
         }
     }
 

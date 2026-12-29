@@ -4903,8 +4903,9 @@ struct VulkanRenderer::Impl {
             else if (hud.weapon == WeaponType::Shotgun) wName = "SHOTGUN";
             else if (hud.weapon == WeaponType::RocketLauncher) wName = "ROCKET LAUNCHER";
             else if (hud.weapon == WeaponType::LaserGun) wName = "PULSE LASER GUN";
+            else if (hud.weapon == WeaponType::Flamethrower) wName = "FLAMETHROWER";
             hb.addText(px + 14.0f, py + 92.0f, 1.55f, wName,
-                       hud.inDragon ? Vec4{1.00f, 0.46f, 0.12f, 1.0f} :
+                       (hud.inDragon || hud.weapon == WeaponType::Flamethrower) ? Vec4{1.00f, 0.48f, 0.10f, 1.0f} :
                        ((hud.inTank || hud.inJet || hud.inHeli || hud.weapon == WeaponType::LaserGun) ? colCyan : colMuted));
 
             char ammoBuf[64];
@@ -5265,6 +5266,28 @@ struct VulkanRenderer::Impl {
                     // Mini Lava Monster spawned from damaged Giant Lava Monster: bright orange magma dot!
                     hb.addCircle(bx, by, 4.4f, 8, Vec4{0.16f, 0.04f, 0.02f, 0.94f});
                     hb.addCircle(bx, by, 3.1f, 8, Vec4{1.00f, 0.44f, 0.06f, 0.99f});
+                } else if (b.kind == 42) {
+                    // Western Desert Island Haunted Pyramid: golden sandstone pyramid triangle w/ glowing emerald capstone!
+                    const float p01 = 0.5f + 0.5f * std::sin(simTime * 4.4f);
+                    hb.pushTri({bx, by - 7.8f}, {bx + 7.6f, by + 5.8f}, {bx - 7.6f, by + 5.8f}, Vec4{0.12f, 0.09f, 0.04f, 0.96f});
+                    hb.pushTri({bx, by - 6.2f}, {bx + 6.0f, by + 4.8f}, {bx - 6.0f, by + 4.8f}, Vec4{0.92f, 0.74f, 0.28f, 0.99f});
+                    hb.addCircle(bx, by - 5.2f, 2.0f + 0.6f * p01, 8, Vec4{0.22f, 1.00f, 0.72f, 1.00f});
+                } else if (b.kind == 43) {
+                    // Hidden Ancient Pyramid Gem: pulsing jewel crystal diamond!
+                    const float p01 = 0.5f + 0.5f * std::sin(simTime * 6.2f);
+                    hb.addDiamond(bx, by, 7.2f + 1.5f * p01, Vec4{0.14f, 0.06f, 0.18f, 0.96f});
+                    hb.addDiamond(bx, by, 5.4f, Vec4{1.00f, 0.84f, 0.22f, 0.99f});
+                    hb.addDiamond(bx, by, 2.6f, Vec4{0.96f, 0.40f, 1.00f, 1.00f});
+                } else if (b.kind == 44) {
+                    // MAGICAL MUMMY BOSS: pulsing cursed violet & gold diamond + 'M'!
+                    const float p01 = 0.5f + 0.5f * std::sin(simTime * 7.4f);
+                    hb.addDiamond(bx, by, 9.8f + 2.0f * p01, Vec4{0.96f, 0.78f, 0.20f, 0.98f});
+                    hb.addDiamond(bx, by, 7.8f, Vec4{0.64f, 0.18f, 0.94f, 0.99f});
+                    hb.addText(bx - 3.0f, by - 3.6f, 1.05f, "M", Vec4{1.00f, 0.95f, 0.72f, 1.0f}, false);
+                } else if (b.kind == 45) {
+                    // Undead Skeleton Warrior spawned by Mummy: bone-ivory dot w/ cursed violet ring!
+                    hb.addCircle(bx, by, 4.2f, 8, Vec4{0.42f, 0.14f, 0.68f, 0.94f});
+                    hb.addCircle(bx, by, 2.7f, 8, Vec4{0.94f, 0.92f, 0.82f, 0.99f});
                 }
             }
 
@@ -5481,6 +5504,114 @@ struct VulkanRenderer::Impl {
                           hud.miniLavaCount);
             const float lw = hb.measureText(lavaBuf, 1.30f);
             hb.addText(W * 0.5f - lw * 0.5f, gy + 3.0f, 1.30f, lavaBuf, Vec4{1.00f, 0.97f, 0.90f, 0.98f});
+        }
+
+        // 5e. Top-Center: Magical Pharaoh Mummy Boss Bar (Growing Size + Skeleton Counter!)
+        if (hud.mummyActive && hud.mummyMaxHealth > 1.0f) {
+            const float bw = std::min(560.0f, W * 0.46f);
+            const float bh = 48.0f;
+            const float bx = W * 0.5f - bw * 0.5f;
+            int stackIdx = 0;
+            if (hud.kaijuActive && hud.kaijuMaxHealth > 1.0f) ++stackIdx;
+            if (hud.ghostRaidActive) ++stackIdx;
+            if (hud.lavaBossActive && hud.lavaBossMaxHealth > 1.0f) ++stackIdx;
+            const float by = 92.0f + float(stackIdx) * 56.0f;
+            const float hpR = clampf(hud.mummyHealth / hud.mummyMaxHealth, 0.0f, 1.0f);
+            const float pulse = 0.65f + 0.35f * std::sin(simTime * 6.0f);
+
+            hb.addRect(bx, by, bw, bh, Vec4{0.08f, 0.04f, 0.12f, 0.88f});
+            hb.addRect(bx, by, bw, 2.5f, Vec4{0.82f, 0.34f * pulse + 0.18f, 1.00f, 0.98f});
+            hb.addRectOutline(bx, by, bw, bh, 1.2f, Vec4{0.94f, 0.76f, 0.22f, 0.66f});
+
+            const std::string title = hud.mummyStatusText.empty()
+                ? "MAGICAL PHARAOH MUMMY  -  GROWS EVERY HIT!"
+                : hud.mummyStatusText;
+            const float tw = hb.measureText(title, 1.40f);
+            hb.addText(W * 0.5f - tw * 0.5f, by + 6.0f, 1.40f, title, Vec4{0.98f, 0.84f, 0.32f, 1.0f});
+
+            const float gx = bx + 14.0f;
+            const float gy = by + 24.0f;
+            const float gw = bw - 28.0f;
+            const float gh = 16.0f;
+            hb.addRect(gx, gy, gw, gh, Vec4{0.14f, 0.08f, 0.20f, 0.92f});
+            hb.addRect(gx, gy, gw * hpR, gh, Vec4{0.68f, 0.20f, 0.96f, 0.98f});
+            hb.addRect(gx, gy, gw * hpR, 3.5f, Vec4{1.00f, 0.86f, 0.30f, 0.86f});
+
+            char mumBuf[112];
+            std::snprintf(mumBuf, sizeof(mumBuf), "HP %d / %d  |  HEIGHT %.1fM  |  SKELETONS: %d",
+                          static_cast<int>(std::ceil(hud.mummyHealth)),
+                          static_cast<int>(hud.mummyMaxHealth),
+                          hud.mummyHeightM,
+                          hud.skeletonCount);
+            const float mw = hb.measureText(mumBuf, 1.28f);
+            hb.addText(W * 0.5f - mw * 0.5f, gy + 3.0f, 1.28f, mumBuf, Vec4{0.98f, 0.96f, 1.00f, 0.98f});
+        }
+
+        // 5f. Top-Center On-Screen Ancient Gem Compass (Points Directly to Closest Uncollected Pyramid Gem!)
+        if (hud.compassActive && hud.casinoGameType == 0) {
+            int bossRows = 0;
+            if (hud.kaijuActive && hud.kaijuMaxHealth > 1.0f) ++bossRows;
+            if (hud.ghostRaidActive) ++bossRows;
+            if (hud.lavaBossActive && hud.lavaBossMaxHealth > 1.0f) ++bossRows;
+            if (hud.mummyActive && hud.mummyMaxHealth > 1.0f) ++bossRows;
+
+            const float dialR = 34.0f;
+            const float dialCx = W * 0.5f;
+            const float dialCy = 92.0f + float(bossRows) * 56.0f + dialR + 4.0f;
+            const float pulse = 0.72f + 0.28f * std::sin(simTime * 6.5f);
+
+            // Outer golden-obsidian Egyptian compass dial bezel
+            hb.addCircle(dialCx, dialCy, dialR + 5.0f, 32, Vec4{0.05f, 0.04f, 0.07f, 0.86f});
+            hb.addRing(dialCx, dialCy, dialR + 1.5f, dialR + 4.5f, 32, Vec4{0.94f, 0.76f, 0.24f, 0.92f});
+            hb.addCircle(dialCx, dialCy, dialR + 1.0f, 32, Vec4{0.08f, 0.06f, 0.12f, 0.82f});
+            hb.addRing(dialCx, dialCy, dialR - 9.0f, dialR - 8.0f, 24, Vec4{0.94f, 0.76f, 0.24f, 0.28f});
+
+            // Rotating Cardinal N / E / S / W Markers around compass rim!
+            // World heading 0 = North (-Z): screen-up is angle 0, +right is +PI/2
+            const char* cardLabels[4] = {"N", "E", "S", "W"};
+            const float cardWorldBearings[4] = {0.0f, HALF_PI, PI, -HALF_PI};
+            for (int c = 0; c < 4; ++c) {
+                const float rel = cardWorldBearings[c] - hud.compassWorldBearing;
+                const float sx = dialCx + std::sin(rel) * (dialR - 5.5f);
+                const float sy = dialCy - std::cos(rel) * (dialR - 5.5f);
+                hb.addText(sx - 3.2f, sy - 4.2f, 1.05f, cardLabels[c],
+                           (c == 0) ? colGold : Vec4{0.76f, 0.78f, 0.84f, 0.82f}, false);
+            }
+
+            // Bold Pulsing Jewel-Colored Directional Compass Needle pointing straight to the Closest Gem!
+            const float a = hud.compassRelAngle;
+            const Vec2 dir{std::sin(a), -std::cos(a)};
+            const Vec2 perp{std::cos(a), std::sin(a)};
+            const Vec2 tip  = Vec2{dialCx, dialCy} + dir * (dialR - 6.0f);
+            const Vec2 tail = Vec2{dialCx, dialCy} - dir * (dialR * 0.48f);
+            const Vec2 sideL = Vec2{dialCx, dialCy} - perp * 7.0f;
+            const Vec2 sideR = Vec2{dialCx, dialCy} + perp * 7.0f;
+            const Vec4 needleCol{
+                clampf(hud.compassColor.x * (0.88f + 0.22f * pulse), 0.0f, 1.0f),
+                clampf(hud.compassColor.y * (0.88f + 0.22f * pulse), 0.0f, 1.0f),
+                clampf(hud.compassColor.z * (0.88f + 0.22f * pulse), 0.0f, 1.0f),
+                0.99f
+            };
+            hb.pushTri(tip, sideR, Vec2{dialCx, dialCy}, needleCol);
+            hb.pushTri(tip, Vec2{dialCx, dialCy}, sideL, Vec4{1.0f, 0.98f, 0.88f, 0.96f});
+            hb.pushTri(tail, sideL, sideR, Vec4{0.28f, 0.24f, 0.34f, 0.88f});
+            hb.addCircle(dialCx, dialCy, 4.2f, 12, colGold);
+            hb.addCircle(dialCx, dialCy, 2.2f, 10, colWhite);
+
+            // Crisp Gem Distance & Progress Pill directly below the Compass Dial
+            const std::string& lbl = hud.compassLabel;
+            if (!lbl.empty()) {
+                const float lsc = 1.32f;
+                const float lw = hb.measureText(lbl, lsc);
+                const float pw = lw + 26.0f;
+                const float ph = 24.0f;
+                const float px = dialCx - pw * 0.5f;
+                const float py = dialCy + dialR + 9.0f;
+                hb.addRect(px, py, pw, ph, Vec4{0.06f, 0.04f, 0.09f, 0.88f});
+                hb.addRect(px, py, pw, 2.0f, needleCol);
+                hb.addRectOutline(px, py, pw, ph, 1.0f, Vec4{0.94f, 0.76f, 0.24f, 0.52f});
+                hb.addText(px + 13.0f, py + 7.0f, lsc, lbl, Vec4{1.00f, 0.95f, 0.82f, 0.99f});
+            }
         }
 
         // 5. Center: Dynamic Crosshair, Hitmarker, Interaction Prompt & Status Banner

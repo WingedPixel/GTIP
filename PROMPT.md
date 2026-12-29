@@ -23,7 +23,7 @@
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
 > **Token Measurement Note**: Exact per-turn API token counts (`input_tokens` uncached, `cache_read_tokens` prompt-cached, and `output_tokens` including reasoning & tool calls) are parsed directly from Antigravity's `transcript.jsonl` logs for the main coordinator and all spawned subagents via `tools/prompt_tokens.py`.
-> **Cumulative Exact API Usage (119 logged turns + 55 subagents, 3,659 API turns)**: **`964,354,901`** input (`33,063,980` uncached + `931,290,921` cached) / **`6,286,558`** output / **`970,641,459`** total tokens (Main coordinator: `880,778,136` in / `4,503,416` out; Subagents: `83,576,765` in / `1,783,142` out).
+> **Cumulative Exact API Usage (120 logged turns + 55 subagents, 3,709 API turns)**: **`977,965,705`** input (`33,344,027` uncached + `944,621,678` cached) / **`6,407,831`** output / **`984,373,536`** total tokens (Main coordinator: `894,388,940` in / `4,624,689` out; Subagents: `83,576,765` in / `1,783,142` out).
 
 ---
 
@@ -3964,7 +3964,7 @@ Doubled the **Giant Lava Monster** to **`37.0×` scale (`68.5 m` tall)** — tow
 - **Duration**: `~10m 31s` (Implemented emergency city-defense police response in `src/game/game_world.h` and `src/game/game_world.cpp`: added `isCityAttackActive()` and priority target selector `getPoliceDefenseTarget()` that focuses police units on the Ocean Kaiju Titan first, then the Giant Lava Monster, then Ghost Pirates / Pirate Ghost Ship, and Mini Lava Monsters; added `Projectile::fromPolice` and `fireWeapon(..., bool fromPolice = false)` so police cruisers, harbor patrol boats, and on-foot officers actively converge with sirens, hold tactical firing perimeters, and fire visible golden-amber tracer volleys doing tiny chip damage (`5.0` dmg vs Kaiju/Lava Boss, `4.0` dmg vs Ghost Ship, `3.5` dmg vs Ghost Pirates/Mini Lava Monsters) with soft deflection sparks and zero player hitmarker/bounty/mini-lava spawn spam; diverted the Police Helicopter & searchlight spotlight onto the active Kaiju/pirate threat; enforced an emergency city-attack truce that clears wanted heat/stars, ignores `addWantedHeat()` / `triggerPoliceStationSwarm()` / interior guard aggro, and prevents police crossfire from hurting the player or fleeing civilians; built Release x64 `GTIP.exe` with `0` warnings/`0` errors, passed 6/6 headless Vulkan 1.4 validation + 240-frame Kaiju & Ghost Pirate live defense captures with `ValErrors=0`, `ValWarnings=0`, logged exact API tokens, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `149 chars` / `26 words` (`~32 est. input tokens`)
-- **Exact API Tokens**: `3,500,948` input (`160,309` uncached + `3,340,639` cached) / `46,969` output (`3,547,917` total across `26` API turns)
+- **Exact API Tokens**: `4,165,656` input (`171,771` uncached + `3,993,885` cached) / `48,119` output (`4,213,775` total across `31` API turns)
 
 #### Exact Prompt
 ```text
@@ -3985,6 +3985,40 @@ Updated the police AI, helicopter spotlight, and projectile combat pipeline so *
   - Police rounds deal **tiny chip damage** (`5.0` dmg to the `17,000 HP` Kaiju & `12,000 HP` Lava Boss, `4.0` dmg to the `4,500 HP` Ghost Ship, `3.5` dmg to Ghost Pirates & Mini Lava Monsters) with light ricochet sparks, no player hitmarker/bounty spam, and no mini-lava-monster calving from police plinks.
   - **Police Helicopter & Searchlight** automatically scramble to orbit and lock the overhead spotlight directly onto the Kaiju, Ghost Ship, or Lava Boss instead of the player.
 - **Verification**: Release x64 build succeeded (`0` warnings, `0` errors), all **6/6** headless Vulkan 1.4 validation scenarios passed (`ValErrors=0`, `ValWarnings=0`), and 240-frame live validation captures of both Downtown Kaiju (`16,955 / 17,000 HP`, `0` wanted stars, `108.8 FPS`) and Harbor Ghost Pirates (`147.9 FPS`, `0` wanted stars) confirmed active police & harbor-boat engagement with zero validation issues.
+```
+
+---
+
+### Prompt #113 — Western Desert Island, Haunted Pyramid, 4-Gem Compass Mini-Game, Growing Water-Flying Magical Mummy, Skeletons & Pyramid Flamethrower
+- **Timestamp (Start)**: `2026-12-29T17:21:45-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-29T17:39:00-05:00`
+- **Duration**: `~17m 15s` (Added offshore Western Desert Island at `(-892, 0, 120)` with golden wind-rippled Sahara sand dunes in `src/world/city.cpp` & `shaders/rvt_bake_tile.comp`, grounded sandstone obelisks w/ haunted violet-emerald braziers, desert palms & sandstone boulders; built monumental 36×26×36 m walk-in `HauntedPyramid` mesh with carved East portico, hermetically sealed interior burial chamber, visual-matched walk-in colliders, glowing capstone beacon, and sliding `PyramidDoor` with 4 jewel sockets; implemented opt-in `[E]` Pyramid Door 4-Gem Hunt mini-game hiding 4 glowing faceted `PyramidGem`s across the world (`Ruby of Central Park`, `Emerald of Whispering Pines`, `Sapphire of Coral Coast`, `Amethyst of the Graveyard`) tracked by a rotating golden-obsidian On-Screen Compass HUD in `src/renderer/vulkan_renderer.cpp` pointing directly to the closest uncollected gem; added 10-bone GPU-skinned `MummyBody` + `MummyCore` Magical Pharaoh Mummy that awakens when the door unlocks, grows larger every time it takes damage (`1.35×` up to `16.0×` = `29.6 m` tall!), spawns 10-bone GPU-skinned Khopesh-wielding `SkeletonBody` Undead Skeletons as it wanders, flies over water on a violet-gold levitation vortex, and casts cursed arcane bolts; placed the playable `WeaponFlamethrower` (`WeaponType::Flamethrower`, slot `[6]`, continuous HDR flame stream + flickering firelight) on the inner Pyramid altar pedestal; added `--pyramid-demo island|mummy`, visually inspected and polished obelisks/boulders/chamber ceiling, built Release x64 `GTIP.exe` (`0` warnings, `0` errors), passed 6/6 headless Vulkan 1.4 validation + 3 custom pyramid/mummy/interior Vulkan-validated captures with `ValErrors=0`, `ValWarnings=0`, logged exact API tokens, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `460 chars` / `90 words` (`~110 est. input tokens`)
+- **Exact API Tokens**: `12,946,096` input (`268,585` uncached + `12,677,511` cached) / `120,123` output (`13,066,219` total across `45` API turns)
+
+#### Exact Prompt
+```text
+add a new island to the west, it should be a desert island with a haunted pyramid in the middle. if you try an open the door you will get a mini game to gather 4 gems to open the door. the gems will be hidden around the world, but you have a compas on screen that points to the closest one.  when you find them all the door gets unlocked. a magical mummy comes out and attacks you. each time you hurt the mummy it grows.  it also spawns skeletons as it wanders. it can fly over water.  inside the pyramid is a flame thrower.
+```
+
+#### Assistant Response
+```text
+Added the offshore **Western Desert Island** with a walk-in **Haunted Pyramid**, the opt-in **4-Gem Hunt Mini-Game** with an **On-Screen Compass**, the **Growing Water-Flying Magical Pharaoh Mummy** that summons **Undead Skeletons**, and the playable **Ancient Flamethrower (`[6]`)** resting on the pyramid's inner sanctum altar!
+
+### Changes Made
+- **Western Desert Island & Haunted Pyramid** (`src/world/city.h`, `src/world/city.cpp`, `shaders/rvt_bake_tile.comp`, `src/world/mesh_generator.cpp`):
+  - Sculpted an offshore Sahara-gold desert island due West of the city at `(-892, 0, 120)` with wind-rippled sand dunes, oasis palms, embedded sandstone boulders, grounded obelisks topped with haunted violet-emerald braziers, and a walkable East causeway.
+  - Built the monumental `36×26×36 m` walk-in `HauntedPyramid` mesh crowned with a glowing emerald capstone, hollow inner burial chamber with carved pillars/sconces/gold altar, exact visual-matched walk-in colliders, and a heavy sliding `PyramidDoor` inlaid with 4 gem sockets.
+- **4-Gem Relic Hunt Mini-Game & On-Screen Compass** (`src/core/types.h`, `src/game/game_world.h/.cpp`, `src/renderer/vulkan_renderer.cpp`):
+  - Pressing `[E]` at the sealed Pyramid door starts the 4-Gem Hunt, guiding you via a sleek **On-Screen Rotating Compass Dial** (`N/E/S/W` + pulsing jewel-colored arrow needle + distance readout) that always points directly to the closest uncollected gem hidden across the world (`Ruby of Central Park`, `Emerald of Whispering Pines`, `Sapphire of Coral Coast`, `Amethyst of the Graveyard`).
+  - Finding all 4 gems unlocks and slides open the Pyramid door, redirects the compass to the Flamethrower inside, and awakens the Magical Mummy.
+- **Growing Water-Flying Magical Mummy & Undead Skeletons**:
+  - Built 10-bone GPU-skinned `MummyBody` + emissive `MummyCore` (Nemes headdress, glowing violet eyes, scarab chest amulet, wrist runes) and `SkeletonBody` (skull, ribcage, bones, curved bronze Khopesh sword).
+  - **Grows on every hit**: each time you hurt the Mummy it visibly expands (`1.35×` up to `16.0×` = `29.6 m` tall) with dynamically scaled hit spheres, attacks with cursed violet-gold magic bolts & slams, **spawns Undead Skeletons** as it wanders, and **flies over water** on a swirling violet-gold arcane vortex to cross the western strait!
+- **Ancient Pyramid Flamethrower (`[6]`)**:
+  - Resting on the glowing central sandstone altar inside the unlocked Pyramid (`[E]` to pick up), unlocking weapon slot `[6]` (`WeaponFlamethrower`) firing a continuous roaring HDR flame stream (`Projectile::kind == 7`) with flickering dynamic firelight that ignites enemies, vehicles, buildings, and makes the Mummy grow rapidly!
+- **Verification**: Release x64 `GTIP.exe` built cleanly (`0` warnings, `0` errors), all **6/6** headless Vulkan 1.4 validation scenarios passed (`ValErrors=0`, `ValWarnings=0`), and custom `--pyramid-demo island|mummy` Vulkan-validated captures (`98–203 FPS`) confirmed grounded obelisks/boulders, sealed interior ceiling, on-screen compass, growing Mummy, Skeletons, and Flamethrower.
 ```
 
 ---

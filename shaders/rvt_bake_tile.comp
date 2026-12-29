@@ -277,9 +277,25 @@ void main() {
         baseRough = mix(baseRough, clamp(0.82 + (0.5 - ashVar) * 0.18, 0.65, 0.96), volcMask);
     }
 
+    // 4c. Offshore Western Desert Island ("Haunted Pyramid Dunes" at -892, 120):
+    //     Warm golden wind-rippled Sahara sand dunes, sun-baked ochre plateaus & dry sandstone ledges!
+    float dDist = length(worldXZ - vec2(-892.0, 120.0));
+    float desertMask = 1.0 - smoothstep(88.0, 108.0, dDist);
+    if (desertMask > 0.001) {
+        float duneRip = sin(worldXZ.x * 1.15 - worldXZ.y * 0.72 + macroVar * 3.8) * 0.045 * detailFade;
+        float sandVar = rvtFbm(worldXZ * 0.036 + vec2(-11.4, 7.2));
+        vec3 goldDune  = vec3(0.86, 0.70, 0.41);
+        vec3 ochreSand = vec3(0.74, 0.55, 0.29);
+        vec3 desertAlb = mix(ochreSand, goldDune, smoothstep(0.22, 0.78, sandVar)) * (0.94 + duneRip + midVar * 0.08);
+        float wetShore = 1.0 - smoothstep(-0.15, 1.25, height);
+        desertAlb = mix(desertAlb, vec3(0.38, 0.31, 0.21), wetShore);
+        baseAlb = mix(baseAlb, desertAlb, desertMask);
+        baseRough = mix(baseRough, mix(0.88, 0.24, wetShore), desertMask);
+    }
+
     float urbanAO = mix(1.0, urbanConcAO, wUrban * (1.0 - rockWeight));
     float ao = clamp((0.86 + 0.14 * N.y - 0.14 * rockWeight * (1.0 - midVar)) * urbanAO, 0.42, 1.0);
-    float grassMask = ((wGrass + wDirt * 0.7) > 0.5 && rockWeight < 0.5 && volcMask < 0.25) ? 1.0 : 0.0;
+    float grassMask = ((wGrass + wDirt * 0.7) > 0.5 && rockWeight < 0.5 && volcMask < 0.25 && desertMask < 0.25) ? 1.0 : 0.0;
 
     ivec2 dstCoord = ivec2(job.physSlotX * 256u + lx, job.physSlotY * 256u + ly);
     imageStore(uOutRvtAlbedo, dstCoord, vec4(clamp(baseAlb, 0.0, 1.0), ao));

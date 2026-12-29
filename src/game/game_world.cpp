@@ -48,7 +48,7 @@ struct WeaponSpec {
     bool fullAuto;
 };
 
-constexpr WeaponSpec kWeapons[5] = {
+constexpr WeaponSpec kWeapons[6] = {
     // 0: Pistol
     {"9mm Pistol", 15, 0.21f, 34.0f, 1, 0.009f, 0.0025f, 0.026f, 1.20f, 130.0f, false},
     // 1: Assault Rifle
@@ -58,7 +58,9 @@ constexpr WeaponSpec kWeapons[5] = {
     // 3: Rocket Launcher
     {"AT-4 Rocket Launcher", 1, 1.05f, 220.0f, 1, 0.005f, 0.0015f, 0.140f, 1.45f, 380.0f, false},
     // 4: Sci-Fi Pulse Laser Gun (pinpoint instant cyan-plasma beam!)
-    {"Pulse Laser Gun", 50, 0.11f, 52.0f, 1, 0.002f, 0.0005f, 0.008f, 1.35f, 240.0f, true}
+    {"Pulse Laser Gun", 50, 0.11f, 52.0f, 1, 0.002f, 0.0005f, 0.008f, 1.35f, 240.0f, true},
+    // 5: Ancient Haunted Pyramid Flamethrower (roaring stream of incandescent fire!)
+    {"Ancient Flamethrower", 150, 0.045f, 16.0f, 1, 0.045f, 0.024f, 0.004f, 2.00f, 24.0f, true}
 };
 
 struct VehicleProfile {
@@ -219,6 +221,7 @@ struct WorldAuxState {
     std::string kaijuEggPrompt;
     std::string pirateChestPrompt;
     std::string volcanoGemPrompt;
+    std::string pyramidPrompt;
     float camShake = 0.0f;
     std::vector<ExplosionLight> explosionLights;
 
@@ -243,6 +246,7 @@ struct WorldAuxState {
         kaijuEggPrompt.clear();
         pirateChestPrompt.clear();
         volcanoGemPrompt.clear();
+        pyramidPrompt.clear();
         camShake = 0.0f;
         explosionLights.clear();
     }
@@ -741,11 +745,16 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
     m_magAmmo[2] = kWeapons[2].magSize;
     m_magAmmo[3] = kWeapons[3].magSize;
     m_magAmmo[4] = kWeapons[4].magSize;
+    m_magAmmo[5] = kWeapons[5].magSize;
     m_reserveAmmo[0] = 120;
     m_reserveAmmo[1] = 240;
     m_reserveAmmo[2] = 48;
     m_reserveAmmo[3] = 24;
     m_reserveAmmo[4] = 500;
+    m_reserveAmmo[5] = 450;
+    m_hasFlamethrower = false;
+    m_flamethrowerAudioCooldown = 0.0f;
+    m_flamethrowerLightTimer = 0.0f;
     m_laserBeams.clear();
     m_fireTimer = 0.0f;
     m_reloadTimer = 0.0f;
@@ -960,6 +969,17 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
         m_lavaBoss.gemActive = true;
         m_lavaBoss.gemTaken  = false;
         m_lavaBoss.gemPos    = m_city->volcano().gemPos;
+    }
+
+    // Initialize Western Desert Island Haunted Pyramid, 4 Hidden World Gems, Magical Mummy & Flamethrower!
+    m_pyramid = DesertPyramidState{};
+    if (m_city && m_city->desertPyramid().valid) {
+        const auto& dp = m_city->desertPyramid();
+        for (int gi = 0; gi < 4; ++gi) {
+            m_pyramid.gemCollected[gi] = false;
+            m_pyramid.gemPos[gi]       = dp.gemPositions[gi];
+            m_pyramid.gemName[gi]      = dp.gemNames[gi];
+        }
     }
 
     // Initialize camera facing skyline behind player
@@ -3368,6 +3388,7 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
     updateWildDragons(dt);
     updateVolcanoAndEruptions(dt);
     updateVolcanoGemAndLavaMonster(dt, (casinoSessionActive || m_debugFlyMode || gfx.debugMenuOpen) ? InputState{} : input);
+    updateDesertPyramidAndMummy(dt, (casinoSessionActive || m_debugFlyMode || gfx.debugMenuOpen) ? InputState{} : input);
     updatePoliceSystem(dt);
     rebuildDynamicSpatialGrids();
     if (!casinoSessionActive && m_casinoActiveGame == 0 && m_activeRideType < 0) {
@@ -3730,6 +3751,8 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
             m_hud.interactPrompt = g_aux.pirateChestPrompt;
         } else if (!g_aux.volcanoGemPrompt.empty()) {
             m_hud.interactPrompt = g_aux.volcanoGemPrompt;
+        } else if (!g_aux.pyramidPrompt.empty()) {
+            m_hud.interactPrompt = g_aux.pyramidPrompt;
         } else if (m_activeVehicleIdx < 0 && !g_aux.storeInteractPrompt.empty()) {
             m_hud.interactPrompt = g_aux.storeInteractPrompt;
         } else if (!g_aux.miniGameInteractPrompt.empty()) {
@@ -4936,6 +4959,17 @@ void GameWorld::updatePlayerOnFoot(float dt, const InputState& input) {
     if (m_city) {
         m_city->resolveCircleCollision(pxz, 0.48f, m_playerPos.y, 1.8f);
         resolveAutomaticDoorCollision(pxz, 0.48f, m_playerPos.y);
+        // Solid sealed Haunted Pyramid stone door barrier while locked!
+        if (m_city->desertPyramid().valid && m_pyramid.doorOpenProgress < 0.72f) {
+            const auto& dp = m_city->desertPyramid();
+            if (m_playerPos.y >= dp.floorY - 1.0f && m_playerPos.y <= dp.floorY + dp.doorHeight &&
+                std::abs(pxz.y - dp.doorPos.z) < dp.doorHalfW + 0.55f) {
+                const float doorX = dp.doorPos.x;
+                if (pxz.x < doorX + 0.85f && pxz.x > doorX - 2.4f) {
+                    pxz.x = doorX + 0.85f;
+                }
+            }
+        }
     }
 
     // Soft separation from vehicles on foot
@@ -8295,6 +8329,10 @@ bool GameWorld::isCityAttackActive() const {
     for (const auto& ml : m_lavaBoss.minis) {
         if (ml.alive) return true;
     }
+    if (m_pyramid.mummy.active && !m_pyramid.mummy.defeated && m_pyramid.mummy.phase != 3) return true;
+    for (const auto& sk : m_pyramid.skeletons) {
+        if (sk.alive) return true;
+    }
     return false;
 }
 
@@ -8369,6 +8407,30 @@ bool GameWorld::getPoliceDefenseTarget(const Vec3& fromPos, bool preferWaterTarg
         outMovePos = ml.pos;
         outAimPos = ml.pos + Vec3{0.0f, 1.15f * ml.scale, 0.0f};
         outTargetKind = 5;
+        outStandOffDist = 18.0f;
+        return true;
+    }
+    // Priority 5: Magical Pharaoh Mummy & Summoned Undead Skeletons
+    if (m_pyramid.mummy.active && !m_pyramid.mummy.defeated && m_pyramid.mummy.phase != 3) {
+        outMovePos = m_pyramid.mummy.pos;
+        outAimPos = m_pyramid.mummy.pos + Vec3{0.0f, 1.15f * m_pyramid.mummy.scale, 0.0f};
+        outTargetKind = 6;
+        outStandOffDist = clampf(22.0f + m_pyramid.mummy.scale * 2.4f, 22.0f, 56.0f);
+        return true;
+    }
+    int bestSkel = -1;
+    float bestSkelD2 = 1e30f;
+    for (int i = 0; i < static_cast<int>(m_pyramid.skeletons.size()); ++i) {
+        const auto& sk = m_pyramid.skeletons[static_cast<size_t>(i)];
+        if (!sk.alive) continue;
+        float d2 = distanceSqXZ(fromPos, sk.pos);
+        if (d2 < bestSkelD2) { bestSkelD2 = d2; bestSkel = i; }
+    }
+    if (bestSkel >= 0) {
+        const auto& sk = m_pyramid.skeletons[static_cast<size_t>(bestSkel)];
+        outMovePos = sk.pos;
+        outAimPos = sk.pos + Vec3{0.0f, 1.25f * sk.scale, 0.0f};
+        outTargetKind = 7;
         outStandOffDist = 18.0f;
         return true;
     }
@@ -11389,6 +11451,8 @@ void GameWorld::updatePoliceSystem(float dt) {
 void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
     if (m_fireTimer > 0.0f) m_fireTimer = std::max(0.0f, m_fireTimer - dt);
     if (m_muzzleFlashTimer > 0.0f) m_muzzleFlashTimer = std::max(0.0f, m_muzzleFlashTimer - dt);
+    if (m_flamethrowerAudioCooldown > 0.0f) m_flamethrowerAudioCooldown = std::max(0.0f, m_flamethrowerAudioCooldown - dt);
+    if (m_flamethrowerLightTimer > 0.0f) m_flamethrowerLightTimer = std::max(0.0f, m_flamethrowerLightTimer - dt);
     m_recoilPitch = lerpf(m_recoilPitch, 0.0f, clampf(dt * 11.0f, 0.0f, 1.0f));
 
     auto selectWeapon = [&](WeaponType wt) {
@@ -11406,9 +11470,18 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
         if (input.wasPressed('3')) selectWeapon(WeaponType::Shotgun);
         if (input.wasPressed('4')) selectWeapon(WeaponType::RocketLauncher);
         if (input.wasPressed('5')) selectWeapon(WeaponType::LaserGun);
+        if (input.wasPressed('6')) {
+            if (m_hasFlamethrower) {
+                selectWeapon(WeaponType::Flamethrower);
+            } else {
+                m_hud.statusBanner = "FLAMETHROWER LOCKED INSIDE THE HAUNTED PYRAMID (WESTERN DESERT ISLAND)!";
+                m_bannerTimer = 3.2f;
+            }
+        }
         if (std::abs(input.mouseWheel()) > 0.1f) {
+            const int numSlots = m_hasFlamethrower ? 6 : 5;
             int idx = static_cast<int>(m_weapon);
-            idx = (idx + (input.mouseWheel() > 0.0f ? 4 : 1)) % 5;
+            idx = (idx + (input.mouseWheel() > 0.0f ? (numSlots - 1) : 1)) % numSlots;
             selectWeapon(static_cast<WeaponType>(idx));
         }
     }
@@ -11753,14 +11826,68 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
                     hitNormal = -stepDir;
                 }
             }
+            bool hitMummyWeak = false;
+            {
+                float mumT = 0.0f;
+                bool mWeak = false;
+                if (rayHitMummy(proj.prevPos, stepDir, bestT, mumT, mWeak)) {
+                    bestT = mumT;
+                    hitKind = 13;
+                    hitMummyWeak = mWeak;
+                    hitNormal = -stepDir;
+                }
+            }
+            for (int ski = 0; ski < static_cast<int>(m_pyramid.skeletons.size()); ++ski) {
+                const auto& sk = m_pyramid.skeletons[static_cast<size_t>(ski)];
+                if (!sk.alive) continue;
+                float skt = 0.0f;
+                if (rayCylinderHit(proj.prevPos, stepDir, sk.pos, 0.68f * sk.scale, 1.92f * sk.scale, bestT, skt)) {
+                    bestT = skt;
+                    hitKind = 14;
+                    hitIdx = ski;
+                    hitNormal = -stepDir;
+                }
+            }
+
+            if (hitKind == 13) {
+                Vec3 hitPos = proj.prevPos + stepDir * bestT;
+                if (proj.fromPlayer) {
+                    const float critMul = hitMummyWeak ? 1.5f : 1.0f;
+                    const float mDmg = (proj.kind == 7)
+                        ? (proj.damage * 1.45f)
+                        : (((proj.kind >= 1 && proj.kind <= 6) ? std::max(proj.damage * 2.2f, 360.0f) : std::max(proj.damage * 1.8f, 44.0f)) * critMul);
+                    damageMummy(mDmg, hitPos, true);
+                    if (proj.kind >= 1 && proj.kind <= 6) spawnExplosion(hitPos, 1.15f, true);
+                } else {
+                    damageMummy(4.5f, hitPos, false);
+                }
+                m_projectiles[i] = m_projectiles.back();
+                m_projectiles.pop_back();
+                continue;
+            }
+            if (hitKind == 14 && hitIdx >= 0 && hitIdx < static_cast<int>(m_pyramid.skeletons.size())) {
+                Vec3 hitPos = proj.prevPos + stepDir * bestT;
+                if (proj.fromPlayer) {
+                    const float sDmg = (proj.kind == 7) ? (proj.damage * 1.65f)
+                                     : ((proj.kind >= 1 && proj.kind <= 6) ? std::max(proj.damage * 1.8f, 150.0f) : proj.damage * 1.25f);
+                    damageSkeleton(hitIdx, sDmg, hitPos, true);
+                    if (proj.kind >= 1 && proj.kind <= 6) spawnExplosion(hitPos, 0.95f, true);
+                } else {
+                    damageSkeleton(hitIdx, 3.5f, hitPos, false);
+                }
+                m_projectiles[i] = m_projectiles.back();
+                m_projectiles.pop_back();
+                continue;
+            }
 
             if (hitKind == 11) {
                 Vec3 hitPos = proj.prevPos + stepDir * bestT;
                 if (proj.fromPlayer) {
+                    const bool isExpl = (proj.kind >= 1 && proj.kind <= 6);
                     const float critMul = hitLavaWeak ? 1.6f : 1.0f;
-                    const float lDmg = ((proj.kind >= 1) ? std::max(proj.damage * 2.4f, 460.0f) : std::max(proj.damage * 2.2f, 55.0f)) * critMul;
+                    const float lDmg = (isExpl ? std::max(proj.damage * 2.4f, 460.0f) : ((proj.kind == 7) ? proj.damage * 1.4f : std::max(proj.damage * 2.2f, 55.0f))) * critMul;
                     damageLavaMonster(lDmg, hitPos, true);
-                    if (proj.kind >= 1) spawnExplosion(hitPos, 1.25f, true);
+                    if (isExpl) spawnExplosion(hitPos, 1.25f, true);
                 } else {
                     damageLavaMonster(5.0f, hitPos, false);
                 }
@@ -11771,8 +11898,9 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
             if (hitKind == 12 && hitIdx >= 0 && hitIdx < static_cast<int>(m_lavaBoss.minis.size())) {
                 Vec3 hitPos = proj.prevPos + stepDir * bestT;
                 if (proj.fromPlayer) {
-                    damageMiniLavaMonster(hitIdx, (proj.kind >= 1) ? std::max(proj.damage * 2.0f, 180.0f) : proj.damage * 1.25f, hitPos, true);
-                    if (proj.kind >= 1) spawnExplosion(hitPos, 1.05f, true);
+                    const bool isExpl = (proj.kind >= 1 && proj.kind <= 6);
+                    damageMiniLavaMonster(hitIdx, isExpl ? std::max(proj.damage * 2.0f, 180.0f) : proj.damage * 1.25f, hitPos, true);
+                    if (isExpl) spawnExplosion(hitPos, 1.05f, true);
                 } else {
                     damageMiniLavaMonster(hitIdx, 3.5f, hitPos, false);
                 }
@@ -11784,19 +11912,20 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
 
         if (hitKind != 0) {
             Vec3 hitPos = proj.prevPos + stepDir * bestT;
+            const bool isExpl = (proj.kind >= 1 && proj.kind <= 6);
             if (hitKind == 10 && hitIdx >= 0 && hitIdx < static_cast<int>(m_wildDragons.size())) {
-                const float dDmg = (proj.kind >= 1) ? std::max(proj.damage * 2.2f, 380.0f) : std::max(proj.damage * 1.9f, 48.0f);
+                const float dDmg = isExpl ? std::max(proj.damage * 2.2f, 380.0f) : ((proj.kind == 7) ? proj.damage * 1.3f : std::max(proj.damage * 1.9f, 48.0f));
                 damageWildDragon(hitIdx, dDmg, hitPos, true);
-                if (proj.kind >= 1) spawnExplosion(hitPos, 1.20f, true);
+                if (isExpl) spawnExplosion(hitPos, 1.20f, true);
                 m_projectiles[i] = m_projectiles.back();
                 m_projectiles.pop_back();
                 continue;
             }
             if (hitKind == 9) {
                 if (proj.fromPlayer) {
-                    const float sDmg = (proj.kind >= 1) ? std::max(proj.damage * 2.2f, 420.0f) : std::max(proj.damage * 1.8f, 45.0f);
+                    const float sDmg = isExpl ? std::max(proj.damage * 2.2f, 420.0f) : ((proj.kind == 7) ? proj.damage * 1.4f : std::max(proj.damage * 1.8f, 45.0f));
                     damageGhostShip(sDmg, hitPos, true);
-                    if (proj.kind >= 1) spawnExplosion(hitPos, (proj.kind == 4) ? 1.45f : 1.10f, true);
+                    if (isExpl) spawnExplosion(hitPos, (proj.kind == 4) ? 1.45f : 1.10f, true);
                 } else {
                     damageGhostShip(4.0f, hitPos, false);
                 }
@@ -11806,8 +11935,8 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
             }
             if (hitKind == 8 && hitIdx >= 0 && hitIdx < static_cast<int>(m_ghostRaid.pirates.size())) {
                 if (proj.fromPlayer) {
-                    damageGhostPirate(hitIdx, proj.damage * 1.15f, hitPos, true);
-                    if (proj.kind >= 1) spawnExplosion(hitPos, 1.05f, true);
+                    damageGhostPirate(hitIdx, proj.damage * 1.25f, hitPos, true);
+                    if (isExpl) spawnExplosion(hitPos, 1.05f, true);
                 } else {
                     damageGhostPirate(hitIdx, 3.5f, hitPos, false);
                 }
@@ -11818,11 +11947,11 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
             if (hitKind == 7) {
                 if (proj.fromPlayer) {
                     const float critMul = hitKaijuWeakspot ? 1.75f : 1.0f;
-                    const float baseDmg = (proj.kind >= 1)
+                    const float baseDmg = isExpl
                         ? std::max(proj.damage * 2.4f, 480.0f)
-                        : std::max(proj.damage * 2.2f, 55.0f);
+                        : ((proj.kind == 7) ? proj.damage * 1.4f : std::max(proj.damage * 2.2f, 55.0f));
                     damageKaiju(baseDmg * critMul, hitPos, true);
-                    if (proj.kind >= 1) {
+                    if (isExpl) {
                         spawnExplosion(hitPos, (proj.kind == 4) ? 1.55f : 1.15f, true);
                     } else {
                         for (int sp = 0; sp < 6; ++sp) {
@@ -11921,7 +12050,7 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
                 m_projectiles.pop_back();
                 continue;
             }
-            if (proj.kind >= 1) {
+            if (isExpl) {
                 // Explosive RPG rocket (1), 120mm tank shell (2), jet AGM missile (3), 500lb heli bomb (4), Dragon Fireball (5), or Water Dragon Lightning Bolt (6)!
                 float blastScale = (proj.kind == 1) ? 1.30f : ((proj.kind == 2) ? 1.48f : ((proj.kind == 3) ? 1.45f : ((proj.kind == 5 || proj.kind == 6) ? 1.70f : 1.72f)));
                 spawnExplosion(hitPos + hitNormal * 0.35f, blastScale, proj.fromPlayer);
@@ -12175,6 +12304,40 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
                     0.38f, 0.45f, 0.0f
                 );
             }
+        } else if (proj.kind == 7) {
+            // Roaring Flamethrower Incandescent Flame Jet + Scorching Ember & Smoke Billow!
+            const float age = clampf(1.0f - (proj.life / 0.56f), 0.0f, 1.0f);
+            const Vec4 fCol = (age < 0.35f)
+                ? Vec4{14.0f, 9.8f, 2.2f, 0.95f}
+                : ((age < 0.72f) ? Vec4{12.5f, 4.4f, 0.55f, 0.88f} : Vec4{6.5f, 1.6f, 0.25f, 0.65f});
+            spawnParticle(
+                proj.pos,
+                proj.vel * 0.14f + Vec3{randRange(-1.4f, 1.4f), randRange(0.8f, 3.2f), randRange(-1.4f, 1.4f)},
+                fCol,
+                lerpf(0.42f, 1.85f, age),
+                lerpf(0.16f, 0.32f, age),
+                1.0f
+            );
+            if (age > 0.55f && rand01() < 0.45f) {
+                spawnParticle(
+                    proj.pos + Vec3{0.0f, 0.45f, 0.0f},
+                    Vec3{randRange(-1.2f, 1.2f), randRange(1.8f, 4.2f), randRange(-1.2f, 1.2f)},
+                    Vec4{0.18f, 0.16f, 0.15f, 0.46f},
+                    randRange(0.95f, 1.85f),
+                    0.55f,
+                    0.0f
+                );
+            }
+        } else if (proj.kind == 8) {
+            // Magical Mummy Cursed Violet-Gold Arcane Bolt!
+            spawnParticle(
+                proj.pos,
+                Vec3{randRange(-1.5f, 1.5f), randRange(-0.8f, 1.8f), randRange(-1.5f, 1.5f)},
+                (rand01() < 0.65f) ? Vec4{8.8f, 2.4f, 12.5f, 0.96f} : Vec4{11.0f, 8.6f, 1.8f, 0.96f},
+                randRange(0.55f, 1.10f),
+                0.22f,
+                1.0f
+            );
         } else if (proj.kind >= 1) {
             // Rocket / Tank Shell / Jet Missile glowing motor flame + billowing smoke contrail!
             spawnParticle(
@@ -12213,8 +12376,56 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
 // GameWorld::fireWeapon
 // ============================================================================
 void GameWorld::fireWeapon(bool fromPlayer, const Vec3& origin, const Vec3& dir, WeaponType type, bool fromPolice) {
-    const int wIdx = std::clamp(static_cast<int>(type), 0, 4);
+    const int wIdx = std::clamp(static_cast<int>(type), 0, 5);
     const WeaponSpec& spec = kWeapons[wIdx];
+
+    if (type == WeaponType::Flamethrower) {
+        if (fromPlayer) {
+            m_flamethrowerLightTimer = 0.14f;
+            if (m_audio && m_flamethrowerAudioCooldown <= 0.0f) {
+                m_audio->playFireball(origin + dir * 2.0f);
+                m_flamethrowerAudioCooldown = 0.18f;
+            }
+        }
+        Vec3 upRef = (std::abs(dir.y) < 0.95f) ? Vec3{0.0f, 1.0f, 0.0f} : Vec3{1.0f, 0.0f, 0.0f};
+        Vec3 rightB = normalize(cross(dir, upRef));
+        Vec3 upB = cross(rightB, dir);
+        // Immediate bright nozzle pilot ignition burst!
+        for (int f = 0; f < 3; ++f) {
+            spawnParticle(
+                origin + dir * randRange(0.25f, 0.75f),
+                dir * randRange(12.0f, 22.0f) + rightB * randRange(-1.4f, 1.4f) + upB * randRange(-0.8f, 1.6f),
+                {14.0f, 9.2f, 1.8f, 0.96f},
+                randRange(0.38f, 0.75f),
+                0.15f,
+                1.0f
+            );
+        }
+        // Emit 2 overlapping short-range billowing flame stream projectiles!
+        for (int k = 0; k < 2; ++k) {
+            const float sx = randRange(-0.075f, 0.075f);
+            const float sy = randRange(-0.055f, 0.075f);
+            const Vec3 shotDir = normalize(dir + rightB * sx + upB * sy);
+            Projectile fl{};
+            fl.pos         = origin + shotDir * 0.45f;
+            fl.prevPos     = fl.pos;
+            fl.vel         = shotDir * randRange(36.0f, 44.0f);
+            fl.life        = 0.56f; // ~22-24m fiery reach!
+            fl.damage      = spec.damage;
+            fl.blastRadius = 0.0f;
+            fl.yaw         = std::atan2(shotDir.x, shotDir.z);
+            fl.pitch       = -std::asin(clampf(shotDir.y, -0.95f, 0.95f));
+            fl.kind        = 7; // Flamethrower Flame Stream!
+            fl.fromPlayer  = fromPlayer;
+            fl.fromPolice  = false;
+            m_projectiles.push_back(fl);
+        }
+        // Ignite nearby buildings/props along close flame cone!
+        if (fromPlayer) {
+            damageEnvironmentAt(origin + dir * 7.5f, 3.2f, 9.0f, true);
+        }
+        return;
+    }
 
     if (m_audio) {
         if (fromPlayer || distance(origin, m_playerPos) < 120.0f) {
@@ -12360,6 +12571,26 @@ void GameWorld::fireWeapon(bool fromPlayer, const Vec3& origin, const Vec3& dir,
                     hitIdx = mi;
                 }
             }
+            {
+                float mumT = 0.0f;
+                bool mWeak = false;
+                if (rayHitMummy(origin, dir, bestT, mumT, mWeak)) {
+                    bestT = mumT;
+                    hitNormal = normalize(-dir);
+                    hitKind = 11;
+                }
+            }
+            for (int ski = 0; ski < static_cast<int>(m_pyramid.skeletons.size()); ++ski) {
+                const auto& sk = m_pyramid.skeletons[static_cast<size_t>(ski)];
+                if (!sk.alive) continue;
+                float skt = 0.0f;
+                if (rayCylinderHit(origin, dir, sk.pos, 0.72f * sk.scale, 1.95f * sk.scale, bestT, skt)) {
+                    bestT = skt;
+                    hitNormal = normalize(-dir);
+                    hitKind = 12;
+                    hitIdx = ski;
+                }
+            }
         }
 
         const Vec3 hitPos = origin + dir * bestT;
@@ -12378,6 +12609,10 @@ void GameWorld::fireWeapon(bool fromPlayer, const Vec3& origin, const Vec3& dir,
             damageLavaMonster(spec.damage * 3.2f, hitPos, true);
         } else if (hitKind == 10 && hitIdx >= 0 && hitIdx < static_cast<int>(m_lavaBoss.minis.size())) {
             damageMiniLavaMonster(hitIdx, spec.damage * 1.6f, hitPos, true);
+        } else if (hitKind == 11) {
+            damageMummy(spec.damage * 2.4f, hitPos, true);
+        } else if (hitKind == 12 && hitIdx >= 0 && hitIdx < static_cast<int>(m_pyramid.skeletons.size())) {
+            damageSkeleton(hitIdx, spec.damage * 1.5f, hitPos, true);
         } else if (hitKind == 2 && hitIdx >= 0 && hitIdx < static_cast<int>(m_vehicles.size())) {
             Vehicle& v = m_vehicles[static_cast<size_t>(hitIdx)];
             v.health -= spec.damage * 1.15f;
@@ -13451,6 +13686,26 @@ void GameWorld::spawnExplosion(const Vec3& pos, float scale, bool fromPlayer) {
             if (dM < 13.0f * scale) {
                 const float falloff = clampf(1.0f - dM / (13.0f * scale), 0.25f, 1.0f);
                 damageMiniLavaMonster(mi, 190.0f * scale * falloff, ml.pos + Vec3{0.0f, 1.2f, 0.0f}, true);
+            }
+        }
+    }
+    // Splash damage against the Growing Magical Mummy & Undead Skeletons!
+    if (fromPlayer && m_pyramid.mummy.active && !m_pyramid.mummy.defeated && m_pyramid.mummy.phase != 3) {
+        const float ms = m_pyramid.mummy.scale;
+        const float dM = distanceXZ(pos, m_pyramid.mummy.pos);
+        if (dM < (10.0f + ms * 1.6f) * clampf(scale, 0.8f, 1.8f) &&
+            pos.y >= m_pyramid.mummy.pos.y - 4.0f && pos.y <= m_pyramid.mummy.pos.y + ms * 2.4f + 6.0f) {
+            damageMummy(280.0f * scale, pos, true);
+        }
+    }
+    if (fromPlayer && !m_pyramid.skeletons.empty()) {
+        for (int ski = 0; ski < static_cast<int>(m_pyramid.skeletons.size()); ++ski) {
+            const auto& sk = m_pyramid.skeletons[static_cast<size_t>(ski)];
+            if (!sk.alive) continue;
+            const float dS = distance(sk.pos, pos);
+            if (dS < 12.0f * scale) {
+                const float falloff = clampf(1.0f - dS / (12.0f * scale), 0.25f, 1.0f);
+                damageSkeleton(ski, 175.0f * scale * falloff, sk.pos + Vec3{0.0f, 1.1f, 0.0f}, true);
             }
         }
     }
@@ -15856,6 +16111,601 @@ void GameWorld::updateVolcanoGemAndLavaMonster(float dt, const InputState& input
 }
 
 // ============================================================================
+// Western Desert Island Haunted Pyramid, 4-Gem Compass Hunt, Growing Water-Flying
+// Magical Pharaoh Mummy, Summoned Undead Skeletons & Inner-Sanctum Flamethrower!
+// ============================================================================
+static const Vec4 kPyramidGemColors[4] = {
+    {1.00f, 0.18f, 0.28f, 1.0f}, // 0: Ruby of Central Park
+    {0.14f, 0.98f, 0.44f, 1.0f}, // 1: Emerald of Whispering Pines
+    {0.18f, 0.64f, 1.00f, 1.0f}, // 2: Sapphire of Coral Coast
+    {0.82f, 0.26f, 1.00f, 1.0f}  // 3: Amethyst of the Graveyard
+};
+
+void GameWorld::triggerPyramidDemo(const std::string& mode) {
+    if (!m_city || !m_city->desertPyramid().valid) return;
+    const auto& dp = m_city->desertPyramid();
+    if (mode == "island") {
+        m_pyramid.questActive = true;
+        m_pyramid.doorUnlocked = false;
+        m_pyramid.doorOpenProgress = 0.0f;
+        m_pyramid.prevDoorOpenProgress = 0.0f;
+        m_playerPos = dp.doorPos + Vec3{14.0f, 0.0f, 0.0f};
+        m_playerPos.y = std::max(dp.floorY, m_city->getGroundHeight(m_playerPos.x, m_playerPos.z));
+        m_playerPrevPos = m_playerPos;
+        m_playerYaw = -HALF_PI;
+        m_playerPrevYaw = m_playerYaw;
+        m_hud.statusBanner = "HAUNTED PYRAMID SEALED! FOLLOW THE COMPASS TO FIND THE 4 ANCIENT GEMS!";
+        m_bannerTimer = 6.0f;
+    } else if (mode == "mummy") {
+        m_pyramid.questActive = true;
+        for (int gi = 0; gi < 4; ++gi) m_pyramid.gemCollected[gi] = true;
+        m_pyramid.doorUnlocked = true;
+        m_pyramid.doorOpenProgress = 1.0f;
+        m_pyramid.prevDoorOpenProgress = 1.0f;
+        m_hasFlamethrower = true;
+        m_weapon = WeaponType::Flamethrower;
+        m_magAmmo[5] = kWeapons[5].magSize;
+        m_reserveAmmo[5] = 450;
+        m_playerPos = dp.doorPos + Vec3{26.0f, 0.0f, 6.0f};
+        m_playerPos.y = std::max(0.5f, m_city->getGroundHeight(m_playerPos.x, m_playerPos.z));
+        m_playerPrevPos = m_playerPos;
+        m_playerYaw = -HALF_PI;
+        m_playerPrevYaw = m_playerYaw;
+        awakenMagicalMummy(true);
+    }
+}
+
+void GameWorld::awakenMagicalMummy(bool demoGrown) {
+    if (!m_city || !m_city->desertPyramid().valid) return;
+    if (m_pyramid.mummy.active && !m_pyramid.mummy.defeated) return;
+    const auto& dp = m_city->desertPyramid();
+
+    auto& m = m_pyramid.mummy;
+    m = MummyBossState{};
+    m.active = true;
+    m.defeated = false;
+    m.phase = demoGrown ? 2 : 1;
+    m.pos = dp.doorPos + Vec3{demoGrown ? 10.5f : 3.2f, 0.0f, 0.0f};
+    m.pos.y = std::max(dp.floorY, m_city->getGroundHeight(m.pos.x, m.pos.z));
+    m.prevPos = m.pos;
+    m.yaw = HALF_PI;
+    m.prevYaw = m.yaw;
+    m.scale = demoGrown ? 4.4f : 1.35f;
+    m.prevScale = m.scale;
+    m.targetScale = m.scale;
+    m.health = demoGrown ? 4650.0f : m.maxHealth;
+    m.magicCooldown = 2.4f;
+    m.skeletonSpawnTimer = 3.5f;
+    m.wanderTarget = m_playerPos;
+    m.wanderTimer = 4.0f;
+
+    g_aux.camShake = 1.65f;
+    m_hud.statusBanner = "THE HAUNTED PYRAMID UNLOCKS!! A MAGICAL PHARAOH MUMMY AWAKENS — IT GROWS EVERY TIME YOU HURT IT!";
+    m_bannerTimer = 7.5f;
+    if (m_audio) {
+        m_audio->playThunder(1.45f);
+        m_audio->playBuildingCollapse(dp.doorPos, true);
+    }
+    for (int k = 0; k < 28; ++k) {
+        spawnParticle(dp.doorPos + Vec3{randRange(-2.5f, 2.5f), randRange(0.4f, 4.4f), randRange(-2.5f, 2.5f)},
+                      {randRange(-6.0f, 6.0f), randRange(2.0f, 9.0f), randRange(-6.0f, 6.0f)},
+                      (k % 2 == 0) ? Vec4{8.8f, 2.6f, 12.0f, 0.96f} : Vec4{10.5f, 8.2f, 2.0f, 0.96f},
+                      randRange(0.55f, 1.45f), randRange(0.65f, 1.40f), 1.0f);
+    }
+    spawnPyramidSkeletons(m.pos + Vec3{4.0f, 0.0f, 0.0f}, demoGrown ? 5 : 3);
+}
+
+bool GameWorld::rayHitMummy(const Vec3& orig, const Vec3& dir, float maxDist, float& outT, bool& outWeakspot) const {
+    const auto& m = m_pyramid.mummy;
+    if (!m.active || m.defeated || m.phase == 3) return false;
+    const float sc = m.scale;
+    const Vec3 centers[3] = {
+        m.pos + Vec3{0.0f, 1.68f * sc, 0.0f},
+        m.pos + Vec3{0.0f, 1.18f * sc, 0.0f},
+        m.pos + Vec3{0.0f, 0.52f * sc, 0.0f},
+    };
+    const float radii[3] = {0.36f * sc, 0.58f * sc, 0.48f * sc};
+    bool hit = false;
+    float bestT = maxDist;
+    bool bestWeak = false;
+    for (int i = 0; i < 3; ++i) {
+        float t = 0.0f;
+        if (raySphereHit(orig, dir, centers[i], radii[i], bestT, t)) {
+            bestT = t;
+            bestWeak = (i == 0);
+            hit = true;
+        }
+    }
+    if (hit) {
+        outT = bestT;
+        outWeakspot = bestWeak;
+    }
+    return hit;
+}
+
+void GameWorld::spawnPyramidSkeletons(const Vec3& spawnOrigin, int count) {
+    if (!m_city) return;
+    int aliveCnt = 0;
+    for (const auto& sk : m_pyramid.skeletons) {
+        if (sk.alive) ++aliveCnt;
+    }
+    for (int s = 0; s < count && aliveCnt < 14; ++s) {
+        const float ang = randRange(0.0f, TWO_PI);
+        const float rad = randRange(4.5f, 12.5f);
+        Vec2 sxz{spawnOrigin.x + std::cos(ang) * rad, spawnOrigin.z + std::sin(ang) * rad};
+        if (m_city->isWater(sxz.x, sxz.y)) continue;
+        float sy = std::max(0.25f, m_city->getGroundHeight(sxz.x, sxz.y));
+        m_city->resolveCircleCollision(sxz, 0.55f, sy, 1.85f);
+
+        PyramidSkeleton sk{};
+        sk.id = g_aux.nextEntityId++;
+        sk.pos = {sxz.x, std::max(0.25f, m_city->getGroundHeight(sxz.x, sxz.y)), sxz.y};
+        sk.prevPos = sk.pos;
+        sk.yaw = yawFromDirXZ(m_playerPos.x - sk.pos.x, m_playerPos.z - sk.pos.z);
+        sk.prevYaw = sk.yaw;
+        sk.scale = randRange(0.96f, 1.12f);
+        sk.health = 75.0f;
+        sk.attackCooldown = randRange(0.6f, 1.3f);
+        sk.alive = true;
+
+        bool reused = false;
+        for (auto& existing : m_pyramid.skeletons) {
+            if (!existing.alive) {
+                existing = sk;
+                reused = true;
+                break;
+            }
+        }
+        if (!reused) m_pyramid.skeletons.push_back(sk);
+        ++aliveCnt;
+
+        for (int k = 0; k < 10; ++k) {
+            spawnParticle(sk.pos + Vec3{randRange(-0.6f, 0.6f), randRange(0.1f, 1.6f), randRange(-0.6f, 0.6f)},
+                          {randRange(-2.5f, 2.5f), randRange(1.5f, 5.5f), randRange(-2.5f, 2.5f)},
+                          (k & 1) ? Vec4{7.8f, 2.2f, 11.5f, 0.96f} : Vec4{0.84f, 0.72f, 0.42f, 0.92f},
+                          randRange(0.24f, 0.55f), randRange(0.45f, 0.95f), (k & 1) ? 1.0f : 0.0f);
+        }
+    }
+}
+
+void GameWorld::damageMummy(float dmg, const Vec3& hitPos, bool fromPlayer) {
+    auto& m = m_pyramid.mummy;
+    if (!m.active || m.defeated || m.phase == 3) return;
+    const float prevFlash = m.damageFlash;
+    m.health = std::max(0.0f, m.health - dmg);
+    m.damageFlash = fromPlayer ? 1.0f : std::max(m.damageFlash, 0.22f);
+
+    // Core Mechanic: EVERY TIME YOU HURT THE MAGICAL MUMMY, IT GROWS LARGER!!
+    if (m.health > 0.0f) {
+        ++m.hitCount;
+        const float growStep = fromPlayer
+            ? clampf(0.18f + dmg * 0.0022f, 0.16f, 0.85f)
+            : 0.025f;
+        m.targetScale = std::min(16.0f, m.targetScale + growStep);
+    }
+
+    if (fromPlayer) {
+        m_hud.hitMarkerTimer = 0.20f;
+        if (m_audio && prevFlash < 0.70f) m_audio->playImpact(0.90f, hitPos, true);
+    }
+    const int sparkCnt = fromPlayer ? 8 : 2;
+    for (int k = 0; k < sparkCnt; ++k) {
+        spawnParticle(hitPos, {randRange(-6.0f, 6.0f), randRange(2.0f, 9.0f), randRange(-6.0f, 6.0f)},
+                      (k < 3) ? Vec4{10.5f, 8.2f, 2.0f, 1.0f} : Vec4{8.4f, 2.2f, 12.2f, 1.0f},
+                      fromPlayer ? randRange(0.32f, 0.85f) : randRange(0.22f, 0.45f),
+                      fromPlayer ? randRange(0.32f, 0.68f) : 0.25f, 1.0f);
+    }
+
+    if (m.health <= 0.0f) {
+        m.phase = 3;
+        m.collapseProgress = 0.0f;
+        m_playerCash += 35000;
+        m_hud.score  += 18000;
+        g_aux.camShake = 1.9f;
+        m_hud.statusBanner = "MAGICAL PHARAOH MUMMY BANISHED!!  +$35,000 BOUNTY  +18,000 PTS!";
+        m_bannerTimer = 7.5f;
+        if (m_audio) {
+            m_audio->playThunder(1.45f);
+            m_audio->playBuildingCollapse(m.pos, true);
+        }
+        spawnExplosion(m.pos + Vec3{0.0f, m.scale * 1.1f, 0.0f}, clampf(1.2f + m.scale * 0.12f, 1.4f, 2.8f), false);
+        for (auto& sk : m_pyramid.skeletons) sk.alive = false;
+    }
+}
+
+void GameWorld::damageSkeleton(int idx, float dmg, const Vec3& hitPos, bool fromPlayer) {
+    if (idx < 0 || idx >= static_cast<int>(m_pyramid.skeletons.size())) return;
+    auto& sk = m_pyramid.skeletons[static_cast<size_t>(idx)];
+    if (!sk.alive) return;
+    sk.health -= dmg;
+    sk.damageFlash = fromPlayer ? 1.0f : std::max(sk.damageFlash, 0.25f);
+    if (fromPlayer) m_hud.hitMarkerTimer = 0.16f;
+    const int sp = fromPlayer ? 6 : 2;
+    for (int k = 0; k < sp; ++k) {
+        spawnParticle(hitPos, {randRange(-4.0f, 4.0f), randRange(1.5f, 6.0f), randRange(-4.0f, 4.0f)},
+                      (k & 1) ? Vec4{0.92f, 0.88f, 0.76f, 0.96f} : Vec4{8.0f, 2.2f, 11.5f, 0.96f},
+                      randRange(0.14f, 0.34f), randRange(0.28f, 0.58f), (k & 1) ? 0.0f : 1.0f);
+    }
+    if (sk.health <= 0.0f) {
+        sk.alive = false;
+        if (fromPlayer) {
+            m_playerCash += 200;
+            m_hud.score  += 250;
+            if (m_audio) m_audio->playWoodSmash(0.85f, hitPos, true);
+        }
+        for (int k = 0; k < 14; ++k) {
+            spawnParticle(sk.pos + Vec3{randRange(-0.4f, 0.4f), randRange(0.3f, 1.6f), randRange(-0.4f, 0.4f)},
+                          {randRange(-5.0f, 5.0f), randRange(2.5f, 8.0f), randRange(-5.0f, 5.0f)},
+                          (k < 8) ? Vec4{0.92f, 0.88f, 0.74f, 0.96f} : Vec4{8.2f, 2.2f, 12.0f, 0.96f},
+                          randRange(0.18f, 0.42f), randRange(0.40f, 0.85f), (k < 8) ? 0.0f : 1.0f);
+        }
+    }
+}
+
+void GameWorld::updateDesertPyramidAndMummy(float dt, const InputState& input) {
+    g_aux.pyramidPrompt.clear();
+    if (!m_city || !m_city->desertPyramid().valid) return;
+    const auto& dp = m_city->desertPyramid();
+
+    m_pyramid.prevGemSpinPhase = m_pyramid.gemSpinPhase;
+    m_pyramid.gemSpinPhase = wrapAngle(m_pyramid.gemSpinPhase + dt * 2.15f);
+    m_pyramid.prevDoorOpenProgress = m_pyramid.doorOpenProgress;
+    m_pyramid.prevFlamethrowerSpin = m_pyramid.flamethrowerSpin;
+    m_pyramid.flamethrowerSpin = wrapAngle(m_pyramid.flamethrowerSpin + dt * 1.45f);
+
+    if (m_pyramid.doorUnlocked && m_pyramid.doorOpenProgress < 1.0f) {
+        m_pyramid.doorOpenProgress = std::min(1.0f, m_pyramid.doorOpenProgress + dt * 0.65f);
+    }
+
+    int gemsFound = 0;
+    for (int gi = 0; gi < 4; ++gi) {
+        if (m_pyramid.gemCollected[gi]) ++gemsFound;
+    }
+
+    // 1. Sealed Haunted Pyramid Door Interaction -> Opt-In 4-Gem Relic Hunt Mini-Game!
+    const float distDoor = distance(m_playerPos, dp.doorPos);
+    if (!m_pyramid.doorUnlocked && distDoor < 6.8f) {
+        if (!m_pyramid.questActive) {
+            g_aux.pyramidPrompt = "PRESS [E] TO TRY OPENING THE HAUNTED PYRAMID DOOR";
+            if (input.wasPressed('E')) {
+                m_pyramid.questActive = true;
+                g_aux.camShake = 0.65f;
+                if (m_audio) m_audio->playImpact(1.10f, dp.doorPos, true);
+                for (int k = 0; k < 18; ++k) {
+                    spawnParticle(dp.doorPos + Vec3{0.6f, randRange(0.4f, 4.2f), randRange(-2.0f, 2.0f)},
+                                  {randRange(1.0f, 5.0f), randRange(0.5f, 3.5f), randRange(-3.0f, 3.0f)},
+                                  {8.2f, 2.4f, 11.8f, 0.92f}, randRange(0.28f, 0.72f), randRange(0.5f, 1.1f), 1.0f);
+                }
+                m_hud.statusBanner = "PYRAMID SEALED! GATHER THE 4 ANCIENT GEMS HIDDEN AROUND THE WORLD (FOLLOW THE COMPASS)!";
+                m_bannerTimer = 6.5f;
+            }
+        } else {
+            g_aux.pyramidPrompt = "HAUNTED PYRAMID SEALED (" + std::to_string(gemsFound) + "/4 GEMS FOUND) — FOLLOW THE COMPASS!";
+        }
+    }
+
+    // 2. 4 Hidden World Gems (Ambient Sparkles, Pickup Detection & Automatic Unlock on 4/4!)
+    int closestGemIdx = -1;
+    float closestGemDist = 1e30f;
+    for (int gi = 0; gi < 4; ++gi) {
+        if (m_pyramid.gemCollected[gi]) continue;
+        const Vec3& gp = m_pyramid.gemPos[gi];
+        const float dP = distance(m_playerPos, gp);
+        if (dP < closestGemDist) {
+            closestGemDist = dP;
+            closestGemIdx = gi;
+        }
+        if (distanceXZ(gp, m_camera.position) < 160.0f && rand01() < dt * (m_pyramid.questActive ? 7.0f : 3.0f)) {
+            const Vec4& gc = kPyramidGemColors[gi];
+            spawnParticle(gp + Vec3{randRange(-0.55f, 0.55f), randRange(0.6f, 2.2f), randRange(-0.55f, 0.55f)},
+                          {randRange(-0.35f, 0.35f), randRange(1.2f, 3.4f), randRange(-0.35f, 0.35f)},
+                          {gc.x * 9.5f, gc.y * 9.5f, gc.z * 9.5f, 0.96f},
+                          randRange(0.14f, 0.32f), randRange(0.55f, 1.15f), 1.0f);
+        }
+        if (dP < 7.2f && g_aux.pyramidPrompt.empty()) {
+            g_aux.pyramidPrompt = "PRESS [E] TO COLLECT " + m_pyramid.gemName[gi] + " (" + std::to_string(gemsFound) + "/4)";
+        }
+        if (dP < 4.8f || (dP < 7.2f && input.wasPressed('E'))) {
+            m_pyramid.gemCollected[gi] = true;
+            m_pyramid.questActive = true;
+            ++gemsFound;
+            m_playerCash += 2500;
+            m_hud.score  += 1000;
+            if (m_audio) m_audio->playCasinoWin(gp);
+            const Vec4& gc = kPyramidGemColors[gi];
+            for (int k = 0; k < 24; ++k) {
+                spawnParticle(gp + Vec3{randRange(-0.6f, 0.6f), randRange(0.6f, 2.0f), randRange(-0.6f, 0.6f)},
+                              {randRange(-4.5f, 4.5f), randRange(2.5f, 8.5f), randRange(-4.5f, 4.5f)},
+                              {gc.x * 10.5f, gc.y * 10.5f, gc.z * 10.5f, 1.0f},
+                              randRange(0.18f, 0.44f), randRange(0.55f, 1.25f), 1.0f);
+            }
+            if (gemsFound >= 4) {
+                m_pyramid.doorUnlocked = true;
+                awakenMagicalMummy(false);
+            } else {
+                m_hud.statusBanner = "FOUND " + m_pyramid.gemName[gi] + "!  (" + std::to_string(gemsFound) + "/4 GEMS)  +$2,500";
+                m_bannerTimer = 4.2f;
+            }
+        }
+    }
+
+    // 3. Inside the Unlocked Haunted Pyramid: Ancient Flamethrower Altar Pickup!
+    if (m_pyramid.doorUnlocked && !m_pyramid.flamethrowerTaken) {
+        const float dFt = distance(m_playerPos, dp.flamethrowerPos);
+        if (distanceXZ(dp.flamethrowerPos, m_camera.position) < 90.0f && rand01() < dt * 9.0f) {
+            spawnParticle(dp.flamethrowerPos + Vec3{randRange(-0.45f, 0.45f), randRange(-0.15f, 0.45f), randRange(-0.45f, 0.45f)},
+                          {randRange(-0.4f, 0.4f), randRange(1.0f, 2.8f), randRange(-0.4f, 0.4f)},
+                          {13.0f, 6.2f, 1.2f, 0.96f}, randRange(0.14f, 0.30f), randRange(0.45f, 0.90f), 1.0f);
+        }
+        if (dFt < 5.5f) {
+            g_aux.pyramidPrompt = "PRESS [E] TO TAKE THE ANCIENT PYRAMID FLAMETHROWER";
+            if (dFt < 2.8f || input.wasPressed('E')) {
+                m_pyramid.flamethrowerTaken = true;
+                m_hasFlamethrower = true;
+                m_weapon = WeaponType::Flamethrower;
+                m_magAmmo[5] = kWeapons[5].magSize;
+                m_reserveAmmo[5] = std::max(m_reserveAmmo[5], 450);
+                m_reloadTimer = 0.0f;
+                if (m_audio) m_audio->playCasinoWin(dp.flamethrowerPos);
+                for (int k = 0; k < 26; ++k) {
+                    spawnParticle(dp.flamethrowerPos, {randRange(-5.0f, 5.0f), randRange(2.0f, 7.5f), randRange(-5.0f, 5.0f)},
+                                  {13.5f, 6.5f, 1.2f, 1.0f}, randRange(0.20f, 0.48f), randRange(0.45f, 0.95f), 1.0f);
+                }
+                m_hud.statusBanner = "ACQUIRED ANCIENT FLAMETHROWER!!  [6] EQUIP  |  HOLD [LMB] TO UNLEASH FIRE!";
+                m_bannerTimer = 6.0f;
+            }
+        }
+    }
+
+    // 4. Update On-Screen Compass HUD (Points to Closest Uncollected Gem; after 4/4 points to Pyramid Flamethrower!)
+    m_hud.hasFlamethrower    = m_hasFlamethrower;
+    m_hud.pyramidQuestActive = m_pyramid.questActive;
+    m_hud.pyramidGemsFound   = gemsFound;
+    if (m_pyramid.questActive && (!m_pyramid.doorUnlocked || !m_pyramid.flamethrowerTaken)) {
+        Vec3 targetPos{};
+        Vec4 targetCol{1.0f, 0.82f, 0.22f, 1.0f};
+        std::string targetName;
+        if (!m_pyramid.doorUnlocked && closestGemIdx >= 0) {
+            targetPos  = m_pyramid.gemPos[closestGemIdx];
+            targetCol  = kPyramidGemColors[closestGemIdx];
+            targetName = "CLOSEST GEM (" + std::to_string(gemsFound) + "/4): " + m_pyramid.gemName[closestGemIdx];
+        } else {
+            targetPos  = dp.flamethrowerPos;
+            targetCol  = {1.00f, 0.54f, 0.14f, 1.0f};
+            targetName = "PYRAMID UNLOCKED! CLAIM FLAMETHROWER INSIDE";
+        }
+        const Vec2 toTgt{targetPos.x - m_playerPos.x, targetPos.z - m_playerPos.z};
+        const float distM = toTgt.length();
+        const float targetBearing = std::atan2(toTgt.x, -toTgt.y);
+        const float camBearing    = std::atan2(m_camera.forward.x, -m_camera.forward.z);
+        m_hud.compassActive       = true;
+        m_hud.compassWorldBearing = camBearing;
+        m_hud.compassRelAngle     = wrapAngle(targetBearing - camBearing);
+        m_hud.compassTargetDistM  = distM;
+        m_hud.compassColor        = targetCol;
+        m_hud.compassLabel        = targetName + "  (" + std::to_string(static_cast<int>(std::round(distM))) + "M)";
+    } else {
+        m_hud.compassActive = false;
+        m_hud.compassLabel.clear();
+    }
+
+    // 5. Haunted Pyramid Ambient Spectral Mist around Capstone & Braziers
+    if (distanceXZ(dp.pyramidCenter, m_camera.position) < 260.0f && rand01() < dt * 8.0f) {
+        spawnParticle(dp.pyramidCenter + Vec3{randRange(-5.0f, 5.0f), dp.height + randRange(-0.5f, 1.8f), randRange(-5.0f, 5.0f)},
+                      {randRange(-1.2f, 1.2f), randRange(1.5f, 4.2f), randRange(-1.2f, 1.2f)},
+                      (rand01() < 0.55f) ? Vec4{0.20f, 1.00f, 0.72f, 0.72f} : Vec4{0.76f, 0.24f, 1.00f, 0.72f},
+                      randRange(1.2f, 2.8f), randRange(0.85f, 1.75f), 0.0f);
+    }
+
+    // 6. Magical Pharaoh Mummy Boss AI (Grows on Damage, Spawns Skeletons as It Wanders, Flies Over Water!)
+    auto& m = m_pyramid.mummy;
+    if (m.active && !m.defeated) {
+        m.prevPos       = m.pos;
+        m.prevYaw       = m.yaw;
+        m.prevPitch     = m.pitch;
+        m.prevWalkPhase = m.walkPhase;
+        m.prevStrideAmp = m.strideAmp;
+        m.prevScale     = m.scale;
+        if (m.damageFlash > 0.0f) m.damageFlash = std::max(0.0f, m.damageFlash - dt * 3.0f);
+        if (m.magicCooldown > 0.0f) m.magicCooldown -= dt;
+        if (m.meleeCooldown > 0.0f) m.meleeCooldown -= dt;
+
+        if (m.scale < m.targetScale) {
+            m.scale = lerpf(m.scale, m.targetScale, clampf(dt * 4.5f, 0.0f, 1.0f));
+            if (m.targetScale - m.scale > 0.06f && rand01() < dt * 16.0f) {
+                const float r = m.scale * 0.75f;
+                const float a = randRange(0.0f, TWO_PI);
+                spawnParticle(m.pos + Vec3{std::cos(a) * r, randRange(0.2f, m.scale * 1.8f), std::sin(a) * r},
+                              {std::cos(a) * 2.5f, randRange(2.0f, 6.0f), std::sin(a) * 2.5f},
+                              {10.0f, 8.0f, 2.0f, 0.96f}, randRange(0.28f, 0.65f), 0.48f, 1.0f);
+            }
+        }
+
+        if (m.phase == 3) {
+            m.collapseProgress = std::min(1.0f, m.collapseProgress + dt / 4.2f);
+            m.pitch = m.collapseProgress * 1.45f;
+            m.pos.y -= dt * 1.5f;
+            if (rand01() < dt * 12.0f) {
+                spawnParticle(m.pos + Vec3{randRange(-m.scale, m.scale), randRange(0.4f, m.scale * 1.6f), randRange(-m.scale, m.scale)},
+                              {randRange(-4.0f, 4.0f), randRange(3.0f, 9.0f), randRange(-4.0f, 4.0f)},
+                              {8.8f, 2.4f, 12.2f, 0.95f}, randRange(0.6f, 1.6f), 0.95f, 1.0f);
+            }
+            if (m.collapseProgress >= 1.0f) {
+                m.defeated = true;
+                m.active = false;
+            }
+        } else {
+            if (m.phase == 1) {
+                m.pos.x += dt * 4.5f;
+                m.yaw = HALF_PI;
+                m.strideAmp = 1.0f;
+                m.walkPhase += dt * 6.5f;
+                if (m.pos.x >= dp.doorPos.x + 8.5f) {
+                    m.phase = 2;
+                }
+            } else {
+                const float distToPlayer = distanceXZ(m.pos, m_playerPos);
+                Vec3 goalPos = m_playerPos;
+                if (m_debugFlyMode || distToPlayer > 1400.0f) {
+                    m.wanderTimer -= dt;
+                    if (m.wanderTimer <= 0.0f || distanceXZ(m.pos, m.wanderTarget) < 10.0f) {
+                        m.wanderTimer = randRange(6.0f, 11.0f);
+                        const float ang = randRange(0.0f, TWO_PI);
+                        const float r = randRange(22.0f, 65.0f);
+                        m.wanderTarget = {dp.islandCenter.x + std::cos(ang) * r, 6.2f, dp.islandCenter.z + std::sin(ang) * r};
+                    }
+                    goalPos = m.wanderTarget;
+                }
+
+                const Vec2 toGoal{goalPos.x - m.pos.x, goalPos.z - m.pos.z};
+                const float goalDist = toGoal.length();
+                if (goalDist > 1.0f) {
+                    const float desiredYaw = yawFromDirXZ(toGoal.x, toGoal.y);
+                    m.yaw = approachAngle(m.yaw, desiredYaw, dt * 2.8f);
+                }
+                const Vec3 fwd = forwardFromYaw(m.yaw);
+
+                const bool hereWater  = m_city->isWater(m.pos.x, m.pos.z) && m_city->getWaterDepth(m.pos.x, m.pos.z) > 0.30f;
+                const bool aheadWater = m_city->isWater(m.pos.x + fwd.x * 10.0f, m.pos.z + fwd.z * 10.0f)
+                                     && m_city->getWaterDepth(m.pos.x + fwd.x * 10.0f, m.pos.z + fwd.z * 10.0f) > 0.30f;
+                m.flying = hereWater || (aheadWater && goalDist > 18.0f);
+                m.flyBlend = lerpf(m.flyBlend, m.flying ? 1.0f : 0.0f, clampf(dt * 3.2f, 0.0f, 1.0f));
+
+                const float stopDist = 3.2f + m.scale * 1.15f;
+                const float moveSpd = m.flying
+                    ? clampf(19.0f + m.scale * 0.7f, 19.0f, 28.0f)
+                    : clampf(6.2f + m.scale * 0.45f, 6.2f, 13.5f);
+
+                if (goalDist > stopDist) {
+                    Vec2 nextXZ{m.pos.x + fwd.x * moveSpd * dt, m.pos.z + fwd.z * moveSpd * dt};
+                    if (!m.flying && m.scale < 5.0f) {
+                        m_city->resolveCircleCollision(nextXZ, 0.55f * m.scale, m.pos.y, 1.85f * m.scale);
+                    }
+                    m.pos.x = clampf(nextXZ.x, -kWorldOuterLimit + 20.0f, kWorldOuterLimit - 20.0f);
+                    m.pos.z = clampf(nextXZ.y, -kWorldOuterLimit + 20.0f, kWorldOuterLimit - 20.0f);
+                }
+
+                const float waveY = sampleOceanWaveHeight(m.pos.x, m.pos.z, m_simTime);
+                const float landY = std::max(0.20f, m_city->getGroundHeight(m.pos.x, m.pos.z));
+                const float flyHoverY = std::max(waveY, landY) + 5.2f + m.scale * 1.15f + std::sin(m_simTime * 2.6f) * 1.2f;
+                const float targetY = lerpf(landY, flyHoverY, m.flyBlend);
+                m.pos.y = lerpf(m.pos.y, targetY, clampf(dt * 4.5f, 0.0f, 1.0f));
+                m.pitch = lerpf(m.pitch, m.flying ? 0.28f : 0.0f, clampf(dt * 4.0f, 0.0f, 1.0f));
+                m.strideAmp = lerpf(m.strideAmp, (goalDist > stopDist && !m.flying) ? 1.15f : 0.25f, clampf(dt * 6.0f, 0.0f, 1.0f));
+                m.walkPhase += dt * (m.flying ? 2.4f : (5.4f / std::max(1.0f, std::sqrt(m.scale))));
+                if (m.walkPhase > TWO_PI * 100.0f) m.walkPhase -= TWO_PI * 100.0f;
+
+                if (m.flyBlend > 0.20f && distanceXZ(m.pos, m_camera.position) < 340.0f && rand01() < dt * 22.0f) {
+                    const float a = m_simTime * 5.0f + randRange(0.0f, TWO_PI);
+                    const float vr = 1.2f + m.scale * 0.55f;
+                    spawnParticle(m.pos + Vec3{std::cos(a) * vr, randRange(-1.2f, 0.6f), std::sin(a) * vr},
+                                  {-std::sin(a) * 3.5f, randRange(-2.5f, 0.5f), std::cos(a) * 3.5f},
+                                  (rand01() < 0.6f) ? Vec4{8.4f, 2.2f, 12.2f, 0.94f} : Vec4{10.5f, 8.2f, 2.2f, 0.94f},
+                                  randRange(0.45f, 1.15f) * clampf(m.scale * 0.35f, 0.8f, 2.8f), 0.55f, 1.0f);
+                }
+
+                m.skeletonSpawnTimer -= dt;
+                if (m.skeletonSpawnTimer <= 0.0f) {
+                    m.skeletonSpawnTimer = randRange(5.5f, 7.8f);
+                    Vec3 spawnAnchor = m.flying ? m_playerPos : m.pos;
+                    if (!m_city->isWater(spawnAnchor.x, spawnAnchor.z)) {
+                        spawnPyramidSkeletons(spawnAnchor, (m.scale >= 4.0f) ? 2 : 1);
+                    }
+                }
+
+                if (!m_debugFlyMode && distToPlayer < 165.0f && m.magicCooldown <= 0.0f) {
+                    m.magicCooldown = randRange(2.4f, 3.6f);
+                    const Vec3 castPos = m.pos + Vec3{0.0f, m.scale * 1.42f, 0.0f} + fwd * (0.7f * m.scale);
+                    const Vec3 aimDir = normalize((m_playerPos + Vec3{0.0f, 1.1f, 0.0f}) - castPos);
+                    Projectile bolt{};
+                    bolt.pos         = castPos;
+                    bolt.prevPos     = castPos;
+                    bolt.vel         = aimDir * 52.0f;
+                    bolt.life        = 4.0f;
+                    bolt.damage      = clampf(14.0f + m.scale * 1.8f, 14.0f, 36.0f);
+                    bolt.blastRadius = 0.0f;
+                    bolt.kind        = 8;
+                    bolt.fromPlayer  = false;
+                    bolt.fromPolice  = false;
+                    m_projectiles.push_back(bolt);
+                    if (m_audio && distanceXZ(m.pos, m_camera.position) < 240.0f) {
+                        m_audio->playFireball(castPos);
+                    }
+                    for (int k = 0; k < 8; ++k) {
+                        spawnParticle(castPos, aimDir * randRange(4.0f, 10.0f) + Vec3{randRange(-2,2), randRange(-1,2), randRange(-2,2)},
+                                      {8.8f, 2.4f, 12.4f, 1.0f}, randRange(0.35f, 0.85f), 0.32f, 1.0f);
+                    }
+                }
+                if (!m_debugFlyMode && distToPlayer < (3.4f + m.scale * 1.30f) && m.meleeCooldown <= 0.0f) {
+                    m.meleeCooldown = 1.45f;
+                    const float slamDmg = clampf(10.0f + m.scale * 1.2f, 10.0f, 28.0f);
+                    m_hud.health = std::max(0.0f, m_hud.health - slamDmg);
+                    m_hud.damageFlashTimer = 0.40f;
+                    g_aux.camShake = std::max(g_aux.camShake, 0.85f);
+                    if (m_audio) m_audio->playImpact(1.1f, m_playerPos, true);
+                }
+            }
+        }
+    }
+
+    // 7. Update Summoned Undead Skeleton Warriors!
+    int aliveSkeletons = 0;
+    for (auto& sk : m_pyramid.skeletons) {
+        if (!sk.alive) continue;
+        ++aliveSkeletons;
+        sk.prevPos       = sk.pos;
+        sk.prevYaw       = sk.yaw;
+        sk.prevWalkPhase = sk.walkPhase;
+        sk.prevStrideAmp = sk.strideAmp;
+        if (sk.damageFlash > 0.0f) sk.damageFlash = std::max(0.0f, sk.damageFlash - dt * 4.0f);
+        if (sk.attackCooldown > 0.0f) sk.attackCooldown -= dt;
+
+        const float distP = distanceXZ(sk.pos, m_playerPos);
+        const Vec2 toP{m_playerPos.x - sk.pos.x, m_playerPos.z - sk.pos.z};
+        if (distP > 1.0f) {
+            sk.yaw = approachAngle(sk.yaw, yawFromDirXZ(toP.x, toP.y), dt * 6.5f);
+        }
+        const Vec3 fwd = forwardFromYaw(sk.yaw);
+        if (distP > 2.2f && distP < 280.0f) {
+            Vec2 nextXZ{sk.pos.x + fwd.x * 5.2f * dt, sk.pos.z + fwd.z * 5.2f * dt};
+            if (!m_city->isWater(nextXZ.x, nextXZ.y)) {
+                float sy = std::max(0.20f, m_city->getGroundHeight(nextXZ.x, nextXZ.y));
+                m_city->resolveCircleCollision(nextXZ, 0.45f, sy, 1.85f);
+                sk.pos.x = nextXZ.x;
+                sk.pos.z = nextXZ.y;
+                sk.pos.y = std::max(0.20f, m_city->getGroundHeight(nextXZ.x, nextXZ.y));
+                sk.strideAmp = lerpf(sk.strideAmp, 1.15f, clampf(dt * 8.0f, 0.0f, 1.0f));
+                sk.walkPhase += dt * 7.8f;
+                if (sk.walkPhase > TWO_PI * 100.0f) sk.walkPhase -= TWO_PI * 100.0f;
+            } else {
+                sk.strideAmp = lerpf(sk.strideAmp, 0.0f, clampf(dt * 8.0f, 0.0f, 1.0f));
+            }
+        } else {
+            sk.strideAmp = lerpf(sk.strideAmp, 0.15f, clampf(dt * 8.0f, 0.0f, 1.0f));
+            if (!m_debugFlyMode && distP <= 2.6f && sk.attackCooldown <= 0.0f) {
+                sk.attackCooldown = 1.25f;
+                m_hud.health = std::max(0.0f, m_hud.health - 7.5f);
+                m_hud.damageFlashTimer = 0.25f;
+                if (m_audio) m_audio->playImpact(0.65f, m_playerPos, true);
+            }
+        }
+    }
+
+    m_hud.mummyActive    = m.active && !m.defeated;
+    m_hud.mummyHealth    = m.health;
+    m_hud.mummyMaxHealth = m.maxHealth;
+    m_hud.mummyHeightM   = m.scale * 1.85f;
+    m_hud.skeletonCount  = aliveSkeletons;
+    if (m.phase == 3) {
+        m_hud.mummyStatusText = "MAGICAL PHARAOH MUMMY  -  BANISHED TO DUST!";
+    } else if (m.flying) {
+        m_hud.mummyStatusText = "MAGICAL PHARAOH MUMMY  -  FLYING ACROSS THE WATER!!";
+    } else {
+        m_hud.mummyStatusText = "MAGICAL PHARAOH MUMMY  -  GROWS EVERY TIME YOU HURT IT!";
+    }
+}
+
+// ============================================================================
 // GameWorld::appendCharacterInstances (Modular 4-part GPU-Skinned Humanoid + Ragdoll!)
 // ============================================================================
 void GameWorld::appendCharacterInstances(
@@ -16046,14 +16896,16 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
             else if (m_weapon == WeaponType::Shotgun) wScale = {1.12f, 1.05f, 1.18f};
             else if (m_weapon == WeaponType::RocketLauncher) wScale = {1.08f, 1.08f, 1.08f};
             else if (m_weapon == WeaponType::LaserGun) wScale = {1.02f, 1.02f, 1.02f};
+            else if (m_weapon == WeaponType::Flamethrower) wScale = {1.06f, 1.06f, 1.06f};
 
             Vec3 wPos{};
             Vec3 wPrevPos{};
             float wYaw = m_playerYaw;
             float wPrevYaw = m_playerPrevYaw;
             float wPitch = 0.0f;
-            const bool isRpg = (m_weapon == WeaponType::RocketLauncher);
+            const bool isRpg   = (m_weapon == WeaponType::RocketLauncher);
             const bool isLaser = (m_weapon == WeaponType::LaserGun);
+            const bool isFlame = (m_weapon == WeaponType::Flamethrower);
             if (m_camera.firstPerson) {
                 wPos = m_camera.position + m_camera.forward * (isRpg ? 0.38f : 0.48f) + m_camera.right * (isRpg ? 0.26f : 0.18f) - m_camera.up * (isRpg ? 0.14f : 0.18f);
                 wPrevPos = wPos;
@@ -16069,18 +16921,22 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                 float fOff = isRpg ? 0.18f : 0.36f;
                 wPos = m_playerPos + Vec3{0.0f, hOff, 0.0f} + right * (isRpg ? 0.30f : 0.26f) + fwd * fOff;
                 wPrevPos = m_playerPrevPos + Vec3{0.0f, hOff, 0.0f} + prevRight * (isRpg ? 0.30f : 0.26f) + prevFwd * fOff;
-                wPitch = (m_hud.aiming || isRpg || isLaser) ? -m_camera.pitch * 0.72f : 0.0f;
+                wPitch = (m_hud.aiming || isRpg || isLaser || isFlame) ? -m_camera.pitch * 0.72f : 0.0f;
             }
             RenderInstance wInst{};
-            wInst.mesh = isRpg ? MeshID::WeaponRocketLauncher : (isLaser ? MeshID::WeaponLaserGun : MeshID::WeaponRifle);
+            wInst.mesh = isRpg ? MeshID::WeaponRocketLauncher
+                       : (isLaser ? MeshID::WeaponLaserGun
+                                  : (isFlame ? MeshID::WeaponFlamethrower : MeshID::WeaponRifle));
             wInst.model = Mat4::trs(wPos, wYaw, wPitch, 0.0f, wScale);
             wInst.prevModel = Mat4::trs(wPrevPos, wPrevYaw, wPitch, 0.0f, wScale);
-            wInst.albedoTint = isLaser ? Vec4{0.96f, 0.99f, 1.00f, -1.0f}
-                                       : (isRpg ? Vec4{0.92f, 0.94f, 0.90f, -1.0f} : Vec4{0.18f, 0.19f, 0.21f, -1.0f});
-            wInst.pbrParams = isLaser
-                ? Vec4{0.24f, 0.62f, 1.45f, static_cast<float>(MaterialType::WoodMetal)}
-                : (isRpg ? Vec4{0.54f, 0.45f, 0.0f, static_cast<float>(MaterialType::WoodMetal)}
-                         : Vec4{0.32f, 0.85f, 0.0f, static_cast<float>(MaterialType::ChromeMetal)});
+            wInst.albedoTint = isFlame ? Vec4{0.98f, 0.96f, 0.92f, -1.0f}
+                                       : (isLaser ? Vec4{0.96f, 0.99f, 1.00f, -1.0f}
+                                                  : (isRpg ? Vec4{0.92f, 0.94f, 0.90f, -1.0f} : Vec4{0.18f, 0.19f, 0.21f, -1.0f}));
+            wInst.pbrParams = isFlame
+                ? Vec4{0.34f, 0.52f, 0.65f, static_cast<float>(MaterialType::WoodMetal)}
+                : (isLaser ? Vec4{0.24f, 0.62f, 1.45f, static_cast<float>(MaterialType::WoodMetal)}
+                           : (isRpg ? Vec4{0.54f, 0.45f, 0.0f, static_cast<float>(MaterialType::WoodMetal)}
+                                    : Vec4{0.32f, 0.85f, 0.0f, static_cast<float>(MaterialType::ChromeMetal)}));
             wInst.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
             wInst.prevAnimParams = wInst.animParams;
             wInst.castShadow = !m_camera.firstPerson;
@@ -17036,6 +17892,121 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
             ml.scale, ml.damageFlash, (distanceSqXZ(ml.pos, m_camera.position) < 110.0f * 110.0f)
         );
         m_hud.blips.push_back({ml.pos.x, ml.pos.z, 41u});
+    }
+
+    // ---- 3b8. Western Desert Island Haunted Pyramid Door, 4 Hidden Gems, Altar Flamethrower, Magical Mummy & Skeletons! ----
+    if (m_city && m_city->desertPyramid().valid) {
+        const auto& dp = m_city->desertPyramid();
+        m_hud.blips.push_back({dp.pyramidCenter.x, dp.pyramidCenter.z, 42u});
+
+        if (distanceSqXZ(dp.doorPos, m_camera.position) < 420.0f * 420.0f) {
+            const float slideZ     = m_pyramid.doorOpenProgress * 4.7f;
+            const float prevSlideZ = m_pyramid.prevDoorOpenProgress * 4.7f;
+            RenderInstance dInst{};
+            dInst.mesh = MeshID::PyramidDoor;
+            dInst.model     = Mat4::trs(dp.doorPos + Vec3{0.0f, 0.0f, -slideZ},     dp.pyramidYaw, 0.0f, 0.0f, {1.0f, 1.0f, 1.0f});
+            dInst.prevModel = Mat4::trs(dp.doorPos + Vec3{0.0f, 0.0f, -prevSlideZ}, dp.pyramidYaw, 0.0f, 0.0f, {1.0f, 1.0f, 1.0f});
+            dInst.albedoTint = {1.0f, 1.0f, 1.0f, -1.0f};
+            dInst.pbrParams  = {0.84f, 0.08f, 0.0f, static_cast<float>(MaterialType::Concrete)};
+            dInst.castShadow = true;
+            m_dynamicInstances.push_back(dInst);
+
+            const Vec2 sockLocal[4] = {{-0.88f, 2.32f}, {0.88f, 2.32f}, {0.0f, 3.22f}, {0.0f, 1.42f}};
+            for (int gi = 0; gi < 4; ++gi) {
+                if (!m_pyramid.gemCollected[gi]) continue;
+                const Vec3 sPos     = dp.doorPos + Vec3{0.48f, sockLocal[gi].y, -slideZ - sockLocal[gi].x};
+                const Vec3 prevSPos = dp.doorPos + Vec3{0.48f, sockLocal[gi].y, -prevSlideZ - sockLocal[gi].x};
+                const Vec4& gc = kPyramidGemColors[gi];
+                RenderInstance orb{};
+                orb.mesh = MeshID::TrafficSignalBulb;
+                orb.model     = Mat4::trs(sPos,     0.0f, 0.0f, 0.0f, Vec3(1.55f));
+                orb.prevModel = Mat4::trs(prevSPos, 0.0f, 0.0f, 0.0f, Vec3(1.55f));
+                orb.albedoTint = {gc.x, gc.y, gc.z, -1.0f};
+                orb.pbrParams  = {0.14f, 0.10f, 6.5f, static_cast<float>(MaterialType::EmissiveNeon)};
+                orb.castShadow = false;
+                m_dynamicInstances.push_back(orb);
+            }
+        }
+
+        for (int gi = 0; gi < 4; ++gi) {
+            if (m_pyramid.gemCollected[gi]) continue;
+            const Vec3& gp = m_pyramid.gemPos[gi];
+            m_hud.blips.push_back({gp.x, gp.z, 43u});
+            if (distanceSqXZ(gp, m_camera.position) > 360.0f * 360.0f) continue;
+            const float hoverY     = 0.72f + 0.22f * std::sin(m_pyramid.gemSpinPhase * 1.4f + float(gi));
+            const float prevHoverY = 0.72f + 0.22f * std::sin(m_pyramid.prevGemSpinPhase * 1.4f + float(gi));
+            const Vec4& gc = kPyramidGemColors[gi];
+            RenderInstance gem{};
+            gem.mesh = MeshID::PyramidGem;
+            gem.model     = Mat4::trs(gp + Vec3{0.0f, hoverY, 0.0f},     m_pyramid.gemSpinPhase + float(gi),     0.0f, 0.0f, {1.25f, 1.25f, 1.25f});
+            gem.prevModel = Mat4::trs(gp + Vec3{0.0f, prevHoverY, 0.0f}, m_pyramid.prevGemSpinPhase + float(gi), 0.0f, 0.0f, {1.25f, 1.25f, 1.25f});
+            gem.albedoTint = {gc.x, gc.y, gc.z, -1.0f};
+            gem.pbrParams  = {0.12f, 0.20f, 6.4f, static_cast<float>(MaterialType::EmissiveNeon)};
+            gem.castShadow = false;
+            m_dynamicInstances.push_back(gem);
+        }
+
+        if (!m_pyramid.flamethrowerTaken && distanceSqXZ(dp.flamethrowerPos, m_camera.position) < 160.0f * 160.0f) {
+            const float fh     = 0.14f * std::sin(m_pyramid.flamethrowerSpin * 1.6f);
+            const float prevFh = 0.14f * std::sin(m_pyramid.prevFlamethrowerSpin * 1.6f);
+            RenderInstance ft{};
+            ft.mesh = MeshID::WeaponFlamethrower;
+            ft.model     = Mat4::trs(dp.flamethrowerPos + Vec3{0.0f, fh, 0.0f},     m_pyramid.flamethrowerSpin,     -0.12f, 0.0f, {1.65f, 1.65f, 1.65f});
+            ft.prevModel = Mat4::trs(dp.flamethrowerPos + Vec3{0.0f, prevFh, 0.0f}, m_pyramid.prevFlamethrowerSpin, -0.12f, 0.0f, {1.65f, 1.65f, 1.65f});
+            ft.albedoTint = {1.00f, 0.96f, 0.90f, -1.0f};
+            ft.pbrParams  = {0.30f, 0.55f, 1.45f, static_cast<float>(MaterialType::WoodMetal)};
+            ft.castShadow = false;
+            m_dynamicInstances.push_back(ft);
+        }
+    }
+
+    if (m_pyramid.mummy.active && !m_pyramid.mummy.defeated) {
+        const auto& m = m_pyramid.mummy;
+        const Mat4 mod     = Mat4::trs(m.pos,     m.yaw,     m.pitch,     0.0f, {m.scale,     m.scale,     m.scale});
+        const Mat4 prevMod = Mat4::trs(m.prevPos, m.prevYaw, m.prevPitch, 0.0f, {m.prevScale, m.prevScale, m.prevScale});
+        const Vec4 anim     = {m.walkPhase,     m.strideAmp,     m.flying ? 0.45f : 0.15f, 1.0f};
+        const Vec4 prevAnim = {m.prevWalkPhase, m.prevStrideAmp, m.flying ? 0.45f : 0.15f, 1.0f};
+        const float cursePulse = 0.84f + 0.16f * std::sin(m_simTime * 5.8f);
+
+        RenderInstance mBody{};
+        mBody.mesh = MeshID::MummyBody;
+        mBody.model = mod;
+        mBody.prevModel = prevMod;
+        mBody.albedoTint = {0.96f + 0.4f * m.damageFlash, 0.94f + 0.3f * m.damageFlash, 0.92f + 0.4f * m.damageFlash, -1.0f};
+        mBody.pbrParams = {0.86f, 0.08f, m.damageFlash * 2.8f, static_cast<float>(MaterialType::FabricSkin)};
+        mBody.animParams = anim;
+        mBody.prevAnimParams = prevAnim;
+        mBody.castShadow = true;
+        m_dynamicInstances.push_back(mBody);
+
+        RenderInstance mCore{};
+        mCore.mesh = MeshID::MummyCore;
+        mCore.model = mod;
+        mCore.prevModel = prevMod;
+        mCore.albedoTint = {0.92f, 0.42f + 0.45f * m.damageFlash, 1.00f, -1.0f};
+        mCore.pbrParams = {0.16f, 0.0f, (7.4f * cursePulse) + 4.0f * m.damageFlash, static_cast<float>(MaterialType::EmissiveNeon)};
+        mCore.animParams = anim;
+        mCore.prevAnimParams = prevAnim;
+        mCore.castShadow = false;
+        m_dynamicInstances.push_back(mCore);
+
+        m_hud.blips.push_back({m.pos.x, m.pos.z, 44u});
+    }
+
+    for (const auto& sk : m_pyramid.skeletons) {
+        if (!sk.alive) continue;
+        m_hud.blips.push_back({sk.pos.x, sk.pos.z, 45u});
+        if (distanceSqXZ(sk.pos, m_camera.position) > 240.0f * 240.0f) continue;
+        RenderInstance si{};
+        si.mesh = MeshID::SkeletonBody;
+        si.model     = Mat4::trs(sk.pos,     sk.yaw,     0.0f, 0.0f, {sk.scale, sk.scale, sk.scale});
+        si.prevModel = Mat4::trs(sk.prevPos, sk.prevYaw, 0.0f, 0.0f, {sk.scale, sk.scale, sk.scale});
+        si.albedoTint = {0.96f + 0.4f * sk.damageFlash, 0.94f, 0.88f, -1.0f};
+        si.pbrParams  = {0.72f, 0.14f, sk.damageFlash * 2.5f, static_cast<float>(MaterialType::Concrete)};
+        si.animParams     = {sk.walkPhase,     sk.strideAmp,     0.24f, 1.0f};
+        si.prevAnimParams = {sk.prevWalkPhase, sk.prevStrideAmp, 0.24f, 1.0f};
+        si.castShadow = (distanceSqXZ(sk.pos, m_camera.position) < 100.0f * 100.0f);
+        m_dynamicInstances.push_back(si);
     }
 
     // ---- 3c. Live Tumbling Knocked-Over Street Props & Demolished Building Rubble ----
@@ -18014,6 +18985,54 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
             pushLight({
                 {m_lavaBoss.pos.x, m_lavaBoss.pos.y + 44.0f, m_lavaBoss.pos.z, 210.0f},
                 {1.00f, 0.36f, 0.06f, 115.0f * lPulse},
+                {0.0f, 0.0f, 0.0f, -2.0f}
+            });
+        }
+        // Haunted Pyramid Capstone, Inner Flamethrower Altar, Hidden Gems, Magical Mummy & Active Flamethrower Jet Lights!
+        if (m_city && m_city->desertPyramid().valid) {
+            const auto& dp = m_city->desertPyramid();
+            if (distanceXZ(dp.pyramidCenter, m_camera.position) < 420.0f) {
+                const float pPulse = 0.82f + 0.18f * std::sin(m_simTime * 3.8f);
+                pushLight({
+                    {dp.pyramidCenter.x, dp.pyramidCenter.y + dp.height + 1.5f, dp.pyramidCenter.z, 95.0f},
+                    {0.22f, 1.00f, 0.72f, 44.0f * pPulse},
+                    {0.0f, 0.0f, 0.0f, -2.0f}
+                });
+                if (distanceXZ(dp.interiorCenter, m_camera.position) < 120.0f) {
+                    const float aFlicker = 0.86f + 0.14f * std::sin(m_simTime * 9.5f);
+                    pushLight({
+                        {dp.flamethrowerPos.x, dp.flamethrowerPos.y + 0.9f, dp.flamethrowerPos.z, 34.0f},
+                        {1.00f, 0.56f, 0.14f, 36.0f * aFlicker},
+                        {0.0f, 0.0f, 0.0f, -2.0f}
+                    });
+                }
+            }
+            for (int gi = 0; gi < 4; ++gi) {
+                if (!m_pyramid.gemCollected[gi] && distanceXZ(m_pyramid.gemPos[gi], m_camera.position) < 110.0f) {
+                    const Vec4& gc = kPyramidGemColors[gi];
+                    pushLight({
+                        {m_pyramid.gemPos[gi].x, m_pyramid.gemPos[gi].y + 1.4f, m_pyramid.gemPos[gi].z, 22.0f},
+                        {gc.x, gc.y, gc.z, 26.0f},
+                        {0.0f, 0.0f, 0.0f, -2.0f}
+                    });
+                }
+            }
+        }
+        if (m_pyramid.mummy.active && !m_pyramid.mummy.defeated && distanceXZ(m_pyramid.mummy.pos, m_camera.position) < 420.0f) {
+            const auto& m = m_pyramid.mummy;
+            const float mPulse = 0.84f + 0.16f * std::sin(m_simTime * 6.2f);
+            pushLight({
+                {m.pos.x, m.pos.y + m.scale * 1.35f, m.pos.z, clampf(28.0f + m.scale * 7.5f, 28.0f, 145.0f)},
+                {0.78f, 0.24f, 1.00f, clampf(24.0f + m.scale * 4.5f, 24.0f, 88.0f) * mPulse},
+                {0.0f, 0.0f, 0.0f, -2.0f}
+            });
+        }
+        if (m_flamethrowerLightTimer > 0.0f) {
+            const Vec3 flPos = m_muzzleWorldPos + m_camera.forward * 5.2f;
+            const float flFlicker = 0.82f + 0.18f * std::sin(m_simTime * 34.0f);
+            pushLight({
+                {flPos.x, flPos.y, flPos.z, 34.0f},
+                {1.00f, 0.50f, 0.10f, 52.0f * flFlicker},
                 {0.0f, 0.0f, 0.0f, -2.0f}
             });
         }

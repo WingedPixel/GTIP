@@ -152,7 +152,7 @@ struct Projectile {
     float blastRadius = 0.0f;
     float yaw = 0.0f;
     float pitch = 0.0f;
-    uint8_t kind = 0; // 0=bullet, 1=RPG rocket, 2=120mm tank shell, 3=jet AGM missile, 4=helicopter bomb, 5=dragon fireball, 6=water dragon lightning bolt
+    uint8_t kind = 0; // 0=bullet, 1=RPG rocket, 2=120mm tank shell, 3=jet AGM missile, 4=helicopter bomb, 5=dragon fireball, 6=water dragon lightning bolt, 7=flamethrower jet, 8=mummy curse bolt
     bool fromPlayer = true;
     bool fromPolice = false;
 };
@@ -664,6 +664,71 @@ struct LavaBossState {
     std::vector<MiniLavaMonster> minis;
 };
 
+struct PyramidSkeleton {
+    uint32_t id = 0;
+    Vec3  pos{};
+    Vec3  prevPos{};
+    float yaw = 0.0f;
+    float prevYaw = 0.0f;
+    float walkPhase = 0.0f;
+    float prevWalkPhase = 0.0f;
+    float strideAmp = 0.0f;
+    float prevStrideAmp = 0.0f;
+    float health = 75.0f;
+    float scale = 1.0f;
+    float attackCooldown = 0.8f;
+    float damageFlash = 0.0f;
+    bool  alive = true;
+};
+
+struct MummyBossState {
+    bool  active = false;
+    bool  defeated = false;
+    bool  flying = false;
+    uint8_t phase = 0; // 0=sealed, 1=emerging, 2=hunting/wandering/flying, 3=collapsing
+    Vec3  pos{};
+    Vec3  prevPos{};
+    float yaw = 0.0f;
+    float prevYaw = 0.0f;
+    float pitch = 0.0f;
+    float prevPitch = 0.0f;
+    float walkPhase = 0.0f;
+    float prevWalkPhase = 0.0f;
+    float strideAmp = 0.0f;
+    float prevStrideAmp = 0.0f;
+    float scale = 1.35f;
+    float prevScale = 1.35f;
+    float targetScale = 1.35f;
+    float flyBlend = 0.0f;
+    float health = 6000.0f;
+    float maxHealth = 6000.0f;
+    float damageFlash = 0.0f;
+    float magicCooldown = 2.6f;
+    float meleeCooldown = 0.0f;
+    float skeletonSpawnTimer = 4.0f;
+    float collapseProgress = 0.0f;
+    int   hitCount = 0;
+    Vec3  wanderTarget{};
+    float wanderTimer = 0.0f;
+};
+
+struct DesertPyramidState {
+    bool  questActive = false;
+    bool  doorUnlocked = false;
+    bool  gemCollected[4] = {false, false, false, false};
+    Vec3  gemPos[4]{};
+    std::string gemName[4];
+    float gemSpinPhase = 0.0f;
+    float prevGemSpinPhase = 0.0f;
+    float doorOpenProgress = 0.0f;
+    float prevDoorOpenProgress = 0.0f;
+    bool  flamethrowerTaken = false;
+    float flamethrowerSpin = 0.0f;
+    float prevFlamethrowerSpin = 0.0f;
+    MummyBossState mummy{};
+    std::vector<PyramidSkeleton> skeletons;
+};
+
 struct Particle {
     Vec3 pos;
     Vec3 vel;
@@ -685,6 +750,7 @@ public:
     void triggerSkyAndSlothDemo(const std::string& mode); // "dragons" or "sloth" for automated visual verification
     void triggerVolcanoDemo(); // Active volcanic eruption showcase for automated visual verification
     void triggerLavaBossDemo(const std::string& mode); // "cave" or "city" for automated visual verification
+    void triggerPyramidDemo(const std::string& mode); // "island" or "mummy" for automated visual verification
     Vec3 volcanoGemPos() const { return m_lavaBoss.gemPos; }
     Vec3 pirateEggPos() const { return m_kaiju.eggPos; }
     Vec3 fairgroundsChestPos() const { return m_ghostRaid.chestPos; }
@@ -771,10 +837,13 @@ private:
     std::vector<float> m_storeCooldowns;
     std::vector<float> m_storeAlarmTimers;
 
-    // Weapons (0=Pistol, 1=Rifle, 2=Shotgun, 3=RPG, 4=Pulse Laser Gun)
+    // Weapons (0=Pistol, 1=Rifle, 2=Shotgun, 3=RPG, 4=Pulse Laser Gun, 5=Ancient Flamethrower)
     WeaponType m_weapon = WeaponType::AssaultRifle;
-    int m_magAmmo[5] = {15, 30, 8, 1, 50};
-    int m_reserveAmmo[5] = {120, 240, 48, 24, 500};
+    int m_magAmmo[6] = {15, 30, 8, 1, 50, 150};
+    int m_reserveAmmo[6] = {120, 240, 48, 24, 500, 450};
+    bool m_hasFlamethrower = false;
+    float m_flamethrowerAudioCooldown = 0.0f;
+    float m_flamethrowerLightTimer = 0.0f;
     float m_fireTimer = 0.0f;
     float m_reloadTimer = 0.0f;
     float m_recoilPitch = 0.0f;
@@ -956,6 +1025,7 @@ private:
     std::vector<WildDragon> m_wildDragons;
     VolcanoState m_volcano{};
     LavaBossState m_lavaBoss{};
+    DesertPyramidState m_pyramid{};
 
     void rebuildDynamicSpatialGrids();
 
@@ -1002,6 +1072,12 @@ private:
     void spawnMiniLavaMonsters(const Vec3& spawnOrigin, int count);
     void damageLavaMonster(float dmg, const Vec3& hitPos, bool fromPlayer);
     void damageMiniLavaMonster(int idx, float dmg, const Vec3& hitPos, bool fromPlayer);
+    void updateDesertPyramidAndMummy(float dt, const InputState& input);
+    void awakenMagicalMummy(bool demoGrown = false);
+    bool rayHitMummy(const Vec3& orig, const Vec3& dir, float maxDist, float& outT, bool& outWeakspot) const;
+    void damageMummy(float dmg, const Vec3& hitPos, bool fromPlayer);
+    void damageSkeleton(int idx, float dmg, const Vec3& hitPos, bool fromPlayer);
+    void spawnPyramidSkeletons(const Vec3& spawnOrigin, int count);
     int  findNearestFairgroundRide(Vec3& outBoardPos, float& outDist) const;
     bool tryBoardOrExitFairgroundRide();
     void exitFairgroundRide(bool showBanner);
