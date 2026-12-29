@@ -4058,9 +4058,9 @@ struct VulkanRenderer::Impl {
             }
         }
 
-        // Populate 4 overhanging coastal Sea Cave 3D terrain portal cutouts (cuts cliff face strictly inside the stone arch!)
+        // Populate 6 overhanging coastal/volcano Sea Cave 3D terrain portal cutouts (cuts cliff face strictly inside the stone arch!)
         const auto& seaCaves = city.seaCaves();
-        for (size_t i = 0; i < 4; ++i) {
+        for (size_t i = 0; i < 6; ++i) {
             if (i < seaCaves.size()) {
                 const auto& sc = seaCaves[i];
                 ubo.caveCutoutCenterYaw[i] = Vec4(sc.center.x, sc.floorY, sc.center.z, sc.yaw);
@@ -5042,8 +5042,8 @@ struct VulkanRenderer::Impl {
                 const float dist = rp.length();
                 const float maxR = radarR - 7.0f;
                 if (dist > maxR) {
-                    if (b.kind == 5 || b.kind == 6 || (b.kind >= 8 && b.kind <= 34) || b.kind == 37 || b.kind == 38) {
-                        // Clamp Landmarks, Heavy Military Vehicles, Emergency Services, Hotel & Casino, Mini-Game Depots, Sea Caves, Underground Base, School, Pirate Egg, Kaiju Boss, Treasure Chest, Ghost Ship, Provoked Wild Dragons & Volcano Island to radar rim!
+                    if (b.kind == 5 || b.kind == 6 || (b.kind >= 8 && b.kind <= 34) || b.kind == 37 || b.kind == 38 || b.kind == 39 || b.kind == 40) {
+                        // Clamp Landmarks, Heavy Military Vehicles, Emergency Services, Hotel & Casino, Mini-Game Depots, Sea Caves, Underground Base, School, Pirate Egg, Kaiju Boss, Treasure Chest, Ghost Ship, Provoked Wild Dragons, Volcano Island, Magic Gem & Lava Boss to radar rim!
                         rp = rp * (maxR / dist);
                     } else {
                         continue;
@@ -5249,6 +5249,22 @@ struct VulkanRenderer::Impl {
                     hb.pushTri({bx, by - 6.0f}, {bx + 5.8f, by + 4.8f}, {bx - 5.8f, by + 4.8f}, Vec4{0.32f, 0.24f, 0.22f, 0.98f});
                     hb.addCircle(bx, by - 4.4f, 2.2f + 0.7f * p01, 10, Vec4{1.00f, 0.36f, 0.05f, 1.00f});
                     hb.addCircle(bx, by - 4.4f, 1.1f, 8, Vec4{1.00f, 0.84f, 0.22f, 1.00f});
+                } else if (b.kind == 39) {
+                    // Back-of-Volcano Cave Magic Gem: pulsing radiant magenta-ruby crystal diamond!
+                    const float p01 = 0.5f + 0.5f * std::sin(simTime * 5.8f);
+                    hb.addDiamond(bx, by, 7.6f + 1.5f * p01, Vec4{0.18f, 0.02f, 0.14f, 0.96f});
+                    hb.addDiamond(bx, by, 5.8f, Vec4{1.00f, 0.24f, 0.68f, 0.99f});
+                    hb.addDiamond(bx, by, 2.8f, Vec4{1.00f, 0.86f, 0.36f, 1.00f});
+                } else if (b.kind == 40) {
+                    // GIANT LAVA MONSTER TITAN BOSS: pulsing fiery molten-orange & obsidian diamond + 'L'!
+                    const float p01 = 0.5f + 0.5f * std::sin(simTime * 7.8f);
+                    hb.addDiamond(bx, by, 10.2f + 2.2f * p01, Vec4{1.00f, 0.82f, 0.16f, 0.98f});
+                    hb.addDiamond(bx, by, 8.2f, Vec4{0.96f, 0.24f, 0.04f, 0.99f});
+                    hb.addText(bx - 2.6f, by - 3.6f, 1.10f, "L", Vec4{1.00f, 0.96f, 0.78f, 1.0f}, false);
+                } else if (b.kind == 41) {
+                    // Mini Lava Monster spawned from damaged Giant Lava Monster: bright orange magma dot!
+                    hb.addCircle(bx, by, 4.4f, 8, Vec4{0.16f, 0.04f, 0.02f, 0.94f});
+                    hb.addCircle(bx, by, 3.1f, 8, Vec4{1.00f, 0.44f, 0.06f, 0.99f});
                 }
             }
 
@@ -5425,6 +5441,46 @@ struct VulkanRenderer::Impl {
             }
             const float rw = hb.measureText(raidBuf, 1.30f);
             hb.addText(W * 0.5f - rw * 0.5f, gy + 3.0f, 1.30f, raidBuf, Vec4{0.96f, 1.00f, 0.98f, 0.98f});
+        }
+
+        // 5d. Top-Center: Colossal Giant Lava Monster Boss Health Bar + Mini Lava Monster Counter!
+        if (hud.lavaBossActive && hud.lavaBossMaxHealth > 1.0f) {
+            const float bw = std::min(560.0f, W * 0.46f);
+            const float bh = 48.0f;
+            const float bx = W * 0.5f - bw * 0.5f;
+            int stackIdx = 0;
+            if (hud.kaijuActive && hud.kaijuMaxHealth > 1.0f) ++stackIdx;
+            if (hud.ghostRaidActive) ++stackIdx;
+            const float by = 92.0f + float(stackIdx) * 56.0f;
+            const float hpR = clampf(hud.lavaBossHealth / hud.lavaBossMaxHealth, 0.0f, 1.0f);
+            const float pulse = 0.65f + 0.35f * std::sin(simTime * 6.4f);
+
+            hb.addRect(bx, by, bw, bh, Vec4{0.10f, 0.04f, 0.03f, 0.88f});
+            hb.addRect(bx, by, bw, 2.5f, Vec4{1.00f, 0.52f * pulse + 0.20f, 0.06f, 0.98f});
+            hb.addRectOutline(bx, by, bw, bh, 1.2f, Vec4{1.00f, 0.48f, 0.08f, 0.64f});
+
+            const std::string title = hud.lavaBossStatusText.empty()
+                ? "GIANT LAVA MONSTER  -  DESTROYING THE CITY!"
+                : hud.lavaBossStatusText;
+            const float tw = hb.measureText(title, 1.40f);
+            hb.addText(W * 0.5f - tw * 0.5f, by + 6.0f, 1.40f, title, Vec4{1.00f, 0.72f, 0.22f, 1.0f});
+
+            const float gx = bx + 14.0f;
+            const float gy = by + 24.0f;
+            const float gw = bw - 28.0f;
+            const float gh = 16.0f;
+            hb.addRect(gx, gy, gw, gh, Vec4{0.16f, 0.08f, 0.06f, 0.92f});
+            hb.addRect(gx, gy, gw * hpR, gh, Vec4{0.96f, 0.30f, 0.04f, 0.98f});
+            hb.addRect(gx, gy, gw * hpR, 3.5f, Vec4{1.00f, 0.84f, 0.24f, 0.85f});
+
+            char lavaBuf[96];
+            std::snprintf(lavaBuf, sizeof(lavaBuf), "HP %d / %d (%d%%)  |  MINI LAVA MONSTERS: %d",
+                          static_cast<int>(std::ceil(hud.lavaBossHealth)),
+                          static_cast<int>(hud.lavaBossMaxHealth),
+                          static_cast<int>(std::round(hpR * 100.0f)),
+                          hud.miniLavaCount);
+            const float lw = hb.measureText(lavaBuf, 1.30f);
+            hb.addText(W * 0.5f - lw * 0.5f, gy + 3.0f, 1.30f, lavaBuf, Vec4{1.00f, 0.97f, 0.90f, 0.98f});
         }
 
         // 5. Center: Dynamic Crosshair, Hitmarker, Interaction Prompt & Status Banner

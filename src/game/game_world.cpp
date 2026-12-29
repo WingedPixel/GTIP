@@ -218,6 +218,7 @@ struct WorldAuxState {
     std::string rideInteractPrompt;
     std::string kaijuEggPrompt;
     std::string pirateChestPrompt;
+    std::string volcanoGemPrompt;
     float camShake = 0.0f;
     std::vector<ExplosionLight> explosionLights;
 
@@ -241,6 +242,7 @@ struct WorldAuxState {
         rideInteractPrompt.clear();
         kaijuEggPrompt.clear();
         pirateChestPrompt.clear();
+        volcanoGemPrompt.clear();
         camShake = 0.0f;
         explosionLights.clear();
     }
@@ -949,9 +951,16 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
         }
     }
 
-    // Initialize Northern Volcanic Island ("Mount GTIP") smoke & periodic eruption state
+    // Initialize Northern Volcanic Island ("Mount GTIP") smoke, eruptions & Back-Cave Magic Gem!
     m_volcano = VolcanoState{};
     m_volcano.nextEruptionTimer = 22.0f;
+
+    m_lavaBoss = LavaBossState{};
+    if (m_city && m_city->volcano().valid) {
+        m_lavaBoss.gemActive = true;
+        m_lavaBoss.gemTaken  = false;
+        m_lavaBoss.gemPos    = m_city->volcano().gemPos;
+    }
 
     // Initialize camera facing skyline behind player
     m_camera = CameraState{};
@@ -3358,6 +3367,7 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
     updatePirateChestAndGhostShip(dt, (casinoSessionActive || m_debugFlyMode || gfx.debugMenuOpen) ? InputState{} : input);
     updateWildDragons(dt);
     updateVolcanoAndEruptions(dt);
+    updateVolcanoGemAndLavaMonster(dt, (casinoSessionActive || m_debugFlyMode || gfx.debugMenuOpen) ? InputState{} : input);
     updatePoliceSystem(dt);
     rebuildDynamicSpatialGrids();
     if (!casinoSessionActive && m_casinoActiveGame == 0 && m_activeRideType < 0) {
@@ -3718,6 +3728,8 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
             m_hud.interactPrompt = g_aux.kaijuEggPrompt;
         } else if (!g_aux.pirateChestPrompt.empty()) {
             m_hud.interactPrompt = g_aux.pirateChestPrompt;
+        } else if (!g_aux.volcanoGemPrompt.empty()) {
+            m_hud.interactPrompt = g_aux.volcanoGemPrompt;
         } else if (m_activeVehicleIdx < 0 && !g_aux.storeInteractPrompt.empty()) {
             m_hud.interactPrompt = g_aux.storeInteractPrompt;
         } else if (!g_aux.miniGameInteractPrompt.empty()) {
@@ -6336,6 +6348,16 @@ void GameWorld::updateDragonPhysics(Vehicle& d, float dt, const InputState& inpu
                 if (rayHitWildDragon(jawPos, breathDir, 84.0f, wdt, wdIdx)) {
                     damageWildDragon(wdIdx, 240.0f, jawPos + breathDir * wdt, true);
                 }
+                float lbt = 0.0f;
+                bool lbWeak = false;
+                if (rayHitLavaMonster(jawPos, breathDir, 80.0f, lbt, lbWeak)) {
+                    damageLavaMonster(250.0f * (lbWeak ? 1.6f : 1.0f), jawPos + breathDir * lbt, true);
+                }
+                for (int mi = 0; mi < static_cast<int>(m_lavaBoss.minis.size()); ++mi) {
+                    const auto& ml = m_lavaBoss.minis[static_cast<size_t>(mi)];
+                    if (!ml.alive) continue;
+                    if (distance(ml.pos, shockPt) < 15.0f) damageMiniLavaMonster(mi, 150.0f, ml.pos + Vec3{0.0f, 1.2f, 0.0f}, true);
+                }
                 for (int gi = 0; gi < static_cast<int>(m_ghostRaid.pirates.size()); ++gi) {
                     const auto& gp = m_ghostRaid.pirates[static_cast<size_t>(gi)];
                     if (!gp.spawned || !gp.alive) continue;
@@ -6375,6 +6397,16 @@ void GameWorld::updateDragonPhysics(Vehicle& d, float dt, const InputState& inpu
                 int wdIdx = -1;
                 if (rayHitWildDragon(jawPos, breathDir, 84.0f, wdt, wdIdx)) {
                     damageWildDragon(wdIdx, 220.0f, jawPos + breathDir * wdt, true);
+                }
+                float lbt = 0.0f;
+                bool lbWeak = false;
+                if (rayHitLavaMonster(jawPos, breathDir, 80.0f, lbt, lbWeak)) {
+                    damageLavaMonster(220.0f * (lbWeak ? 1.6f : 1.0f), jawPos + breathDir * lbt, true);
+                }
+                for (int mi = 0; mi < static_cast<int>(m_lavaBoss.minis.size()); ++mi) {
+                    const auto& ml = m_lavaBoss.minis[static_cast<size_t>(mi)];
+                    if (!ml.alive) continue;
+                    if (distance(ml.pos, scorchPt) < 14.0f) damageMiniLavaMonster(mi, 130.0f, ml.pos + Vec3{0.0f, 1.2f, 0.0f}, true);
                 }
                 for (int gi = 0; gi < static_cast<int>(m_ghostRaid.pirates.size()); ++gi) {
                     const auto& gp = m_ghostRaid.pirates[static_cast<size_t>(gi)];
@@ -10973,6 +11005,18 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
                 if (rayHitWildDragon(aimOrigin, m_camera.forward, aimDist, wdt, wdIdx)) {
                     aimDist = wdt;
                 }
+                float lbt = 0.0f;
+                bool lbWeak = false;
+                if (rayHitLavaMonster(aimOrigin, m_camera.forward, aimDist, lbt, lbWeak)) {
+                    aimDist = lbt;
+                }
+                for (const auto& ml : m_lavaBoss.minis) {
+                    if (!ml.alive) continue;
+                    float mt = 0.0f;
+                    if (rayCylinderHit(aimOrigin, m_camera.forward, ml.pos, 0.95f * ml.scale, 1.95f * ml.scale, aimDist, mt)) {
+                        aimDist = mt;
+                    }
+                }
                 for (const auto& gp : m_ghostRaid.pirates) {
                     if (!gp.spawned || !gp.alive) continue;
                     float gt = 0.0f;
@@ -11202,6 +11246,47 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
                 hitKind = 10;
                 hitIdx = wdIdx;
                 hitNormal = -stepDir;
+            }
+            bool hitLavaWeak = false;
+            {
+                float lbt = 0.0f;
+                bool lbWeak = false;
+                if (rayHitLavaMonster(proj.prevPos, stepDir, bestT, lbt, lbWeak)) {
+                    bestT = lbt;
+                    hitKind = 11;
+                    hitLavaWeak = lbWeak;
+                    hitNormal = -stepDir;
+                }
+            }
+            for (int mi = 0; mi < static_cast<int>(m_lavaBoss.minis.size()); ++mi) {
+                const auto& ml = m_lavaBoss.minis[static_cast<size_t>(mi)];
+                if (!ml.alive) continue;
+                float mt = 0.0f;
+                if (rayCylinderHit(proj.prevPos, stepDir, ml.pos, 0.95f * ml.scale, 1.95f * ml.scale, bestT, mt)) {
+                    bestT = mt;
+                    hitKind = 12;
+                    hitIdx = mi;
+                    hitNormal = -stepDir;
+                }
+            }
+
+            if (hitKind == 11) {
+                Vec3 hitPos = proj.prevPos + stepDir * bestT;
+                const float critMul = hitLavaWeak ? 1.6f : 1.0f;
+                const float lDmg = ((proj.kind >= 1) ? std::max(proj.damage * 2.4f, 460.0f) : std::max(proj.damage * 2.2f, 55.0f)) * critMul;
+                damageLavaMonster(lDmg, hitPos, true);
+                if (proj.kind >= 1) spawnExplosion(hitPos, 1.25f, true);
+                m_projectiles[i] = m_projectiles.back();
+                m_projectiles.pop_back();
+                continue;
+            }
+            if (hitKind == 12 && hitIdx >= 0 && hitIdx < static_cast<int>(m_lavaBoss.minis.size())) {
+                Vec3 hitPos = proj.prevPos + stepDir * bestT;
+                damageMiniLavaMonster(hitIdx, (proj.kind >= 1) ? std::max(proj.damage * 2.0f, 180.0f) : proj.damage * 1.25f, hitPos, true);
+                if (proj.kind >= 1) spawnExplosion(hitPos, 1.05f, true);
+                m_projectiles[i] = m_projectiles.back();
+                m_projectiles.pop_back();
+                continue;
             }
         }
 
@@ -11747,6 +11832,28 @@ void GameWorld::fireWeapon(bool fromPlayer, const Vec3& origin, const Vec3& dir,
                 hitKind = 8;
                 hitIdx = wdIdx;
             }
+            bool laserLavaWeak = false;
+            {
+                float lbt = 0.0f;
+                bool lbWeak = false;
+                if (rayHitLavaMonster(origin, dir, bestT, lbt, lbWeak)) {
+                    bestT = lbt;
+                    hitNormal = normalize(-dir);
+                    hitKind = 9;
+                    laserLavaWeak = lbWeak;
+                }
+            }
+            for (int mi = 0; mi < static_cast<int>(m_lavaBoss.minis.size()); ++mi) {
+                const auto& ml = m_lavaBoss.minis[static_cast<size_t>(mi)];
+                if (!ml.alive) continue;
+                float mt = 0.0f;
+                if (rayCylinderHit(origin, dir, ml.pos, 1.0f * ml.scale, 2.0f * ml.scale, bestT, mt)) {
+                    bestT = mt;
+                    hitNormal = normalize(-dir);
+                    hitKind = 10;
+                    hitIdx = mi;
+                }
+            }
         }
 
         const Vec3 hitPos = origin + dir * bestT;
@@ -11761,6 +11868,10 @@ void GameWorld::fireWeapon(bool fromPlayer, const Vec3& origin, const Vec3& dir,
             damageGhostShip(spec.damage * 2.8f, hitPos, true);
         } else if (hitKind == 8 && hitIdx >= 0 && hitIdx < static_cast<int>(m_wildDragons.size())) {
             damageWildDragon(hitIdx, spec.damage * 2.8f, hitPos, true);
+        } else if (hitKind == 9) {
+            damageLavaMonster(spec.damage * 3.2f, hitPos, true);
+        } else if (hitKind == 10 && hitIdx >= 0 && hitIdx < static_cast<int>(m_lavaBoss.minis.size())) {
+            damageMiniLavaMonster(hitIdx, spec.damage * 1.6f, hitPos, true);
         } else if (hitKind == 2 && hitIdx >= 0 && hitIdx < static_cast<int>(m_vehicles.size())) {
             Vehicle& v = m_vehicles[static_cast<size_t>(hitIdx)];
             v.health -= spec.damage * 1.15f;
@@ -12811,6 +12922,24 @@ void GameWorld::spawnExplosion(const Vec3& pos, float scale, bool fromPlayer) {
             const float dW = distance(wd.pos, pos);
             if (dW < 22.0f * clampf(scale, 0.8f, 1.8f)) {
                 damageWildDragon(wi, 320.0f * scale, pos, true);
+            }
+        }
+    }
+    // Splash damage against the Colossal Giant Lava Monster & Mini Lava Monsters!
+    if (fromPlayer && m_lavaBoss.active && !m_lavaBoss.defeated && m_lavaBoss.phase != 3) {
+        const float dL = distanceXZ(pos, m_lavaBoss.pos);
+        if (dL < 28.0f * clampf(scale, 0.8f, 1.8f) && pos.y >= m_lavaBoss.pos.y - 8.0f && pos.y <= m_lavaBoss.pos.y + 42.0f) {
+            damageLavaMonster(350.0f * scale, pos, true);
+        }
+    }
+    if (fromPlayer && !m_lavaBoss.minis.empty()) {
+        for (int mi = 0; mi < static_cast<int>(m_lavaBoss.minis.size()); ++mi) {
+            const auto& ml = m_lavaBoss.minis[static_cast<size_t>(mi)];
+            if (!ml.alive) continue;
+            const float dM = distance(ml.pos, pos);
+            if (dM < 13.0f * scale) {
+                const float falloff = clampf(1.0f - dM / (13.0f * scale), 0.25f, 1.0f);
+                damageMiniLavaMonster(mi, 190.0f * scale * falloff, ml.pos + Vec3{0.0f, 1.2f, 0.0f}, true);
             }
         }
     }
@@ -14643,6 +14772,535 @@ void GameWorld::updateVolcanoAndEruptions(float dt) {
 }
 
 // ============================================================================
+// Back-of-Volcano Cave Magic Gem -> Giant 34m Lava Monster Boss & Spawning Mini Lava Monsters!
+// ============================================================================
+void GameWorld::triggerLavaBossDemo(const std::string& mode) {
+    if (mode == "cave" && m_city && m_city->volcano().valid) {
+        const auto& vol = m_city->volcano();
+        // Position validation camera right at the open north mouth looking straight into the obsidian cave at the glowing Magic Gem!
+        const Vec3 camP{vol.caveMouthPos.x, vol.caveMouthPos.y + 3.0f, vol.caveMouthPos.z - 2.0f};
+        const Vec3 toGem = normalize((vol.gemPos + Vec3{0.0f, 1.15f, 0.0f}) - camP);
+        setValidationCamera(camP, yawFromDirXZ(toGem.x, toGem.z), std::asin(clampf(toGem.y, -0.9f, 0.9f)));
+    } else if (mode == "city") {
+        awakenLavaMonster(true);
+        // Simulate taking damage right away so Mini Lava Monsters are visibly swarming around the Giant Lava Monster's feet!
+        damageLavaMonster(1400.0f, m_lavaBoss.pos + Vec3{4.0f, 16.0f, 5.0f}, true);
+        spawnMiniLavaMonsters(m_lavaBoss.pos + Vec3{0.0f, 4.0f, 12.0f}, 4);
+        // Ground the demo mini lava monsters cleanly on the Downtown avenue right around the Giant Titan!
+        for (size_t i = 0; i < m_lavaBoss.minis.size(); ++i) {
+            auto& ml = m_lavaBoss.minis[i];
+            const float a = (TWO_PI * float(i)) / std::max<size_t>(1, m_lavaBoss.minis.size()) + 0.4f;
+            const float r = 13.0f + float(i % 2) * 5.0f;
+            ml.pos.x = m_lavaBoss.pos.x + std::cos(a) * r;
+            ml.pos.z = m_lavaBoss.pos.z + std::sin(a) * r;
+            ml.pos.y = m_city ? std::max(CityWorld::GROUND_LEVEL, m_city->getGroundHeight(ml.pos.x, ml.pos.z)) : CityWorld::GROUND_LEVEL;
+            ml.prevPos = ml.pos;
+            ml.airborne = false;
+            ml.vel = {0.0f, 0.0f, 0.0f};
+            ml.yaw = 0.0f;
+            ml.prevYaw = 0.0f;
+        }
+    }
+}
+
+void GameWorld::awakenLavaMonster(bool instantCityRampage) {
+    if (m_lavaBoss.active && !m_lavaBoss.defeated) return;
+
+    m_lavaBoss.gemActive = false;
+    m_lavaBoss.gemTaken  = true;
+    m_lavaBoss.active    = true;
+    m_lavaBoss.defeated  = false;
+    m_lavaBoss.health    = m_lavaBoss.maxHealth;
+    m_lavaBoss.damageFlash = 0.0f;
+    m_lavaBoss.walkPhase = 0.0f;
+    m_lavaBoss.prevWalkPhase = 0.0f;
+    m_lavaBoss.strideAmp = 0.5f;
+    m_lavaBoss.prevStrideAmp = 0.5f;
+    m_lavaBoss.pitch = 0.0f; m_lavaBoss.prevPitch = 0.0f;
+    m_lavaBoss.roll  = 0.0f; m_lavaBoss.prevRoll  = 0.0f;
+    m_lavaBoss.phaseTimer = 0.0f;
+    m_lavaBoss.boulderCooldown = 3.5f;
+    m_lavaBoss.damageSinceMiniSpawn = 0.0f;
+    m_lavaBoss.miniSpawnCooldown = 0.0f;
+    m_lavaBoss.collapseProgress = 0.0f;
+    m_lavaBoss.targetBldgIdx = -1;
+    m_lavaBoss.buildingsSmashed = 0;
+    m_lavaBoss.miniAlertShown = false;
+    m_lavaBoss.minis.clear();
+
+    // Immediately trigger a cataclysmic 18-second Volcano Super-Eruption!
+    m_volcano.erupting = true;
+    m_volcano.eruptionTimer = 18.0f;
+    m_volcano.eruptionIntensity = 1.0f;
+    m_volcano.fireballCooldown = 0.15f;
+
+    if (instantCityRampage) {
+        const float lx = 14.0f, lz = -32.0f;
+        const float ly = m_city ? std::max(CityWorld::GROUND_LEVEL, m_city->getGroundHeight(lx, lz)) : CityWorld::GROUND_LEVEL;
+        m_lavaBoss.pos = {lx, ly, lz};
+        m_lavaBoss.prevPos = m_lavaBoss.pos;
+        m_lavaBoss.yaw = 0.15f; // Facing South (+Z) straight down Downtown Avenue!
+        m_lavaBoss.prevYaw = m_lavaBoss.yaw;
+        m_lavaBoss.phase = 2; // Active City Destruction Rampage!
+    } else {
+        const Vec3 cPos = (m_city && m_city->volcano().valid) ? m_city->volcano().craterPos : Vec3{45.0f, 92.0f, -892.0f};
+        m_lavaBoss.pos = {cPos.x, cPos.y - 24.0f, cPos.z};
+        m_lavaBoss.prevPos = m_lavaBoss.pos;
+        m_lavaBoss.yaw = 0.0f; // Facing South (+Z) straight toward Whispering Pines Forest & Downtown!
+        m_lavaBoss.prevYaw = 0.0f;
+        m_lavaBoss.phase = 1; // Emerging straight out of the erupting Volcano Summit Caldera!
+    }
+
+    m_playerCash += 10000;
+    m_hud.score  += 2500;
+    g_aux.camShake = 1.85f;
+    m_hud.statusBanner = "YOU TOOK THE VOLCANIC MAGIC GEM! (+$10,000)  THE VOLCANO ERUPTS — A GIANT LAVA MONSTER EMERGES!!";
+    m_bannerTimer = 7.2f;
+    if (m_audio) {
+        m_audio->playThunder(1.50f);
+        m_audio->playCasinoWin(m_lavaBoss.gemPos);
+        m_audio->playAnimalCall(10, m_lavaBoss.pos + Vec3{0.0f, 28.0f, 0.0f}, 1.45f);
+    }
+    for (int k = 0; k < 24; ++k) {
+        spawnParticle(m_lavaBoss.gemPos + Vec3{randRange(-0.8f, 0.8f), randRange(0.5f, 1.8f), randRange(-0.8f, 0.8f)},
+                      {randRange(-4.0f, 4.0f), randRange(2.0f, 8.0f), randRange(-4.0f, 4.0f)},
+                      (k % 2 == 0) ? Vec4{1.00f, 0.28f, 0.68f, 1.0f} : Vec4{1.00f, 0.62f, 0.14f, 1.0f},
+                      randRange(0.25f, 0.65f), randRange(0.75f, 1.65f), 1.0f);
+    }
+}
+
+bool GameWorld::rayHitLavaMonster(const Vec3& orig, const Vec3& dir, float maxDist, float& outT, bool& outWeakspot) const {
+    if (!m_lavaBoss.active || m_lavaBoss.defeated || m_lavaBoss.phase == 3) return false;
+    // Giant Lava Monster is 18.5x canonical 1.85m humanoid = 34.2m tall!
+    const Vec3 centers[3] = {
+        m_lavaBoss.pos + Vec3{0.0f, 30.8f, 0.0f}, // Horned fiery head (1.6x crit!)
+        m_lavaBoss.pos + Vec3{0.0f, 21.5f, 0.0f}, // Broad molten chest & shoulders
+        m_lavaBoss.pos + Vec3{0.0f,  9.5f, 0.0f}, // Pillar volcanic legs & waist
+    };
+    const float radii[3] = { 6.2f, 10.5f, 9.2f };
+    bool hit = false;
+    float bestT = maxDist;
+    bool bestWeak = false;
+    for (int i = 0; i < 3; ++i) {
+        float t = 0.0f;
+        if (raySphereHit(orig, dir, centers[i], radii[i], bestT, t)) {
+            bestT = t;
+            bestWeak = (i == 0);
+            hit = true;
+        }
+    }
+    if (hit) {
+        outT = bestT;
+        outWeakspot = bestWeak;
+        return true;
+    }
+    return false;
+}
+
+void GameWorld::spawnMiniLavaMonsters(const Vec3& spawnOrigin, int count) {
+    // Count currently alive Mini Lava Monsters (cap at 20 active to keep framerate super smooth!)
+    int aliveCnt = 0;
+    for (const auto& ml : m_lavaBoss.minis) {
+        if (ml.alive) ++aliveCnt;
+    }
+    const int canSpawn = std::min(count, std::max(0, 20 - aliveCnt));
+    if (canSpawn <= 0) return;
+
+    for (int i = 0; i < canSpawn; ++i) {
+        MiniLavaMonster ml{};
+        ml.id = g_aux.nextEntityId++;
+        const float ang = randRange(0.0f, TWO_PI);
+        ml.scale = randRange(1.25f, 1.50f);
+        ml.health = 135.0f;
+        ml.pos = spawnOrigin + Vec3{std::cos(ang) * 2.5f, randRange(1.5f, 5.0f), std::sin(ang) * 2.5f};
+        ml.prevPos = ml.pos;
+        // Launch glowing molten chunk outward in a dramatic fiery arc!
+        ml.vel = {std::cos(ang) * randRange(9.0f, 18.0f), randRange(9.5f, 15.5f), std::sin(ang) * randRange(9.0f, 18.0f)};
+        ml.yaw = yawFromDirXZ(ml.vel.x, ml.vel.z);
+        ml.prevYaw = ml.yaw;
+        ml.walkPhase = randRange(0.0f, TWO_PI);
+        ml.prevWalkPhase = ml.walkPhase;
+        ml.airborne = true;
+        ml.alive = true;
+        ml.shotCooldown = randRange(1.5f, 3.2f);
+        ml.targetXZ = {m_playerPos.x, m_playerPos.z};
+        m_lavaBoss.minis.push_back(ml);
+
+        for (int s = 0; s < 6; ++s) {
+            spawnParticle(ml.pos, {randRange(-5.0f, 5.0f), randRange(2.0f, 9.0f), randRange(-5.0f, 5.0f)},
+                          {13.0f, 4.8f, 0.6f, 1.0f}, randRange(0.45f, 1.05f), randRange(0.35f, 0.75f), 1.0f);
+        }
+    }
+    if (!m_lavaBoss.miniAlertShown) {
+        m_lavaBoss.miniAlertShown = true;
+        m_hud.statusBanner = "MOLTEN CHUNKS SPLIT OFF THE LAVA MONSTER — MINI LAVA MONSTERS SPAWNED!!";
+        m_bannerTimer = 4.8f;
+    }
+}
+
+void GameWorld::damageLavaMonster(float dmg, const Vec3& hitPos, bool fromPlayer) {
+    if (!m_lavaBoss.active || m_lavaBoss.defeated || m_lavaBoss.phase == 3) return;
+    const float prevFlash = m_lavaBoss.damageFlash;
+    m_lavaBoss.health = std::max(0.0f, m_lavaBoss.health - dmg);
+    m_lavaBoss.damageFlash = 1.0f;
+    m_lavaBoss.damageSinceMiniSpawn += dmg;
+    if (fromPlayer) {
+        m_hud.hitMarkerTimer = 0.22f;
+        if (m_audio && prevFlash < 0.70f) m_audio->playImpact(0.95f, hitPos, true);
+    }
+    for (int k = 0; k < 8; ++k) {
+        spawnParticle(hitPos, {randRange(-11.0f, 11.0f), randRange(3.0f, 13.0f), randRange(-11.0f, 11.0f)},
+                      (k < 3) ? Vec4{14.0f, 8.2f, 1.6f, 1.0f} : Vec4{12.0f, 3.4f, 0.4f, 1.0f},
+                      randRange(0.65f, 1.50f), randRange(0.35f, 0.75f), 1.0f);
+    }
+
+    // Core Mechanic: When damaged, the Giant Lava Monster calves off & spawns smaller Mini Lava Monsters!
+    if (m_lavaBoss.health > 0.0f && m_lavaBoss.miniSpawnCooldown <= 0.0f &&
+        (m_lavaBoss.damageSinceMiniSpawn >= 480.0f || m_lavaBoss.minis.empty())) {
+        m_lavaBoss.damageSinceMiniSpawn = 0.0f;
+        m_lavaBoss.miniSpawnCooldown = 1.65f;
+        const int spawnCnt = (dmg >= 380.0f) ? 3 : 2;
+        spawnMiniLavaMonsters(hitPos, spawnCnt);
+    }
+
+    if (m_lavaBoss.health <= 0.0f) {
+        m_lavaBoss.phase = 3; // Cataclysmic Obsidian Meltdown Collapse!
+        m_lavaBoss.collapseProgress = 0.0f;
+        m_playerCash += 40000;
+        m_hud.score  += 20000;
+        g_aux.camShake = 2.0f;
+        m_hud.statusBanner = "GIANT LAVA MONSTER SHATTERED!!  +$40,000 BOUNTY  +20,000 PTS!";
+        m_bannerTimer = 7.5f;
+        if (m_audio) {
+            m_audio->playBuildingCollapse(m_lavaBoss.pos, true);
+            m_audio->playThunder(1.50f);
+        }
+        spawnExplosion(m_lavaBoss.pos + Vec3{0.0f, 18.0f, 0.0f}, 2.4f, false);
+    }
+}
+
+void GameWorld::damageMiniLavaMonster(int idx, float dmg, const Vec3& hitPos, bool fromPlayer) {
+    if (idx < 0 || idx >= static_cast<int>(m_lavaBoss.minis.size())) return;
+    auto& ml = m_lavaBoss.minis[static_cast<size_t>(idx)];
+    if (!ml.alive) return;
+    ml.health -= dmg;
+    ml.damageFlash = 1.0f;
+    if (fromPlayer) m_hud.hitMarkerTimer = 0.18f;
+    for (int k = 0; k < 6; ++k) {
+        spawnParticle(hitPos, {randRange(-4.5f, 4.5f), randRange(1.5f, 6.0f), randRange(-4.5f, 4.5f)},
+                      {13.0f, 4.8f, 0.6f, 1.0f}, randRange(0.22f, 0.50f), randRange(0.30f, 0.65f), 1.0f);
+    }
+    if (ml.health <= 0.0f) {
+        ml.alive = false;
+        if (fromPlayer) {
+            m_playerCash += 300;
+            m_hud.score  += 400;
+            if (m_audio) m_audio->playImpact(0.75f, hitPos, true);
+        }
+        for (int k = 0; k < 14; ++k) {
+            spawnParticle(ml.pos + Vec3{randRange(-0.5f, 0.5f), randRange(0.4f, 2.0f), randRange(-0.5f, 0.5f)},
+                          {randRange(-6.0f, 6.0f), randRange(3.0f, 9.5f), randRange(-6.0f, 6.0f)},
+                          {14.0f, 5.2f, 0.6f, 1.0f}, randRange(0.30f, 0.68f), randRange(0.40f, 0.90f), 1.0f);
+        }
+    }
+}
+
+void GameWorld::updateVolcanoGemAndLavaMonster(float dt, const InputState& input) {
+    g_aux.volcanoGemPrompt.clear();
+
+    // 1. Back-of-Volcano Obsidian Cave Arcane Magic Gem Interaction!
+    if (m_lavaBoss.gemActive) {
+        m_lavaBoss.prevGemSpinPhase = m_lavaBoss.gemSpinPhase;
+        m_lavaBoss.gemSpinPhase = wrapAngle(m_lavaBoss.gemSpinPhase + dt * 1.85f);
+        const float distGem = distance(m_playerPos, m_lavaBoss.gemPos);
+        if (distGem < 55.0f && rand01() < dt * 9.0f) {
+            spawnParticle(
+                m_lavaBoss.gemPos + Vec3{randRange(-0.65f, 0.65f), randRange(0.55f, 2.05f), randRange(-0.65f, 0.65f)},
+                {randRange(-0.4f, 0.4f), randRange(0.8f, 2.2f), randRange(-0.4f, 0.4f)},
+                (rand01() < 0.55f) ? Vec4{1.00f, 0.24f, 0.68f, 0.96f} : Vec4{1.00f, 0.72f, 0.16f, 0.96f},
+                randRange(0.10f, 0.26f), randRange(0.75f, 1.45f), 1.0f
+            );
+        }
+        if (distGem < 6.4f) {
+            g_aux.volcanoGemPrompt = "PRESS [E] TO TAKE THE VOLCANIC MAGIC GEM";
+            if (input.wasPressed('E')) {
+                awakenLavaMonster(false);
+            }
+        }
+    }
+
+    // Count active Mini Lava Monsters
+    int miniAlive = 0;
+    for (const auto& ml : m_lavaBoss.minis) {
+        if (ml.alive) ++miniAlive;
+    }
+
+    m_hud.hasVolcanoGem = m_lavaBoss.gemTaken;
+    if ((!m_lavaBoss.active || m_lavaBoss.defeated) && miniAlive == 0) {
+        m_hud.lavaBossActive = false;
+        m_hud.lavaBossHealth = 0.0f;
+        m_hud.miniLavaCount = 0;
+        m_hud.lavaBossStatusText.clear();
+        return;
+    }
+
+    // 2. Giant 34m Lava Monster Titan AI & City Destruction Rampage!
+    if (m_lavaBoss.active && !m_lavaBoss.defeated) {
+        m_lavaBoss.prevPos = m_lavaBoss.pos;
+        m_lavaBoss.prevYaw = m_lavaBoss.yaw;
+        m_lavaBoss.prevPitch = m_lavaBoss.pitch;
+        m_lavaBoss.prevRoll = m_lavaBoss.roll;
+        m_lavaBoss.prevWalkPhase = m_lavaBoss.walkPhase;
+        m_lavaBoss.prevStrideAmp = m_lavaBoss.strideAmp;
+        m_lavaBoss.damageFlash = std::max(0.0f, m_lavaBoss.damageFlash - dt * 3.2f);
+        m_lavaBoss.miniSpawnCooldown = std::max(0.0f, m_lavaBoss.miniSpawnCooldown - dt);
+        m_lavaBoss.phaseTimer += dt;
+
+        if (m_lavaBoss.phase == 1) {
+            // Phase 1: Rising Colossally Out of the Erupting Volcano Caldera (5.8s)!
+            const Vec3 cPos = (m_city && m_city->volcano().valid) ? m_city->volcano().craterPos : Vec3{45.0f, 92.0f, -892.0f};
+            const float t01 = clampf(m_lavaBoss.phaseTimer / 5.8f, 0.0f, 1.0f);
+            const float ease = t01 * t01 * (3.0f - 2.0f * t01);
+            m_lavaBoss.pos = {cPos.x, lerpf(cPos.y - 24.0f, cPos.y + 18.0f, ease), cPos.z};
+            m_lavaBoss.walkPhase += dt * 1.6f;
+            m_lavaBoss.strideAmp = 0.35f;
+            if (rand01() < dt * 18.0f) {
+                spawnParticle(m_lavaBoss.pos + Vec3{randRange(-9.0f, 9.0f), randRange(2.0f, 22.0f), randRange(-9.0f, 9.0f)},
+                              {randRange(-7.0f, 7.0f), randRange(12.0f, 28.0f), randRange(-7.0f, 7.0f)},
+                              {13.0f, 4.4f, 0.5f, 0.96f}, randRange(2.4f, 5.2f), randRange(0.9f, 1.8f), 1.0f);
+            }
+            if (t01 >= 1.0f) {
+                m_lavaBoss.phase = 2; // Marching South off the volcano into Forest & City!
+                m_lavaBoss.phaseTimer = 0.0f;
+                m_hud.statusBanner = "THE GIANT LAVA MONSTER IS MARCHING TOWARD THE CITY TO DESTROY IT!!";
+                m_bannerTimer = 5.8f;
+            }
+        } else if (m_lavaBoss.phase == 3) {
+            // Phase 3: Cataclysmic Magma Meltdown Collapse!
+            m_lavaBoss.collapseProgress = std::min(1.0f, m_lavaBoss.collapseProgress + dt / 5.2f);
+            const float e = m_lavaBoss.collapseProgress * m_lavaBoss.collapseProgress;
+            m_lavaBoss.pitch = e * 1.42f;
+            m_lavaBoss.roll  = e * 0.42f;
+            m_lavaBoss.pos.y -= dt * 3.6f;
+            m_lavaBoss.strideAmp = 0.0f;
+            if (rand01() < dt * 9.0f) {
+                spawnExplosion(m_lavaBoss.pos + Vec3{randRange(-10.0f, 10.0f), randRange(4.0f, 24.0f), randRange(-10.0f, 10.0f)}, 1.45f, false);
+            }
+            if (m_lavaBoss.collapseProgress >= 1.0f) {
+                m_lavaBoss.defeated = true;
+                m_lavaBoss.active = false;
+            }
+        } else if (m_lavaBoss.phase == 2) {
+            // Phase 2: Marching South into Downtown, Smashing Skyscrapers & Hurling Molten Lava Boulders!
+            if (m_city) {
+                const auto& bldgs = m_city->destructibleBuildings();
+                if (m_lavaBoss.targetBldgIdx < 0 || m_lavaBoss.targetBldgIdx >= static_cast<int>(bldgs.size()) ||
+                    bldgs[static_cast<size_t>(m_lavaBoss.targetBldgIdx)].state != 0) {
+                    int bestIdx = -1;
+                    float bestScore = 1e9f;
+                    for (int bi = 0; bi < static_cast<int>(bldgs.size()); ++bi) {
+                        const auto& db = bldgs[static_cast<size_t>(bi)];
+                        if (db.state != 0) continue;
+                        const float d = distanceXZ(m_lavaBoss.pos, db.center);
+                        const float tallBonus = (db.scale.y >= 24.0f) ? 0.55f : 0.90f;
+                        const float score = d * tallBonus;
+                        if (score < bestScore) { bestScore = score; bestIdx = bi; }
+                    }
+                    m_lavaBoss.targetBldgIdx = bestIdx;
+                }
+                if (m_lavaBoss.targetBldgIdx >= 0) {
+                    const auto& db = bldgs[static_cast<size_t>(m_lavaBoss.targetBldgIdx)];
+                    m_lavaBoss.targetPos = db.center + Vec3{0.0f, std::min(db.scale.y * 0.5f, 28.0f), 0.0f};
+                } else {
+                    m_lavaBoss.targetPos = {std::cos(m_simTime * 0.14f) * 120.0f, 10.0f, std::sin(m_simTime * 0.14f) * 120.0f};
+                }
+            }
+
+            const Vec3 toGoal = m_lavaBoss.targetPos - m_lavaBoss.pos;
+            const float distGoal = std::sqrt(toGoal.x * toGoal.x + toGoal.z * toGoal.z);
+            const float desYaw = yawFromDirXZ(toGoal.x, toGoal.z);
+            const float dYaw = wrapAngle(desYaw - m_lavaBoss.yaw);
+            m_lavaBoss.yaw = wrapAngle(m_lavaBoss.yaw + clampf(dYaw, -0.95f * dt, 0.95f * dt));
+
+            const Vec3 fwd = forwardFromYaw(m_lavaBoss.yaw);
+            const float marchSpd = (m_lavaBoss.pos.z < -360.0f) ? 26.0f : 15.5f; // Strides briskly down from Volcano to Downtown!
+            m_lavaBoss.pos.x += fwd.x * marchSpd * dt;
+            m_lavaBoss.pos.z += fwd.z * marchSpd * dt;
+
+            float tgtY = CityWorld::GROUND_LEVEL;
+            if (m_city) {
+                const bool inWater = m_city->isWater(m_lavaBoss.pos.x, m_lavaBoss.pos.z);
+                const float gh = m_city->getGroundHeight(m_lavaBoss.pos.x, m_lavaBoss.pos.z);
+                tgtY = inWater ? std::max(gh, -3.5f) : std::max(CityWorld::GROUND_LEVEL, gh);
+            }
+            m_lavaBoss.pos.y = lerpf(m_lavaBoss.pos.y, tgtY, clampf(dt * 4.5f, 0.0f, 1.0f));
+
+            // Heavy articulated bipedal titan stomp cycle + fiery magma footsteps!
+            const float prevSin = std::sin(m_lavaBoss.walkPhase);
+            m_lavaBoss.walkPhase += dt * 2.35f;
+            if (m_lavaBoss.walkPhase > TWO_PI * 100.0f) m_lavaBoss.walkPhase -= TWO_PI * 100.0f;
+            m_lavaBoss.strideAmp = lerpf(m_lavaBoss.strideAmp, 1.15f, clampf(dt * 3.5f, 0.0f, 1.0f));
+            const float curSin = std::sin(m_lavaBoss.walkPhase);
+            if ((prevSin < 0.0f && curSin >= 0.0f) || (prevSin > 0.0f && curSin <= 0.0f)) {
+                const float dCam = distanceXZ(m_lavaBoss.pos, m_camera.position);
+                if (dCam < 400.0f) {
+                    const float prox = clampf(1.0f - dCam / 400.0f, 0.0f, 1.0f);
+                    g_aux.camShake = std::max(g_aux.camShake, 0.25f + 1.0f * prox * prox);
+                    if (m_audio) m_audio->playImpact(1.35f, m_lavaBoss.pos, true);
+                }
+                smashPropsAlongMotion(m_lavaBoss.pos, fwd * 18.0f, 17.0f, true, false);
+                for (int k = 0; k < 10; ++k) {
+                    const float a = (TWO_PI * float(k)) / 10.0f;
+                    spawnParticle(m_lavaBoss.pos + Vec3{std::cos(a) * 8.5f, 1.2f, std::sin(a) * 8.5f},
+                                  {std::cos(a) * 11.0f, randRange(4.0f, 12.0f), std::sin(a) * 11.0f},
+                                  {13.0f, 4.4f, 0.5f, 0.96f}, randRange(1.8f, 3.8f), randRange(0.75f, 1.45f), 1.0f);
+                }
+            }
+
+            // Smash buildings with giant molten boulder fists!
+            if (m_lavaBoss.targetBldgIdx >= 0 && distGoal < 28.0f) {
+                const Vec3 smashPos = m_lavaBoss.targetPos;
+                damageEnvironmentAt(smashPos, 28.0f, 680.0f, false);
+                spawnExplosion(smashPos, 1.95f, false);
+                ++m_lavaBoss.buildingsSmashed;
+                g_aux.camShake = std::max(g_aux.camShake, 1.25f);
+            }
+
+            // Periodically hurl blazing molten lava boulders at buildings or nearby player!
+            m_lavaBoss.boulderCooldown -= dt;
+            if (m_lavaBoss.boulderCooldown <= 0.0f && m_volcano.fireballs.size() < 16) {
+                m_lavaBoss.boulderCooldown = randRange(4.2f, 6.4f);
+                const Vec3 handPos = m_lavaBoss.pos + fwd * 8.0f + Vec3{0.0f, 24.0f, 0.0f};
+                const Vec3 tgt = (distanceXZ(m_playerPos, m_lavaBoss.pos) < 185.0f && !m_debugFlyMode)
+                    ? m_playerPos
+                    : m_lavaBoss.targetPos;
+                const float horizD = std::max(18.0f, distanceXZ(handPos, tgt));
+                const float flightT = clampf(horizD / 56.0f, 0.9f, 3.4f);
+                VolcanoFireball fb{};
+                fb.pos = handPos;
+                fb.prevPos = handPos;
+                fb.vel = {
+                    (tgt.x - handPos.x) / flightT,
+                    (tgt.y - handPos.y + 0.5f * 24.0f * flightT * flightT) / flightT,
+                    (tgt.z - handPos.z) / flightT
+                };
+                fb.scale = 2.4f;
+                fb.life = flightT + 1.2f;
+                fb.spinPhase = randRange(0.0f, TWO_PI);
+                fb.prevSpinPhase = fb.spinPhase;
+                m_volcano.fireballs.push_back(fb);
+                if (m_audio && distanceXZ(m_lavaBoss.pos, m_camera.position) < 420.0f) m_audio->playFireball(handPos);
+            }
+        }
+    }
+
+    // 3. Smaller Mini Lava Monsters Swarming & Attacking Player + City!
+    for (auto& ml : m_lavaBoss.minis) {
+        if (!ml.alive) continue;
+        ml.prevPos = ml.pos;
+        ml.prevYaw = ml.yaw;
+        ml.prevWalkPhase = ml.walkPhase;
+        ml.prevStrideAmp = ml.strideAmp;
+        ml.damageFlash = std::max(0.0f, ml.damageFlash - dt * 4.0f);
+        if (ml.attackCooldown > 0.0f) ml.attackCooldown = std::max(0.0f, ml.attackCooldown - dt);
+        if (ml.shotCooldown   > 0.0f) ml.shotCooldown   = std::max(0.0f, ml.shotCooldown   - dt);
+
+        if (ml.airborne) {
+            ml.vel.y -= 24.0f * dt;
+            ml.pos += ml.vel * dt;
+            const float gH = m_city ? std::max(CityWorld::GROUND_LEVEL, m_city->getGroundHeight(ml.pos.x, ml.pos.z)) : CityWorld::GROUND_LEVEL;
+            if (ml.pos.y <= gH) {
+                ml.pos.y = gH;
+                ml.vel = {0.0f, 0.0f, 0.0f};
+                ml.airborne = false;
+                for (int s = 0; s < 8; ++s) {
+                    spawnParticle(ml.pos + Vec3{0.0f, 0.4f, 0.0f},
+                                  {randRange(-5.0f, 5.0f), randRange(2.0f, 7.0f), randRange(-5.0f, 5.0f)},
+                                  {13.0f, 4.5f, 0.5f, 0.96f}, randRange(0.35f, 0.75f), 0.55f, 1.0f);
+                }
+            }
+            continue;
+        }
+
+        const float distPlayer = distanceXZ(ml.pos, m_playerPos);
+        const bool chasePlayer = (!m_debugFlyMode && distPlayer < 95.0f);
+        Vec2 desiredXZ = chasePlayer ? Vec2{m_playerPos.x, m_playerPos.z} : ml.targetXZ;
+        if (!chasePlayer) {
+            ml.stateTimer -= dt;
+            if (ml.stateTimer <= 0.0f || distanceXZ(ml.pos, {ml.targetXZ.x, ml.pos.y, ml.targetXZ.y}) < 4.0f) {
+                ml.targetXZ = {m_lavaBoss.pos.x + randRange(-55.0f, 55.0f), m_lavaBoss.pos.z + randRange(-55.0f, 55.0f)};
+                ml.stateTimer = randRange(3.5f, 7.0f);
+            }
+        }
+        Vec2 toT{desiredXZ.x - ml.pos.x, desiredXZ.y - ml.pos.z};
+        const float dT = toT.length();
+        if (dT > 1.8f) {
+            const Vec2 dir = toT / dT;
+            const float spd = chasePlayer ? 5.8f : 4.2f;
+            ml.yaw = approachAngle(ml.yaw, yawFromDirXZ(dir.x, dir.y), 6.2f * dt);
+            Vec2 nextXZ{ml.pos.x + std::sin(ml.yaw) * spd * dt, ml.pos.z + std::cos(ml.yaw) * spd * dt};
+            if (m_city) {
+                m_city->resolveCircleCollision(nextXZ, 0.75f * ml.scale, ml.pos.y, 1.9f * ml.scale);
+                if (!m_city->isWater(nextXZ.x, nextXZ.y)) {
+                    ml.pos.x = nextXZ.x;
+                    ml.pos.z = nextXZ.y;
+                    float surfY = CityWorld::GROUND_LEVEL;
+                    if (m_city->sampleSupportSurface(ml.pos.x, ml.pos.z, ml.pos.y + 1.5f, surfY)) ml.pos.y = surfY;
+                    else ml.pos.y = std::max(CityWorld::GROUND_LEVEL, m_city->getGroundHeight(ml.pos.x, ml.pos.z));
+                }
+            }
+            ml.walkPhase += spd * dt * 2.15f;
+            if (ml.walkPhase > TWO_PI * 100.0f) ml.walkPhase -= TWO_PI * 100.0f;
+            ml.strideAmp = lerpf(ml.strideAmp, 1.15f, clampf(dt * 6.0f, 0.0f, 1.0f));
+        } else {
+            ml.strideAmp = lerpf(ml.strideAmp, 0.15f, clampf(dt * 5.0f, 0.0f, 1.0f));
+        }
+
+        // Fiery melee slam & thrown magma bolt against player!
+        if (chasePlayer && m_activeVehicleIdx < 0 && distPlayer < 2.65f && ml.attackCooldown <= 0.0f) {
+            ml.attackCooldown = 1.25f;
+            if (m_hud.armor > 0.0f) m_hud.armor = std::max(0.0f, m_hud.armor - 12.0f);
+            else m_hud.health = std::max(0.0f, m_hud.health - 12.0f);
+            m_hud.damageFlashTimer = 0.30f;
+            if (m_audio) m_audio->playImpact(0.80f, m_playerPos, true);
+        } else if (chasePlayer && distPlayer > 10.0f && distPlayer < 45.0f && ml.shotCooldown <= 0.0f) {
+            ml.shotCooldown = randRange(2.6f, 4.2f);
+            const Vec3 muzzle = ml.pos + Vec3{0.0f, 1.6f * ml.scale, 0.0f};
+            const Vec3 aim = normalize((m_playerPos + Vec3{randRange(-1.0f, 1.0f), 1.0f, randRange(-1.0f, 1.0f)}) - muzzle);
+            Projectile shot{};
+            shot.pos = muzzle;
+            shot.prevPos = muzzle;
+            shot.vel = aim * 72.0f;
+            shot.life = 1.6f;
+            shot.damage = 14.0f;
+            shot.fromPlayer = false;
+            m_projectiles.push_back(shot);
+            if (m_audio && distPlayer < 120.0f) m_audio->playFireball(muzzle);
+        }
+
+        // Rising magma embers around active Mini Lava Monsters
+        if (distanceXZ(ml.pos, m_camera.position) < 120.0f && rand01() < dt * 5.5f) {
+            spawnParticle(ml.pos + Vec3{randRange(-0.5f, 0.5f), randRange(0.4f, 2.0f), randRange(-0.5f, 0.5f)},
+                          {randRange(-0.6f, 0.6f), randRange(1.2f, 3.2f), randRange(-0.6f, 0.6f)},
+                          {13.0f, 4.6f, 0.5f, 0.88f}, randRange(0.14f, 0.32f), randRange(0.35f, 0.75f), 1.0f);
+        }
+    }
+
+    // Sync Giant Lava Monster HUD Boss Bar
+    m_hud.lavaBossActive    = m_lavaBoss.active && !m_lavaBoss.defeated;
+    m_hud.lavaBossHealth    = m_lavaBoss.health;
+    m_hud.lavaBossMaxHealth = m_lavaBoss.maxHealth;
+    m_hud.miniLavaCount     = miniAlive;
+    if (m_lavaBoss.phase == 1) {
+        m_hud.lavaBossStatusText = "GIANT LAVA MONSTER  -  EMERGING FROM VOLCANO!!";
+    } else if (m_lavaBoss.phase == 3) {
+        m_hud.lavaBossStatusText = "GIANT LAVA MONSTER  -  SHATTERING INTO MAGMA!";
+    } else {
+        m_hud.lavaBossStatusText = "GIANT LAVA MONSTER  -  DESTROYING CITY! (" + std::to_string(m_lavaBoss.buildingsSmashed) + " BUILDINGS SMASHED)";
+    }
+}
+
+// ============================================================================
 // GameWorld::appendCharacterInstances (Modular 4-part GPU-Skinned Humanoid + Ragdoll!)
 // ============================================================================
 void GameWorld::appendCharacterInstances(
@@ -15751,6 +16409,80 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         }
     }
 
+    // ---- 3b7. Back-of-Volcano Magic Gem, Colossal 34m Giant Lava Monster & Mini Lava Monsters! ----
+    if (m_lavaBoss.gemActive) {
+        const float hoverY = 0.22f * std::sin(m_lavaBoss.gemSpinPhase * 1.4f);
+        const float prevHoverY = 0.22f * std::sin(m_lavaBoss.prevGemSpinPhase * 1.4f);
+        const float gPulse = 0.78f + 0.22f * std::sin(m_lavaBoss.gemSpinPhase * 2.2f);
+        RenderInstance gi{};
+        gi.mesh = MeshID::VolcanoMagicGem;
+        gi.model     = Mat4::trs(m_lavaBoss.gemPos + Vec3{0.0f, hoverY, 0.0f},     m_lavaBoss.gemSpinPhase,     0.0f, 0.0f, {1.15f, 1.15f, 1.15f});
+        gi.prevModel = Mat4::trs(m_lavaBoss.gemPos + Vec3{0.0f, prevHoverY, 0.0f}, m_lavaBoss.prevGemSpinPhase, 0.0f, 0.0f, {1.15f, 1.15f, 1.15f});
+        gi.albedoTint = {1.00f, 0.36f, 0.74f, -1.0f};
+        gi.pbrParams = {0.14f, 0.20f, 6.2f * gPulse, static_cast<float>(MaterialType::EmissiveNeon)};
+        gi.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
+        gi.prevAnimParams = gi.animParams;
+        gi.castShadow = false;
+        m_dynamicInstances.push_back(gi);
+
+        m_hud.blips.push_back({m_lavaBoss.gemPos.x, m_lavaBoss.gemPos.z, 39u});
+    }
+
+    auto emitLavaMonsterPair = [&](const Vec3& pos, const Vec3& prevPos, float yaw, float prevYaw,
+                                   float pitch, float prevPitch, float roll, float prevRoll,
+                                   float walkPhase, float prevWalkPhase, float strideAmp, float prevStrideAmp,
+                                   float sc, float dmgFlash, bool castShad) {
+        const Mat4 m     = Mat4::trs(pos,     yaw,     pitch,     roll,     {sc, sc, sc});
+        const Mat4 prevM = Mat4::trs(prevPos, prevYaw, prevPitch, prevRoll, {sc, sc, sc});
+        const Vec4 anim     = {walkPhase,     strideAmp,     0.0f, 1.0f};
+        const Vec4 prevAnim = {prevWalkPhase, prevStrideAmp, 0.0f, 1.0f};
+        const float corePulse = 0.85f + 0.15f * std::sin(m_simTime * 5.2f + walkPhase);
+
+        RenderInstance rock{};
+        rock.mesh = MeshID::LavaMonsterRock;
+        rock.model = m;
+        rock.prevModel = prevM;
+        rock.albedoTint = {0.92f + 0.6f * dmgFlash, 0.88f + 0.35f * dmgFlash, 0.90f, -1.0f};
+        rock.pbrParams = {0.82f, 0.12f, dmgFlash * 3.5f, static_cast<float>(MaterialType::WoodMetal)};
+        rock.animParams = anim;
+        rock.prevAnimParams = prevAnim;
+        rock.castShadow = castShad;
+        m_dynamicInstances.push_back(rock);
+
+        RenderInstance core{};
+        core.mesh = MeshID::LavaMonsterCore;
+        core.model = m;
+        core.prevModel = prevM;
+        core.albedoTint = {1.00f, 0.56f + 0.40f * dmgFlash, 0.10f + 0.50f * dmgFlash, -1.0f};
+        core.pbrParams = {0.18f, 0.0f, (7.5f * corePulse) + 4.5f * dmgFlash, static_cast<float>(MaterialType::EmissiveNeon)};
+        core.animParams = anim;
+        core.prevAnimParams = prevAnim;
+        core.castShadow = false;
+        m_dynamicInstances.push_back(core);
+    };
+
+    if (m_lavaBoss.active && !m_lavaBoss.defeated) {
+        emitLavaMonsterPair(
+            m_lavaBoss.pos, m_lavaBoss.prevPos, m_lavaBoss.yaw, m_lavaBoss.prevYaw,
+            m_lavaBoss.pitch, m_lavaBoss.prevPitch, m_lavaBoss.roll, m_lavaBoss.prevRoll,
+            m_lavaBoss.walkPhase, m_lavaBoss.prevWalkPhase, m_lavaBoss.strideAmp, m_lavaBoss.prevStrideAmp,
+            18.5f, m_lavaBoss.damageFlash, true
+        );
+        m_hud.blips.push_back({m_lavaBoss.pos.x, m_lavaBoss.pos.z, 40u});
+    }
+
+    for (const auto& ml : m_lavaBoss.minis) {
+        if (!ml.alive) continue;
+        if (distanceSqXZ(ml.pos, m_camera.position) > 280.0f * 280.0f) continue;
+        emitLavaMonsterPair(
+            ml.pos, ml.prevPos, ml.yaw, ml.prevYaw,
+            0.0f, 0.0f, 0.0f, 0.0f,
+            ml.walkPhase, ml.prevWalkPhase, ml.strideAmp, ml.prevStrideAmp,
+            ml.scale, ml.damageFlash, (distanceSqXZ(ml.pos, m_camera.position) < 110.0f * 110.0f)
+        );
+        m_hud.blips.push_back({ml.pos.x, ml.pos.z, 41u});
+    }
+
     // ---- 3c. Live Tumbling Knocked-Over Street Props & Demolished Building Rubble ----
     for (const auto& fp : m_fallingProps) {
         const float distSq = distanceSqXZ(fp.pos, m_camera.position);
@@ -16692,6 +17424,23 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                     ++vFbLights;
                 }
             }
+        }
+        // Radiant Magenta-Ruby Glow on the Back-of-Volcano Cave Magic Gem & Colossal Molten Glow on the Giant Lava Monster!
+        if (m_lavaBoss.gemActive && distanceXZ(m_lavaBoss.gemPos, m_camera.position) < 120.0f) {
+            const float gPulse = 0.78f + 0.22f * std::sin(m_lavaBoss.gemSpinPhase * 2.2f);
+            pushLight({
+                {m_lavaBoss.gemPos.x, m_lavaBoss.gemPos.y + 1.35f, m_lavaBoss.gemPos.z, 28.0f},
+                {1.00f, 0.26f, 0.68f, 32.0f * gPulse},
+                {0.0f, 0.0f, 0.0f, -2.0f}
+            });
+        }
+        if (m_lavaBoss.active && !m_lavaBoss.defeated && distanceXZ(m_lavaBoss.pos, m_camera.position) < 480.0f) {
+            const float lPulse = 0.85f + 0.15f * std::sin(m_simTime * 5.0f);
+            pushLight({
+                {m_lavaBoss.pos.x, m_lavaBoss.pos.y + 22.0f, m_lavaBoss.pos.z, 135.0f},
+                {1.00f, 0.36f, 0.06f, 78.0f * lPulse},
+                {0.0f, 0.0f, 0.0f, -2.0f}
+            });
         }
         // Colossal Glowing Cyan Dorsal Spine Light on the 48m Ocean Kaiju Titan!
         if (m_kaiju.active && !m_kaiju.defeated && distanceXZ(m_kaiju.pos, m_camera.position) < 480.0f) {

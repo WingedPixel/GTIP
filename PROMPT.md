@@ -23,7 +23,7 @@
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
 > **Token Measurement Note**: Exact per-turn API token counts (`input_tokens` uncached, `cache_read_tokens` prompt-cached, and `output_tokens` including reasoning & tool calls) are parsed directly from Antigravity's `transcript.jsonl` logs for the main coordinator and all spawned subagents via `tools/prompt_tokens.py`.
-> **Cumulative Exact API Usage (116 logged turns + 55 subagents, 3,594 API turns)**: **`942,683,551`** input (`32,344,897` uncached + `910,338,654` cached) / **`6,181,992`** output / **`948,865,543`** total tokens (Main coordinator: `859,106,786` in / `4,398,850` out; Subagents: `83,576,765` in / `1,783,142` out).
+> **Cumulative Exact API Usage (117 logged turns + 55 subagents, 3,614 API turns)**: **`951,436,382`** input (`32,838,644` uncached + `918,597,738` cached) / **`6,225,802`** output / **`957,662,184`** total tokens (Main coordinator: `867,859,617` in / `4,442,660` out; Subagents: `83,576,765` in / `1,783,142` out).
 
 ---
 
@@ -3866,7 +3866,7 @@ Added **4 Wild Sky Dragons** circling peacefully high above the city skyline (re
 - **Duration**: `~6m 45s` (Added a new offshore Volcanic Island `"Mount GTIP"` at `(45, -892)` off the north end of the city separated from Whispering Pines Forest by a ~46 m navigable ocean strait; integrated its organic basalt shoreline and `114 m` ridged stratovolcano cone + sunken `86 m` summit caldera directly into `CityWorld`'s `4096×4096` CDLOD heightmap (`src/world/city.h`, `src/world/city.cpp`) with 22 dark volcanic shoreline boulders and raised height clamp to `136 m`; added charred volcanic basalt & black-sand RVT baking in `shaders/rvt_bake_tile.comp` and animated pulsing molten magma lake + 3 glowing flank lava rivers in `shaders/terrain.frag`; built continuous towering volcanic smoke plumes, pulsing caldera point light, and periodic `11.5 s` eruptions (`updateVolcanoAndEruptions` in `src/game/game_world.cpp`) that rumble with seismic camera shake and hurl 10–14 giant `2.6–3.8 m` ballistic flaming lava fireballs across the strait right into Whispering Pines Forest with fiery explosions on impact; added Volcano Island landmark minimap icon (`kind = 38`) in `src/renderer/vulkan_renderer.cpp` and `--volcano-demo` verification hook in `src/main.cpp`; compiled all 54 SPIR-V shaders + Release x64 `GTIP.exe`, visually verified both eruption & crater renders under `VK_LAYER_KHRONOS_validation`, passed 6/6 headless Vulkan 1.4 validation scenarios, logged exact API tokens, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `120 chars` / `21 words` (`~30 est. input tokens`)
-- **Exact API Tokens**: `7,609,827` input (`84,925` uncached + `7,524,902` cached) / `27,556` output (`7,637,383` total across `20` API turns)
+- **Exact API Tokens**: `9,641,947` input (`96,764` uncached + `9,545,183` cached) / `29,282` output (`9,671,229` total across `25` API turns)
 
 #### Exact Prompt
 ```text
@@ -3891,6 +3891,44 @@ Added a new offshore **Volcanic Island ("Mount GTIP")** off the north end of the
   - `verify_volcano_eruption.png` (`139.3 FPS`, `ValErrors=0`, `ValWarnings=0`): View over Whispering Pines Forest & Dinosaur Zoo showing the smoking Volcanic Island offshore, glowing lava rivers, and giant flaming fireballs arcing into the forest.
   - `verify_volcano_crater.png` (`232.0 FPS`, `ValErrors=0`, `ValWarnings=0`): Close-up on the molten summit caldera, lava rivers, shoreline boulders, and breaking ocean surf.
 - **Headless Vulkan 1.4 Validation (`6/6 PASS`)**: `city_clear` (`94.1 FPS`), `ocean_waves` (`117.0 FPS`), `rainy_city` (`93.8 FPS`), `wire_overlay` (`117.7 FPS`), `rvt_pages` (`86.1 FPS`), `debug_dropdown` (`79.8 FPS`), `ValErrors=0`, `ValWarnings=0`.
+```
+
+---
+
+### Prompt #110 — Back-of-Volcano Magic Gem Cave, Giant Lava Monster City Rampage & Damage-Spawned Mini Lava Monsters
+- **Timestamp (Start)**: `2026-12-29T15:22:21-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-29T15:29:00-05:00`
+- **Duration**: `~6m 39s` (Expanded 3D overhanging cave portal cutouts from 4 -> 6 slots in `src/renderer/gpu_types.h`, `shaders/common.glsl`, and `src/renderer/vulkan_renderer.cpp`; carved a dark obsidian walk-in cave into the back/North flank of the Volcanic Island at `(45, 1.85, -956)` facing North `-Z` onto a walkable black-sand beach apron with glowing red wall torches and cave bats; sculpted 3 new 3D meshes in `src/core/types.h` & `src/world/mesh_generator.cpp` — levitating faceted `VolcanoMagicGem` with 3 orbiting shards, and 10-bone GPU-skinned articulated `LavaMonsterRock` obsidian armor + blazing `LavaMonsterCore` molten furnace/eyes/cracks; implemented `updateVolcanoGemAndLavaMonster()` in `src/game/game_world.h` & `src/game/game_world.cpp` where taking the Magic Gem (`[E]`) triggers an 18 s Volcano Super-Eruption and awakens a colossal `34 m`-tall `12,000 HP` Giant Lava Monster rising out of the caldera to march into the city smashing buildings and hurling molten boulders; wired full weapon/explosion hit detection (`rayHitLavaMonster()` + `damageLavaMonster()`) so damaging the Giant Lava Monster calves off & launches `2–3` smaller `2.5 m` Mini Lava Monsters (`135 HP`, fast fiery melee + magma bolts, up to 20 active) that swarm and attack the player & city; added top-center Giant Lava Monster Boss Health Bar + Mini Lava Monster counter and minimap icons (`kind = 39` Magic Gem, `40` Giant Lava Monster `'L'`, `41` Mini Lava Monsters); compiled all 54 SPIR-V shaders + Release x64 `GTIP.exe`, visually verified both cave & Downtown boss renders under `VK_LAYER_KHRONOS_validation`, passed 6/6 headless Vulkan 1.4 validation scenarios, logged exact API tokens, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `197 chars` / `38 words` (`~50 est. input tokens`)
+- **Exact API Tokens**: `6,720,711` input (`481,908` uncached + `6,238,803` cached) / `42,084` output (`6,762,795` total across `15` API turns)
+
+#### Exact Prompt
+```text
+add a cave to the back of the volcano that has a magic gem, when the player takes the gem the volcano errupts and a giant lava monster comes out and starts to destroy the city.  when damages the lava moster will spawn smaller lave monsters.
+```
+
+#### Assistant Response
+```text
+Added a walk-in obsidian cave to the **back (North flank) of the Volcanic Island** housing a levitating **Magic Gem** — taking it triggers a massive **Volcano Super-Eruption** and unleashes a towering **`34 m` Giant Lava Monster** that marches into the city destroying buildings and calves off **swarming Mini Lava Monsters** whenever you damage it! Compiled all 54 SPIR-V shaders + Release x64 `GTIP.exe` (`0` warnings, `0` errors), visually verified both the Volcano Back Cave & Downtown Giant Lava Monster battle under `VK_LAYER_KHRONOS_validation`, passed **6/6 headless Vulkan 1.4 validation scenarios** (`ValErrors=0`, `ValWarnings=0`), logged in `PROMPT.md`, and pushed to `origin/main`.
+
+### 1. Back-of-Volcano Obsidian Cave & 6-Slot 3D Portal Cutouts (`src/renderer/gpu_types.h`, `shaders/common.glsl`, `src/world/city.h`, `src/world/city.cpp`, `src/renderer/vulkan_renderer.cpp`)
+- Expanded `caveCutoutCenterYaw` / `caveCutoutExtents` from `4` to `6` slots across C++ & GLSL so the new **Volcano Back Cave** at `(45, 1.85, -956)` (mouth opening straight North `-Z` at `(45, 1.85, -969)` onto a carved black-sand landing apron) cuts cleanly through the basalt cliff face with zero terrain blocking the entrance, dark volcanic stone walls, fiery red torches, and fluttering cave bats.
+
+### 2. Sculpted Magic Gem & 10-Bone GPU-Skinned Lava Monster Meshes (`src/core/types.h`, `src/world/mesh_generator.cpp`)
+- **`VolcanoMagicGem`**: Radiant faceted magenta-ruby & solar-gold double-pyramid crystal surrounded by 3 orbiting arcane shards levitating inside the back of the Volcano Cave (`(45, 1.97, -951.5)`).
+- **`LavaMonsterRock` & `LavaMonsterCore`**: Articulated 10-bone T-Pose GPU-skinned titan composed of jagged dark obsidian armor plates, bull horns, dorsal spikes, and giant boulder fists layered over a blazing incandescent `EmissiveNeon` magma furnace, fiery eyes, roaring jaw, and molten joint veins — scaled **`18.5×` (`34 m`)** for the Giant Lava Boss and **`1.25–1.50×` (`~2.5 m`)** for Mini Lava Monsters.
+
+### 3. Giant Lava Monster Rampage, Damage-Spawned Mini Lava Monsters & Boss HUD (`src/game/game_world.h`, `src/game/game_world.cpp`, `src/renderer/vulkan_renderer.cpp`, `src/main.cpp`)
+- **Take the Gem (`[E]`)**: Awards **`+$10,000`**, triggers an **`18 s` Volcano Super-Eruption** raining giant fireballs into Whispering Pines Forest, and raises the **`12,000 HP` Giant Lava Monster** straight out of the volcano summit caldera to stride south into Downtown, smashing skyscrapers with seismic fiery stomps and hurling giant molten lava boulders.
+- **Damage-Triggered Mini Lava Monsters**: Every time the Giant Lava Monster takes damage (`rayHitLavaMonster()` wired into aim convergence, all player projectiles, Laser Gun, Fire/Water Dragon breath, and explosion splash), molten chunks calve off the hit location in fiery arcs and morph into **`2–3` fast `2.5 m` Mini Lava Monsters** (`135 HP`, up to `20` active, `+$300` each when killed) that sprint to attack the player & city with fiery melee slams and magma bolts. Defeating the Giant Boss awards **`+$40,000` + `20,000 pts`**.
+- **HUD & Minimap**: Added the top-center **Giant Lava Monster Boss Health Bar** (live `HP XXXX / 12000` + active `MINI LAVA MONSTERS` count) and minimap beacons (`kind = 39` pulsing magenta Magic Gem, `40` pulsing molten `'L'` Boss diamond, `41` orange Mini Lava Monster dots).
+
+### 4. Verification
+- **Visual Captures (`VK_LAYER_KHRONOS_validation` ON)**:
+  - Back-of-Volcano Cave & Magic Gem: `verify_volcano_back_cave.png` (`55.5 FPS` avg / `98 FPS` steady, `ValErrors=0`, `ValWarnings=0`).
+  - Giant Lava Monster & Mini Lava Monsters in Downtown: `verify_lava_monster_city.png` (`81.9 FPS`, `ValErrors=0`, `ValWarnings=0`).
+- **Headless Vulkan 1.4 Validation (`6/6 PASS`)**: `city_clear` (`76.8 FPS`), `ocean_waves` (`193.7 FPS`), `rainy_city` (`82.3 FPS`), `wire_overlay` (`164.4 FPS`), `rvt_pages` (`102.8 FPS`), `debug_dropdown` (`77.5 FPS`), `ValErrors=0`, `ValWarnings=0`.
 ```
 
 ---

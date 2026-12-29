@@ -8235,6 +8235,170 @@ MeshData buildPirateCutlass() {
     return std::move(mb.data);
 }
 
+// ============================================================================
+// Volcanic Back-Cave Arcane Magic Gem (Faceted Crystal + Floating Rune Shards!)
+// ============================================================================
+MeshData buildVolcanoMagicGem() {
+    MeshBuilder mb;
+    const Vec3 gemCore{1.00f, 0.24f, 0.62f};  // Radiant arcane ruby-magenta crystal
+    const Vec3 gemTip{1.00f, 0.78f, 0.24f};   // Molten solar-gold crystal facets
+    const Vec3 shardCol{1.00f, 0.42f, 0.16f}; // Orbiting fiery crystal shards
+
+    // Faceted 8-sided double-pyramid levitating arcane crystal (Y in [0.45..2.05])
+    constexpr int kSides = 8;
+    const float midY = 1.28f;
+    const float topY = 2.08f;
+    const float botY = 0.48f;
+    const float rad  = 0.46f;
+    const Vec3 pTop{0.0f, topY, 0.0f};
+    const Vec3 pBot{0.0f, botY, 0.0f};
+    for (int i = 0; i < kSides; ++i) {
+        const float a0 = (TWO_PI * float(i)) / float(kSides);
+        const float a1 = (TWO_PI * float(i + 1)) / float(kSides);
+        const Vec3 m0{std::cos(a0) * rad, midY, std::sin(a0) * rad};
+        const Vec3 m1{std::cos(a1) * rad, midY, std::sin(a1) * rad};
+        const Vec3 nUp = normalize(cross(m1 - pTop, m0 - pTop));
+        const Vec3 nDn = normalize(cross(m0 - pBot, m1 - pBot));
+        const Vec3 col = (i & 1) ? gemTip : gemCore;
+        mb.addTri(pTop, m1, m0, {0.5f, 1.0f}, {1.0f, 0.0f}, {0.0f, 0.0f}, col, 1.0f, 0.94f, 0.94f, nUp);
+        mb.addTri(pBot, m0, m1, {0.5f, 0.0f}, {0.0f, 1.0f}, {1.0f, 1.0f}, gemCore, 0.92f, 0.98f, 0.98f, nDn);
+    }
+
+    // 3 Floating Orbiting Arcane Crystal Shards ringing the central gem!
+    for (int s = 0; s < 3; ++s) {
+        const float a = (TWO_PI * float(s)) / 3.0f;
+        const Vec3 sc{std::cos(a) * 0.82f, 1.25f + 0.14f * float(s - 1), std::sin(a) * 0.82f};
+        const Vec3 sTop = sc + Vec3{0.0f, 0.34f, 0.0f};
+        const Vec3 sBot = sc - Vec3{0.0f, 0.30f, 0.0f};
+        for (int f = 0; f < 4; ++f) {
+            const float fa0 = (TWO_PI * float(f)) / 4.0f + a;
+            const float fa1 = (TWO_PI * float(f + 1)) / 4.0f + a;
+            const Vec3 q0 = sc + Vec3{std::cos(fa0) * 0.11f, 0.0f, std::sin(fa0) * 0.11f};
+            const Vec3 q1 = sc + Vec3{std::cos(fa1) * 0.11f, 0.0f, std::sin(fa1) * 0.11f};
+            mb.addTri(sTop, q1, q0, {0.5f,1}, {1,0}, {0,0}, shardCol, 1.0f, 0.95f, 0.95f, normalize(cross(q1 - sTop, q0 - sTop)));
+            mb.addTri(sBot, q0, q1, {0.5f,0}, {0,1}, {1,1}, gemTip,   0.95f, 1.0f, 1.0f, normalize(cross(q0 - sBot, q1 - sBot)));
+        }
+    }
+
+    return std::move(mb.data);
+}
+
+// ============================================================================
+// 10-Bone Articulated T-Pose Volcanic Lava Monster — Outer Cracked Obsidian Armor!
+//   Canonical height ~1.85m (scaled 18.5x = 34m Giant Lava Boss; 1.35x = 2.5m Mini Lava Monster!)
+//   Uses exact evalSingleBone T-Pose pivots (Pelvis=0, Torso=1, Head=2, Arms=3..6, Legs=7..10)!
+// ============================================================================
+MeshData buildLavaMonsterRock() {
+    MeshBuilder mb;
+    const Vec3 obsDark{0.07f, 0.06f, 0.07f};
+    const Vec3 obsMid{0.13f, 0.11f, 0.12f};
+    const Vec3 basaltEdge{0.20f, 0.16f, 0.15f};
+    auto bSingle = [](float id) -> Vec4 { return {id, 1.0f, 0.0f, 0.0f}; };
+
+    // 0. Pelvis & Jagged Volcanic Waist Girdle (Bone 0)
+    mb.addBox({-0.24f, 0.80f, -0.17f}, {0.24f, 1.02f, 0.17f}, obsDark, 1.5f, 1.0f, 0.65f, 0.88f, false, bSingle(0.0f));
+
+    // 1. Massive Broad Craggy Volcanic Torso, Hunched Shoulders & Jagged Dorsal Spikes (Bone 1)
+    mb.addBox({-0.34f, 0.98f, -0.22f}, {0.34f, 1.48f, 0.22f}, obsMid, 2.0f, 1.5f, 0.72f, 0.94f, false, bSingle(1.0f));
+    // Thick armored chest plates framing the glowing magma furnace cutout on front (+Z)
+    mb.addBox({-0.36f, 1.24f, 0.16f}, {-0.12f, 1.48f, 0.28f}, obsDark, 1.0f, 1.0f, 0.78f, 0.96f, false, bSingle(1.0f));
+    mb.addBox({ 0.12f, 1.24f, 0.16f}, { 0.36f, 1.48f, 0.28f}, obsDark, 1.0f, 1.0f, 0.78f, 0.96f, false, bSingle(1.0f));
+    // Jagged towering obsidian shoulder pauldrons & dorsal volcanic ridge spikes
+    for (float sx : {-1.0f, 1.0f}) {
+        mb.addBox({sx * 0.20f - 0.15f, 1.42f, -0.20f}, {sx * 0.20f + 0.15f, 1.60f, 0.20f}, obsDark, 1.0f, 1.0f, 0.76f, 0.96f, false, bSingle(1.0f));
+        mb.addBox({sx * 0.28f - 0.06f, 1.56f, -0.07f}, {sx * 0.28f + 0.06f, 1.76f, 0.07f}, basaltEdge, 0.5f, 1.0f, 0.80f, 1.0f, false, bSingle(1.0f));
+    }
+    for (int sp = 0; sp < 4; ++sp) {
+        const float sy = 1.04f + float(sp) * 0.13f;
+        const float sz = -0.22f - float(sp % 2) * 0.04f;
+        mb.addBox({-0.06f, sy, sz - 0.14f}, {0.06f, sy + 0.11f, sz + 0.02f}, basaltEdge, 0.4f, 0.4f, 0.75f, 0.95f, false, bSingle(1.0f));
+    }
+
+    // 2. Horned Craggy Volcanic Head & Crown Spikes (Bone 2)
+    mb.addBox({-0.16f, 1.52f, -0.15f}, {0.16f, 1.82f, 0.16f}, obsDark, 1.0f, 1.0f, 0.78f, 0.98f, false, bSingle(2.0f));
+    for (float sx : {-1.0f, 1.0f}) {
+        // Swept obsidian bull/volcano horns
+        mb.addBox({sx * 0.15f - 0.04f, 1.74f, -0.05f}, {sx * 0.15f + 0.04f, 1.98f, 0.07f}, basaltEdge, 0.4f, 0.8f, 0.84f, 1.0f, false, bSingle(2.0f));
+    }
+
+    // 3..6. Heavy Craggy Volcanic Arms & Giant Boulder Fists in Canonical T-Pose (along +-X at y = 1.385!)
+    for (int side = 0; side < 2; ++side) {
+        const float sx = (side == 0) ? -1.0f : 1.0f;
+        const Vec4 bUp  = bSingle(side == 0 ? 3.0f : 5.0f);
+        const Vec4 bLow = bSingle(side == 0 ? 4.0f : 6.0f);
+        const float x0 = std::min(sx * 0.18f, sx * 0.46f);
+        const float x1 = std::max(sx * 0.18f, sx * 0.46f);
+        mb.addBox({x0, 1.27f, -0.12f}, {x1, 1.50f, 0.12f}, obsMid, 1.0f, 1.0f, 0.74f, 0.94f, false, bUp);
+        const float fx0 = std::min(sx * 0.46f, sx * 0.76f);
+        const float fx1 = std::max(sx * 0.46f, sx * 0.76f);
+        mb.addBox({fx0, 1.24f, -0.14f}, {fx1, 1.52f, 0.14f}, obsDark, 1.2f, 1.0f, 0.76f, 0.96f, false, bLow);
+        // Oversized jagged obsidian smash-fist!
+        const float hx0 = std::min(sx * 0.73f, sx * 0.94f);
+        const float hx1 = std::max(sx * 0.73f, sx * 0.94f);
+        mb.addBox({hx0, 1.20f, -0.17f}, {hx1, 1.56f, 0.17f}, basaltEdge, 1.0f, 1.0f, 0.80f, 0.98f, false, bLow);
+    }
+
+    // 7..10. Pillar Volcanic Basalt Thighs, Calves & Heavy Stomping Feet (Bones 7..10)
+    for (int side = 0; side < 2; ++side) {
+        const float sx = (side == 0) ? -1.0f : 1.0f;
+        const float cx = sx * 0.135f;
+        const Vec4 bThigh = bSingle(side == 0 ? 7.0f : 9.0f);
+        const Vec4 bCalf  = bSingle(side == 0 ? 8.0f : 10.0f);
+        mb.addBox({cx - 0.12f, 0.49f, -0.13f}, {cx + 0.12f, 0.90f, 0.13f}, obsMid,  1.0f, 1.2f, 0.72f, 0.92f, false, bThigh);
+        mb.addBox({cx - 0.13f, 0.08f, -0.14f}, {cx + 0.13f, 0.49f, 0.14f}, obsDark, 1.0f, 1.2f, 0.74f, 0.94f, false, bCalf);
+        mb.addBox({cx - 0.15f, 0.00f, -0.15f}, {cx + 0.15f, 0.12f, 0.22f}, basaltEdge, 1.0f, 0.6f, 0.76f, 0.96f, false, bCalf);
+    }
+
+    return std::move(mb.data);
+}
+
+// ============================================================================
+// 10-Bone Articulated T-Pose Volcanic Lava Monster — Blazing Molten Magma Core!
+//   Rendered with MaterialType::EmissiveNeon for glowing eyes, chest reactor & lava cracks!
+// ============================================================================
+MeshData buildLavaMonsterCore() {
+    MeshBuilder mb;
+    const Vec3 magmaHot{1.00f, 0.78f, 0.20f};
+    const Vec3 magmaMid{1.00f, 0.34f, 0.04f};
+    auto bSingle = [](float id) -> Vec4 { return {id, 1.0f, 0.0f, 0.0f}; };
+
+    // Molten Waist Core (Bone 0)
+    mb.addBox({-0.25f, 0.88f, -0.18f}, {0.25f, 0.96f, 0.18f}, magmaMid, 1.0f, 0.4f, 1.0f, 1.0f, false, bSingle(0.0f));
+
+    // Blazing Chest Reactor Furnace & Rib Magma Cracks (Bone 1)
+    mb.addBox({-0.14f, 1.12f,  0.16f}, {0.14f, 1.44f, 0.27f}, magmaHot, 1.0f, 1.0f, 1.0f, 1.0f, false, bSingle(1.0f));
+    mb.addBox({-0.35f, 1.10f, -0.23f}, {0.35f, 1.17f, 0.23f}, magmaMid, 1.0f, 0.4f, 1.0f, 1.0f, false, bSingle(1.0f));
+    mb.addBox({-0.35f, 1.33f, -0.23f}, {0.35f, 1.38f, 0.23f}, magmaMid, 1.0f, 0.4f, 1.0f, 1.0f, false, bSingle(1.0f));
+    mb.addBox({-0.11f, 1.04f, -0.25f}, {0.11f, 1.46f, -0.20f}, magmaHot, 0.5f, 1.0f, 1.0f, 1.0f, false, bSingle(1.0f));
+
+    // Blazing Fiery Eyes & Roaring Molten Jaw (Bone 2)
+    mb.addBox({-0.11f, 1.67f, 0.14f}, {-0.03f, 1.73f, 0.18f}, magmaHot, 0.5f, 0.5f, 1.0f, 1.0f, false, bSingle(2.0f));
+    mb.addBox({ 0.03f, 1.67f, 0.14f}, { 0.11f, 1.73f, 0.18f}, magmaHot, 0.5f, 0.5f, 1.0f, 1.0f, false, bSingle(2.0f));
+    mb.addBox({-0.10f, 1.56f, 0.14f}, { 0.10f, 1.62f, 0.18f}, magmaMid, 0.6f, 0.4f, 1.0f, 1.0f, false, bSingle(2.0f));
+
+    // Glowing Shoulder/Elbow/Fist Magma Veins (Bones 3..6)
+    for (int side = 0; side < 2; ++side) {
+        const float sx = (side == 0) ? -1.0f : 1.0f;
+        const Vec4 bUp  = bSingle(side == 0 ? 3.0f : 5.0f);
+        const Vec4 bLow = bSingle(side == 0 ? 4.0f : 6.0f);
+        mb.addBox({std::min(sx * 0.28f, sx * 0.36f), 1.26f, -0.13f}, {std::max(sx * 0.28f, sx * 0.36f), 1.51f, 0.13f}, magmaMid, 0.4f, 0.4f, 1.0f, 1.0f, false, bUp);
+        mb.addBox({std::min(sx * 0.55f, sx * 0.64f), 1.23f, -0.15f}, {std::max(sx * 0.55f, sx * 0.64f), 1.53f, 0.15f}, magmaMid, 0.4f, 0.4f, 1.0f, 1.0f, false, bLow);
+        mb.addBox({std::min(sx * 0.80f, sx * 0.96f), 1.24f, -0.18f}, {std::max(sx * 0.80f, sx * 0.96f), 1.52f, 0.18f}, magmaHot, 0.6f, 0.6f, 1.0f, 1.0f, false, bLow);
+    }
+
+    // Molten Knee & Shin Cracks (Bones 7..10)
+    for (int side = 0; side < 2; ++side) {
+        const float sx = (side == 0) ? -1.0f : 1.0f;
+        const float cx = sx * 0.135f;
+        const Vec4 bThigh = bSingle(side == 0 ? 7.0f : 9.0f);
+        const Vec4 bCalf  = bSingle(side == 0 ? 8.0f : 10.0f);
+        mb.addBox({cx - 0.13f, 0.62f, -0.14f}, {cx + 0.13f, 0.69f, 0.14f}, magmaMid, 0.5f, 0.3f, 1.0f, 1.0f, false, bThigh);
+        mb.addBox({cx - 0.14f, 0.24f, -0.15f}, {cx + 0.14f, 0.31f, 0.15f}, magmaMid, 0.5f, 0.3f, 1.0f, 1.0f, false, bCalf);
+    }
+
+    return std::move(mb.data);
+}
+
 std::vector<MeshData> MeshGenerator::generateAllMeshes() {
     std::vector<MeshData> meshes(static_cast<size_t>(MeshID::Count));
 
@@ -8377,6 +8541,9 @@ std::vector<MeshData> MeshGenerator::generateAllMeshes() {
     meshes[size_t(MeshID::GhostShipSails)]       = buildGhostShipSails();
     meshes[size_t(MeshID::PirateTricorn)]        = buildPirateTricorn();
     meshes[size_t(MeshID::PirateCutlass)]        = buildPirateCutlass();
+    meshes[size_t(MeshID::VolcanoMagicGem)]      = buildVolcanoMagicGem();
+    meshes[size_t(MeshID::LavaMonsterRock)]      = buildLavaMonsterRock();
+    meshes[size_t(MeshID::LavaMonsterCore)]      = buildLavaMonsterCore();
     meshes[size_t(MeshID::WaterGrid)]            = buildWaterGrid();
     meshes[size_t(MeshID::TerrainPatch)]      = buildTerrainPatch();
     meshes[size_t(MeshID::DecalCube)]         = buildDecalCube();

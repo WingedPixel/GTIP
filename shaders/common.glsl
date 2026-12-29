@@ -101,8 +101,8 @@ layout(set = 0, binding = 0, std140) uniform SceneUBO {
     vec4 activeShadowDirTime; // xyz=active CSM shadow dir (sun by day, moon at night), w=prevTimeSec
     vec4 indoorBoxesMin[4];   // 4 enterable hall AABB mins (w > 0.5 valid)
     vec4 indoorBoxesMax[4];   // 4 enterable hall AABB maxs (w = roof top Y)
-    vec4 caveCutoutCenterYaw[4]; // 4 overhanging coastal sea cave 3D portal cutouts: xyz=(cx,floorY,cz), w=yaw
-    vec4 caveCutoutExtents[4];   // xyz=(rxCut, ryCut, halfD), w > 0.5 valid
+    vec4 caveCutoutCenterYaw[6]; // 6 overhanging sea/volcano cave 3D portal cutouts: xyz=(cx,floorY,cz), w=yaw
+    vec4 caveCutoutExtents[6];   // xyz=(rxCut, ryCut, halfD), w > 0.5 valid
     uint lightCount;
     uint frameIndex;
     uint debugViewMode;
@@ -217,7 +217,7 @@ vec3 evalTerrainVertex(vec2 patchUV, float isSkirt, GpuTerrainNode node, bool en
 // (strictly enclosed inside the SeaCave mesh's 4.5m-thick stone collar & floor slab),
 // leaving the natural cliff bluff overhead 100% solid and seamless!
 bool isInsideCaveTerrainCutout(vec3 worldPos) {
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 6; ++i) {
         vec4 ext = scene.caveCutoutExtents[i];
         if (ext.w < 0.5) continue;
         vec4 cy = scene.caveCutoutCenterYaw[i];

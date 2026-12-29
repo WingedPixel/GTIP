@@ -55,8 +55,8 @@ struct alignas(16) SceneUBO {
     Vec4 activeShadowDirTime; // xyz = active CSM light dir (sun by day, moon at night), w = prevTimeSec (for foliage wind TAA!)
     Vec4 indoorBoxesMin[4];   // 4 walk-in enterable hall interior/roof AABB mins (w = 1 if valid)
     Vec4 indoorBoxesMax[4];   // 4 walk-in enterable hall interior/roof AABB maxs (w = roof top Y)
-    Vec4 caveCutoutCenterYaw[4]; // 4 overhanging coastal sea cave 3D portal cutouts: xyz=(cx,floorY,cz), w=yaw
-    Vec4 caveCutoutExtents[4];   // xyz=(rxCut, ryCut, halfD), w=1 if valid
+    Vec4 caveCutoutCenterYaw[6]; // 6 overhanging sea/volcano cave 3D portal cutouts: xyz=(cx,floorY,cz), w=yaw
+    Vec4 caveCutoutExtents[6];   // xyz=(rxCut, ryCut, halfD), w=1 if valid
     uint32_t lightCount;
     uint32_t frameIndex;
     uint32_t debugViewMode;

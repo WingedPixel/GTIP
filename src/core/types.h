@@ -158,6 +158,9 @@ enum class MeshID : uint32_t {
     GhostShipSails,
     PirateTricorn,
     PirateCutlass,
+    VolcanoMagicGem,
+    LavaMonsterRock,
+    LavaMonsterCore,
     WaterGrid,
     TerrainPatch,
     DecalCube,
@@ -481,6 +484,14 @@ struct HUDState {
     int ghostPiratesRemaining = 0;
     int ghostPiratesTotal = 0;
     std::string ghostRaidStatusText;
+
+    // Back-of-Volcano Magic Gem -> Giant Lava Monster Titan & Spawning Mini Lava Monsters!
+    bool hasVolcanoGem = false;
+    bool lavaBossActive = false;
+    float lavaBossHealth = 0.0f;
+    float lavaBossMaxHealth = 12000.0f;
+    int miniLavaCount = 0;
+    std::string lavaBossStatusText;
 
     std::vector<MinimapBlip> blips;
 };

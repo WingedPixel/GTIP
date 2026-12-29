@@ -602,6 +602,67 @@ struct VolcanoState {
     std::vector<VolcanoFireball> fireballs;
 };
 
+struct MiniLavaMonster {
+    uint32_t id = 0;
+    Vec3  pos{};
+    Vec3  prevPos{};
+    Vec3  vel{};
+    float yaw = 0.0f;
+    float prevYaw = 0.0f;
+    float walkPhase = 0.0f;
+    float prevWalkPhase = 0.0f;
+    float strideAmp = 0.0f;
+    float prevStrideAmp = 0.0f;
+    float scale = 1.35f;
+    float health = 135.0f;
+    float damageFlash = 0.0f;
+    float attackCooldown = 0.0f;
+    float shotCooldown = 0.0f;
+    float stateTimer = 0.0f;
+    bool  airborne = false;
+    bool  alive = true;
+    Vec2  targetXZ{};
+};
+
+struct LavaBossState {
+    // Back-of-Volcano Cave Magic Gem
+    bool  gemActive = false;
+    bool  gemTaken = false;
+    Vec3  gemPos{};
+    float gemSpinPhase = 0.0f;
+    float prevGemSpinPhase = 0.0f;
+
+    // Colossal 34m Giant Lava Monster Boss
+    bool  active = false;
+    bool  defeated = false;
+    int   phase = 0; // 0=Dormant, 1=CraterEmergence, 2=CityRampage, 3=MeltdownCollapse
+    Vec3  pos{};
+    Vec3  prevPos{};
+    float yaw = 0.0f;
+    float prevYaw = 0.0f;
+    float pitch = 0.0f;
+    float prevPitch = 0.0f;
+    float roll = 0.0f;
+    float prevRoll = 0.0f;
+    float walkPhase = 0.0f;
+    float prevWalkPhase = 0.0f;
+    float strideAmp = 0.0f;
+    float prevStrideAmp = 0.0f;
+    float health = 12000.0f;
+    float maxHealth = 12000.0f;
+    float damageFlash = 0.0f;
+    float phaseTimer = 0.0f;
+    float boulderCooldown = 4.0f;
+    float damageSinceMiniSpawn = 0.0f;
+    float miniSpawnCooldown = 0.0f;
+    float collapseProgress = 0.0f;
+    int   targetBldgIdx = -1;
+    Vec3  targetPos{};
+    int   buildingsSmashed = 0;
+    bool  miniAlertShown = false;
+    std::vector<MiniLavaMonster> minis;
+};
+
 struct Particle {
     Vec3 pos;
     Vec3 vel;
@@ -622,6 +683,8 @@ public:
     void triggerGhostShipDemo(const std::string& mode); // "chest", "port", or "raid" for automated visual verification
     void triggerSkyAndSlothDemo(const std::string& mode); // "dragons" or "sloth" for automated visual verification
     void triggerVolcanoDemo(); // Active volcanic eruption showcase for automated visual verification
+    void triggerLavaBossDemo(const std::string& mode); // "cave" or "city" for automated visual verification
+    Vec3 volcanoGemPos() const { return m_lavaBoss.gemPos; }
     Vec3 pirateEggPos() const { return m_kaiju.eggPos; }
     Vec3 fairgroundsChestPos() const { return m_ghostRaid.chestPos; }
 
@@ -891,6 +954,7 @@ private:
     PirateGhostRaidState m_ghostRaid{};
     std::vector<WildDragon> m_wildDragons;
     VolcanoState m_volcano{};
+    LavaBossState m_lavaBoss{};
 
     void rebuildDynamicSpatialGrids();
 
@@ -931,6 +995,12 @@ private:
     bool rayHitWildDragon(const Vec3& orig, const Vec3& dir, float maxDist, float& outT, int& outIdx) const;
     void damageWildDragon(int idx, float dmg, const Vec3& hitPos, bool fromPlayer);
     void updateVolcanoAndEruptions(float dt);
+    void updateVolcanoGemAndLavaMonster(float dt, const InputState& input);
+    void awakenLavaMonster(bool instantCityRampage = false);
+    bool rayHitLavaMonster(const Vec3& orig, const Vec3& dir, float maxDist, float& outT, bool& outWeakspot) const;
+    void spawnMiniLavaMonsters(const Vec3& spawnOrigin, int count);
+    void damageLavaMonster(float dmg, const Vec3& hitPos, bool fromPlayer);
+    void damageMiniLavaMonster(int idx, float dmg, const Vec3& hitPos, bool fromPlayer);
     int  findNearestFairgroundRide(Vec3& outBoardPos, float& outDist) const;
     bool tryBoardOrExitFairgroundRide();
     void exitFairgroundRide(bool showBanner);

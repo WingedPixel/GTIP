@@ -248,6 +248,10 @@ struct VolcanoInfo {
     bool valid = false;
     Vec3 center{};       // Offshore volcanic island center (45, 0, -892)
     Vec3 craterPos{};    // Molten summit caldera magma vent (45, 92, -892)
+    Vec3 caveCenter{};   // Back (North) Volcano Cave interior center (45, 1.85, -956)
+    Vec3 caveMouthPos{}; // Back (North) Volcano Cave mouth opening onto black-sand shore (45, 1.85, -969)
+    Vec3 gemPos{};       // Levitating Volcanic Magic Gem inside the back cave (45, 1.97, -951.5)
+    float caveYaw = 3.14159265f;
     float islandRadius = 92.0f;
     float rimHeight = 114.0f;
     float craterRadius = 21.0f;

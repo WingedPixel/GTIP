@@ -2646,6 +2646,10 @@ void CityWorld::generate(uint32_t seed) {
     m_volcano.valid        = true;
     m_volcano.center       = {45.0f, 0.0f, -892.0f};
     m_volcano.craterPos    = {45.0f, 92.0f, -892.0f};
+    m_volcano.caveCenter   = {45.0f, 1.85f, -956.0f};
+    m_volcano.caveMouthPos = {45.0f, 1.85f, -969.0f};
+    m_volcano.gemPos       = {45.0f, 1.97f, -951.5f};
+    m_volcano.caveYaw      = PI;
     m_volcano.islandRadius = 92.0f;
     m_volcano.rimHeight    = 114.0f;
     m_volcano.craterRadius = 21.0f;
@@ -3875,6 +3879,23 @@ void CityWorld::generate(uint32_t seed) {
             sc.halfW    = 12.0f;
             sc.halfD    = 13.0f;
             m_seaCaves.push_back(sc);
+        }
+
+        // 3b. Back-of-Volcano Obsidian Magic Gem Cave carved into the Northern flank of Mount GTIP (45, -956)!
+        //     Opens straight North (-Z) onto a walkable black-sand beach landing apron with full 3D terrain portal cutout!
+        if (m_volcano.valid) {
+            const float vcX = m_volcano.caveCenter.x;
+            const float vcY = m_volcano.caveCenter.y;
+            const float vcZ = m_volcano.caveCenter.z;
+            m_carvedPads.push_back(BuildingPad{vcX, vcZ - 14.5f, 8.2f, 5.2f, PI, vcY + 0.06f, 5.5f, kBiomeSand});
+            SeaCaveInfo vc{};
+            vc.center   = {vcX, vcY, vcZ};
+            vc.mouthPos = {vcX, vcY, vcZ - 13.0f};
+            vc.floorY   = vcY;
+            vc.yaw      = PI; // Mouth opens straight North (-Z) at the back of the volcano!
+            vc.halfW    = 12.0f;
+            vc.halfD    = 13.0f;
+            m_seaCaves.push_back(vc);
         }
     }
 
@@ -6303,15 +6324,18 @@ void CityWorld::generate(uint32_t seed) {
         m_pedSpawnPoints.push_back({barCx + 3.5f, barPadY, barCz + 8.0f});
     }
 
-    // Emit the 4 Walk-In Coastal Sea Caves in the Waterfront Cliffs (arched cave mouths + smuggler torch flames!)
-    for (const auto& sc : m_seaCaves) {
+    // Emit the Walk-In Coastal Sea Caves & Back-of-Volcano Obsidian Cave (arched mouths + glowing torches!)
+    for (size_t sci = 0; sci < m_seaCaves.size(); ++sci) {
+        const auto& sc = m_seaCaves[sci];
+        const bool isVolcanoCave = (sc.center.z < -800.0f);
         const float cw = sc.halfW * 2.0f;
         const float ch = 13.5f;
         const float cd = sc.halfD * 2.0f;
         m_staticInstances.push_back(makeStaticInst(
             MeshID::SeaCave,
             Mat4::trs({sc.center.x, sc.floorY, sc.center.z}, sc.yaw, 0.0f, 0.0f, {cw, ch, cd}),
-            {1.10f, 1.02f, 0.92f}, MaterialType::FabricSkin, 0.94f, 0.02f, 0.0f, true
+            isVolcanoCave ? Vec3{0.28f, 0.25f, 0.27f} : Vec3{1.10f, 1.02f, 0.92f},
+            MaterialType::FabricSkin, 0.94f, isVolcanoCave ? 0.06f : 0.02f, 0.0f, true
         ));
 
         int32_t caveColFirst = -1, caveColCount = 0;
@@ -6327,7 +6351,8 @@ void CityWorld::generate(uint32_t seed) {
                 MeshID::TrafficSignalBulb,
                 Mat4::trs({sc.center.x + scCos * lx + scSin * lz, sc.floorY + ch * 0.36f, sc.center.z - scSin * lx + scCos * lz},
                           0.0f, 0.0f, 0.0f, Vec3(2.1f)),
-                {1.00f, 0.58f, 0.16f}, MaterialType::EmissiveNeon, 0.15f, 0.0f, 5.2f, false
+                isVolcanoCave ? Vec3{1.00f, 0.28f, 0.08f} : Vec3{1.00f, 0.58f, 0.16f},
+                MaterialType::EmissiveNeon, 0.15f, 0.0f, isVolcanoCave ? 7.2f : 5.2f, false
             ));
         }
     }
@@ -6689,6 +6714,8 @@ void CityWorld::generate(uint32_t seed) {
                 const float r = coastR - rng.range(4.0f, 16.0f);
                 const float wx = m_volcano.center.x + std::cos(ang) * r;
                 const float wz = m_volcano.center.z + std::sin(ang) * r;
+                if (distanceXZ({wx, 0.0f, wz}, m_volcano.caveMouthPos) < 18.0f ||
+                    distanceXZ({wx, 0.0f, wz}, m_volcano.caveCenter) < 18.0f) continue;
                 const float gy = getGroundHeight(wx, wz);
                 if (gy < 0.2f) continue;
                 const float scB = rng.range(1.35f, 2.55f);
