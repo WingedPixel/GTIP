@@ -23,7 +23,7 @@
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
 > **Token Measurement Note**: Exact per-turn API token counts (`input_tokens` uncached, `cache_read_tokens` prompt-cached, and `output_tokens` including reasoning & tool calls) are parsed directly from Antigravity's `transcript.jsonl` logs for the main coordinator and all spawned subagents via `tools/prompt_tokens.py`.
-> **Cumulative Exact API Usage (117 logged turns + 55 subagents, 3,614 API turns)**: **`951,436,382`** input (`32,838,644` uncached + `918,597,738` cached) / **`6,225,802`** output / **`957,662,184`** total tokens (Main coordinator: `867,859,617` in / `4,442,660` out; Subagents: `83,576,765` in / `1,783,142` out).
+> **Cumulative Exact API Usage (118 logged turns + 55 subagents, 3,628 API turns)**: **`958,299,251`** input (`32,892,158` uncached + `925,407,093` cached) / **`6,238,612`** output / **`964,537,863`** total tokens (Main coordinator: `874,722,486` in / `4,455,470` out; Subagents: `83,576,765` in / `1,783,142` out).
 
 ---
 
@@ -3901,7 +3901,7 @@ Added a new offshore **Volcanic Island ("Mount GTIP")** off the north end of the
 - **Duration**: `~6m 39s` (Expanded 3D overhanging cave portal cutouts from 4 -> 6 slots in `src/renderer/gpu_types.h`, `shaders/common.glsl`, and `src/renderer/vulkan_renderer.cpp`; carved a dark obsidian walk-in cave into the back/North flank of the Volcanic Island at `(45, 1.85, -956)` facing North `-Z` onto a walkable black-sand beach apron with glowing red wall torches and cave bats; sculpted 3 new 3D meshes in `src/core/types.h` & `src/world/mesh_generator.cpp` — levitating faceted `VolcanoMagicGem` with 3 orbiting shards, and 10-bone GPU-skinned articulated `LavaMonsterRock` obsidian armor + blazing `LavaMonsterCore` molten furnace/eyes/cracks; implemented `updateVolcanoGemAndLavaMonster()` in `src/game/game_world.h` & `src/game/game_world.cpp` where taking the Magic Gem (`[E]`) triggers an 18 s Volcano Super-Eruption and awakens a colossal `34 m`-tall `12,000 HP` Giant Lava Monster rising out of the caldera to march into the city smashing buildings and hurling molten boulders; wired full weapon/explosion hit detection (`rayHitLavaMonster()` + `damageLavaMonster()`) so damaging the Giant Lava Monster calves off & launches `2–3` smaller `2.5 m` Mini Lava Monsters (`135 HP`, fast fiery melee + magma bolts, up to 20 active) that swarm and attack the player & city; added top-center Giant Lava Monster Boss Health Bar + Mini Lava Monster counter and minimap icons (`kind = 39` Magic Gem, `40` Giant Lava Monster `'L'`, `41` Mini Lava Monsters); compiled all 54 SPIR-V shaders + Release x64 `GTIP.exe`, visually verified both cave & Downtown boss renders under `VK_LAYER_KHRONOS_validation`, passed 6/6 headless Vulkan 1.4 validation scenarios, logged exact API tokens, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `197 chars` / `38 words` (`~50 est. input tokens`)
-- **Exact API Tokens**: `6,720,711` input (`481,908` uncached + `6,238,803` cached) / `42,084` output (`6,762,795` total across `15` API turns)
+- **Exact API Tokens**: `9,096,056` input (`494,124` uncached + `8,601,932` cached) / `44,188` output (`9,140,244` total across `20` API turns)
 
 #### Exact Prompt
 ```text
@@ -3929,6 +3929,31 @@ Added a walk-in obsidian cave to the **back (North flank) of the Volcanic Island
   - Back-of-Volcano Cave & Magic Gem: `verify_volcano_back_cave.png` (`55.5 FPS` avg / `98 FPS` steady, `ValErrors=0`, `ValWarnings=0`).
   - Giant Lava Monster & Mini Lava Monsters in Downtown: `verify_lava_monster_city.png` (`81.9 FPS`, `ValErrors=0`, `ValWarnings=0`).
 - **Headless Vulkan 1.4 Validation (`6/6 PASS`)**: `city_clear` (`76.8 FPS`), `ocean_waves` (`193.7 FPS`), `rainy_city` (`82.3 FPS`), `wire_overlay` (`164.4 FPS`), `rvt_pages` (`102.8 FPS`), `debug_dropdown` (`77.5 FPS`), `ValErrors=0`, `ValWarnings=0`.
+```
+
+---
+
+### Prompt #111 — Double Giant Lava Monster Scale (`68.5 m` Tall) & Twin Exploding Fireball Volleys
+- **Timestamp (Start)**: `2026-12-29T15:32:56-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-29T15:35:30-05:00`
+- **Duration**: `~2m 34s` (Doubled the Giant Lava Monster's render scale from `18.5×` to `37.0×` = `68.5 m` tall towering over Downtown skyscrapers; scaled its 3 anatomical weakspot/body hit spheres in `rayHitLavaMonster()`, explosion splash envelope, seismic footstep shockwave, building smash radius, collapse explosion, and dynamic magma light to match `2×`; upgraded its attack cadence to `2.2–3.4 s` twin-fist volleys throwing 2 giant `3.2–4.2 m` blazing exploding fireballs with muzzle spark bursts; added building raycast detonation to `VolcanoFireball` so thrown fireballs explode directly against skyscraper facades as well as streets & terrain; rebuilt Release x64 `GTIP.exe`, visually verified `verify_lava_monster_2x.png` under `VK_LAYER_KHRONOS_validation` at `110.9 FPS`, logged exact API tokens, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `69 chars` / `12 words` (`~17 est. input tokens`)
+- **Exact API Tokens**: `4,487,524` input (`41,298` uncached + `4,446,226` cached) / `10,706` output (`4,498,230` total across `9` API turns)
+
+#### Exact Prompt
+```text
+make the magma monster 2x larger and have it throw exploding fireballs
+```
+
+#### Assistant Response
+```text
+Doubled the **Giant Lava Monster** to **`37.0×` scale (`68.5 m` tall)** — towering above Downtown skyscrapers — and upgraded it to hurl frequent **twin-fist volleys of giant exploding fireballs** that detonate directly on skyscrapers, streets, and terrain! Rebuilt Release x64 `GTIP.exe` (`0` warnings, `0` errors), visually verified `verify_lava_monster_2x.png` under `VK_LAYER_KHRONOS_validation` (`110.9 FPS`, `ValErrors=0`, `ValWarnings=0`), logged in `PROMPT.md`, and pushed to `origin/main`.
+
+### Changes Made (`src/game/game_world.cpp`)
+- **2× Colossal Scale (`68.5 m` Tall)**: Scaled the Giant Lava Monster from `18.5×` to **`37.0×`**, scaling its 3 anatomical hit spheres (`rayHitLavaMonster()`), explosion splash envelope (`48 m` horizontal, `80 m` vertical), seismic footstep stomp ring (`28 m`), building smash reach (`44 m`), meltdown explosion (`3.0×`), and dynamic magma glow light (`210 m` radius at `+44 m`) to match.
+- **Twin Exploding Fireball Volleys**: Reduced throw cooldown to **`2.2–3.4 s`** and upgraded each throw to hurl **2 giant `3.2–4.2 m` blazing exploding fireballs** from both molten fists (`+46 m` hand height, aimed at the player & target skyscrapers) with fiery fist-launch spark bursts and `2.15–2.95×` explosive blast shockwaves.
+- **Direct Skyscraper & Building Impact Explosions**: Added `m_city->raycastBuildings()` along each `VolcanoFireball` flight step so thrown fireballs explode directly against skyscraper facades and buildings as well as the street/forest ground.
 ```
 
 ---
