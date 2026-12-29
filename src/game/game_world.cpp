@@ -8282,9 +8282,104 @@ void GameWorld::exitFairgroundRide(bool showBanner) {
 }
 
 // ============================================================================
+// ============================================================================
+// Active City Attack Emergency Detection & Police Priority Target Selection
+// ============================================================================
+bool GameWorld::isCityAttackActive() const {
+    if (m_kaiju.active && !m_kaiju.defeated && m_kaiju.phase != 5) return true;
+    if (m_lavaBoss.active && !m_lavaBoss.defeated && m_lavaBoss.phase != 3) return true;
+    if (m_ghostRaid.shipActive && !m_ghostRaid.shipSunk && m_ghostRaid.shipPhase != 3) return true;
+    for (const auto& gp : m_ghostRaid.pirates) {
+        if (gp.spawned && gp.alive) return true;
+    }
+    for (const auto& ml : m_lavaBoss.minis) {
+        if (ml.alive) return true;
+    }
+    return false;
+}
+
+bool GameWorld::getPoliceDefenseTarget(const Vec3& fromPos, bool preferWaterTarget,
+                                       Vec3& outMovePos, Vec3& outAimPos,
+                                       int& outTargetKind, float& outStandOffDist) const {
+    // Priority 1: Colossal Ocean Kaiju Titan — ALL police focus on the Kaiju first!
+    if (m_kaiju.active && !m_kaiju.defeated && m_kaiju.phase != 5) {
+        outMovePos = m_kaiju.pos;
+        outAimPos = m_kaiju.pos + Vec3{0.0f, 22.0f, 0.0f};
+        outTargetKind = 1;
+        outStandOffDist = preferWaterTarget ? 74.0f : 58.0f;
+        return true;
+    }
+    // Priority 2: Colossal Giant Lava Monster rampaging in the city
+    if (m_lavaBoss.active && !m_lavaBoss.defeated && m_lavaBoss.phase != 3) {
+        outMovePos = m_lavaBoss.pos;
+        outAimPos = m_lavaBoss.pos + Vec3{0.0f, 34.0f, 0.0f};
+        outTargetKind = 4;
+        outStandOffDist = preferWaterTarget ? 82.0f : 68.0f;
+        return true;
+    }
+    // Priority 3: Pirate Ghost Ship (preferred by Harbor Patrol Boats & Helicopter) & Ghost Pirates
+    const bool ghostShipAlive = (m_ghostRaid.shipActive && !m_ghostRaid.shipSunk && m_ghostRaid.shipPhase != 3);
+    if (preferWaterTarget && ghostShipAlive) {
+        outMovePos = m_ghostRaid.shipPos;
+        outAimPos = m_ghostRaid.shipPos + Vec3{0.0f, 6.5f, 0.0f};
+        outTargetKind = 3;
+        outStandOffDist = 48.0f;
+        return true;
+    }
+    int bestPirate = -1;
+    float bestPirateD2 = 1e30f;
+    for (int i = 0; i < static_cast<int>(m_ghostRaid.pirates.size()); ++i) {
+        const auto& gp = m_ghostRaid.pirates[static_cast<size_t>(i)];
+        if (!gp.spawned || !gp.alive) continue;
+        float d2 = distanceSqXZ(fromPos, gp.pos);
+        if (d2 < bestPirateD2) {
+            bestPirateD2 = d2;
+            bestPirate = i;
+        }
+    }
+    if (bestPirate >= 0) {
+        const auto& gp = m_ghostRaid.pirates[static_cast<size_t>(bestPirate)];
+        outMovePos = gp.pos;
+        outAimPos = gp.pos + Vec3{0.0f, 1.25f * gp.heightScale, 0.0f};
+        outTargetKind = 2;
+        outStandOffDist = 20.0f;
+        return true;
+    }
+    if (ghostShipAlive) {
+        outMovePos = m_ghostRaid.shipPos;
+        outAimPos = m_ghostRaid.shipPos + Vec3{0.0f, 6.5f, 0.0f};
+        outTargetKind = 3;
+        outStandOffDist = 44.0f;
+        return true;
+    }
+    // Priority 4: Remaining Mini Lava Monsters
+    int bestMini = -1;
+    float bestMiniD2 = 1e30f;
+    for (int i = 0; i < static_cast<int>(m_lavaBoss.minis.size()); ++i) {
+        const auto& ml = m_lavaBoss.minis[static_cast<size_t>(i)];
+        if (!ml.alive) continue;
+        float d2 = distanceSqXZ(fromPos, ml.pos);
+        if (d2 < bestMiniD2) {
+            bestMiniD2 = d2;
+            bestMini = i;
+        }
+    }
+    if (bestMini >= 0) {
+        const auto& ml = m_lavaBoss.minis[static_cast<size_t>(bestMini)];
+        outMovePos = ml.pos;
+        outAimPos = ml.pos + Vec3{0.0f, 1.15f * ml.scale, 0.0f};
+        outTargetKind = 5;
+        outStandOffDist = 18.0f;
+        return true;
+    }
+    return false;
+}
+
+// ============================================================================
 // GameWorld::triggerPoliceStationSwarm (Dozens of Officers Swarm Out + Launch Police Gunship!)
 // ============================================================================
 void GameWorld::triggerPoliceStationSwarm(const char* reason) {
+    if (isCityAttackActive()) return;
     if (!m_city || !m_city->policeStation().valid) return;
     if (m_policeSwarmCooldown > 0.0f && m_policeStationAlerted) return;
 
@@ -8352,7 +8447,8 @@ void GameWorld::updatePoliceHeliAI(Vehicle& h, float dt, bool& anyPoliceHasLOS) 
         return;
     }
 
-    const bool scrambled = (m_wantedLevel >= 4) || m_policeStationAlerted;
+    const bool cityAttack = isCityAttackActive();
+    const bool scrambled = cityAttack || (m_wantedLevel >= 4) || m_policeStationAlerted;
     if (!scrambled) {
         // Idle parked cleanly on the Police Station HQ rooftop helipad!
         h.sirenOn = false;
@@ -8374,27 +8470,47 @@ void GameWorld::updatePoliceHeliAI(Vehicle& h, float dt, bool& anyPoliceHasLOS) 
     h.rotorSpin = std::fmod(h.rotorSpin + dt * 32.0f, TWO_PI * 100.0f);
     m_policeHeliOrbitAngle = wrapAngle(m_policeHeliOrbitAngle + dt * 0.42f);
 
-    const float orbitRad = 58.0f;
+    Vec3 focusMovePos = m_playerPos;
+    Vec3 focusAimPos  = m_playerPos + Vec3{0.0f, 1.0f, 0.0f};
+    float orbitRad = 58.0f;
+    float minAltAboveTarget = 30.0f;
+    float minAltFloor = 42.0f;
+    if (cityAttack) {
+        int tgtKind = 0;
+        float standOff = 60.0f;
+        if (getPoliceDefenseTarget(h.pos, true, focusMovePos, focusAimPos, tgtKind, standOff)) {
+            if (tgtKind == 1 || tgtKind == 4) {
+                orbitRad = 86.0f;
+                minAltAboveTarget = 36.0f;
+                minAltFloor = 66.0f;
+            } else {
+                orbitRad = 62.0f;
+                minAltAboveTarget = 28.0f;
+                minAltFloor = 44.0f;
+            }
+        }
+    }
+
     Vec3 desiredXZ{
-        m_playerPos.x + std::cos(m_policeHeliOrbitAngle) * orbitRad,
+        focusMovePos.x + std::cos(m_policeHeliOrbitAngle) * orbitRad,
         0.0f,
-        m_playerPos.z + std::sin(m_policeHeliOrbitAngle) * orbitRad
+        focusMovePos.z + std::sin(m_policeHeliOrbitAngle) * orbitRad
     };
     float groundUnder = m_city ? std::max(0.0f, m_city->getGroundHeight(h.pos.x, h.pos.z)) : 0.0f;
-    float desiredAlt = std::max(std::max(groundUnder + 36.0f, m_playerPos.y + 30.0f), 42.0f);
+    float desiredAlt = std::max(std::max(groundUnder + 36.0f, focusAimPos.y + minAltAboveTarget), minAltFloor);
     Vec3 desiredPos{desiredXZ.x, desiredAlt, desiredXZ.z};
 
     Vec3 toDes = desiredPos - h.pos;
     float distDes = toDes.length();
-    Vec3 desiredVel = (distDes > 1.0f) ? (toDes / distDes) * clampf(distDes * 1.15f, 8.0f, 38.0f) : Vec3{0.0f, 0.0f, 0.0f};
+    Vec3 desiredVel = (distDes > 1.0f) ? (toDes / distDes) * clampf(distDes * 1.15f, 8.0f, 44.0f) : Vec3{0.0f, 0.0f, 0.0f};
     h.vel = lerp(h.vel, desiredVel, clampf(dt * 2.4f, 0.0f, 1.0f));
     h.pos += h.vel * dt;
     h.speed = std::hypot(h.vel.x, h.vel.z);
 
-    // Keep nose & aerial searchlight spotlight aimed smoothly toward the player with natural banking!
-    Vec3 toPlayer = (m_playerPos + Vec3{0.0f, 1.0f, 0.0f}) - h.pos;
-    float distPlayer = toPlayer.length();
-    float aimYaw = yawFromDirXZ(toPlayer.x, toPlayer.z);
+    // Keep nose & aerial searchlight spotlight aimed smoothly toward the Kaiju/pirates (or player when wanted)!
+    Vec3 toTarget = focusAimPos - h.pos;
+    float distTarget = toTarget.length();
+    float aimYaw = yawFromDirXZ(toTarget.x, toTarget.z);
     h.yaw = approachAngle(h.yaw, aimYaw, dt * 3.4f);
 
     Vec3 fwd = forwardFromYaw(h.yaw);
@@ -8405,12 +8521,12 @@ void GameWorld::updatePoliceHeliAI(Vehicle& h, float dt, bool& anyPoliceHasLOS) 
     h.roll  = lerpf(h.roll,  clampf(-sideSpd * 0.014f, -0.34f, 0.34f), clampf(dt * 4.0f, 0.0f, 1.0f));
 
     // Line-of-sight Tracking & Sweeping Aerial Searchlight Spotlight (NO weapons — pure pursuit spotlight!)
-    if (distPlayer < 125.0f && distPlayer > 2.0f) {
+    if (!cityAttack && distTarget < 125.0f && distTarget > 2.0f) {
         float hitD = 0.0f;
         Vec3 hitN{};
         Vec3 eyeA = h.pos + Vec3{0.0f, 0.4f, 0.0f};
-        Vec3 dirP = toPlayer / distPlayer;
-        bool blocked = m_city ? m_city->raycastBuildings(eyeA, dirP, distPlayer - 1.5f, hitD, hitN) : false;
+        Vec3 dirP = toTarget / distTarget;
+        bool blocked = m_city ? m_city->raycastBuildings(eyeA, dirP, distTarget - 1.5f, hitD, hitN) : false;
         if (!blocked) {
             anyPoliceHasLOS = true;
         }
@@ -9238,7 +9354,7 @@ void GameWorld::updateTrafficAI(float dt) {
             continue;
         }
 
-        if (v.isPolice && (m_wantedLevel >= 3 || m_policeStationAlerted)) {
+        if (v.isPolice && (m_wantedLevel >= 3 || m_policeStationAlerted || isCityAttackActive())) {
             continue;
         }
 
@@ -9974,17 +10090,17 @@ void GameWorld::updatePedestrians(float dt) {
 
         if (!p.alive) continue;
 
-        if (p.isCop && (m_wantedLevel >= 3 || m_policeStationAlerted)) {
+        if (p.isCop && (m_wantedLevel >= 3 || m_policeStationAlerted || isCityAttackActive())) {
             if (p.umbrellaOpen > 0.0f) p.umbrellaOpen = std::max(0.0f, p.umbrellaOpen - dt * 5.0f);
             continue;
         }
 
-        // ---- Interior Security Guards inside Enterable Buildings (ONLY attack at 3+ stars!) ----
+        // ---- Interior Security Guards inside Enterable Buildings (ONLY attack at 3+ stars, NEVER during city attacks!) ----
         if (p.isGuard) {
             if (p.shootCooldown > 0.0f) p.shootCooldown -= dt;
             const float distPlayerToHall = distanceXZ(m_playerPos, p.guardHomePos);
             const float distToPlayer = distance(p.pos, m_playerPos);
-            const bool guardHostile = (m_wantedLevel >= 3) &&
+            const bool guardHostile = !isCityAttackActive() && (m_wantedLevel >= 3) &&
                                       ((distPlayerToHall < 26.0f) || (distToPlayer < 24.0f));
 
             Vec2 desiredDir{0.0f, 0.0f};
@@ -10472,20 +10588,36 @@ void GameWorld::updatePedestrians(float dt) {
 void GameWorld::updatePoliceSystem(float dt) {
     if (m_policeSwarmCooldown > 0.0f) m_policeSwarmCooldown = std::max(0.0f, m_policeSwarmCooldown - dt);
 
-    // Keep the Police Tactical Gunship Helicopter ticking even at Wanted 0 (idling cleanly on the HQ helipad!)
+    const bool cityAttack = isCityAttackActive();
+    if (cityAttack) {
+        // Emergency City Defense Truce: police leave the player alone and focus all units on the Kaiju / Pirates / Lava Monster!
+        m_wantedLevel = 0;
+        m_wantedHeat = 0.0f;
+        m_policeStationAlerted = false;
+        m_timeSinceSeenByPolice = 0.0f;
+        m_hud.evadingPolice = false;
+        m_policeSwarmRemaining = 0;
+    }
+
+    // Keep the Police Tactical Helicopter ticking even at Wanted 0 (idling on HQ helipad or spotlighting Kaiju/Pirates!)
     bool heliLOS = false;
     if (m_policeHeliIdx >= 0 && m_policeHeliIdx < static_cast<int>(m_vehicles.size())) {
         Vehicle& ph = m_vehicles[static_cast<size_t>(m_policeHeliIdx)];
         if (!ph.playerControlled) {
             updatePoliceHeliAI(ph, dt, heliLOS);
         }
-        if (ph.wrecked && (m_wantedLevel >= 4 || m_policeStationAlerted)) {
+        if (ph.wrecked && (cityAttack || m_wantedLevel >= 4 || m_policeStationAlerted)) {
             m_policeHeliRespawnTimer += dt;
             if (m_policeHeliRespawnTimer >= 24.0f && m_vehicles.size() < 144) {
                 m_policeHeliRespawnTimer = 0.0f;
                 Vehicle newH{};
                 newH.id = g_aux.nextEntityId++;
-                newH.pos = {m_playerPos.x + 190.0f, std::max(65.0f, m_playerPos.y + 45.0f), m_playerPos.z - 160.0f};
+                Vec3 respawnAnchor = m_playerPos;
+                if (cityAttack) {
+                    Vec3 dummyAim{}; int dk = 0; float ds = 0.0f;
+                    getPoliceDefenseTarget(m_playerPos, true, respawnAnchor, dummyAim, dk, ds);
+                }
+                newH.pos = {respawnAnchor.x + 190.0f, std::max(65.0f, respawnAnchor.y + 45.0f), respawnAnchor.z - 160.0f};
                 newH.prevPos = newH.pos;
                 newH.bodyMesh = MeshID::HelicopterBody;
                 newH.bodyColor = {0.14f, 0.24f, 0.48f};
@@ -10497,10 +10629,356 @@ void GameWorld::updatePoliceSystem(float dt) {
                 newH.throttleLevel = 0.90f;
                 m_policeHeliIdx = static_cast<int>(m_vehicles.size());
                 m_vehicles.push_back(newH);
-                m_hud.statusBanner = "POLICE PURSUIT HELICOPTER INBOUND WITH SPOTLIGHT!";
+                m_hud.statusBanner = cityAttack
+                    ? "POLICE HELICOPTER DISPATCHED TO TRACK CITY THREAT!"
+                    : "POLICE PURSUIT HELICOPTER INBOUND WITH SPOTLIGHT!";
                 m_bannerTimer = 3.6f;
             }
         }
+    }
+
+    // ---- EMERGENCY CITY DEFENSE MODE: Police converge & fire on Kaiju / Ghost Pirates / Ghost Ship / Lava Monster! ----
+    if (cityAttack) {
+        Vec3 primaryMove{}, primaryAim{};
+        int primaryKind = 0;
+        float primaryStandOff = 58.0f;
+        if (!getPoliceDefenseTarget(m_playerPos, false, primaryMove, primaryAim, primaryKind, primaryStandOff)) {
+            return;
+        }
+
+        int nearbyCruisers = 0;
+        int activeCruisers = 0;
+        int activePatrolBoats = 0;
+        int nearbyFootCops = 0;
+
+        // 1. Police Cruisers & Harbor Patrol Boats converge on the threat and open fire (low chip damage!)
+        for (auto& v : m_vehicles) {
+            if (!v.isPolice || v.isHeli || v.wrecked || v.playerControlled || !v.occupiedByAI) continue;
+
+            v.sirenOn = true;
+            v.sirenPhase += dt * 8.5f;
+            if (v.fireCooldown > 0.0f) v.fireCooldown -= dt;
+
+            Vec3 tgtMove = primaryMove;
+            Vec3 tgtAim = primaryAim;
+            int tgtKind = primaryKind;
+            float standOff = primaryStandOff;
+            getPoliceDefenseTarget(v.pos, v.isBoat, tgtMove, tgtAim, tgtKind, standOff);
+
+            const float distToTgt = distanceXZ(v.pos, tgtMove);
+            const float fireRange = (tgtKind == 1 || tgtKind == 4 || tgtKind == 3) ? 148.0f : 62.0f;
+            const float losSlack  = (tgtKind == 1 || tgtKind == 4) ? 14.0f : ((tgtKind == 3) ? 12.0f : 1.0f);
+
+            bool unitHasLOS = false;
+            if (distToTgt < fireRange) {
+                Vec3 eyeA = v.pos + Vec3{0.0f, 1.85f, 0.0f};
+                Vec3 toT = tgtAim - eyeA;
+                float len = toT.length();
+                float hitD = 0.0f;
+                Vec3 hitN{};
+                bool blocked = (m_city && len > losSlack + 1.0f)
+                    ? m_city->raycastBuildings(eyeA, toT / len, len - losSlack, hitD, hitN)
+                    : false;
+                unitHasLOS = !blocked;
+            }
+
+            if (v.isBoat) {
+                ++activePatrolBoats;
+                Vec3 toTarget = tgtMove - v.pos;
+                float desiredYaw = yawFromDirXZ(toTarget.x, toTarget.z);
+                float yawErr = wrapAngle(desiredYaw - v.yaw);
+                float steer = clampf(-yawErr * 1.7f, -1.0f, 1.0f);
+
+                Vec3 fwd = forwardFromYaw(v.yaw);
+                Vec3 probe = v.pos + fwd * 24.0f;
+                if (m_city && (!m_city->isWater(probe.x, probe.z) || m_city->getWaterDepth(probe.x, probe.z) < 1.8f)) {
+                    Vec3 leftP = v.pos + leftFromYaw(v.yaw) * 22.0f;
+                    Vec3 rightP = v.pos + rightFromYaw(v.yaw) * 22.0f;
+                    steer = (m_city->getWaterDepth(leftP.x, leftP.z) > m_city->getWaterDepth(rightP.x, rightP.z)) ? -1.0f : 1.0f;
+                }
+                float throttle = (distToTgt > standOff + 14.0f) ? 0.78f : ((distToTgt < standOff * 0.72f) ? -0.20f : 0.22f);
+                updateBoatPhysics(v, dt, throttle, steer);
+
+                if (unitHasLOS && distToTgt < fireRange && v.fireCooldown <= 0.0f) {
+                    Vec3 muzzle = v.pos + Vec3{0.0f, 1.85f, 0.0f} + fwd * 1.6f;
+                    Vec3 jitter = (tgtKind == 1 || tgtKind == 4)
+                        ? Vec3{randRange(-5.5f, 5.5f), randRange(-8.0f, 10.0f), randRange(-5.5f, 5.5f)}
+                        : Vec3{randRange(-1.2f, 1.2f), randRange(-0.5f, 1.0f), randRange(-1.2f, 1.2f)};
+                    Vec3 aimDir = normalize((tgtAim + jitter) - muzzle);
+                    fireWeapon(false, muzzle, aimDir, WeaponType::AssaultRifle, true);
+                    v.fireCooldown = randRange(0.75f, 1.35f);
+                }
+                continue;
+            }
+
+            // Land Police Cruiser emergency response toward Kaiju / Ghost Pirates / Ghost Ship / Lava Boss
+            ++activeCruisers;
+            if (distanceXZ(v.pos, primaryMove) < 195.0f) ++nearbyCruisers;
+
+            Vec3 toTarget = tgtMove - v.pos;
+            float desiredYaw = yawFromDirXZ(toTarget.x, toTarget.z);
+            float yawErr = wrapAngle(desiredYaw - v.yaw);
+            float steer = clampf(-yawErr * 2.0f, -1.0f, 1.0f);
+
+            Vec3 fwd = forwardFromYaw(v.yaw);
+            Vec3 right = rightFromYaw(v.yaw);
+            bool blockedAhead = false;
+            if (m_city) {
+                float hitC = 0.0f, hitL = 0.0f, hitR = 0.0f;
+                Vec3 n{};
+                Vec3 rayOrig = v.pos + Vec3{0.0f, 1.0f, 0.0f};
+                bool bC = m_city->raycastBuildings(rayOrig, fwd, 18.0f, hitC, n);
+                Vec3 dirL = normalize(fwd - right * 0.55f);
+                Vec3 dirR = normalize(fwd + right * 0.55f);
+                bool bL = m_city->raycastBuildings(rayOrig, dirL, 16.0f, hitL, n);
+                bool bR = m_city->raycastBuildings(rayOrig, dirR, 16.0f, hitR, n);
+
+                Vec3 waterProbe = v.pos + fwd * 14.0f;
+                float probeSurfY = 0.0f;
+                bool probeHasRoad = m_city->sampleSupportSurface(waterProbe.x, waterProbe.z, v.pos.y + 1.2f, probeSurfY);
+                bool waterAhead = !probeHasRoad && m_city->isWater(waterProbe.x, waterProbe.z) && m_city->getWaterDepth(waterProbe.x, waterProbe.z) > 1.0f;
+
+                if (bC || waterAhead) {
+                    blockedAhead = true;
+                    if (!bL && bR) steer = -1.0f;
+                    else if (bL && !bR) steer = 1.0f;
+                    else steer = (hitL > hitR) ? -1.0f : 1.0f;
+                } else if (bL && !bR) {
+                    steer = std::max(steer, 0.65f);
+                } else if (bR && !bL) {
+                    steer = std::min(steer, -0.65f);
+                }
+            }
+
+            const float holdDist = standOff + 10.0f;
+            if (v.aiWaitTimer > 0.0f) {
+                v.aiWaitTimer -= dt;
+                updateVehiclePhysics(v, dt, -0.80f, -steer, false, false);
+            } else if (distToTgt <= holdDist && unitHasLOS) {
+                // Hold tactical firing perimeter around the Kaiju / pirates without driving under its feet!
+                float rev = (distToTgt < standOff * 0.68f) ? -0.45f : 0.0f;
+                updateVehiclePhysics(v, dt, rev, steer * 0.35f, (rev == 0.0f), false);
+            } else {
+                if (blockedAhead && std::abs(v.speed) < 1.2f && distToTgt > holdDist) {
+                    v.aiWaitTimer = 0.85f;
+                }
+                float throttle = (distToTgt > holdDist + 24.0f) ? 0.82f : 0.56f;
+                if (std::abs(yawErr) > 1.25f && v.speed > 14.0f) throttle = 0.15f;
+                updateVehiclePhysics(v, dt, throttle, steer, false, false);
+            }
+
+            if (unitHasLOS && distToTgt < fireRange && v.fireCooldown <= 0.0f) {
+                Vec3 muzzle = v.pos + Vec3{0.0f, 1.55f, 0.0f};
+                Vec3 jitter = (tgtKind == 1 || tgtKind == 4)
+                    ? Vec3{randRange(-5.0f, 5.0f), randRange(-7.0f, 11.0f), randRange(-5.0f, 5.0f)}
+                    : Vec3{randRange(-0.45f, 0.45f), randRange(-0.25f, 0.35f), randRange(-0.45f, 0.45f)};
+                Vec3 aimDir = normalize((tgtAim + jitter) - muzzle);
+                fireWeapon(false, muzzle, aimDir, WeaponType::AssaultRifle, true);
+                v.fireCooldown = randRange(0.85f, 1.55f);
+            }
+        }
+
+        // 2. Armed On-Foot Police Officers sprint into standoff perimeter & fire at Kaiju / Pirates / Lava Boss!
+        for (auto& cop : m_peds) {
+            if (!cop.alive || cop.ragdolled || !cop.isCop) continue;
+            if (cop.shootCooldown > 0.0f) cop.shootCooldown -= dt;
+
+            Vec3 tgtMove = primaryMove;
+            Vec3 tgtAim = primaryAim;
+            int tgtKind = primaryKind;
+            float standOff = primaryStandOff;
+            getPoliceDefenseTarget(cop.pos, false, tgtMove, tgtAim, tgtKind, standOff);
+
+            if (distanceXZ(cop.pos, primaryMove) < 165.0f) ++nearbyFootCops;
+
+            const float dist = distanceXZ(cop.pos, tgtMove);
+            const float fireRange = (tgtKind == 1 || tgtKind == 4 || tgtKind == 3) ? 148.0f : 58.0f;
+            const float losSlack  = (tgtKind == 1 || tgtKind == 4) ? 14.0f : ((tgtKind == 3) ? 12.0f : 0.8f);
+
+            Vec3 eyeA = cop.pos + Vec3{0.0f, 1.55f, 0.0f};
+            Vec3 toT = tgtAim - eyeA;
+            float len = toT.length();
+            float hitD = 0.0f;
+            Vec3 hitN{};
+            bool hasLOS = (dist < fireRange) && !(m_city && len > losSlack + 1.0f && m_city->raycastBuildings(eyeA, toT / len, len - losSlack, hitD, hitN));
+
+            Vec2 dirXZ{tgtMove.x - cop.pos.x, tgtMove.z - cop.pos.z};
+            float lenXZ = dirXZ.length();
+            Vec2 moveDir{0.0f, 0.0f};
+            float speed = 0.0f;
+            if (lenXZ > 1e-3f) {
+                dirXZ = dirXZ / lenXZ;
+                if (dist > standOff + 6.0f || !hasLOS) {
+                    moveDir = dirXZ;
+                    speed = 4.45f;
+                } else if (dist < standOff * 0.62f) {
+                    moveDir = {-dirXZ.x, -dirXZ.y};
+                    speed = 3.10f;
+                } else {
+                    float strafeSign = ((cop.id % 2 == 0) ? 1.0f : -1.0f) * std::sin(m_simTime * 0.95f + static_cast<float>(cop.id));
+                    moveDir = {-dirXZ.y * strafeSign, dirXZ.x * strafeSign};
+                    speed = 2.05f;
+                }
+            }
+
+            cop.vel.x = lerpf(cop.vel.x, moveDir.x * speed, clampf(dt * 8.0f, 0.0f, 1.0f));
+            cop.vel.z = lerpf(cop.vel.z, moveDir.y * speed, clampf(dt * 8.0f, 0.0f, 1.0f));
+
+            Vec2 nextXZ{cop.pos.x + cop.vel.x * dt, cop.pos.z + cop.vel.z * dt};
+            if (m_city) {
+                float copSurfY = CityWorld::GROUND_LEVEL;
+                if (m_city->sampleSupportSurface(nextXZ.x, nextXZ.y, cop.pos.y, copSurfY)) {
+                    m_city->resolveCircleCollision(nextXZ, 0.45f, cop.pos.y, 1.8f);
+                    cop.pos.x = nextXZ.x;
+                    cop.pos.z = nextXZ.y;
+                    m_city->sampleSupportSurface(nextXZ.x, nextXZ.y, cop.pos.y, copSurfY);
+                    cop.pos.y = std::max(0.05f, copSurfY);
+                }
+            } else {
+                cop.pos.x = nextXZ.x;
+                cop.pos.z = nextXZ.y;
+            }
+
+            cop.yaw = approachAngle(cop.yaw, yawFromDirXZ(tgtMove.x - cop.pos.x, tgtMove.z - cop.pos.z), 10.0f * dt);
+            float spd = std::sqrt(cop.vel.x * cop.vel.x + cop.vel.z * cop.vel.z);
+            cop.strideAmp = lerpf(cop.strideAmp, clampf(spd / 2.6f, 0.0f, 1.4f), clampf(dt * 9.0f, 0.0f, 1.0f));
+            if (spd > 0.2f) {
+                cop.walkPhase += spd * dt * 2.55f;
+                if (cop.walkPhase > TWO_PI * 100.0f) cop.walkPhase -= TWO_PI * 100.0f;
+            }
+
+            if (hasLOS && dist < fireRange && cop.shootCooldown <= 0.0f) {
+                Vec3 muzzle = cop.pos + Vec3{0.0f, 1.38f, 0.0f} + forwardFromYaw(cop.yaw) * 0.55f;
+                Vec3 jitter = (tgtKind == 1 || tgtKind == 4)
+                    ? Vec3{randRange(-5.5f, 5.5f), randRange(-8.0f, 12.0f), randRange(-5.5f, 5.5f)}
+                    : Vec3{randRange(-0.40f, 0.40f), randRange(-0.22f, 0.30f), randRange(-0.40f, 0.40f)};
+                Vec3 aimDir = normalize((tgtAim + jitter) - muzzle);
+                WeaponType wt = (cop.id % 2 == 0) ? WeaponType::AssaultRifle : WeaponType::Pistol;
+                fireWeapon(false, muzzle, aimDir, wt, true);
+                cop.shootCooldown = randRange(0.60f, 1.25f);
+            }
+        }
+
+        // 3. Emergency Police Dispatch: keep squad cars, officers & harbor boats arriving at the attack zone!
+        m_policeSpawnTimer -= dt;
+        if (m_policeSpawnTimer <= 0.0f) {
+            m_policeSpawnTimer = 2.4f;
+            const int desiredCruisers = 6;
+            const int desiredFootCops = 12;
+            const bool needBoats = (primaryKind == 1 || primaryKind == 3 ||
+                                    (m_ghostRaid.shipActive && !m_ghostRaid.shipSunk && m_ghostRaid.shipPhase != 3));
+            const int desiredBoats = needBoats ? 2 : 0;
+
+            if (nearbyCruisers < desiredCruisers && m_city && !m_city->roadNodes().empty()) {
+                const auto& nodes = m_city->roadNodes();
+                int chosenNode = -1;
+                for (int tries = 0; tries < 28; ++tries) {
+                    int idx = randInt(0, static_cast<int>(nodes.size()) - 1);
+                    float d = (nodes[static_cast<size_t>(idx)].pos - Vec2{primaryMove.x, primaryMove.z}).length();
+                    if (d > 54.0f && d < 155.0f) {
+                        chosenNode = idx;
+                        break;
+                    }
+                }
+                if (chosenNode >= 0) {
+                    const Vec2& p = nodes[static_cast<size_t>(chosenNode)].pos;
+                    float gy = std::max(0.10f, m_city->getGroundHeight(p.x, p.y));
+                    if (activeCruisers >= 12 || m_vehicles.size() >= 126) {
+                        int farIdx = -1;
+                        float farD = 0.0f;
+                        for (int i = 0; i < static_cast<int>(m_vehicles.size()); ++i) {
+                            const auto& v = m_vehicles[static_cast<size_t>(i)];
+                            if (v.isPolice && !v.isBoat && !v.isHeli && !v.playerControlled && !v.wrecked) {
+                                float d = distanceXZ(v.pos, primaryMove);
+                                if (d > farD) { farD = d; farIdx = i; }
+                            }
+                        }
+                        if (farIdx >= 0 && farD > 210.0f) {
+                            auto& v = m_vehicles[static_cast<size_t>(farIdx)];
+                            v.pos = {p.x, gy, p.y};
+                            v.prevPos = v.pos;
+                            v.vel = {0.0f, 0.0f, 0.0f};
+                            v.yaw = yawFromDirXZ(primaryMove.x - p.x, primaryMove.z - p.y);
+                            v.prevYaw = v.yaw;
+                            v.health = getVehicleProfile(MeshID::PoliceCarBody).maxHealth;
+                            v.sirenOn = true;
+                        }
+                    } else {
+                        Vehicle pc{};
+                        pc.id = g_aux.nextEntityId++;
+                        pc.pos = {p.x, gy, p.y};
+                        pc.prevPos = pc.pos;
+                        pc.yaw = yawFromDirXZ(primaryMove.x - p.x, primaryMove.z - p.y);
+                        pc.prevYaw = pc.yaw;
+                        pc.bodyMesh = MeshID::PoliceCarBody;
+                        pc.bodyColor = {0.92f, 0.94f, 0.98f};
+                        pc.health = getVehicleProfile(MeshID::PoliceCarBody).maxHealth;
+                        pc.isPolice = true;
+                        pc.sirenOn = true;
+                        pc.occupiedByAI = true;
+                        m_vehicles.push_back(pc);
+                    }
+                }
+            }
+
+            if (nearbyFootCops < desiredFootCops && m_city && m_peds.size() < 1030) {
+                const int spawnBatch = std::min(3, desiredFootCops - nearbyFootCops);
+                for (int b = 0; b < spawnBatch; ++b) {
+                    for (int tries = 0; tries < 20; ++tries) {
+                        float ang = randRange(0.0f, TWO_PI);
+                        float r = randRange(std::max(34.0f, primaryStandOff * 0.85f), primaryStandOff + 54.0f);
+                        Vec2 sxz{primaryMove.x + std::cos(ang) * r, primaryMove.z + std::sin(ang) * r};
+                        if (!m_city->isWater(sxz.x, sxz.y)) {
+                            float cgy = std::max(0.10f, m_city->getGroundHeight(sxz.x, sxz.y));
+                            m_city->resolveCircleCollision(sxz, 0.6f, cgy, 1.8f);
+                            Pedestrian cop{};
+                            cop.id = g_aux.nextEntityId++;
+                            cop.pos = {sxz.x, std::max(0.10f, m_city->getGroundHeight(sxz.x, sxz.y)), sxz.y};
+                            cop.prevPos = cop.pos;
+                            cop.yaw = yawFromDirXZ(primaryMove.x - sxz.x, primaryMove.z - sxz.y);
+                            cop.prevYaw = cop.yaw;
+                            cop.alive = true;
+                            configurePedAppearance(cop, true);
+                            cop.health = 135.0f;
+                            cop.shootCooldown = randRange(0.25f, 0.95f);
+                            m_peds.push_back(cop);
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (activePatrolBoats < desiredBoats && m_city && m_vehicles.size() < 140) {
+                Vec3 boatAnchor = primaryMove;
+                if (m_ghostRaid.shipActive && !m_ghostRaid.shipSunk && m_ghostRaid.shipPhase != 3 && primaryKind != 1) {
+                    boatAnchor = m_ghostRaid.shipPos;
+                }
+                for (int tries = 0; tries < 24; ++tries) {
+                    float ang = randRange(0.0f, TWO_PI);
+                    float dist = randRange(65.0f, 135.0f);
+                    float x = boatAnchor.x + std::cos(ang) * dist;
+                    float z = boatAnchor.z + std::sin(ang) * dist;
+                    if (m_city->isWater(x, z) && m_city->getWaterDepth(x, z) > 2.2f) {
+                        Vehicle pb{};
+                        pb.id = g_aux.nextEntityId++;
+                        pb.pos = {x, sampleOceanWaveHeight(x, z, m_simTime) + 0.15f, z};
+                        pb.prevPos = pb.pos;
+                        pb.yaw = yawFromDirXZ(boatAnchor.x - x, boatAnchor.z - z);
+                        pb.prevYaw = pb.yaw;
+                        pb.isBoat = true;
+                        pb.isPolice = true;
+                        pb.sirenOn = true;
+                        pb.occupiedByAI = true;
+                        pb.bodyMesh = MeshID::PatrolBoatHull;
+                        pb.bodyColor = {0.90f, 0.93f, 0.98f};
+                        pb.health = 240.0f;
+                        m_vehicles.push_back(pb);
+                        break;
+                    }
+                }
+            }
+        }
+        return;
     }
 
     // Pour queued Precinct Swarm officers out of Police Station doors in relentless waves!
@@ -10613,7 +11091,7 @@ void GameWorld::updatePoliceSystem(float dt) {
                 if (unitHasLOS && distToPlayer < 56.0f && m_wantedLevel >= 4 && v.fireCooldown <= 0.0f) {
                     Vec3 muzzle = v.pos + Vec3{0.0f, 1.75f, 0.0f} + fwd * 1.5f;
                     Vec3 aimDir = normalize((m_playerPos + Vec3{0.0f, 0.8f, 0.0f}) - muzzle);
-                    fireWeapon(false, muzzle, aimDir, WeaponType::Pistol);
+                    fireWeapon(false, muzzle, aimDir, WeaponType::Pistol, true);
                     v.fireCooldown = lerpf(2.2f, 1.15f, static_cast<float>(m_wantedLevel - 3) / 2.0f);
                 }
             } else {
@@ -10687,7 +11165,7 @@ void GameWorld::updatePoliceSystem(float dt) {
         if (unitHasLOS && m_wantedLevel >= 4 && distToPlayer < 32.0f && v.fireCooldown <= 0.0f) {
             Vec3 muzzle = v.pos + Vec3{0.0f, 1.45f, 0.0f};
             Vec3 aimDir = normalize((m_playerPos + Vec3{0.0f, 1.0f, 0.0f}) - muzzle);
-            fireWeapon(false, muzzle, aimDir, WeaponType::Pistol);
+            fireWeapon(false, muzzle, aimDir, WeaponType::Pistol, true);
             v.fireCooldown = lerpf(2.35f, 1.25f, static_cast<float>(m_wantedLevel - 3) / 2.0f);
         }
     }
@@ -10759,7 +11237,7 @@ void GameWorld::updatePoliceSystem(float dt) {
             Vec3 muzzle = cop.pos + Vec3{0.0f, 1.35f, 0.0f} + forwardFromYaw(cop.yaw) * 0.55f;
             Vec3 aimDir = normalize(eyeB - muzzle);
             WeaponType wt = (m_wantedLevel >= 5) ? WeaponType::AssaultRifle : WeaponType::Pistol;
-            fireWeapon(false, muzzle, aimDir, wt);
+            fireWeapon(false, muzzle, aimDir, wt, true);
             cop.shootCooldown = lerpf(2.25f, 1.05f, static_cast<float>(std::max(0, m_wantedLevel - 3)) / 2.0f) + randRange(0.15f, 0.55f);
         }
     }
@@ -11087,6 +11565,7 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
     }
 
     // Step Active Projectiles (Swept-Segment Hit Detection + Visible Tracers)
+    const bool cityAttackActive = isCityAttackActive();
     for (size_t i = 0; i < m_projectiles.size(); ) {
         Projectile& proj = m_projectiles[i];
         proj.prevPos = proj.pos;
@@ -11146,6 +11625,8 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
                 if (vi < 0 || static_cast<size_t>(vi) >= m_vehicles.size()) return;
                 if (proj.fromPlayer && vi == m_activeVehicleIdx) return;
                 const Vehicle& v = m_vehicles[static_cast<size_t>(vi)];
+                if (proj.fromPolice && v.isPolice) return;
+                if (proj.fromPolice && cityAttackActive && v.playerControlled) return;
                 float vt = 0.0f;
                 float rad = v.isBoat ? 2.4f : getVehicleProfile(v.bodyMesh).collisionRadius;
                 float ht  = v.isBoat ? 1.9f : getVehicleProfile(v.bodyMesh).bodyHeight;
@@ -11162,6 +11643,7 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
                 const Pedestrian& ped = m_peds[static_cast<size_t>(pi)];
                 if (!ped.alive) return;
                 if (!proj.fromPlayer && (ped.isCop || ped.isGuard)) return;
+                if (proj.fromPolice && cityAttackActive) return;
                 float pt = 0.0f;
                 if (rayCylinderHit(proj.prevPos, stepDir, ped.pos, 0.54f, 1.85f * ped.heightScale, bestT, pt)) {
                     bestT = pt;
@@ -11172,7 +11654,7 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
             });
         }
 
-        if (!proj.fromPlayer) {
+        if (!proj.fromPlayer && !(proj.fromPolice && cityAttackActive)) {
             float pt = 0.0f;
             if (rayCylinderHit(proj.prevPos, stepDir, m_playerPos, 0.55f, 1.82f, bestT, pt)) {
                 bestT = pt;
@@ -11211,9 +11693,9 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
             }
         }
 
-        // Boss combat hit detection against the Colossal 48m Ocean Kaiju Titan!
+        // Boss & Raid combat hit detection (Player full damage + Police tiny chip damage!)
         bool hitKaijuWeakspot = false;
-        if (proj.fromPlayer) {
+        if (proj.fromPlayer || proj.fromPolice) {
             float kt = 0.0f;
             bool kWeak = false;
             if (rayHitKaiju(proj.prevPos, stepDir, bestT, kt, kWeak)) {
@@ -11239,13 +11721,15 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
                 hitKind = 9;
                 hitNormal = -stepDir;
             }
-            float wdt = 0.0f;
-            int wdIdx = -1;
-            if (rayHitWildDragon(proj.prevPos, stepDir, bestT, wdt, wdIdx)) {
-                bestT = wdt;
-                hitKind = 10;
-                hitIdx = wdIdx;
-                hitNormal = -stepDir;
+            if (proj.fromPlayer) {
+                float wdt = 0.0f;
+                int wdIdx = -1;
+                if (rayHitWildDragon(proj.prevPos, stepDir, bestT, wdt, wdIdx)) {
+                    bestT = wdt;
+                    hitKind = 10;
+                    hitIdx = wdIdx;
+                    hitNormal = -stepDir;
+                }
             }
             bool hitLavaWeak = false;
             {
@@ -11272,18 +11756,26 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
 
             if (hitKind == 11) {
                 Vec3 hitPos = proj.prevPos + stepDir * bestT;
-                const float critMul = hitLavaWeak ? 1.6f : 1.0f;
-                const float lDmg = ((proj.kind >= 1) ? std::max(proj.damage * 2.4f, 460.0f) : std::max(proj.damage * 2.2f, 55.0f)) * critMul;
-                damageLavaMonster(lDmg, hitPos, true);
-                if (proj.kind >= 1) spawnExplosion(hitPos, 1.25f, true);
+                if (proj.fromPlayer) {
+                    const float critMul = hitLavaWeak ? 1.6f : 1.0f;
+                    const float lDmg = ((proj.kind >= 1) ? std::max(proj.damage * 2.4f, 460.0f) : std::max(proj.damage * 2.2f, 55.0f)) * critMul;
+                    damageLavaMonster(lDmg, hitPos, true);
+                    if (proj.kind >= 1) spawnExplosion(hitPos, 1.25f, true);
+                } else {
+                    damageLavaMonster(5.0f, hitPos, false);
+                }
                 m_projectiles[i] = m_projectiles.back();
                 m_projectiles.pop_back();
                 continue;
             }
             if (hitKind == 12 && hitIdx >= 0 && hitIdx < static_cast<int>(m_lavaBoss.minis.size())) {
                 Vec3 hitPos = proj.prevPos + stepDir * bestT;
-                damageMiniLavaMonster(hitIdx, (proj.kind >= 1) ? std::max(proj.damage * 2.0f, 180.0f) : proj.damage * 1.25f, hitPos, true);
-                if (proj.kind >= 1) spawnExplosion(hitPos, 1.05f, true);
+                if (proj.fromPlayer) {
+                    damageMiniLavaMonster(hitIdx, (proj.kind >= 1) ? std::max(proj.damage * 2.0f, 180.0f) : proj.damage * 1.25f, hitPos, true);
+                    if (proj.kind >= 1) spawnExplosion(hitPos, 1.05f, true);
+                } else {
+                    damageMiniLavaMonster(hitIdx, 3.5f, hitPos, false);
+                }
                 m_projectiles[i] = m_projectiles.back();
                 m_projectiles.pop_back();
                 continue;
@@ -11301,34 +11793,46 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
                 continue;
             }
             if (hitKind == 9) {
-                const float sDmg = (proj.kind >= 1) ? std::max(proj.damage * 2.2f, 420.0f) : std::max(proj.damage * 1.8f, 45.0f);
-                damageGhostShip(sDmg, hitPos, true);
-                if (proj.kind >= 1) spawnExplosion(hitPos, (proj.kind == 4) ? 1.45f : 1.10f, true);
+                if (proj.fromPlayer) {
+                    const float sDmg = (proj.kind >= 1) ? std::max(proj.damage * 2.2f, 420.0f) : std::max(proj.damage * 1.8f, 45.0f);
+                    damageGhostShip(sDmg, hitPos, true);
+                    if (proj.kind >= 1) spawnExplosion(hitPos, (proj.kind == 4) ? 1.45f : 1.10f, true);
+                } else {
+                    damageGhostShip(4.0f, hitPos, false);
+                }
                 m_projectiles[i] = m_projectiles.back();
                 m_projectiles.pop_back();
                 continue;
             }
             if (hitKind == 8 && hitIdx >= 0 && hitIdx < static_cast<int>(m_ghostRaid.pirates.size())) {
-                damageGhostPirate(hitIdx, proj.damage * 1.15f, hitPos, true);
-                if (proj.kind >= 1) spawnExplosion(hitPos, 1.05f, true);
+                if (proj.fromPlayer) {
+                    damageGhostPirate(hitIdx, proj.damage * 1.15f, hitPos, true);
+                    if (proj.kind >= 1) spawnExplosion(hitPos, 1.05f, true);
+                } else {
+                    damageGhostPirate(hitIdx, 3.5f, hitPos, false);
+                }
                 m_projectiles[i] = m_projectiles.back();
                 m_projectiles.pop_back();
                 continue;
             }
             if (hitKind == 7) {
-                const float critMul = hitKaijuWeakspot ? 1.75f : 1.0f;
-                const float baseDmg = (proj.kind >= 1)
-                    ? std::max(proj.damage * 2.4f, 480.0f)
-                    : std::max(proj.damage * 2.2f, 55.0f);
-                damageKaiju(baseDmg * critMul, hitPos, true);
-                if (proj.kind >= 1) {
-                    spawnExplosion(hitPos, (proj.kind == 4) ? 1.55f : 1.15f, true);
-                } else {
-                    for (int sp = 0; sp < 6; ++sp) {
-                        spawnParticle(hitPos, hitNormal * randRange(4.0f, 12.0f) + Vec3{randRange(-3.5f, 3.5f), randRange(1.0f, 6.0f), randRange(-3.5f, 3.5f)},
-                                      hitKaijuWeakspot ? Vec4{1.00f, 0.92f, 0.25f, 1.0f} : Vec4{0.18f, 0.94f, 1.00f, 1.0f},
-                                      randRange(0.32f, 0.65f), 0.40f, 1.0f);
+                if (proj.fromPlayer) {
+                    const float critMul = hitKaijuWeakspot ? 1.75f : 1.0f;
+                    const float baseDmg = (proj.kind >= 1)
+                        ? std::max(proj.damage * 2.4f, 480.0f)
+                        : std::max(proj.damage * 2.2f, 55.0f);
+                    damageKaiju(baseDmg * critMul, hitPos, true);
+                    if (proj.kind >= 1) {
+                        spawnExplosion(hitPos, (proj.kind == 4) ? 1.55f : 1.15f, true);
+                    } else {
+                        for (int sp = 0; sp < 6; ++sp) {
+                            spawnParticle(hitPos, hitNormal * randRange(4.0f, 12.0f) + Vec3{randRange(-3.5f, 3.5f), randRange(1.0f, 6.0f), randRange(-3.5f, 3.5f)},
+                                          hitKaijuWeakspot ? Vec4{1.00f, 0.92f, 0.25f, 1.0f} : Vec4{0.18f, 0.94f, 1.00f, 1.0f},
+                                          randRange(0.32f, 0.65f), 0.40f, 1.0f);
+                        }
                     }
+                } else {
+                    damageKaiju(5.0f, hitPos, false);
                 }
                 m_projectiles[i] = m_projectiles.back();
                 m_projectiles.pop_back();
@@ -11690,12 +12194,14 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
                 0.0f
             );
         } else {
+            const bool policeDefenseTracer = (proj.fromPolice && cityAttackActive);
             spawnParticle(
                 proj.pos,
                 proj.vel * 0.02f,
-                proj.fromPlayer ? Vec4{6.5f, 4.6f, 1.4f, 0.95f} : Vec4{6.0f, 1.4f, 0.6f, 0.95f},
-                0.14f,
-                0.055f,
+                proj.fromPlayer ? Vec4{6.5f, 4.6f, 1.4f, 0.95f}
+                                : (policeDefenseTracer ? Vec4{9.2f, 6.8f, 2.2f, 0.96f} : Vec4{6.0f, 1.4f, 0.6f, 0.95f}),
+                policeDefenseTracer ? 0.20f : 0.14f,
+                policeDefenseTracer ? 0.085f : 0.055f,
                 1.0f
             );
         }
@@ -11706,7 +12212,7 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
 // ============================================================================
 // GameWorld::fireWeapon
 // ============================================================================
-void GameWorld::fireWeapon(bool fromPlayer, const Vec3& origin, const Vec3& dir, WeaponType type) {
+void GameWorld::fireWeapon(bool fromPlayer, const Vec3& origin, const Vec3& dir, WeaponType type, bool fromPolice) {
     const int wIdx = std::clamp(static_cast<int>(type), 0, 4);
     const WeaponSpec& spec = kWeapons[wIdx];
 
@@ -11962,6 +12468,7 @@ void GameWorld::fireWeapon(bool fromPlayer, const Vec3& origin, const Vec3& dir,
         pr.pitch       = -std::asin(clampf(dir.y, -0.95f, 0.95f));
         pr.kind        = 1; // RPG Rocket
         pr.fromPlayer  = fromPlayer;
+        pr.fromPolice  = fromPolice;
         m_projectiles.push_back(pr);
         return;
     }
@@ -11996,9 +12503,10 @@ void GameWorld::fireWeapon(bool fromPlayer, const Vec3& origin, const Vec3& dir,
         pr.pos = origin;
         pr.prevPos = origin;
         pr.vel = shotDir * projSpeed;
-        pr.life = spec.range / projSpeed;
+        pr.life = (fromPolice ? std::max(spec.range, 175.0f) : spec.range) / projSpeed;
         pr.damage = spec.damage;
         pr.fromPlayer = fromPlayer;
+        pr.fromPolice = fromPolice;
         m_projectiles.push_back(pr);
     }
 }
@@ -12727,6 +13235,9 @@ void GameWorld::tryEnterOrExitVehicle() {
 // GameWorld::addWantedHeat
 // ============================================================================
 void GameWorld::addWantedHeat(float amount, const char* reason) {
+    if (isCityAttackActive()) {
+        return;
+    }
     m_wantedHeat = clampf(m_wantedHeat + amount, 0.0f, 6.8f);
     m_timeSinceSeenByPolice = 0.0f;
     m_hud.evadingPolice = false;
@@ -13385,17 +13896,19 @@ void GameWorld::damageKaiju(float dmg, const Vec3& hitPos, bool fromPlayer) {
     if (!m_kaiju.active || m_kaiju.defeated || m_kaiju.phase == 5) return;
     const float prevFlash = m_kaiju.damageFlash;
     m_kaiju.health = std::max(0.0f, m_kaiju.health - dmg);
-    m_kaiju.damageFlash = 1.0f;
+    m_kaiju.damageFlash = fromPlayer ? 1.0f : std::max(m_kaiju.damageFlash, 0.22f);
     if (fromPlayer) {
         m_hud.hitMarkerTimer = 0.22f;
         if (m_audio && prevFlash < 0.72f) {
             m_audio->playImpact(0.95f, hitPos, true);
         }
     }
-    for (int k = 0; k < 7; ++k) {
+    const int sparkCount = fromPlayer ? 7 : 2;
+    for (int k = 0; k < sparkCount; ++k) {
         spawnParticle(hitPos, {randRange(-10.0f, 10.0f), randRange(2.5f, 12.0f), randRange(-10.0f, 10.0f)},
                       (k < 2) ? Vec4{1.00f, 0.92f, 0.35f, 1.0f} : Vec4{0.16f, 0.94f, 1.00f, 1.0f},
-                      randRange(0.55f, 1.35f), randRange(0.32f, 0.68f), 1.0f);
+                      fromPlayer ? randRange(0.55f, 1.35f) : randRange(0.32f, 0.72f),
+                      fromPlayer ? randRange(0.32f, 0.68f) : randRange(0.22f, 0.42f), 1.0f);
     }
     if (m_kaiju.health <= 0.0f) {
         m_kaiju.phase = 5; // Colossal Meltdown Collapse!
@@ -13884,14 +14397,17 @@ void GameWorld::damageGhostShip(float dmg, const Vec3& hitPos, bool fromPlayer) 
     if (!m_ghostRaid.shipActive || m_ghostRaid.shipSunk || m_ghostRaid.shipPhase == 3) return;
     const float prevFlash = m_ghostRaid.shipDamageFlash;
     m_ghostRaid.shipHealth = std::max(0.0f, m_ghostRaid.shipHealth - dmg);
-    m_ghostRaid.shipDamageFlash = 1.0f;
+    m_ghostRaid.shipDamageFlash = fromPlayer ? 1.0f : std::max(m_ghostRaid.shipDamageFlash, 0.22f);
     if (fromPlayer) {
         m_hud.hitMarkerTimer = 0.22f;
         if (m_audio && prevFlash < 0.72f) m_audio->playImpact(0.90f, hitPos, true);
     }
-    for (int k = 0; k < 7; ++k) {
+    const int sparkCount = fromPlayer ? 7 : 2;
+    for (int k = 0; k < sparkCount; ++k) {
         spawnParticle(hitPos, {randRange(-9.0f, 9.0f), randRange(2.0f, 10.0f), randRange(-9.0f, 9.0f)},
-                      {0.18f, 0.98f, 0.68f, 1.0f}, randRange(0.45f, 1.15f), randRange(0.35f, 0.75f), 1.0f);
+                      {0.18f, 0.98f, 0.68f, 1.0f},
+                      fromPlayer ? randRange(0.45f, 1.15f) : randRange(0.28f, 0.65f),
+                      fromPlayer ? randRange(0.35f, 0.75f) : randRange(0.22f, 0.45f), 1.0f);
     }
     if (m_ghostRaid.shipHealth <= 0.0f) {
         m_ghostRaid.shipPhase = 3; // Sinking into the abyss!
@@ -13915,7 +14431,8 @@ void GameWorld::damageGhostPirate(int pirateIdx, float dmg, const Vec3& hitPos, 
     if (!gp.spawned || !gp.alive) return;
     gp.health -= dmg;
     if (fromPlayer) m_hud.hitMarkerTimer = 0.18f;
-    for (int k = 0; k < 8; ++k) {
+    const int sparkCount = fromPlayer ? 8 : 3;
+    for (int k = 0; k < sparkCount; ++k) {
         spawnParticle(hitPos, {randRange(-3.5f, 3.5f), randRange(1.2f, 4.8f), randRange(-3.5f, 3.5f)},
                       {0.18f, 0.98f, 0.68f, 0.96f}, randRange(0.14f, 0.34f), randRange(0.32f, 0.70f), 1.0f);
     }
@@ -14959,20 +15476,22 @@ void GameWorld::damageLavaMonster(float dmg, const Vec3& hitPos, bool fromPlayer
     if (!m_lavaBoss.active || m_lavaBoss.defeated || m_lavaBoss.phase == 3) return;
     const float prevFlash = m_lavaBoss.damageFlash;
     m_lavaBoss.health = std::max(0.0f, m_lavaBoss.health - dmg);
-    m_lavaBoss.damageFlash = 1.0f;
-    m_lavaBoss.damageSinceMiniSpawn += dmg;
+    m_lavaBoss.damageFlash = fromPlayer ? 1.0f : std::max(m_lavaBoss.damageFlash, 0.22f);
     if (fromPlayer) {
+        m_lavaBoss.damageSinceMiniSpawn += dmg;
         m_hud.hitMarkerTimer = 0.22f;
         if (m_audio && prevFlash < 0.70f) m_audio->playImpact(0.95f, hitPos, true);
     }
-    for (int k = 0; k < 8; ++k) {
+    const int sparkCount = fromPlayer ? 8 : 2;
+    for (int k = 0; k < sparkCount; ++k) {
         spawnParticle(hitPos, {randRange(-11.0f, 11.0f), randRange(3.0f, 13.0f), randRange(-11.0f, 11.0f)},
                       (k < 3) ? Vec4{14.0f, 8.2f, 1.6f, 1.0f} : Vec4{12.0f, 3.4f, 0.4f, 1.0f},
-                      randRange(0.65f, 1.50f), randRange(0.35f, 0.75f), 1.0f);
+                      fromPlayer ? randRange(0.65f, 1.50f) : randRange(0.36f, 0.80f),
+                      fromPlayer ? randRange(0.35f, 0.75f) : randRange(0.22f, 0.45f), 1.0f);
     }
 
-    // Core Mechanic: When damaged, the Giant Lava Monster calves off & spawns smaller Mini Lava Monsters!
-    if (m_lavaBoss.health > 0.0f && m_lavaBoss.miniSpawnCooldown <= 0.0f &&
+    // Core Mechanic: When damaged by the player, the Giant Lava Monster calves off & spawns smaller Mini Lava Monsters!
+    if (fromPlayer && m_lavaBoss.health > 0.0f && m_lavaBoss.miniSpawnCooldown <= 0.0f &&
         (m_lavaBoss.damageSinceMiniSpawn >= 480.0f || m_lavaBoss.minis.empty())) {
         m_lavaBoss.damageSinceMiniSpawn = 0.0f;
         m_lavaBoss.miniSpawnCooldown = 1.65f;
@@ -15001,9 +15520,10 @@ void GameWorld::damageMiniLavaMonster(int idx, float dmg, const Vec3& hitPos, bo
     auto& ml = m_lavaBoss.minis[static_cast<size_t>(idx)];
     if (!ml.alive) return;
     ml.health -= dmg;
-    ml.damageFlash = 1.0f;
+    ml.damageFlash = fromPlayer ? 1.0f : std::max(ml.damageFlash, 0.25f);
     if (fromPlayer) m_hud.hitMarkerTimer = 0.18f;
-    for (int k = 0; k < 6; ++k) {
+    const int sparkCount = fromPlayer ? 6 : 2;
+    for (int k = 0; k < sparkCount; ++k) {
         spawnParticle(hitPos, {randRange(-4.5f, 4.5f), randRange(1.5f, 6.0f), randRange(-4.5f, 4.5f)},
                       {13.0f, 4.8f, 0.6f, 1.0f}, randRange(0.22f, 0.50f), randRange(0.30f, 0.65f), 1.0f);
     }
@@ -16542,6 +17062,9 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
     }
 
     // ---- 4. Modular GPU-Skinned Pedestrians, Armed Cops & Persistent Ragdolled Bodies ----
+    const bool cityAttackRender = isCityAttackActive();
+    const bool giantBossRender = (m_kaiju.active && !m_kaiju.defeated && m_kaiju.phase != 5) ||
+                                 (m_lavaBoss.active && !m_lavaBoss.defeated && m_lavaBoss.phase != 3);
     int activePeds = 0;
     int civBlipsAdded = 0;
     for (const auto& p : m_peds) {
@@ -16555,7 +17078,14 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
 
         const float distToCamSq = distanceSqXZ(p.pos, m_camera.position);
         if (distToCamSq < 185.0f * 185.0f) {
-            const float aimPitch = (p.alive && !p.ragdolled && (p.isCop || p.isGuard) && m_wantedLevel > 0) ? 0.12f : 0.0f;
+            float aimPitch = 0.0f;
+            if (p.alive && !p.ragdolled) {
+                if (p.isCop && cityAttackRender) {
+                    aimPitch = giantBossRender ? 0.42f : 0.14f;
+                } else if ((p.isCop || p.isGuard) && m_wantedLevel > 0) {
+                    aimPitch = 0.12f;
+                }
+            }
             appendCharacterInstances(
                 p.pos, p.prevPos, p.yaw, p.prevYaw,
                 p.walkPhase, p.prevWalkPhase, p.strideAmp, p.prevStrideAmp,
@@ -17203,10 +17733,20 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         if (!ph.wrecked && (ph.sirenOn || ph.playerControlled)) {
             Vec3 nosePos = ph.pos + forwardFromYaw(ph.yaw) * 3.1f + Vec3{0.0f, 0.55f, 0.0f};
             Vec3 targetPt = ph.playerControlled ? (ph.pos + forwardFromYaw(ph.yaw) * 35.0f - Vec3{0.0f, 24.0f, 0.0f}) : (m_playerPos + Vec3{0.0f, 0.8f, 0.0f});
+            float spotRange = 170.0f;
+            if (!ph.playerControlled && cityAttackRender) {
+                Vec3 defMove{}, defAim{};
+                int dk = 0;
+                float ds = 0.0f;
+                if (getPoliceDefenseTarget(ph.pos, true, defMove, defAim, dk, ds)) {
+                    targetPt = defAim;
+                    spotRange = (dk == 1 || dk == 4) ? 230.0f : 185.0f;
+                }
+            }
             Vec3 spotDir = normalize(targetPt - nosePos);
-            // Bright crisp overhead police searchlight cone illuminating the player & street below!
+            // Bright crisp overhead police searchlight cone illuminating the Kaiju/pirates (or wanted player)!
             pushLight({
-                {nosePos.x, nosePos.y, nosePos.z, 170.0f},
+                {nosePos.x, nosePos.y, nosePos.z, spotRange},
                 {0.92f, 0.96f, 1.00f, 88.0f},
                 {spotDir.x, spotDir.y, spotDir.z, 0.90f}
             });

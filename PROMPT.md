@@ -23,7 +23,7 @@
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
 > **Token Measurement Note**: Exact per-turn API token counts (`input_tokens` uncached, `cache_read_tokens` prompt-cached, and `output_tokens` including reasoning & tool calls) are parsed directly from Antigravity's `transcript.jsonl` logs for the main coordinator and all spawned subagents via `tools/prompt_tokens.py`.
-> **Cumulative Exact API Usage (118 logged turns + 55 subagents, 3,628 API turns)**: **`958,299,251`** input (`32,892,158` uncached + `925,407,093` cached) / **`6,238,612`** output / **`964,537,863`** total tokens (Main coordinator: `874,722,486` in / `4,455,470` out; Subagents: `83,576,765` in / `1,783,142` out).
+> **Cumulative Exact API Usage (119 logged turns + 55 subagents, 3,659 API turns)**: **`964,354,901`** input (`33,063,980` uncached + `931,290,921` cached) / **`6,286,558`** output / **`970,641,459`** total tokens (Main coordinator: `880,778,136` in / `4,503,416` out; Subagents: `83,576,765` in / `1,783,142` out).
 
 ---
 
@@ -3939,7 +3939,7 @@ Added a walk-in obsidian cave to the **back (North flank) of the Volcanic Island
 - **Duration**: `~2m 34s` (Doubled the Giant Lava Monster's render scale from `18.5×` to `37.0×` = `68.5 m` tall towering over Downtown skyscrapers; scaled its 3 anatomical weakspot/body hit spheres in `rayHitLavaMonster()`, explosion splash envelope, seismic footstep shockwave, building smash radius, collapse explosion, and dynamic magma light to match `2×`; upgraded its attack cadence to `2.2–3.4 s` twin-fist volleys throwing 2 giant `3.2–4.2 m` blazing exploding fireballs with muzzle spark bursts; added building raycast detonation to `VolcanoFireball` so thrown fireballs explode directly against skyscraper facades as well as streets & terrain; rebuilt Release x64 `GTIP.exe`, visually verified `verify_lava_monster_2x.png` under `VK_LAYER_KHRONOS_validation` at `110.9 FPS`, logged exact API tokens, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `69 chars` / `12 words` (`~17 est. input tokens`)
-- **Exact API Tokens**: `4,487,524` input (`41,298` uncached + `4,446,226` cached) / `10,706` output (`4,498,230` total across `9` API turns)
+- **Exact API Tokens**: `7,042,226` input (`52,811` uncached + `6,989,415` cached) / `11,683` output (`7,053,909` total across `14` API turns)
 
 #### Exact Prompt
 ```text
@@ -3954,6 +3954,37 @@ Doubled the **Giant Lava Monster** to **`37.0×` scale (`68.5 m` tall)** — tow
 - **2× Colossal Scale (`68.5 m` Tall)**: Scaled the Giant Lava Monster from `18.5×` to **`37.0×`**, scaling its 3 anatomical hit spheres (`rayHitLavaMonster()`), explosion splash envelope (`48 m` horizontal, `80 m` vertical), seismic footstep stomp ring (`28 m`), building smash reach (`44 m`), meltdown explosion (`3.0×`), and dynamic magma glow light (`210 m` radius at `+44 m`) to match.
 - **Twin Exploding Fireball Volleys**: Reduced throw cooldown to **`2.2–3.4 s`** and upgraded each throw to hurl **2 giant `3.2–4.2 m` blazing exploding fireballs** from both molten fists (`+46 m` hand height, aimed at the player & target skyscrapers) with fiery fist-launch spark bursts and `2.15–2.95×` explosive blast shockwaves.
 - **Direct Skyscraper & Building Impact Explosions**: Added `m_city->raycastBuildings()` along each `VolcanoFireball` flight step so thrown fireballs explode directly against skyscraper facades and buildings as well as the street/forest ground.
+```
+
+---
+
+### Prompt #112 — Police City-Defense Emergency Response (Attack Kaiju & Pirates with Low Chip Damage, Leave Player Alone During Attacks)
+- **Timestamp (Start)**: `2026-12-29T15:33:29-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-29T15:44:00-05:00`
+- **Duration**: `~10m 31s` (Implemented emergency city-defense police response in `src/game/game_world.h` and `src/game/game_world.cpp`: added `isCityAttackActive()` and priority target selector `getPoliceDefenseTarget()` that focuses police units on the Ocean Kaiju Titan first, then the Giant Lava Monster, then Ghost Pirates / Pirate Ghost Ship, and Mini Lava Monsters; added `Projectile::fromPolice` and `fireWeapon(..., bool fromPolice = false)` so police cruisers, harbor patrol boats, and on-foot officers actively converge with sirens, hold tactical firing perimeters, and fire visible golden-amber tracer volleys doing tiny chip damage (`5.0` dmg vs Kaiju/Lava Boss, `4.0` dmg vs Ghost Ship, `3.5` dmg vs Ghost Pirates/Mini Lava Monsters) with soft deflection sparks and zero player hitmarker/bounty/mini-lava spawn spam; diverted the Police Helicopter & searchlight spotlight onto the active Kaiju/pirate threat; enforced an emergency city-attack truce that clears wanted heat/stars, ignores `addWantedHeat()` / `triggerPoliceStationSwarm()` / interior guard aggro, and prevents police crossfire from hurting the player or fleeing civilians; built Release x64 `GTIP.exe` with `0` warnings/`0` errors, passed 6/6 headless Vulkan 1.4 validation + 240-frame Kaiju & Ghost Pirate live defense captures with `ValErrors=0`, `ValWarnings=0`, logged exact API tokens, committed & pushed)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `149 chars` / `26 words` (`~32 est. input tokens`)
+- **Exact API Tokens**: `3,500,948` input (`160,309` uncached + `3,340,639` cached) / `46,969` output (`3,547,917` total across `26` API turns)
+
+#### Exact Prompt
+```text
+police should attack kaiju and pirates (but do very little damage), when an attack in happening police should leave the player alone and focus on the kaiju
+```
+
+#### Assistant Response
+```text
+Updated the police AI, helicopter spotlight, and projectile combat pipeline so **all police forces converge on and attack the Ocean Kaiju Titan, Ghost Pirates / Pirate Ghost Ship, and Giant Lava Monster** with visible gunfire doing **very little chip damage**, while **leaving the player completely alone** whenever a city attack is underway!
+
+### Changes Made (`src/game/game_world.h`, `src/game/game_world.cpp`)
+- **Priority City-Defense Targeting (`isCityAttackActive()`, `getPoliceDefenseTarget()`)**:
+  - Whenever an attack is active, police prioritize the **Ocean Kaiju Titan** first, then the **Giant Lava Monster**, then **Ghost Pirates / Pirate Ghost Ship** (with Harbor Patrol Boats & the Police Helicopter preferring the Ghost Ship when no Kaiju/Lava Boss is active), and finally any remaining **Mini Lava Monsters**.
+- **Leave the Player Alone During Attacks (Emergency Truce)**:
+  - Clears active wanted level/heat (`m_wantedLevel = 0`, `m_wantedHeat = 0`), suppresses `addWantedHeat()`, `triggerPoliceStationSwarm()`, and interior security guard hostility while any city attack is active, and prevents friendly police gunfire from damaging the player, player-controlled vehicles, police units, or fleeing civilians.
+- **Active Police Convergence & Low Chip Damage (`Projectile::fromPolice`)**:
+  - **Police Cruisers, Harbor Patrol Boats, and On-Foot Officers** turn sirens on, dispatch reinforcements around the attack perimeter, hold tactical standoff distance (aiming weapons upward at giant bosses), and fire visible warm-gold tracer volleys.
+  - Police rounds deal **tiny chip damage** (`5.0` dmg to the `17,000 HP` Kaiju & `12,000 HP` Lava Boss, `4.0` dmg to the `4,500 HP` Ghost Ship, `3.5` dmg to Ghost Pirates & Mini Lava Monsters) with light ricochet sparks, no player hitmarker/bounty spam, and no mini-lava-monster calving from police plinks.
+  - **Police Helicopter & Searchlight** automatically scramble to orbit and lock the overhead spotlight directly onto the Kaiju, Ghost Ship, or Lava Boss instead of the player.
+- **Verification**: Release x64 build succeeded (`0` warnings, `0` errors), all **6/6** headless Vulkan 1.4 validation scenarios passed (`ValErrors=0`, `ValWarnings=0`), and 240-frame live validation captures of both Downtown Kaiju (`16,955 / 17,000 HP`, `0` wanted stars, `108.8 FPS`) and Harbor Ghost Pirates (`147.9 FPS`, `0` wanted stars) confirmed active police & harbor-boat engagement with zero validation issues.
 ```
 
 ---

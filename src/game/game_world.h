@@ -154,6 +154,7 @@ struct Projectile {
     float pitch = 0.0f;
     uint8_t kind = 0; // 0=bullet, 1=RPG rocket, 2=120mm tank shell, 3=jet AGM missile, 4=helicopter bomb, 5=dragon fireball, 6=water dragon lightning bolt
     bool fromPlayer = true;
+    bool fromPolice = false;
 };
 
 struct Animal {
@@ -1013,6 +1014,10 @@ private:
     void cancelZooRescueMiniGame(const char* reason);
     void openCasinoGame(int gameType);
     void closeCasinoGame();
+    bool isCityAttackActive() const;
+    bool getPoliceDefenseTarget(const Vec3& fromPos, bool preferWaterTarget,
+                                Vec3& outMovePos, Vec3& outAimPos,
+                                int& outTargetKind, float& outStandOffDist) const;
     void triggerPoliceStationSwarm(const char* reason);
     void updatePoliceHeliAI(Vehicle& h, float dt, bool& anyPoliceHasLOS);
     void updateBoatPhysics(Vehicle& b, float dt, float throttle, float steer);
@@ -1030,7 +1035,7 @@ private:
     bool tryMountOrDismountAnimal();
     void updateMountedAnimal(float dt, const InputState& input);
     int  findNearestRideableAnimal(float& outDist) const;
-    void fireWeapon(bool fromPlayer, const Vec3& origin, const Vec3& dir, WeaponType type);
+    void fireWeapon(bool fromPlayer, const Vec3& origin, const Vec3& dir, WeaponType type, bool fromPolice = false);
     void addWantedHeat(float amount, const char* reason);
     void spawnParticle(const Vec3& pos, const Vec3& vel, const Vec4& color, float size, float life, float type);
     void spawnExplosion(const Vec3& pos, float scale = 1.0f, bool fromPlayer = true);
