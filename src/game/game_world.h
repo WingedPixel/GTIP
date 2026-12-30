@@ -936,6 +936,36 @@ struct RainbowCloudCityState {
     int   pegasusVehIndices[4] = {-1, -1, -1, -1};
 };
 
+struct EvilKitten {
+    uint32_t id = 0;
+    Vec3  pos{};
+    Vec3  prevPos{};
+    Vec3  vel{};
+    float yaw = 0.0f;
+    float prevYaw = 0.0f;
+    float walkPhase = 0.0f;
+    float prevWalkPhase = 0.0f;
+    float strideAmp = 0.0f;
+    float prevStrideAmp = 0.0f;
+    float scale = 0.72f;
+    float health = 38.0f;
+    float maxHealth = 38.0f;
+    float pounceCooldown = 0.0f;
+    float scratchCooldown = 0.0f;
+    float hitFlash = 0.0f;
+    bool  isOverlord = false; // Giant Crowned Overlord Kitten guarding the Demon Cat Throne!
+    bool  alive = true;
+    Vec3  furTint{0.10f, 0.09f, 0.12f};
+};
+
+struct CatTempleState {
+    float portalPhase = 0.0f;
+    float prevPortalPhase = 0.0f;
+    float teleportCooldown = 0.0f;
+    int   kittensDefeated = 0;
+    std::vector<EvilKitten> kittens;
+};
+
 struct Particle {
     Vec3 pos;
     Vec3 vel;
@@ -962,6 +992,7 @@ public:
     void triggerRainforestDemo(const std::string& mode); // "palace" or "king" for automated visual verification
     void triggerUfoDemo(const std::string& mode);        // "tower", "invasion", or "aliens" for automated visual verification
     void triggerCloudCityDemo(const std::string& mode);  // "temple", "city", or "pegasus" for automated visual verification
+    void triggerCatTempleDemo(const std::string& mode);  // "temple" or "chamber" for automated visual verification
     Vec3 volcanoGemPos() const { return m_lavaBoss.gemPos; }
     Vec3 pirateEggPos() const { return m_kaiju.eggPos; }
     Vec3 fairgroundsChestPos() const { return m_ghostRaid.chestPos; }
@@ -1242,6 +1273,7 @@ private:
     RainforestIslandState m_rainforest{};
     UfoInvasionState m_ufoInvasion{};
     RainbowCloudCityState m_cloudCity{};
+    CatTempleState m_catTemple{};
 
     void rebuildDynamicSpatialGrids();
 
@@ -1311,6 +1343,9 @@ private:
     void damageGuardianTiger(int idx, float dmg, const Vec3& hitPos, bool fromPlayer);
     void updateRadioTowerAndUfoInvasion(float dt, const InputState& input);
     void updateRainbowTempleAndCloudCity(float dt, const InputState& input);
+    void spawnEvilKittens();
+    void updateCatTempleAndEvilKittens(float dt, const InputState& input);
+    void damageEvilKitten(int idx, float dmg, const Vec3& hitPos, bool fromPlayer);
     void triggerUfoSwarmInvasion(bool instantLowOrbit = false);
     bool rayHitUfo(const Vec3& orig, const Vec3& dir, float maxDist, float& outT, int& outIdx) const;
     void damageUfo(int idx, float dmg, const Vec3& hitPos, bool fromPlayer);

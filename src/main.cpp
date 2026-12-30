@@ -447,6 +447,7 @@ struct CliOptions {
     std::string rainforestDemo; // "", "palace", or "king"
     std::string ufoDemo;        // "", "tower", "invasion", or "aliens"
     std::string cloudDemo;      // "", "temple", "city", or "pegasus"
+    std::string catDemo;        // "", "temple", or "chamber"
     bool bakeAssets = false;
     bool forceBake = false;
     bool noAssetPack = false;
@@ -615,6 +616,8 @@ const char* meshIdToString(gtip::MeshID id) {
         case MeshID::PegasusBody:          return "PegasusBody";
         case MeshID::PegasusWingL:         return "PegasusWingL";
         case MeshID::PegasusWingR:         return "PegasusWingR";
+        case MeshID::CatTemple:            return "CatTemple";
+        case MeshID::CatChamber:           return "CatChamber";
         case MeshID::WaterGrid:            return "WaterGrid";
         case MeshID::TerrainPatch:      return "TerrainPatch";
         case MeshID::DecalCube:         return "DecalCube";
@@ -1175,6 +1178,8 @@ CliOptions parseCli(const wchar_t* fullCmdLine) {
             opt.ufoDemo = nextVal();
         } else if (a == "--cloud-demo") {
             opt.cloudDemo = nextVal();
+        } else if (a == "--cat-demo") {
+            opt.catDemo = nextVal();
         } else if (a == "--bake-assets") {
             opt.bakeAssets = true;
         } else if (a == "--force-bake") {
@@ -1475,6 +1480,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR /*lp
     }
     if (!cli.cloudDemo.empty()) {
         game.triggerCloudCityDemo(cli.cloudDemo);
+    }
+    if (!cli.catDemo.empty()) {
+        game.triggerCatTempleDemo(cli.catDemo);
     }
     if (cli.hasCustomCamPos) {
         game.setValidationCamera(cli.customCamPos,

@@ -23,7 +23,7 @@
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
 > **Token Measurement Note**: Exact per-turn API token counts (`input_tokens` uncached, `cache_read_tokens` prompt-cached, and `output_tokens` including reasoning & tool calls) are parsed directly from Antigravity's `transcript.jsonl` logs for the main coordinator and all spawned subagents via `tools/prompt_tokens.py`.
-> **Cumulative Exact API Usage (138 logged turns + 55 subagents, 4,114 API turns)**: **`1,097,796,741`** input (`35,064,909` uncached + `1,062,731,832` cached) / **`6,985,533`** output / **`1,104,782,274`** total tokens (Main coordinator: `1,014,219,976` in / `5,202,391` out; Subagents: `83,576,765` in / `1,783,142` out).
+> **Cumulative Exact API Usage (139 logged turns + 55 subagents, 4,146 API turns)**: **`1,103,581,264`** input (`35,326,890` uncached + `1,068,254,374` cached) / **`7,035,201`** output / **`1,110,616,465`** total tokens (Main coordinator: `1,020,004,499` in / `5,252,059` out; Subagents: `83,576,765` in / `1,783,142` out).
 
 ---
 
@@ -4450,7 +4450,7 @@ Built the **Small Rainbow Temple** in the open sunlit Emerald Central Park field
 - **Duration**: `~8m 53s` (Relocated the **Small Rainbow Temple** to `(-560, tY, 386)` and **Rainbow Bridge / Sky Teleporter** to `(-560, tpY, 400)` on a newly carved sunlit emerald grass meadow pad (`halfW = 28, halfD = 30, kBiomeGrass`) in the wide-open Southwest Meadow Field west of West Hills Scenic Parkway, restoring Central Park's natural tree placement in `src/world/city.h/.cpp`; raised the **Floating Cloud City** into an unreachable high-altitude sky realm at **`(-560, 620, 476)`** (`cloudDeckY = 620 m`, `cloudReturnPadPos = {-560, 620, 438}` — 240–300 m above Jets, Helicopters, Dragons, and un-teleported Pegasus!); added `RainbowCloudCityState::inCloudRealm` + `barrierWarnCooldown` in `src/game/game_world.h/.cpp` so Cloud City access is strictly granted ONLY via the Rainbow Bridge Teleporter (on foot or while riding a Pegasus `[E]`), automatically resets when teleporting back down or diving below `Y = 420 m`, enforces a `380 m` sky-wind flight barrier on Dragons, Jets, Helicopters (`320 m`), un-teleported Pegasus, and on-foot launches with a HUD warning pointing to `(-560, 400)`, and renders matching arching Rainbow Bridges at both the ground teleporter and Cloud City sky gate; rebuilt Release x64 with 0 warnings/0 errors, visually verified `cloud_temple.png`, `cloud_city.png`, and `cloud_pegasus.png`, and passed `validate_headless.ps1` with `ValErrors=0, ValWarnings=0`)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `99 chars` / `16 words` (`~25 est. input tokens`)
-- **Exact API Tokens**: `3,613,648` input (`158,226` uncached + `3,455,422` cached) / `32,095` output (`3,645,743` total across `29` API turns)
+- **Exact API Tokens**: `4,275,999` input (`169,848` uncached + `4,106,151` cached) / `33,624` output (`4,309,623` total across `34` API turns)
 
 #### Exact Prompt
 ```text
@@ -4460,6 +4460,26 @@ the rainbow bridge should be around -560x, 400z. the cloud city should be unreac
 #### Assistant Response
 ```text
 Relocated the **Small Rainbow Temple & Rainbow Bridge** to the open Southwest Meadow Field around **`(-560, 400)`** and sealed the **Floating Cloud City** high in an unreachable sky realm (`Y = 620 m`) accessible **only** through the Rainbow Bridge Teleporter — rebuilt Release x64, visually verified all three scenes (`temple`, `city`, `pegasus`), and passed headless Vulkan validation (`ValErrors=0, ValWarnings=0`).
+```
+
+---
+
+### Prompt #132 — Cat Temple Next to the Rainbow Temple & Deep Underground Evil Kitten Chamber
+- **Timestamp (Start)**: `2026-12-29T22:55:19-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-29T23:04:00-05:00`
+- **Duration**: `~8m 41s` (Added 2 new procedural meshes in `src/core/types.h`, `src/world/mesh_generator.cpp`, and `src/main.cpp`: `MeshID::CatTemple` [obsidian & gold feline sanctuary crowned with a giant golden cat head, pointed ears, glowing crimson eyes, golden whiskers, twin sitting golden cat guardians, and a glowing purple-crimson teleport altar] and `MeshID::CatChamber` [sealed `44×10.5×44 m` deep subterranean obsidian-basalt crypt with crimson carpet, glowing cat-paw summoning circle, 8 gold-banded pillars with torch braziers, giant red-eyed Obsidian Demon Cat Throne, giant yarn balls & golden scratching posts, and a glowing violet escape portal dais]; placed the **Cat Temple** right beside the Rainbow Temple at **`(-532, tY, 386)`** on an expanded flat emerald grass meadow pad (`-546, 394, halfW=46, halfD=30`) and the **Deep Underground Evil Kitten Chamber** 60 m beneath it at **`(-532, -48, 386)`** with `CityWorld::isInsideCatChamber`, `sampleSupportSurface`, exact perimeter/pillar/throne colliders, and rain exclusion in `src/world/city.h/.cpp`; spawned **28 Evil Kittens + 1 Giant Crowned Overlord Kitten** (`EvilKitten`, `CatTempleState`) with blazing neon-red glowing eyes, golden crown, aggressive flanking/pouncing/scratching AI, full bullet/laser/plasma/explosion combat (`+$120` per kitten, `+$2,500` Overlord, `+$5,000` room-clear bonus + auto-respawn on re-entry), two-way `[E]` teleport portals, underground camera clamping, acoustic zone & torchlit crypt dynamic point lights in `src/game/game_world.h/.cpp`, plus minimap icon `'K'` (`kind 63`) in `src/renderer/vulkan_renderer.cpp` and `--cat-demo temple|chamber` in `src/main.cpp`; rebuilt Release x64 with 0 warnings/0 errors, re-baked `.gtippack` (`276.7 MB`), visually verified `cat_temple.png` and `cat_chamber.png`, and passed `validate_headless.ps1` with `ValErrors=0, ValWarnings=0`)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `117 chars` / `23 words` (`~29 est. input tokens`)
+- **Exact API Tokens**: `5,122,172` input (`250,359` uncached + `4,871,813` cached) / `48,139` output (`5,170,311` total across `27` API turns)
+
+#### Exact Prompt
+```text
+add a temple next to the rainbow temple, this is a cat temple that teleports you deep underground to a room filled with evil kittens
+```
+
+#### Assistant Response
+```text
+Added the **Cat Temple** right beside the Rainbow Temple at **`(-532, 386)`** and its **Deep Underground Evil Kitten Chamber** (`Y = -48 m`) swarming with **28 glowing-red-eyed Evil Kittens + a Giant Crowned Overlord Kitten** (`[E]` two-way violet-crimson portal teleportation, leaping/scratching kitten swarm AI, full weapon & explosion combat with cash rewards, subterranean torchlight & giant Demon Cat Throne) — rebuilt Release x64, re-baked `.gtippack`, visually verified both `cat_temple.png` and `cat_chamber.png`, and passed headless Vulkan validation (`ValErrors=0, ValWarnings=0`).
 ```
 
 ---

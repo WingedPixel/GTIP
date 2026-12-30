@@ -191,6 +191,8 @@ enum class MeshID : uint32_t {
     PegasusBody,
     PegasusWingL,
     PegasusWingR,
+    CatTemple,
+    CatChamber,
     WaterGrid,
     TerrainPatch,
     DecalCube,

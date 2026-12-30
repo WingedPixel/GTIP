@@ -5535,7 +5535,7 @@ struct VulkanRenderer::Impl {
                         b.kind == 42 || b.kind == 43 || b.kind == 44 ||
                         b.kind == 46 || b.kind == 47 || b.kind == 48 ||
                         b.kind == 50 || b.kind == 51 || b.kind == 52 ||
-                        b.kind == 54 || b.kind == 55 || b.kind == 57 || b.kind == 58 || b.kind == 59 || b.kind == 60 || b.kind == 61 || b.kind == 62) {
+                        b.kind == 54 || b.kind == 55 || b.kind == 57 || b.kind == 58 || b.kind == 59 || b.kind == 60 || b.kind == 61 || b.kind == 62 || b.kind == 63) {
                         // Clamp Landmarks, Heavy Military Vehicles, Bosses, Quests, Friendly Kaiju & Magma Dragon to radar rim!
                         rp = rp * (maxR / dist);
                     } else {
@@ -5876,6 +5876,11 @@ struct VulkanRenderer::Impl {
                     hb.addDiamond(bx, by, 7.8f, rb);
                     hb.addDiamond(bx, by, 5.8f, Vec4{1.00f, 0.99f, 1.00f, 0.99f});
                     hb.addText(bx - 2.4f, by - 3.2f, 0.94f, "P", Vec4{0.22f, 0.16f, 0.44f, 1.0f}, false);
+                } else if (b.kind == 63) {
+                    // CAT TEMPLE (Next to Rainbow Temple -> Deep Underground Evil Kitten Chamber): purple-crimson ring + gold 'K'!
+                    hb.addCircle(bx, by, 8.6f, 14, Vec4{0.82f, 0.16f, 0.96f, 0.99f});
+                    hb.addCircle(bx, by, 6.2f, 14, Vec4{0.98f, 0.80f, 0.22f, 0.99f});
+                    hb.addText(bx - 2.6f, by - 3.5f, 1.02f, "K", Vec4{0.18f, 0.04f, 0.22f, 1.0f}, false);
                 }
             }
 

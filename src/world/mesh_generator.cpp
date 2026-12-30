@@ -9618,6 +9618,145 @@ MeshData buildPegasusWing(bool rightSide) {
     return std::move(mb.data);
 }
 
+// Ancient Obsidian & Gold Cat Temple (Right beside the Rainbow Temple — teleports deep underground to the Evil Kitten Chamber!)
+MeshData buildCatTemple() {
+    MeshBuilder mb;
+    auto box = [&](Vec3 c, Vec3 sz, Vec3 col) {
+        Vec3 hs = sz * 0.5f;
+        mb.addBox(c - hs, c + hs, col);
+    };
+    const Vec3 obsidian{0.14f, 0.12f, 0.19f};
+    const Vec3 slatePurp{0.24f, 0.18f, 0.32f};
+    const Vec3 gold{0.96f, 0.78f, 0.22f};
+    const Vec3 crimson{0.82f, 0.14f, 0.28f};
+    const Vec3 neonEye{0.98f, 0.22f, 0.12f};
+    const Vec3 purpGlow{0.72f, 0.18f, 0.98f};
+
+    // 3-Tier Stepped Dark-Obsidian & Gold Temple Plinth (open walk-in sanctuary!)
+    box({0.0f, 0.18f, 0.0f}, {12.4f, 0.36f, 12.4f}, obsidian);
+    box({0.0f, 0.50f, 0.0f}, {10.8f, 0.28f, 10.8f}, slatePurp);
+    box({0.0f, 0.72f, 0.0f}, { 9.4f, 0.18f,  9.4f}, obsidian);
+    // Gold front entrance stairs on +Z
+    box({0.0f, 0.16f, 6.2f}, {4.4f, 0.32f, 1.1f}, gold * 0.85f);
+    box({0.0f, 0.44f, 5.4f}, {4.0f, 0.26f, 1.0f}, gold * 0.92f);
+
+    // 4 Corner Obsidian & Gold Temple Columns (leaving wide open front/side walk-in!)
+    for (float sx : {-3.9f, 3.9f}) {
+        for (float sz : {-3.9f, 3.9f}) {
+            mb.addCylinder({sx, 0.80f, sz}, {sx, 5.85f, sz}, 0.48f, 0.40f, 10, obsidian);
+            mb.addCylinder({sx, 5.20f, sz}, {sx, 5.58f, sz}, 0.54f, 0.54f, 10, gold);
+            box({sx, 5.96f, sz}, {1.18f, 0.26f, 1.18f}, gold);
+            box({sx, 0.94f, sz}, {1.18f, 0.26f, 1.18f}, slatePurp);
+        }
+    }
+
+    // Twin Sitting Golden Guardian Cat Statues flanking the front entrance (+Z)!
+    for (float sx : {-4.1f, 4.1f}) {
+        box({sx, 1.18f, 5.15f}, {1.45f, 0.72f, 1.45f}, obsidian);
+        mb.addEllipsoid({sx, 2.08f, 5.10f}, {0.42f, 0.62f, 0.48f}, 8, 10, gold * 0.92f, 0.0f, 701u);
+        mb.addEllipsoid({sx, 2.74f, 5.22f}, {0.34f, 0.34f, 0.36f}, 8, 10, gold, 0.0f, 702u);
+        mb.addCylinder({sx - 0.18f, 2.98f, 5.20f}, {sx - 0.24f, 3.38f, 5.22f}, 0.12f, 0.015f, 6, gold);
+        mb.addCylinder({sx + 0.18f, 2.98f, 5.20f}, {sx + 0.24f, 3.38f, 5.22f}, 0.12f, 0.015f, 6, gold);
+        mb.addEllipsoid({sx - 0.13f, 2.78f, 5.54f}, {0.07f, 0.05f, 0.05f}, 6, 8, neonEye, 0.0f, 703u);
+        mb.addEllipsoid({sx + 0.13f, 2.78f, 5.54f}, {0.07f, 0.05f, 0.05f}, 6, 8, neonEye, 0.0f, 704u);
+    }
+
+    // Ornate Obsidian, Crimson & Gold Cornice + Stepped Temple Roof
+    box({0.0f, 6.28f, 0.0f}, {10.4f, 0.48f, 10.4f}, obsidian);
+    box({0.0f, 6.58f, 0.0f}, {10.8f, 0.20f, 10.8f}, gold);
+    box({0.0f, 6.95f, 0.0f}, { 8.6f, 0.56f,  8.6f}, slatePurp);
+    box({0.0f, 7.45f, 0.0f}, { 6.6f, 0.46f,  6.6f}, crimson * 0.78f);
+
+    // Monumental Sculpted Golden Cat Head Crowning the Temple Roof (facing +Z, unmistakable silhouette!)
+    mb.addEllipsoid({0.0f, 9.15f, 0.15f}, {2.15f, 1.85f, 2.05f}, 12, 16, gold, 0.0f, 710u);
+    mb.addEllipsoid({0.0f, 8.68f, 1.88f}, {0.95f, 0.62f, 0.68f}, 8, 12, gold * 1.04f, 0.0f, 711u);
+    mb.addEllipsoid({0.0f, 8.85f, 2.45f}, {0.34f, 0.24f, 0.22f}, 8, 10, crimson, 0.0f, 712u);
+    for (float sx : {-1.0f, 1.0f}) {
+        mb.addCylinder({sx * 1.25f, 10.45f, 0.10f}, {sx * 1.65f, 12.65f, 0.25f}, 0.76f, 0.07f, 8, gold);
+        mb.addCylinder({sx * 1.25f, 10.55f, 0.52f}, {sx * 1.58f, 12.25f, 0.58f}, 0.44f, 0.04f, 6, crimson);
+        mb.addEllipsoid({sx * 0.82f, 9.38f, 1.82f}, {0.42f, 0.24f, 0.26f}, 8, 10, neonEye, 0.0f, 713u);
+        for (int w = -1; w <= 1; ++w) {
+            mb.addCylinder({sx * 0.95f, 8.65f + float(w) * 0.22f, 1.85f},
+                           {sx * 2.85f, 8.55f + float(w) * 0.36f, 1.65f}, 0.055f, 0.035f, 6, gold);
+        }
+    }
+
+    // Central Cursed Cat Portal Altar Dais inside the open sanctuary!
+    mb.addCylinder({0.0f, 0.82f, 0.0f}, {0.0f, 1.28f, 0.0f}, 2.05f, 1.78f, 16, obsidian);
+    mb.addCylinder({0.0f, 1.28f, 0.0f}, {0.0f, 1.38f, 0.0f}, 1.52f, 1.52f, 16, purpGlow);
+    return std::move(mb.data);
+}
+
+// Deep Underground Evil Kitten Chamber (Unit-normalized [-0.5..+0.5] XZ, [0..1] Y, scaled 44m x 10.5m x 44m!)
+MeshData buildCatChamber() {
+    MeshBuilder mb;
+    const Vec3 floorObs{0.18f, 0.15f, 0.23f};
+    const Vec3 wallStone{0.25f, 0.20f, 0.32f};
+    const Vec3 ribDark{0.14f, 0.11f, 0.19f};
+    const Vec3 gold{0.94f, 0.76f, 0.22f};
+    const Vec3 crimson{0.88f, 0.14f, 0.24f};
+    const Vec3 purpGlow{0.76f, 0.20f, 1.00f};
+    const Vec3 amberGlow{1.00f, 0.56f, 0.14f};
+    const Vec3 yarnPink{0.95f, 0.24f, 0.52f};
+    const Vec3 yarnCyan{0.16f, 0.86f, 0.96f};
+    const Vec4 inB = indoorBone();
+
+    // 1. Sealed Subterranean Crypt Floor, Vaulted Ceiling & 4 Thick Stone Perimeter Walls
+    mb.addBox({-0.50f, -0.06f, -0.50f}, { 0.50f, 0.015f,  0.50f}, floorObs,  8.0f, 8.0f, 0.76f, 0.94f, false, inB);
+    mb.addBox({-0.50f,  0.96f, -0.50f}, { 0.50f, 1.06f,   0.50f}, wallStone * 0.82f, 8.0f, 8.0f, 0.82f, 0.96f, true, inB);
+    mb.addBox({-0.52f,  0.00f, -0.52f}, { 0.52f, 1.00f,  -0.48f}, wallStone, 6.0f, 2.0f, 0.74f, 0.94f, false, inB);
+    mb.addBox({-0.52f,  0.00f,  0.48f}, { 0.52f, 1.00f,   0.52f}, wallStone, 6.0f, 2.0f, 0.74f, 0.94f, false, inB);
+    mb.addBox({-0.52f,  0.00f, -0.48f}, {-0.48f, 1.00f,   0.48f}, wallStone * 0.94f, 6.0f, 2.0f, 0.74f, 0.94f, false, inB);
+    mb.addBox({ 0.48f,  0.00f, -0.48f}, { 0.52f, 1.00f,   0.48f}, wallStone * 0.94f, 6.0f, 2.0f, 0.74f, 0.94f, false, inB);
+
+    // 2. Crimson Carpet Runner & Glowing Cat-Paw Summoning Circle on the Crypt Floor!
+    mb.addBox({-0.075f, 0.016f, -0.36f}, {0.075f, 0.020f, 0.36f}, crimson * 0.72f, 1.0f, 6.0f, 0.88f, 0.96f, false, inB);
+    mb.addCylinder({0.0f, 0.016f, 0.0f}, {0.0f, 0.024f, 0.0f}, 0.14f, 0.14f, 20, purpGlow, true, true, 1.0f, 1.0f, 1.0f, inB, inB);
+    const float pawOffs[4][2] = {{-0.075f, -0.175f}, {-0.028f, -0.205f}, {0.028f, -0.205f}, {0.075f, -0.175f}};
+    for (int p = 0; p < 4; ++p) {
+        mb.addCylinder({pawOffs[p][0], 0.016f, pawOffs[p][1]}, {pawOffs[p][0], 0.024f, pawOffs[p][1]},
+                       0.028f, 0.028f, 10, crimson, true, true, 1.0f, 1.0f, 1.0f, inB, inB);
+    }
+
+    // 3. 8 Carved Obsidian & Gold Cat-Crypt Pillars + Glowing Crimson/Amber Wall Braziers & Ceiling Ribs!
+    for (float px : {-0.30f, 0.30f}) {
+        for (float pz : {-0.30f, -0.10f, 0.10f, 0.30f}) {
+            mb.addCylinder({px, 0.015f, pz}, {px, 0.96f, pz}, 0.026f, 0.022f, 10, ribDark, false, true, 0.72f, 0.94f, 1.0f, inB, inB);
+            mb.addBox({px - 0.036f, 0.015f, pz - 0.036f}, {px + 0.036f, 0.09f, pz + 0.036f}, gold * 0.85f, 1.0f, 1.0f, 0.65f, 0.94f, false, inB);
+            mb.addBox({px - 0.036f, 0.88f,  pz - 0.036f}, {px + 0.036f, 0.96f, pz + 0.036f}, gold * 0.85f, 1.0f, 1.0f, 0.65f, 0.94f, false, inB);
+            const float bx = px + (px < 0.0f ? 0.032f : -0.032f);
+            mb.addCylinder({bx, 0.34f, pz}, {bx, 0.42f, pz}, 0.018f, 0.026f, 8, gold, true, true, 0.75f, 0.96f, 1.0f, inB, inB);
+            mb.addEllipsoid({bx, 0.45f, pz}, {0.022f, 0.045f, 0.022f}, 6, 8, amberGlow, 0.0f, 720u, 1.0f, 1.0f, inB);
+        }
+    }
+    for (float rz : {-0.30f, -0.10f, 0.10f, 0.30f}) {
+        mb.addBox({-0.48f, 0.90f, rz - 0.016f}, {0.48f, 0.96f, rz + 0.016f}, ribDark, 6.0f, 0.4f, 0.74f, 0.92f, true, inB);
+        mb.addBox({-0.22f, 0.945f, rz - 0.008f}, {0.22f, 0.962f, rz + 0.008f}, purpGlow, 2.0f, 0.2f, 1.0f, 1.0f, true, inB);
+    }
+
+    // 4. Giant Obsidian & Gold Demon Cat Throne at the North Wall (z = -0.41)!
+    mb.addBox({-0.14f, 0.015f, -0.46f}, {0.14f, 0.12f, -0.34f}, ribDark, 2.0f, 2.0f, 0.76f, 0.96f, false, inB);
+    mb.addBox({-0.11f, 0.12f,  -0.45f}, {0.11f, 0.20f, -0.36f}, gold * 0.88f, 2.0f, 2.0f, 0.65f, 0.96f, false, inB);
+    mb.addEllipsoid({0.0f, 0.52f, -0.43f}, {0.095f, 0.22f, 0.075f}, 10, 14, ribDark * 1.15f, 0.0f, 730u, 0.75f, 0.96f, inB);
+    for (float sx : {-1.0f, 1.0f}) {
+        mb.addCylinder({sx * 0.055f, 0.68f, -0.43f}, {sx * 0.080f, 0.92f, -0.42f}, 0.036f, 0.004f, 8, gold, true, true, 0.70f, 0.96f, 1.0f, inB, inB);
+        mb.addEllipsoid({sx * 0.036f, 0.56f, -0.36f}, {0.022f, 0.034f, 0.018f}, 8, 10, crimson * 1.15f, 0.0f, 731u, 1.0f, 1.0f, inB);
+    }
+
+    // 5. Giant Yarn Balls & Golden Scratching Posts tucked in the crypt corners (dark-comedy evil cat lair!)
+    mb.addEllipsoid({-0.39f, 0.13f, -0.39f}, {0.045f, 0.115f, 0.045f}, 10, 12, yarnPink, 0.04f, 740u, 0.82f, 0.96f, inB);
+    mb.addEllipsoid({ 0.39f, 0.11f, -0.38f}, {0.038f, 0.095f, 0.038f}, 10, 12, yarnCyan, 0.04f, 741u, 0.82f, 0.96f, inB);
+    for (float sx : {-0.40f, 0.40f}) {
+        mb.addCylinder({sx, 0.015f, 0.38f}, {sx, 0.42f, 0.38f}, 0.022f, 0.020f, 10, Vec3{0.76f, 0.62f, 0.40f}, false, true, 0.86f, 0.96f, 1.0f, inB, inB);
+        mb.addCylinder({sx, 0.42f, 0.38f}, {sx, 0.45f, 0.38f}, 0.046f, 0.046f, 12, gold, true, true, 0.72f, 0.96f, 1.0f, inB, inB);
+    }
+
+    // 6. Glowing Violet Return Portal Dais at the South Entrance (z = +0.365 -> world z = 386 + 16 = 402)!
+    mb.addCylinder({0.0f, 0.015f, 0.365f}, {0.0f, 0.055f, 0.365f}, 0.068f, 0.062f, 18, gold * 0.90f, true, true, 0.70f, 0.96f, 1.0f, inB, inB);
+    mb.addCylinder({0.0f, 0.055f, 0.365f}, {0.0f, 0.064f, 0.365f}, 0.052f, 0.052f, 18, purpGlow, true, true, 1.00f, 1.00f, 1.0f, inB, inB);
+    return std::move(mb.data);
+}
+
 std::vector<MeshData> MeshGenerator::generateAllMeshes() {
     std::vector<MeshData> meshes(static_cast<size_t>(MeshID::Count));
 
@@ -9793,6 +9932,8 @@ std::vector<MeshData> MeshGenerator::generateAllMeshes() {
     meshes[size_t(MeshID::PegasusBody)]          = buildPegasusBody();
     meshes[size_t(MeshID::PegasusWingL)]         = buildPegasusWing(false);
     meshes[size_t(MeshID::PegasusWingR)]         = buildPegasusWing(true);
+    meshes[size_t(MeshID::CatTemple)]            = buildCatTemple();
+    meshes[size_t(MeshID::CatChamber)]           = buildCatChamber();
     meshes[size_t(MeshID::WaterGrid)]            = buildWaterGrid();
     meshes[size_t(MeshID::TerrainPatch)]      = buildTerrainPatch();
     meshes[size_t(MeshID::DecalCube)]         = buildDecalCube();

@@ -335,6 +335,19 @@ struct RainbowCloudCityInfo {
     Vec3  pegasusSpawns[4]{};
 };
 
+struct CatTempleInfo {
+    bool  valid = false;
+    Vec3  templePos{-532.0f, 12.0f, 386.0f};        // Cat Temple right beside the Rainbow Temple (-560, 386)!
+    Vec3  portalPos{-532.0f, 13.8f, 386.0f};        // Glowing Cat Portal Altar inside the Cat Temple
+    Vec3  chamberCenter{-532.0f, -48.0f, 386.0f};   // Deep Underground Evil Kitten Chamber (y = -48m!)
+    Vec3  returnPortalPos{-532.0f, -47.84f, 402.0f};// Violet Return Portal back up to the Cat Temple
+    float surfaceY = 12.0f;
+    float floorY   = -48.0f;
+    float halfW    = 21.0f;
+    float halfD    = 21.0f;
+    float ceilingH = 10.5f;
+};
+
 struct EnterableBuildingInfo {
     uint32_t id = 0;
     std::string name;
@@ -600,10 +613,12 @@ public:
     const RainforestIslandInfo& rainforestIsland() const { return m_rainforestIsland; }
     const RadioTowerInfo& radioTower() const { return m_radioTower; }
     const RainbowCloudCityInfo& cloudCity() const { return m_cloudCity; }
+    const CatTempleInfo& catTemple() const { return m_catTemple; }
     const std::vector<CoralReefZone>& coralReefZones() const { return m_coralReefZones; }
     const UndergroundBaseInfo& undergroundBase() const { return m_undergroundBase; }
     const SchoolInfo& school() const { return m_school; }
     bool isInsideUndergroundBase(const Vec3& p) const;
+    bool isInsideCatChamber(const Vec3& p) const;
     bool isInsideSeaCave(const Vec3& p, const SeaCaveInfo** outCave = nullptr) const;
     const std::vector<HouseInfo>& houses() const { return m_houses; }
     const std::vector<BeachSpot>& beachSpots() const { return m_beachSpots; }
@@ -648,6 +663,7 @@ private:
     RainforestIslandInfo m_rainforestIsland;
     RadioTowerInfo m_radioTower;
     RainbowCloudCityInfo m_cloudCity;
+    CatTempleInfo m_catTemple;
     std::string m_lastProfileSummary;
     std::vector<CoralReefZone> m_coralReefZones;
     UndergroundBaseInfo m_undergroundBase;

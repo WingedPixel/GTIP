@@ -242,6 +242,7 @@ struct WorldAuxState {
     std::string rainforestPrompt;
     std::string radioTowerPrompt;
     std::string cloudCityPrompt;
+    std::string catTemplePrompt;
     float camShake = 0.0f;
     std::vector<ExplosionLight> explosionLights;
 
@@ -271,6 +272,7 @@ struct WorldAuxState {
         rainforestPrompt.clear();
         radioTowerPrompt.clear();
         cloudCityPrompt.clear();
+        catTemplePrompt.clear();
         camShake = 0.0f;
         explosionLights.clear();
     }
@@ -1078,6 +1080,10 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
         m_cloudCity = RainbowCloudCityState{};
         for (int i = 0; i < 4; ++i) m_cloudCity.pegasusVehIndices[i] = savedPeg[i];
     }
+
+    // Initialize Cat Temple & Deep Underground Evil Kitten Chamber!
+    m_catTemple = CatTempleState{};
+    spawnEvilKittens();
 
     // Initialize camera facing skyline behind player
     m_camera = CameraState{};
@@ -3556,6 +3562,7 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
     updateRainforestIslandAndTigerKing(dt, (casinoSessionActive || m_debugFlyMode || gfx.debugMenuOpen) ? InputState{} : input, gfx);
     updateRadioTowerAndUfoInvasion(dt, (casinoSessionActive || m_debugFlyMode || gfx.debugMenuOpen) ? InputState{} : input);
     updateRainbowTempleAndCloudCity(dt, (casinoSessionActive || m_debugFlyMode || gfx.debugMenuOpen) ? InputState{} : input);
+    updateCatTempleAndEvilKittens(dt, (casinoSessionActive || m_debugFlyMode || gfx.debugMenuOpen) ? InputState{} : input);
     updatePoliceSystem(dt);
     rebuildDynamicSpatialGrids();
     if (!casinoSessionActive && m_casinoActiveGame == 0 && m_activeRideType < 0) {
@@ -3627,7 +3634,7 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
         if (m_city) {
             const float waterH = sampleOceanWaveHeight(camP.x, camP.z, m_simTime);
             const bool isWaterCol = m_city->isWater(camP.x, camP.z);
-            if (m_city->isInsideUndergroundBase(camP)) {
+            if (m_city->isInsideUndergroundBase(camP) || m_city->isInsideCatChamber(camP)) {
                 zone = AcousticZone::Underground;
                 inCave = true;
                 inIndoor = true;
@@ -3928,6 +3935,8 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
             m_hud.interactPrompt = g_aux.radioTowerPrompt;
         } else if (!g_aux.cloudCityPrompt.empty()) {
             m_hud.interactPrompt = g_aux.cloudCityPrompt;
+        } else if (!g_aux.catTemplePrompt.empty()) {
+            m_hud.interactPrompt = g_aux.catTemplePrompt;
         } else if (m_activeVehicleIdx < 0 && !g_aux.storeInteractPrompt.empty()) {
             m_hud.interactPrompt = g_aux.storeInteractPrompt;
         } else if (!g_aux.miniGameInteractPrompt.empty()) {
@@ -5069,7 +5078,7 @@ void GameWorld::updatePlayerOnFoot(float dt, const InputState& input) {
     bool onBridge = false;
     const bool hasSupport = m_city ? m_city->sampleSupportSurface(m_playerPos.x, m_playerPos.z, m_playerPos.y, supportH, nullptr, &onBridge) : true;
     const float groundH = hasSupport ? supportH : (m_city ? m_city->getGroundHeight(m_playerPos.x, m_playerPos.z) : CityWorld::GROUND_LEVEL);
-    const bool inUnderground = m_city && m_city->isInsideUndergroundBase(m_playerPos);
+    const bool inUnderground = m_city && (m_city->isInsideUndergroundBase(m_playerPos) || m_city->isInsideCatChamber(m_playerPos));
     const bool inDeepWater = m_city && !inUnderground && !m_playerInParkElevator && !onBridge && !hasSupport &&
                              m_city->isWater(m_playerPos.x, m_playerPos.z) && (groundH < waveH - 0.55f);
 
@@ -5250,7 +5259,7 @@ void GameWorld::updatePlayerOnFoot(float dt, const InputState& input) {
                 SurfaceAudioType surf = SurfaceAudioType::Asphalt;
                 if (m_city) {
                     const DistrictType dist = m_city->getDistrict(m_playerPos.x, m_playerPos.z);
-                    if (m_city->isInsideUndergroundBase(m_playerPos) ||
+                    if (m_city->isInsideUndergroundBase(m_playerPos) || m_city->isInsideCatChamber(m_playerPos) ||
                         (m_city->hotelCasino().valid && distanceXZ(m_playerPos, m_city->hotelCasino().center) < m_city->hotelCasino().halfW)) {
                         surf = SurfaceAudioType::Marble;
                     } else if (dist == DistrictType::BeachCoast) {
@@ -12848,6 +12857,29 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
                     hitNormal = -stepDir;
                 }
             }
+            for (int ki = 0; ki < static_cast<int>(m_catTemple.kittens.size()); ++ki) {
+                const auto& ek = m_catTemple.kittens[static_cast<size_t>(ki)];
+                if (!ek.alive) continue;
+                float ekt = 0.0f;
+                if (rayCylinderHit(proj.prevPos, stepDir, ek.pos, 0.45f * ek.scale, 0.85f * ek.scale, bestT, ekt)) {
+                    bestT = ekt;
+                    hitKind = 21;
+                    hitIdx = ki;
+                    hitNormal = -stepDir;
+                }
+            }
+            if (hitKind == 21 && hitIdx >= 0) {
+                Vec3 hitPos = proj.prevPos + stepDir * bestT;
+                if (proj.fromPlayer) {
+                    const bool isExpl = (proj.kind >= 1 && proj.kind <= 6);
+                    const float kDmg = isExpl ? std::max(proj.damage * 2.0f, 180.0f) : proj.damage * 1.4f;
+                    damageEvilKitten(hitIdx, kDmg, hitPos, true);
+                    if (isExpl) spawnExplosion(hitPos, 0.85f, true);
+                }
+                m_projectiles[i] = m_projectiles.back();
+                m_projectiles.pop_back();
+                continue;
+            }
             if (hitKind == 19 && hitIdx >= 0) {
                 Vec3 hitPos = proj.prevPos + stepDir * bestT;
                 if (proj.fromPlayer) {
@@ -13755,6 +13787,17 @@ void GameWorld::fireWeapon(bool fromPlayer, const Vec3& origin, const Vec3& dir,
                     hitIdx = ai;
                 }
             }
+            for (int ki = 0; ki < static_cast<int>(m_catTemple.kittens.size()); ++ki) {
+                const auto& ek = m_catTemple.kittens[static_cast<size_t>(ki)];
+                if (!ek.alive) continue;
+                float ekt = 0.0f;
+                if (rayCylinderHit(origin, dir, ek.pos, 0.50f * ek.scale, 0.90f * ek.scale, bestT, ekt)) {
+                    bestT = ekt;
+                    hitNormal = normalize(-dir);
+                    hitKind = 19;
+                    hitIdx = ki;
+                }
+            }
         }
 
         const Vec3 hitPos = origin + dir * bestT;
@@ -13805,6 +13848,8 @@ void GameWorld::fireWeapon(bool fromPlayer, const Vec3& origin, const Vec3& dir,
             damageUfo(hitIdx, spec.damage * 3.0f, hitPos, true);
         } else if (hitKind == 18 && hitIdx >= 0) {
             damageGrayAlien(hitIdx, spec.damage * 1.8f, hitPos, true);
+        } else if (hitKind == 19 && hitIdx >= 0) {
+            damageEvilKitten(hitIdx, spec.damage * 1.8f, hitPos, true);
         } else if (hitKind == 2 && hitIdx >= 0 && hitIdx < static_cast<int>(m_vehicles.size())) {
             Vehicle& v = m_vehicles[static_cast<size_t>(hitIdx)];
             v.health -= spec.damage * 1.15f;
@@ -15001,6 +15046,17 @@ void GameWorld::spawnExplosion(const Vec3& pos, float scale, bool fromPlayer) {
             }
         }
     }
+    if (fromPlayer && !m_catTemple.kittens.empty()) {
+        for (int ki = 0; ki < static_cast<int>(m_catTemple.kittens.size()); ++ki) {
+            const auto& ek = m_catTemple.kittens[static_cast<size_t>(ki)];
+            if (!ek.alive) continue;
+            const float dK = distance(ek.pos, pos);
+            if (dK < 12.0f * scale) {
+                const float falloff = clampf(1.0f - dK / (12.0f * scale), 0.25f, 1.0f);
+                damageEvilKitten(ki, 190.0f * scale * falloff, ek.pos + Vec3{0.0f, 0.4f, 0.0f}, true);
+            }
+        }
+    }
 
     const int fireCnt = static_cast<int>(28.0f * clampf(scale, 0.8f, 1.6f));
     for (int i = 0; i < fireCnt; ++i) {
@@ -15258,7 +15314,9 @@ void GameWorld::updateCamera(float dt, const InputState& input) {
         float rayLen = rayVec.length();
         float safeDist = desiredDist;
 
-        const bool inUnderground = m_city && m_city->isInsideUndergroundBase(pivot);
+        const bool inUndergroundBase = m_city && m_city->isInsideUndergroundBase(pivot);
+        const bool inCatChamber      = m_city && m_city->isInsideCatChamber(pivot);
+        const bool inUnderground     = inUndergroundBase || inCatChamber;
         if (m_city && rayLen > 0.1f && m_activeRideType < 0 && !m_playerInParkElevator && !inUnderground) {
             float hitD = 0.0f;
             Vec3 hitN{};
@@ -15277,11 +15335,16 @@ void GameWorld::updateCamera(float dt, const InputState& input) {
 
         const SeaCaveInfo* camSeaCave = nullptr;
         const bool inSeaCave = m_city && m_city->isInsideSeaCave(pivot, &camSeaCave);
-        if (inUnderground && m_city) {
+        if (inUndergroundBase && m_city) {
             const auto& ub = m_city->undergroundBase();
             camPos.x = clampf(camPos.x, ub.baseCenter.x - ub.halfW + 0.6f, ub.baseCenter.x + ub.halfW - 0.6f);
             camPos.z = clampf(camPos.z, ub.baseCenter.z - ub.halfD + 0.6f, ub.baseCenter.z + ub.halfD - 0.6f);
             camPos.y = clampf(camPos.y, ub.baseFloorY + 0.55f, ub.baseFloorY + ub.ceilingH - 0.85f);
+        } else if (inCatChamber && m_city) {
+            const auto& ct = m_city->catTemple();
+            camPos.x = clampf(camPos.x, ct.chamberCenter.x - ct.halfW + 0.6f, ct.chamberCenter.x + ct.halfW - 0.6f);
+            camPos.z = clampf(camPos.z, ct.chamberCenter.z - ct.halfD + 0.6f, ct.chamberCenter.z + ct.halfD - 0.6f);
+            camPos.y = clampf(camPos.y, ct.floorY + 0.55f, ct.floorY + ct.ceilingH - 0.85f);
         } else if (!m_playerInParkElevator) {
             float minCamY = sampleOceanWaveHeight(camPos.x, camPos.z, m_simTime) + 0.65f;
             if (m_city) {
@@ -19930,6 +19993,309 @@ void GameWorld::updateRainbowTempleAndCloudCity(float dt, const InputState& inpu
 }
 
 // ============================================================================
+// Cat Temple (Next to Rainbow Temple at -532, 386) -> Deep Underground
+// Evil Kitten Chamber (-532, -48, 386) Filled with 28 Evil Kittens + Overlord!
+// ============================================================================
+void GameWorld::spawnEvilKittens() {
+    m_catTemple.kittens.clear();
+    m_catTemple.kittensDefeated = 0;
+    if (!m_city || !m_city->catTemple().valid) return;
+    const auto& ct = m_city->catTemple();
+    const float fY = ct.floorY + 0.16f;
+
+    static const Vec3 kEvilCoats[6] = {
+        {0.09f, 0.08f, 0.12f}, // Void Black
+        {0.18f, 0.15f, 0.22f}, // Shadow Slate
+        {0.28f, 0.10f, 0.12f}, // Blood Tabby
+        {0.42f, 0.18f, 0.10f}, // Fiery Ginger Demon
+        {0.14f, 0.12f, 0.16f}, // Midnight Charcoal
+        {0.34f, 0.28f, 0.36f}  // Ghostly Lilac-Smoke
+    };
+
+    // 1. Crowned Giant OVERLORD KITTEN guarding the Obsidian Demon Cat Throne!
+    {
+        EvilKitten boss{};
+        boss.id = g_aux.nextEntityId++;
+        boss.pos = {ct.chamberCenter.x, fY, ct.chamberCenter.z - 11.5f};
+        boss.prevPos = boss.pos;
+        boss.yaw = 0.0f; // Faces South (+Z) straight at arriving intruders!
+        boss.prevYaw = boss.yaw;
+        boss.scale = 2.45f;
+        boss.health = 360.0f;
+        boss.maxHealth = 360.0f;
+        boss.pounceCooldown = 1.2f;
+        boss.isOverlord = true;
+        boss.alive = true;
+        boss.furTint = {0.07f, 0.06f, 0.10f};
+        m_catTemple.kittens.push_back(boss);
+    }
+
+    // 2. 28 Swarming Evil Kittens filling the underground chamber!
+    for (int i = 0; i < 28; ++i) {
+        const float ring = (i < 10) ? randRange(2.5f, 8.2f) : randRange(8.5f, 16.5f);
+        const float ang  = (TWO_PI * float(i)) / 14.0f + randRange(-0.22f, 0.22f);
+        float kx = ct.chamberCenter.x + std::cos(ang) * ring;
+        float kz = ct.chamberCenter.z + std::sin(ang) * ring - 1.5f;
+        kx = clampf(kx, ct.chamberCenter.x - ct.halfW + 2.4f, ct.chamberCenter.x + ct.halfW - 2.4f);
+        kz = clampf(kz, ct.chamberCenter.z - ct.halfD + 6.5f, ct.chamberCenter.z + ct.halfD - 5.5f);
+
+        EvilKitten ek{};
+        ek.id = g_aux.nextEntityId++;
+        ek.pos = {kx, fY, kz};
+        ek.prevPos = ek.pos;
+        ek.yaw = std::atan2(ct.returnPortalPos.x - kx, ct.returnPortalPos.z - kz);
+        ek.prevYaw = ek.yaw;
+        ek.walkPhase = randRange(0.0f, TWO_PI);
+        ek.prevWalkPhase = ek.walkPhase;
+        ek.scale = randRange(0.95f, 1.32f);
+        ek.health = 38.0f;
+        ek.maxHealth = 38.0f;
+        ek.pounceCooldown = randRange(0.5f, 2.8f);
+        ek.isOverlord = false;
+        ek.alive = true;
+        ek.furTint = kEvilCoats[i % 6];
+        m_catTemple.kittens.push_back(ek);
+    }
+}
+
+void GameWorld::triggerCatTempleDemo(const std::string& mode) {
+    if (!m_city || !m_city->catTemple().valid) return;
+    const auto& ct = m_city->catTemple();
+    if (mode == "temple") {
+        // Show BOTH the Rainbow Temple (-560, 386) and Cat Temple (-532, 386) standing side-by-side!
+        m_cloudCity.bridgeActive = true;
+        m_cloudCity.bridgeBuildProgress = 1.0f;
+        m_playerPos = ct.templePos + Vec3{0.0f, 0.25f, 6.2f};
+        m_playerPrevPos = m_playerPos;
+        m_hud.statusBanner = "CAT TEMPLE BESIDE RAINBOW TEMPLE! ENTER & PRESS [E] TO TELEPORT TO THE EVIL KITTEN CHAMBER!";
+        m_bannerTimer = 6.5f;
+        const Vec3 camP = ct.templePos + Vec3{-11.0f, 9.2f, 24.5f};
+        const Vec3 toT  = normalize((ct.templePos + Vec3{-11.0f, 4.8f, 0.0f}) - camP);
+        setValidationCamera(camP, yawFromDirXZ(toT.x, toT.z), std::asin(clampf(toT.y, -0.8f, 0.8f)));
+    } else if (mode == "chamber") {
+        if (m_catTemple.kittens.empty()) spawnEvilKittens();
+        m_playerPos = ct.returnPortalPos + Vec3{0.0f, 0.15f, -4.5f};
+        m_playerPrevPos = m_playerPos;
+        m_playerYaw = PI;
+        m_hud.statusBanner = "DEEP UNDERGROUND EVIL KITTEN CHAMBER!! 28 EVIL KITTENS + OVERLORD KITTEN ATTACK!";
+        m_bannerTimer = 6.5f;
+        const Vec3 camP = ct.chamberCenter + Vec3{0.0f, 4.8f, 15.8f};
+        const Vec3 toC  = normalize((ct.chamberCenter + Vec3{0.0f, 1.5f, -5.5f}) - camP);
+        setValidationCamera(camP, yawFromDirXZ(toC.x, toC.z), std::asin(clampf(toC.y, -0.8f, 0.8f)));
+    }
+}
+
+void GameWorld::damageEvilKitten(int idx, float dmg, const Vec3& hitPos, bool fromPlayer) {
+    if (idx < 0 || idx >= static_cast<int>(m_catTemple.kittens.size())) return;
+    EvilKitten& ek = m_catTemple.kittens[static_cast<size_t>(idx)];
+    if (!ek.alive) return;
+    ek.health -= dmg;
+    ek.hitFlash = 0.25f;
+    if (fromPlayer) m_hud.hitMarkerTimer = 0.14f;
+
+    // Crimson-violet evil spark burst on hit
+    for (int p = 0; p < 8; ++p) {
+        spawnParticle(hitPos,
+                      {randRange(-4.5f, 4.5f), randRange(1.5f, 6.0f), randRange(-4.5f, 4.5f)},
+                      {10.0f, 1.6f, 8.5f, 0.96f}, randRange(0.16f, 0.36f), 0.45f, 1.0f);
+    }
+
+    if (ek.health <= 0.0f) {
+        ek.alive = false;
+        m_catTemple.kittensDefeated++;
+        for (int p = 0; p < (ek.isOverlord ? 34 : 16); ++p) {
+            spawnParticle(ek.pos + Vec3{0.0f, 0.45f * ek.scale, 0.0f},
+                          {randRange(-6.5f, 6.5f), randRange(2.0f, 9.5f), randRange(-6.5f, 6.5f)},
+                          (p % 2 == 0) ? Vec4{9.5f, 1.2f, 10.5f, 0.98f} : Vec4{11.0f, 1.4f, 1.8f, 0.96f},
+                          randRange(0.24f, ek.isOverlord ? 0.85f : 0.48f), randRange(0.55f, 1.15f), 1.0f);
+        }
+        if (m_audio) m_audio->playImpact(ek.isOverlord ? 1.4f : 0.65f);
+        if (fromPlayer) {
+            const int reward = ek.isOverlord ? 2500 : 120;
+            m_hud.cash  += reward;
+            m_hud.score += ek.isOverlord ? 3000 : 150;
+            int rem = 0;
+            for (const auto& k : m_catTemple.kittens) if (k.alive) ++rem;
+            if (ek.isOverlord) {
+                m_hud.statusBanner = "OVERLORD KITTEN VANQUISHED!! +$2,500! (" + std::to_string(rem) + " EVIL KITTENS LEFT)";
+                m_bannerTimer = 5.5f;
+            } else if (rem == 0) {
+                m_hud.statusBanner = "ALL EVIL KITTENS BANISHED!! +$5,000 BONUS! USE THE VIOLET PORTAL [E] TO RETURN!";
+                m_hud.cash  += 5000;
+                m_hud.score += 5000;
+                m_bannerTimer = 7.0f;
+            }
+        }
+    }
+}
+
+void GameWorld::updateCatTempleAndEvilKittens(float dt, const InputState& input) {
+    g_aux.catTemplePrompt.clear();
+    if (!m_city || !m_city->catTemple().valid) return;
+    const auto& ct = m_city->catTemple();
+
+    m_catTemple.prevPortalPhase = m_catTemple.portalPhase;
+    m_catTemple.portalPhase = wrapAngle(m_catTemple.portalPhase + dt * 2.8f);
+    if (m_catTemple.teleportCooldown > 0.0f) {
+        m_catTemple.teleportCooldown = std::max(0.0f, m_catTemple.teleportCooldown - dt);
+    }
+
+    auto emitCatPortalBurst = [&](const Vec3& p) {
+        for (int k = 0; k < 34; ++k) {
+            const float a = (TWO_PI * float(k)) / 34.0f;
+            const bool purple = (k % 2 == 0);
+            spawnParticle(p + Vec3{std::cos(a) * 1.2f, randRange(0.2f, 2.8f), std::sin(a) * 1.2f},
+                          {std::cos(a) * randRange(3.5f, 9.5f), randRange(2.5f, 10.0f), std::sin(a) * randRange(3.5f, 9.5f)},
+                          purple ? Vec4{9.2f, 1.8f, 12.0f, 1.0f} : Vec4{11.5f, 1.2f, 2.2f, 1.0f},
+                          randRange(0.26f, 0.68f), randRange(0.6f, 1.25f), 1.0f);
+        }
+        if (m_audio) m_audio->playCasinoWin(p);
+    };
+
+    // Swirling violet-crimson portal sparks at both Cat Temple & underground return dais!
+    if (distanceXZ(ct.portalPos, m_camera.position) < 95.0f && rand01() < dt * 11.0f) {
+        const Vec3 baseP = m_city->isInsideCatChamber(m_camera.position) ? ct.returnPortalPos : ct.portalPos;
+        const float a = randRange(0.0f, TWO_PI);
+        spawnParticle(baseP + Vec3{std::cos(a) * 1.1f, randRange(0.1f, 0.8f), std::sin(a) * 1.1f},
+                      {-std::sin(a) * 1.6f, randRange(1.4f, 3.2f), std::cos(a) * 1.6f},
+                      (rand01() < 0.6f) ? Vec4{8.8f, 1.6f, 11.8f, 0.96f} : Vec4{11.5f, 1.4f, 2.0f, 0.96f},
+                      randRange(0.18f, 0.38f), 0.85f, 1.0f);
+    }
+
+    // Two-Way Teleportation between Surface Cat Temple (-532, tY, 386) & Deep Underground Evil Kitten Chamber (-532, -48, 386)!
+    if (m_activeVehicleIdx < 0 && m_activeAnimalIdx < 0 && !m_debugFlyMode) {
+        const float dSurface = distance(m_playerPos, ct.portalPos);
+        const float dReturn  = distance(m_playerPos, ct.returnPortalPos);
+        if (dSurface < 5.6f) {
+            g_aux.catTemplePrompt = "CAT TEMPLE PORTAL  -  PRESS [E] TO TELEPORT DEEP UNDERGROUND TO THE EVIL KITTEN CHAMBER!";
+            if (input.wasPressed('E') && m_catTemple.teleportCooldown <= 0.0f) {
+                // Respawn the evil kitten swarm if the room was previously cleared!
+                int aliveCount = 0;
+                for (const auto& ek : m_catTemple.kittens) if (ek.alive) ++aliveCount;
+                if (aliveCount == 0) spawnEvilKittens();
+
+                emitCatPortalBurst(m_playerPos);
+                m_playerPos = ct.returnPortalPos + Vec3{0.0f, 0.25f, -3.6f};
+                m_playerPrevPos = m_playerPos;
+                m_playerVel = {0.0f, 0.0f, 0.0f};
+                m_playerYaw = PI; // Face North (-Z) straight toward the swarming evil kittens!
+                m_catTemple.teleportCooldown = 1.6f;
+                emitCatPortalBurst(m_playerPos);
+                m_hud.statusBanner = "TELEPORTED DEEP UNDERGROUND!! SURVIVE THE EVIL KITTEN CHAMBER (PORTAL [E] BEHIND YOU)!";
+                m_bannerTimer = 7.5f;
+            }
+        } else if (dReturn < 4.6f) {
+            g_aux.catTemplePrompt = "VIOLET ESCAPE PORTAL  -  PRESS [E] TO TELEPORT BACK UP TO THE CAT TEMPLE";
+            if (input.wasPressed('E') && m_catTemple.teleportCooldown <= 0.0f) {
+                emitCatPortalBurst(m_playerPos);
+                m_playerPos = ct.templePos + Vec3{0.0f, 0.25f, 7.6f};
+                m_playerPrevPos = m_playerPos;
+                m_playerVel = {0.0f, 0.0f, 0.0f};
+                m_playerYaw = 0.0f;
+                m_catTemple.teleportCooldown = 1.6f;
+                emitCatPortalBurst(m_playerPos);
+                m_hud.statusBanner = "ESCAPED THE EVIL KITTEN CHAMBER! BACK AT THE CAT TEMPLE!";
+                m_bannerTimer = 5.0f;
+            }
+        }
+    }
+
+    // Update all 29 Evil Kittens (28 swarm kittens + 1 Crowned Overlord Kitten) when anyone is inside the deep chamber!
+    const bool playerInChamber = m_city->isInsideCatChamber(m_playerPos);
+    const bool camInChamber    = m_city->isInsideCatChamber(m_camera.position);
+    if (!playerInChamber && !camInChamber) return;
+
+    const float floorY = ct.floorY + 0.16f;
+    const float minX = ct.chamberCenter.x - ct.halfW + 1.2f;
+    const float maxX = ct.chamberCenter.x + ct.halfW - 1.2f;
+    const float minZ = ct.chamberCenter.z - ct.halfD + 1.2f;
+    const float maxZ = ct.chamberCenter.z + ct.halfD - 1.2f;
+
+    for (auto& ek : m_catTemple.kittens) {
+        if (!ek.alive) continue;
+        ek.prevPos = ek.pos;
+        ek.prevYaw = ek.yaw;
+        ek.prevWalkPhase = ek.walkPhase;
+        ek.prevStrideAmp = ek.strideAmp;
+        if (ek.hitFlash > 0.0f)        ek.hitFlash        = std::max(0.0f, ek.hitFlash - dt);
+        if (ek.pounceCooldown > 0.0f)  ek.pounceCooldown  = std::max(0.0f, ek.pounceCooldown - dt);
+        if (ek.scratchCooldown > 0.0f) ek.scratchCooldown = std::max(0.0f, ek.scratchCooldown - dt);
+
+        Vec3 targetP = playerInChamber ? m_playerPos : (ct.chamberCenter + Vec3{std::sin(m_simTime * 0.9f + float(ek.id)) * 9.0f, 0.0f, std::cos(m_simTime * 0.7f + float(ek.id) * 1.3f) * 9.0f});
+        Vec2 toT{targetP.x - ek.pos.x, targetP.z - ek.pos.z};
+        const float distXZ = toT.length();
+        Vec2 dirXZ = (distXZ > 0.08f) ? (toT / distXZ) : Vec2{0.0f, 1.0f};
+
+        // Smooth agile feline turning toward target
+        const float desiredYaw = std::atan2(dirXZ.x, dirXZ.y);
+        ek.yaw = wrapAngle(ek.yaw + clampf(wrapAngle(desiredYaw - ek.yaw), -8.0f * dt, 8.0f * dt));
+
+        // Sprint aggressively toward player (with slight flank weave so the swarm surrounds you!)
+        const float flankAng = std::sin(m_simTime * 2.4f + float(ek.id) * 1.7f) * 0.42f;
+        const float cF = std::cos(flankAng), sF = std::sin(flankAng);
+        Vec2 moveDir{dirXZ.x * cF - dirXZ.y * sF, dirXZ.x * sF + dirXZ.y * cF};
+        const float runSpd = playerInChamber ? (ek.isOverlord ? 8.2f : (7.8f + (ek.id % 5) * 0.72f)) : 3.6f;
+
+        if (ek.pos.y <= floorY + 0.05f) {
+            ek.vel.x = lerpf(ek.vel.x, moveDir.x * runSpd, clampf(dt * 7.5f, 0.0f, 1.0f));
+            ek.vel.z = lerpf(ek.vel.z, moveDir.y * runSpd, clampf(dt * 7.5f, 0.0f, 1.0f));
+
+            // Ferocious leaping kitten pounce attack!
+            if (playerInChamber && distXZ < (ek.isOverlord ? 8.5f : 6.2f) && distXZ > 1.4f && ek.pounceCooldown <= 0.0f) {
+                ek.vel.x = dirXZ.x * (runSpd * 1.55f);
+                ek.vel.z = dirXZ.y * (runSpd * 1.55f);
+                ek.vel.y = ek.isOverlord ? 6.8f : randRange(4.8f, 6.6f);
+                ek.pounceCooldown = randRange(1.4f, 3.0f);
+                spawnParticle(ek.pos + Vec3{0.0f, 0.3f, 0.0f},
+                              {randRange(-2.0f, 2.0f), randRange(1.5f, 3.8f), randRange(-2.0f, 2.0f)},
+                              {11.0f, 1.2f, 1.6f, 0.92f}, 0.24f, 0.38f, 1.0f);
+            }
+        } else {
+            ek.vel.y -= 18.5f * dt;
+        }
+
+        ek.pos += ek.vel * dt;
+        if (ek.pos.y <= floorY) {
+            ek.pos.y = floorY;
+            ek.vel.y = 0.0f;
+        }
+        // Keep kittens strictly inside the underground crypt walls & out of the north throne block
+        ek.pos.x = clampf(ek.pos.x, minX, maxX);
+        ek.pos.z = clampf(ek.pos.z, minZ, maxZ);
+        if (ek.pos.z < ct.chamberCenter.z - 14.3f && std::abs(ek.pos.x - ct.chamberCenter.x) < 6.6f) {
+            ek.pos.z = ct.chamberCenter.z - 14.3f;
+        }
+
+        const float hSpd = std::hypot(ek.vel.x, ek.vel.z);
+        ek.walkPhase = std::fmod(ek.walkPhase + dt * (4.0f + hSpd * 2.4f), TWO_PI * 100.0f);
+        ek.strideAmp = lerpf(ek.strideAmp, clampf(hSpd / 5.5f, 0.15f, 1.0f), clampf(dt * 8.0f, 0.0f, 1.0f));
+
+        // Claw scratch damage on close contact with player!
+        if (playerInChamber && !m_debugFlyMode && !m_validationCamActive &&
+            distXZ < (ek.isOverlord ? 1.85f : 1.18f) && std::abs(ek.pos.y - m_playerPos.y) < 1.8f &&
+            ek.scratchCooldown <= 0.0f) {
+            ek.scratchCooldown = ek.isOverlord ? 1.05f : 1.25f;
+            const float dmg = ek.isOverlord ? 11.0f : 4.0f;
+            if (m_hud.armor > 0.0f) {
+                const float ab = std::min(m_hud.armor, dmg * 0.6f);
+                m_hud.armor -= ab;
+                m_hud.health = std::max(0.0f, m_hud.health - (dmg - ab));
+            } else {
+                m_hud.health = std::max(0.0f, m_hud.health - dmg);
+            }
+            m_hud.damageFlashTimer = 0.24f;
+            g_aux.camShake = std::max(g_aux.camShake, ek.isOverlord ? 0.45f : 0.18f);
+            if (m_audio) m_audio->playImpact(0.45f);
+            for (int s = 0; s < 6; ++s) {
+                spawnParticle(m_playerPos + Vec3{randRange(-0.4f, 0.4f), randRange(0.5f, 1.3f), randRange(-0.4f, 0.4f)},
+                              {randRange(-3.0f, 3.0f), randRange(1.0f, 4.0f), randRange(-3.0f, 3.0f)},
+                              {11.5f, 0.9f, 1.4f, 0.96f}, 0.18f, 0.32f, 1.0f);
+            }
+        }
+    }
+}
+
+// ============================================================================
 // GameWorld::appendCharacterInstances (Modular 4-part GPU-Skinned Humanoid + Ragdoll!)
 // ============================================================================
 void GameWorld::appendCharacterInstances(
@@ -21646,6 +22012,89 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         }
     }
 
+    // ---- 3b-cat. Cat Temple Portal (-532, 386) & Deep Underground Swarm of Evil Kittens (-532, -48, 386)! ----
+    if (m_city && m_city->catTemple().valid) {
+        const auto& ct = m_city->catTemple();
+        m_hud.blips.push_back({ct.templePos.x, ct.templePos.z, 63u});
+
+        const Vec3 purpCol{
+            0.78f + 0.22f * std::sin(m_simTime * 4.0f),
+            0.14f + 0.06f * std::sin(m_simTime * 5.2f),
+            0.96f
+        };
+        const Vec3 crimCol{1.00f, 0.12f, 0.20f};
+
+        // Glowing Spinning Cat Teleport Portal Rings & Energy Beams at BOTH Cat Temple & Underground Return Dais!
+        for (const Vec3& pPos : {ct.portalPos, ct.returnPortalPos}) {
+            if (distance(pPos, m_camera.position) > 220.0f) continue;
+            RenderInstance ring{};
+            ring.mesh = MeshID::CoasterPillar;
+            ring.model     = Mat4::trs(pPos + Vec3{0.0f, 0.04f, 0.0f}, m_catTemple.portalPhase, 0.0f, 0.0f, {2.2f, 0.20f, 2.2f});
+            ring.prevModel = Mat4::trs(pPos + Vec3{0.0f, 0.04f, 0.0f}, m_catTemple.prevPortalPhase, 0.0f, 0.0f, {2.2f, 0.20f, 2.2f});
+            ring.albedoTint = {purpCol.x, purpCol.y, purpCol.z, -1.0f};
+            ring.pbrParams  = {0.10f, 0.0f, 7.8f, static_cast<float>(MaterialType::EmissiveNeon)};
+            ring.castShadow = false;
+            m_dynamicInstances.push_back(ring);
+
+            RenderInstance orb{};
+            const float hover = 0.72f + 0.16f * std::sin(m_catTemple.portalPhase * 1.4f);
+            const float pHov  = 0.72f + 0.16f * std::sin(m_catTemple.prevPortalPhase * 1.4f);
+            orb.mesh = MeshID::VolcanoMagicGem;
+            orb.model     = Mat4::trs(pPos + Vec3{0.0f, hover, 0.0f}, -m_catTemple.portalPhase * 1.2f, 0.0f, 0.0f, {0.72f, 0.92f, 0.72f});
+            orb.prevModel = Mat4::trs(pPos + Vec3{0.0f, pHov,  0.0f}, -m_catTemple.prevPortalPhase * 1.2f, 0.0f, 0.0f, {0.72f, 0.92f, 0.72f});
+            orb.albedoTint = {crimCol.x, crimCol.y, crimCol.z, -1.0f};
+            orb.pbrParams  = {0.08f, 0.15f, 9.2f, static_cast<float>(MaterialType::EmissiveNeon)};
+            orb.castShadow = false;
+            m_dynamicInstances.push_back(orb);
+        }
+
+        // Render all alive Evil Kittens + Giant Crowned Overlord Kitten inside the deep underground chamber!
+        if (m_city->isInsideCatChamber(m_camera.position) || distance(m_camera.position, ct.chamberCenter) < 68.0f) {
+            for (const auto& ek : m_catTemple.kittens) {
+                if (!ek.alive) continue;
+                const Vec3 tint = (ek.hitFlash > 0.0f) ? Vec3{1.0f, 0.35f, 0.45f} : ek.furTint;
+                RenderInstance cat{};
+                cat.mesh = MeshID::AnimalCat;
+                cat.model     = Mat4::trsYaw(ek.pos, ek.yaw, Vec3(ek.scale));
+                cat.prevModel = Mat4::trsYaw(ek.prevPos, ek.prevYaw, Vec3(ek.scale));
+                cat.albedoTint = {tint.x, tint.y, tint.z, -1.0f};
+                cat.pbrParams  = {0.82f, 0.04f, (ek.hitFlash > 0.0f) ? 2.5f : 0.08f, static_cast<float>(MaterialType::FabricSkin)};
+                cat.animParams     = {ek.walkPhase, ek.strideAmp, 0.0f, 4.0f};
+                cat.prevAnimParams = {ek.prevWalkPhase, ek.prevStrideAmp, 0.0f, 4.0f};
+                cat.castShadow = true;
+                m_dynamicInstances.push_back(cat);
+
+                // Blazing glowing neon-red Evil Kitten Eyes right on each kitten's face!
+                const Mat4 rot     = Mat4::rotateY(ek.yaw);
+                const Mat4 prevRot = Mat4::rotateY(ek.prevYaw);
+                for (float sx : {-0.038f, 0.038f}) {
+                    const Vec3 localEye{sx * ek.scale, 0.320f * ek.scale, 0.302f * ek.scale};
+                    RenderInstance eye{};
+                    eye.mesh = MeshID::TrafficSignalBulb;
+                    eye.model     = Mat4::trs(ek.pos     + rot.transformPoint(localEye),     0.0f, 0.0f, 0.0f, Vec3(0.24f * ek.scale));
+                    eye.prevModel = Mat4::trs(ek.prevPos + prevRot.transformPoint(localEye), 0.0f, 0.0f, 0.0f, Vec3(0.24f * ek.scale));
+                    eye.albedoTint = {1.00f, 0.06f, 0.08f, -1.0f};
+                    eye.pbrParams  = {0.06f, 0.0f, 11.5f, static_cast<float>(MaterialType::EmissiveNeon)};
+                    eye.castShadow = false;
+                    m_dynamicInstances.push_back(eye);
+                }
+
+                // Gleaming Golden Crown perched atop the Giant Overlord Kitten!
+                if (ek.isOverlord) {
+                    const Vec3 localCrown{0.0f, 0.395f * ek.scale, 0.230f * ek.scale};
+                    RenderInstance cr{};
+                    cr.mesh = MeshID::RoyalCrown;
+                    cr.model     = Mat4::trsYaw(ek.pos     + rot.transformPoint(localCrown),     ek.yaw,     Vec3(0.32f * ek.scale));
+                    cr.prevModel = Mat4::trsYaw(ek.prevPos + prevRot.transformPoint(localCrown), ek.prevYaw, Vec3(0.32f * ek.scale));
+                    cr.albedoTint = {1.00f, 0.84f, 0.22f, -1.0f};
+                    cr.pbrParams  = {0.18f, 0.88f, 1.4f, static_cast<float>(MaterialType::ChromeMetal)};
+                    cr.castShadow = false;
+                    m_dynamicInstances.push_back(cr);
+                }
+            }
+        }
+    }
+
     // ---- 3c. Live Tumbling Knocked-Over Street Props & Demolished Building Rubble ----
     for (const auto& fp : m_fallingProps) {
         const float distSq = distanceSqXZ(fp.pos, m_camera.position);
@@ -22535,6 +22984,48 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                 {0.12f, 0.92f, 1.00f, ((m_baseLaserCooldown <= 0.0f) ? 20.0f : 6.0f) * lgPulse},
                 {0.0f, 0.0f, 0.0f, -2.0f}
             });
+        }
+        // Cat Temple Portal Glow on the Surface & Dramatic Torchlit Crypt Lighting in the Deep Underground Evil Kitten Chamber!
+        if (m_city->catTemple().valid) {
+            const auto& ct = m_city->catTemple();
+            if (distance(ct.portalPos, m_camera.position) < 70.0f) {
+                pushLight({
+                    {ct.portalPos.x, ct.portalPos.y + 1.2f, ct.portalPos.z, 24.0f},
+                    {0.86f, 0.22f, 1.00f, 18.0f},
+                    {0.0f, 0.0f, 0.0f, -2.0f}
+                });
+            }
+            if (m_city->isInsideCatChamber(m_camera.position) || distance(ct.chamberCenter, m_camera.position) < 60.0f) {
+                const float flicker = 0.92f + 0.08f * std::sin(m_simTime * 7.5f);
+                // Central violet-crimson summoning circle overhead illumination
+                pushLight({
+                    {ct.chamberCenter.x, ct.floorY + 8.6f, ct.chamberCenter.z, 44.0f},
+                    {0.88f, 0.42f, 1.00f, 32.0f},
+                    {0.0f, 0.0f, 0.0f, -2.0f}
+                });
+                // 4 Warm Torch Brazier Lights illuminating the pillar aisles & swarming kittens!
+                for (float lx : {-11.5f, 11.5f}) {
+                    for (float lz : {-10.5f, 10.5f}) {
+                        pushLight({
+                            {ct.chamberCenter.x + lx, ct.floorY + 5.8f, ct.chamberCenter.z + lz, 32.0f},
+                            {1.00f, 0.62f, 0.28f, 24.0f * flicker},
+                            {0.0f, 0.0f, 0.0f, -2.0f}
+                        });
+                    }
+                }
+                // Fiery Crimson Glow over the Giant Obsidian Demon Cat Throne & Crowned Overlord Kitten!
+                pushLight({
+                    {ct.chamberCenter.x, ct.floorY + 5.2f, ct.chamberCenter.z - 13.0f, 28.0f},
+                    {1.00f, 0.16f, 0.22f, 28.0f},
+                    {0.0f, 0.0f, 0.0f, -2.0f}
+                });
+                // Bright Violet Beacon over the South Return Escape Portal!
+                pushLight({
+                    {ct.returnPortalPos.x, ct.floorY + 3.2f, ct.returnPortalPos.z, 24.0f},
+                    {0.82f, 0.26f, 1.00f, 24.0f},
+                    {0.0f, 0.0f, 0.0f, -2.0f}
+                });
+            }
         }
         // Warm Classroom Lighting inside Grand Theft City Academy School!
         if (m_city->school().valid && distanceXZ(m_city->school().center, m_camera.position) < 110.0f) {

@@ -620,6 +620,16 @@ bool CityWorld::isInsideUndergroundBase(const Vec3& p) const {
            (p.y >= m_undergroundBase.baseFloorY - 2.5f);
 }
 
+bool CityWorld::isInsideCatChamber(const Vec3& p) const {
+    if (!m_catTemple.valid) return false;
+    const float lx = p.x - m_catTemple.chamberCenter.x;
+    const float lz = p.z - m_catTemple.chamberCenter.z;
+    return (std::abs(lx) <= m_catTemple.halfW + 1.2f) &&
+           (std::abs(lz) <= m_catTemple.halfD + 1.2f) &&
+           (p.y < m_catTemple.floorY + m_catTemple.ceilingH + 2.5f) &&
+           (p.y >= m_catTemple.floorY - 2.5f);
+}
+
 bool CityWorld::isInsideSeaCave(const Vec3& p, const SeaCaveInfo** outCave) const {
     for (const auto& sc : m_seaCaves) {
         const float dx = p.x - sc.center.x;
@@ -649,6 +659,17 @@ bool CityWorld::sampleSupportSurface(float x, float z, float currentY, float& ou
         const float lz = z - m_undergroundBase.baseCenter.z;
         if (std::abs(lx) <= m_undergroundBase.halfW + 0.5f && std::abs(lz) <= m_undergroundBase.halfD + 0.5f) {
             outY = m_undergroundBase.baseFloorY + 0.16f;
+            if (outNormal) *outNormal = Vec3{0.0f, 1.0f, 0.0f};
+            return true;
+        }
+    }
+
+    // Deep Underground Evil Kitten Chamber Floor beneath the Cat Temple (-532, -48, 386)!
+    if (m_catTemple.valid && currentY < m_catTemple.floorY + m_catTemple.ceilingH + 2.0f) {
+        const float clx = x - m_catTemple.chamberCenter.x;
+        const float clz = z - m_catTemple.chamberCenter.z;
+        if (std::abs(clx) <= m_catTemple.halfW + 0.5f && std::abs(clz) <= m_catTemple.halfD + 0.5f) {
+            outY = m_catTemple.floorY + 0.16f;
             if (outNormal) *outNormal = Vec3{0.0f, 1.0f, 0.0f};
             return true;
         }
@@ -2893,6 +2914,15 @@ void CityWorld::generate(uint32_t seed) {
     m_cloudCity.cloudReturnPadPos = {-560.0f, 620.0f, 438.0f};
     m_cloudCity.cloudDeckY        = 620.0f;
     m_cloudCity.cloudCityRadius   = 46.0f;
+    m_catTemple = CatTempleInfo{};
+    m_catTemple.valid             = true;
+    m_catTemple.templePos         = {-532.0f, GROUND_LEVEL, 386.0f};   // Right beside the Small Rainbow Temple (-560, 386)!
+    m_catTemple.chamberCenter     = {-532.0f, -48.0f, 386.0f};         // Deep underground chamber 60m beneath the Cat Temple!
+    m_catTemple.returnPortalPos   = {-532.0f, -47.84f, 402.0f};
+    m_catTemple.floorY            = -48.0f;
+    m_catTemple.halfW             = 21.0f;
+    m_catTemple.halfD             = 21.0f;
+    m_catTemple.ceilingH          = 10.5f;
     m_coralReefZones.clear();
     m_undergroundBase = UndergroundBaseInfo{};
     m_school = SchoolInfo{};
@@ -4613,10 +4643,10 @@ void CityWorld::generate(uint32_t seed) {
         }
     }
 
-    // Carve a smooth emerald grass meadow pad for the Small Rainbow Temple (-560, 386) & Rainbow Bridge (-560, 400)!
+    // Carve a smooth shared emerald grass meadow pad for the Small Rainbow Temple (-560, 386), Rainbow Bridge (-560, 400) & Cat Temple (-532, 386)!
     if (m_cloudCity.valid) {
-        const float rtY = std::max(GROUND_LEVEL + 0.6f, sampleHeightGridBilinear(m_heightmap, -560.0f, 394.0f));
-        m_carvedPads.push_back(BuildingPad{-560.0f, 394.0f, 28.0f, 30.0f, 0.0f, rtY, 16.0f, kBiomeGrass});
+        const float rtY = std::max(GROUND_LEVEL + 0.6f, sampleHeightGridBilinear(m_heightmap, -546.0f, 394.0f));
+        m_carvedPads.push_back(BuildingPad{-546.0f, 394.0f, 46.0f, 30.0f, 0.0f, rtY, 16.0f, kBiomeGrass});
     }
 
     // ------------------------------------------------------------------------
@@ -7187,6 +7217,74 @@ void CityWorld::generate(uint32_t seed) {
         cc.pegasusSpawns[1] = {cCenter.x + 13.0f, cc.cloudDeckY, cCenter.z - 10.0f};
         cc.pegasusSpawns[2] = {cCenter.x - 15.0f, cc.cloudDeckY, cCenter.z +  6.0f};
         cc.pegasusSpawns[3] = {cCenter.x + 15.0f, cc.cloudDeckY, cCenter.z +  6.0f};
+    }
+
+    // Emit the Obsidian & Gold Cat Temple right next to the Rainbow Temple (-532, 386)
+    // AND its Deep Underground Evil Kitten Chamber at (-532, -48, 386)!
+    if (m_catTemple.valid) {
+        auto& ct = m_catTemple;
+        const float cx = ct.templePos.x;
+        const float cz = ct.templePos.z;
+        const float cY = std::max(GROUND_LEVEL + 0.5f, getGroundHeight(cx, cz));
+        ct.surfaceY        = cY;
+        ct.templePos       = {cx, cY, cz};
+        ct.portalPos       = {cx, cY + 1.45f, cz};
+        ct.chamberCenter   = {cx, ct.floorY, cz};
+        ct.returnPortalPos = {cx, ct.floorY + 0.16f, cz + 16.0f};
+
+        // 1. Surface Obsidian & Gold Cat Temple right beside the Rainbow Temple!
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::CatTemple,
+            Mat4::trs({cx, cY - 0.12f, cz}, 0.0f, 0.0f, 0.0f, {1.0f, 1.0f, 1.0f}),
+            {1.0f, 1.0f, 1.0f}, MaterialType::MarbleStorefront, 0.28f, 0.32f, 0.22f, true
+        ));
+        // Blazing crimson rooftop cat-head eyes & violet corner shrine orbs!
+        for (float sx : {-0.82f, 0.82f}) {
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::TrafficSignalBulb,
+                Mat4::trs({cx + sx, cY + 9.26f, cz + 1.98f}, 0.0f, 0.0f, 0.0f, Vec3(1.55f)),
+                {1.00f, 0.10f, 0.14f}, MaterialType::EmissiveNeon, 0.10f, 0.0f, 8.5f, false
+            ));
+        }
+        for (float sx : {-3.9f, 3.9f}) {
+            for (float sz : {-3.9f, 3.9f}) {
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::TrafficSignalBulb,
+                    Mat4::trs({cx + sx, cY + 6.72f, cz + sz}, 0.0f, 0.0f, 0.0f, Vec3(1.15f)),
+                    {0.84f, 0.16f, 1.00f}, MaterialType::EmissiveNeon, 0.10f, 0.0f, 6.2f, false
+                ));
+            }
+        }
+
+        // 2. Deep Underground Evil Kitten Chamber (44m x 10.5m x 44m at y = -48m)!
+        const float cw = 44.0f, ch = ct.ceilingH, cd = 44.0f;
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::CatChamber,
+            Mat4::trs(ct.chamberCenter, 0.0f, 0.0f, 0.0f, {cw, ch, cd}),
+            {0.96f, 0.94f, 1.00f}, MaterialType::Concrete, 0.66f, 0.20f, 0.42f, false
+        ));
+        // 4 Exact Subterranean Perimeter Wall Colliders (strictly below ground at y = -48m!)
+        const float bx0 = ct.chamberCenter.x - cw * 0.478f, bx1 = ct.chamberCenter.x + cw * 0.478f;
+        const float bz0 = ct.chamberCenter.z - cd * 0.478f, bz1 = ct.chamberCenter.z + cd * 0.478f;
+        addCollider(AABB{{bx0 - 1.5f, ct.floorY - 1.0f, bz0 - 1.5f}, {bx1 + 1.5f, ct.floorY + ch, bz0}}, DistrictType::IndustrialDocks, false);
+        addCollider(AABB{{bx0 - 1.5f, ct.floorY - 1.0f, bz1}, {bx1 + 1.5f, ct.floorY + ch, bz1 + 1.5f}}, DistrictType::IndustrialDocks, false);
+        addCollider(AABB{{bx0 - 1.5f, ct.floorY - 1.0f, bz0}, {bx0, ct.floorY + ch, bz1}}, DistrictType::IndustrialDocks, false);
+        addCollider(AABB{{bx1, ct.floorY - 1.0f, bz0}, {bx1 + 1.5f, ct.floorY + ch, bz1}}, DistrictType::IndustrialDocks, false);
+        // 8 Interior Pillar Colliders + North Demon Cat Throne Collider
+        for (float px : {-0.30f, 0.30f}) {
+            for (float pz : {-0.30f, -0.10f, 0.10f, 0.30f}) {
+                const float wx = ct.chamberCenter.x + px * cw;
+                const float wz = ct.chamberCenter.z + pz * cd;
+                addCollider(AABB{{wx - 1.35f, ct.floorY, wz - 1.35f}, {wx + 1.35f, ct.floorY + ch, wz + 1.35f}}, DistrictType::IndustrialDocks, false);
+            }
+        }
+        addCollider(AABB{{ct.chamberCenter.x - 6.2f, ct.floorY, ct.chamberCenter.z - 20.5f},
+                         {ct.chamberCenter.x + 6.2f, ct.floorY + ch, ct.chamberCenter.z - 14.8f}}, DistrictType::IndustrialDocks, false);
+        // Keep the Deep Underground Evil Kitten Chamber 100% dry during rainstorms!
+        m_allBuildingInteriors.push_back(BuildingInteriorBox{
+            ct.chamberCenter, ct.floorY - 1.0f, ct.floorY + 0.16f, ct.floorY + ch + 2.0f,
+            cw * 0.50f, cd * 0.50f, std::sqrt(cw * cw + cd * cd) * 0.5f + 1.0f, 1.0f, 0.0f
+        });
     }
 
     // Emit the Dramatic Forest Edge Dragon's Lair Cave at (-116, -376) with glowing volcanic fire braziers!
