@@ -23,7 +23,7 @@
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
 > **Token Measurement Note**: Exact per-turn API token counts (`input_tokens` uncached, `cache_read_tokens` prompt-cached, and `output_tokens` including reasoning & tool calls) are parsed directly from Antigravity's `transcript.jsonl` logs for the main coordinator and all spawned subagents via `tools/prompt_tokens.py`.
-> **Cumulative Exact API Usage (131 logged turns + 55 subagents, 3,976 API turns)**: **`1,052,719,463`** input (`34,520,717` uncached + `1,018,198,746` cached) / **`6,815,924`** output / **`1,059,535,387`** total tokens (Main coordinator: `969,142,698` in / `5,032,782` out; Subagents: `83,576,765` in / `1,783,142` out).
+> **Cumulative Exact API Usage (132 logged turns + 55 subagents, 4,018 API turns)**: **`1,065,522,964`** input (`34,668,906` uncached + `1,030,854,058` cached) / **`6,861,384`** output / **`1,072,384,348`** total tokens (Main coordinator: `981,946,199` in / `5,078,242` out; Subagents: `83,576,765` in / `1,783,142` out).
 
 ---
 
@@ -4310,7 +4310,7 @@ After defeating the Ocean Kaiju Titan, your Ancient Kaiju Egg now shakes and hat
 - **Duration**: `~11m 37s` (Implemented `spawnMagmaDragonAtVolcano()` triggered right when the Giant Lava Monster is defeated, spawning a larger `1.22×` obsidian-and-molten-lava **Ridable Magma Dragon** (`Vehicle::isMagmaDragon = true`, `2,400 HP`) perched atop the highest South rim of the Northern Volcano caldera overlooking the city; added dedicated volcanic obsidian + glowing molten magma vein PBR & emissive wing shaders in `shaders/gbuffer.frag` & `shaders/dragon_wing.frag`, volcanic ember aura, supercharged Giant Magma Meteors `[LMB]` & Superheated Lava Breath `[RMB]`, HUD readout, and molten-orange `'M'` minimap blip `58` clamped to the radar rim; rebuilt Release x64, re-baked `.gtippack` (`275.0 MB`), visually verified `magma_dragon.png`, and passed `validate_headless.ps1` with `ValErrors=0, ValWarnings=0`)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `101 chars` / `19 words` (`~24 est. input tokens`)
-- **Exact API Tokens**: `9,363,388` input (`210,008` uncached + `9,153,380` cached) / `65,151` output (`9,428,539` total across `52` API turns)
+- **Exact API Tokens**: `10,611,339` input (`223,469` uncached + `10,387,870` cached) / `67,489` output (`10,678,828` total across `57` API turns)
 
 #### Exact Prompt
 ```text
@@ -4320,6 +4320,26 @@ after defeating the magma monster a magma dragon that you can ride spawns at the
 #### Assistant Response
 ```text
 After defeating the Giant Lava Monster, a **`1.22×` Ridable Volcanic Magma Dragon** with charred obsidian armor plates, incandescent glowing magma veins, molten-glowing wings, rising volcanic embers, supercharged Magma Meteors (`[LMB]`), and Lava Breath (`[RMB]`) now spawns perched atop the smoking Northern Volcano summit (`'M'` minimap marker) — verified visually in `build/validation/magma_dragon.png` and `validate_headless.ps1` (`ValErrors=0, ValWarnings=0`).
+```
+
+---
+
+### Prompt #125 — Haunted Pyramid Ridable Skeletal Dragon (Replaces Flamethrower, Green Death Rays & Exploding Skull Bombs)
+- **Timestamp (Start)**: `2026-12-29T20:00:09-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-29T20:22:30-05:00`
+- **Duration**: `~22m 21s` (Replaced the Haunted Pyramid interior Flamethrower pickup & altar mesh with a **`0.88×` Ridable Skeletal Dragon** (`Vehicle::isSkeletalDragon = true`, `2,400 HP`) perched inside the Pyramid burial chamber facing the East entrance in `src/game/game_world.h/.cpp`, updated the 4-Gem Pyramid Compass to guide players straight to mount the Skeletal Dragon once the door unlocks, and allowed sleek doorway clearance while exiting; added `MeshID::SkullBomb` procedural sculpted bone skull with glowing green eye sockets & necromantic flame crest in `src/core/types.h`, `src/world/mesh_generator.cpp`, and `src/main.cpp`; added bleached bone-ivory & glowing emerald soul-fire body/wing shaders in `shaders/gbuffer.frag` and `shaders/dragon_wing.frag`; implemented `[LMB]` spinning **Exploding Skull Bombs** (`proj.kind = 10`, `380` dmg, `25m` blast radius + neon-green spectral detonation shockwave) and `[RMB]` continuous blazing **Neon-Green Death Rays** (`LaserBeamFx::color`, `195m` range, dual-layered emerald beam damaging buildings & all bosses/enemies), dedicated neon-green HUD weapon readout/reticle & bone-green `'S'` minimap diamond `59` in `src/renderer/vulkan_renderer.cpp`; rebuilt Release x64, re-baked `.gtippack` (`275.1 MB`), visually verified `pyramid_skeletal_inside.png` (`158.5 FPS`) and `pyramid_skeletal_flight.png` (`152.6 FPS`), and passed `validate_headless.ps1` with `ValErrors=0, ValWarnings=0`)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `116 chars` / `21 words` (`~28 est. input tokens`)
+- **Exact API Tokens**: `11,555,550` input (`134,728` uncached + `11,420,822` cached) / `43,122` output (`11,598,672` total across `37` API turns)
+
+#### Exact Prompt
+```text
+inside the pyramid instead of a flame thrower, add a skeletal dragon you can ride, it should shoot green death rays and skull bombs
+```
+
+#### Assistant Response
+```text
+Replaced the Haunted Pyramid's Flamethrower with a **Ridable Skeletal Dragon** inside the burial chamber (`[F]` to mount once unlocked) featuring bleached bone-ivory & glowing emerald soul-fire scales, spectral bone-ribbed green wings, **`[LMB]` Exploding Cursed Skull Bombs** (`MeshID::SkullBomb`), and **`[RMB]` Blazing Neon-Green Death Rays** — verified visually in `build/validation/pyramid_skeletal_inside.png` (`158.5 FPS`), `build/validation/pyramid_skeletal_flight.png` (`152.6 FPS`), and `validate_headless.ps1` (`ValErrors=0, ValWarnings=0`).
 ```
 
 ---

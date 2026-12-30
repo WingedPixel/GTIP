@@ -663,7 +663,8 @@ void main() {
                           : 0.0;
 
             vec3 coatTint = vec3(1.0);
-            bool isMagmaDragonBody = (vAnimParams.w >= 6.5 && vAnimParams.w < 7.5 && vAlbedoTint.a > 0.5 && vAlbedoTint.a < 1.5);
+            bool isMagmaDragonBody    = (vAnimParams.w >= 6.5 && vAnimParams.w < 7.5 && vAlbedoTint.a > 0.5 && vAlbedoTint.a < 1.5);
+            bool isSkeletalDragonBody = (vAnimParams.w >= 6.5 && vAnimParams.w < 7.5 && vAlbedoTint.a > 2.5 && vAlbedoTint.a < 3.5);
             if (isMagmaDragonBody) {
                 // Volcanic Magma Dragon: charred obsidian basalt armor plates with glowing incandescent molten magma veins!
                 float scaleLuma = dot(assetLin, vec3(0.38, 0.36, 0.26));
@@ -674,6 +675,18 @@ void main() {
                 albedo   = mix(obsidianCol, lavaGlowCol, magmaMask * 0.78) * vVertColor.rgb;
                 roughness = mix(clamp(roughness * 0.88, 0.18, 0.72), 0.18, magmaMask * 0.65);
                 emissive = max(emissive, magmaMask * (1.85 + 0.65 * clamp(vPbrParams.z, 0.0, 1.5)));
+            } else if (isSkeletalDragonBody) {
+                // Undead Skeletal Pyramid Dragon: ancient bleached bone-ivory ribs & skull plates with eerie glowing emerald-green soul-fire crevices!
+                float scaleLuma = dot(assetLin, vec3(0.36, 0.42, 0.22));
+                float hollow    = clamp((1.0 - rawNorm.a) * 1.65, 0.0, 1.0);
+                float boneRidge = smoothstep(0.08, 0.34, scaleLuma) * (1.0 - hollow * 0.45);
+                float soulGlow  = smoothstep(0.42, 0.86, hollow) + ((roughness < 0.12) ? 1.0 : 0.0);
+                vec3 boneIvory  = mix(vec3(0.28, 0.28, 0.23), vec3(0.90, 0.87, 0.74), boneRidge);
+                vec3 soulGreen  = vec3(0.14, 1.35, 0.32);
+                albedo    = mix(boneIvory, soulGreen, clamp(soulGlow * 0.75, 0.0, 0.92)) * vVertColor.rgb;
+                roughness = mix(0.68, 0.22, clamp(soulGlow, 0.0, 1.0));
+                metallic  = 0.04;
+                emissive  = max(emissive, clamp(soulGlow, 0.0, 1.4) * (2.25 + 0.95 * clamp(vPbrParams.z, 0.0, 1.5)));
             } else if (vAlbedoTint.a > 3.5) {
                 // Royal Pink King Tiger vibrant coat remap: turns orange tiger coat dazzling Royal Pink while preserving crisp black stripes & glossy eyes/claws!
                 float coatLuma = dot(assetLin, vec3(0.42, 0.44, 0.14));

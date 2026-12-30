@@ -596,6 +596,16 @@ const char* meshIdToString(gtip::MeshID id) {
         case MeshID::YetiBody:             return "YetiBody";
         case MeshID::YetiCore:             return "YetiCore";
         case MeshID::EvilSnowman:          return "EvilSnowman";
+        case MeshID::JunglePalace:         return "JunglePalace";
+        case MeshID::JunglePalaceDoor:     return "JunglePalaceDoor";
+        case MeshID::GlowingLeaf:          return "GlowingLeaf";
+        case MeshID::RoyalCrown:           return "RoyalCrown";
+        case MeshID::RadioTower:           return "RadioTower";
+        case MeshID::SatelliteDish:        return "SatelliteDish";
+        case MeshID::UfoSaucer:            return "UfoSaucer";
+        case MeshID::GrayAlien:            return "GrayAlien";
+        case MeshID::WeaponPlasmaRifle:    return "WeaponPlasmaRifle";
+        case MeshID::SkullBomb:            return "SkullBomb";
         case MeshID::WaterGrid:            return "WaterGrid";
         case MeshID::TerrainPatch:      return "TerrainPatch";
         case MeshID::DecalCube:         return "DecalCube";

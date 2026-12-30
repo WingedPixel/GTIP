@@ -989,8 +989,10 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
         m_lavaBoss.gemPos    = m_city->volcano().gemPos;
     }
 
-    // Initialize Western Desert Island Haunted Pyramid, 4 Hidden World Gems, Magical Mummy & Flamethrower!
+    // Initialize Western Desert Island Haunted Pyramid, 4 Hidden World Gems, Magical Mummy & Ridable Skeletal Dragon!
+    const int savedSkelDragonIdx = m_pyramid.skeletalDragonVehIdx;
     m_pyramid = DesertPyramidState{};
+    m_pyramid.skeletalDragonVehIdx = savedSkelDragonIdx;
     if (m_city && m_city->desertPyramid().valid) {
         const auto& dp = m_city->desertPyramid();
         for (int gi = 0; gi < 4; ++gi) {
@@ -1257,6 +1259,28 @@ void GameWorld::spawnInitialWorldEntities() {
         wdragon.occupiedByAI = false;
         wdragon.playerControlled = false;
         m_vehicles.push_back(wdragon);
+    }
+
+    // 2g. Spawn the Rideable Undead Skeletal Dragon inside the Haunted Pyramid Inner Sanctum (replaces Flamethrower)!
+    if (m_city && m_city->desertPyramid().valid) {
+        const auto& dp = m_city->desertPyramid();
+        Vehicle sdragon{};
+        sdragon.id = g_aux.nextEntityId++;
+        sdragon.pos = dp.interiorCenter;
+        sdragon.prevPos = sdragon.pos;
+        sdragon.yaw = HALF_PI; // Facing East (+X) straight toward the grand Pyramid entrance!
+        sdragon.prevYaw = HALF_PI;
+        sdragon.bodyColor = {0.92f, 0.90f, 0.78f};
+        sdragon.bodyMesh = MeshID::DragonBody;
+        sdragon.health = 2400.0f;
+        sdragon.isDragon = true;
+        sdragon.isWaterDragon = false;
+        sdragon.isSkeletalDragon = true;
+        sdragon.visualScale = 0.88f; // Fits majestically inside the Pyramid burial chamber & clears the open archway!
+        sdragon.occupiedByAI = false;
+        sdragon.playerControlled = false;
+        m_vehicles.push_back(sdragon);
+        m_pyramid.skeletalDragonVehIdx = static_cast<int>(m_vehicles.size()) - 1;
     }
 
     // 3. Spawn 56+ AI civilian traffic vehicles (all 6 car/truck types!) + 8 patrolling Police Cruisers
@@ -3861,6 +3885,7 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
             for (int i = 0; i < static_cast<int>(m_vehicles.size()); ++i) {
                 const Vehicle& v = m_vehicles[static_cast<size_t>(i)];
                 if (v.wrecked) continue;
+                if (v.isSkeletalDragon && !m_pyramid.doorUnlocked) continue;
                 float maxR = kInteractRadius + (v.isKaiju ? 11.5f : ((v.isJet || v.isHeli || v.isDragon) ? 4.8f : (v.isTank ? 2.5f : (v.isTruck ? 1.5f : 0.0f))));
                 float d = distanceXZ(v.pos, m_playerPos);
                 if (d < maxR && d < bestDist) {
@@ -3873,11 +3898,13 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
                 if (v.isKaiju) {
                     m_hud.interactPrompt = "Press [F] to Ride Friendly Kaiju Titan (Land/Sea + Big Atomic Lazer Beams!)";
                 } else if (v.isDragon) {
-                    m_hud.interactPrompt = v.isMagmaDragon
-                        ? "Press [F] to Mount Volcanic Magma Dragon (Land/Sea/Air + Magma Meteors!)"
-                        : (v.isWaterDragon
-                            ? "Press [F] to Mount Sea Water Dragon (Land/Sea/Air + Lightning)"
-                            : "Press [F] to Mount Fire Dragon (Land/Sea/Air + Fireballs)");
+                    m_hud.interactPrompt = v.isSkeletalDragon
+                        ? "Press [F] to Mount Skeletal Pyramid Dragon (Green Death Rays + Skull Bombs!)"
+                        : (v.isMagmaDragon
+                            ? "Press [F] to Mount Volcanic Magma Dragon (Land/Sea/Air + Magma Meteors!)"
+                            : (v.isWaterDragon
+                                ? "Press [F] to Mount Sea Water Dragon (Land/Sea/Air + Lightning)"
+                                : "Press [F] to Mount Fire Dragon (Land/Sea/Air + Fireballs)"));
                 } else if (v.isHeli) {
                     m_hud.interactPrompt = "Press [F] to Pilot AH-64 Attack Chopper (Bombs)";
                 } else if (v.isJet) {
@@ -6301,11 +6328,14 @@ void GameWorld::updateDragonPhysics(Vehicle& d, float dt, const InputState& inpu
         if (d.pitch > 0.0f) d.pitch = 0.0f;
     }
 
-    // Forgiving rocky cave / skyscraper collision deflection
+    // Forgiving rocky cave / pyramid archway / skyscraper collision deflection
     if (m_city) {
         Vec2 dxz{d.pos.x, d.pos.z};
         Vec2 colN{};
-        if (m_city->resolveCircleCollision(dxz, 3.4f, d.pos.y + 0.6f, 3.2f, &colN)) {
+        const bool exitingPyramid = d.isSkeletalDragon && m_pyramid.doorUnlocked &&
+            m_city->desertPyramid().valid && distanceXZ(d.pos, m_city->desertPyramid().pyramidCenter) < 23.0f;
+        const float colRad = exitingPyramid ? 1.55f : 3.4f;
+        if (m_city->resolveCircleCollision(dxz, colRad, d.pos.y + 0.6f, 3.2f, &colN)) {
             d.pos.x = dxz.x;
             d.pos.z = dxz.y;
             float impactSpd = -(d.vel.x * colN.x + d.vel.z * colN.y);
@@ -6374,26 +6404,28 @@ void GameWorld::updateDragonPhysics(Vehicle& d, float dt, const InputState& inpu
         }
     };
 
-    // Ambient elemental jaw sparks (fiery embers for Fire Dragon, volcanic magma ash for Magma Dragon, crackling cyan arcs for Water Dragon!)
-    if (boostHeld || d.isMagmaDragon || rand01() < dt * (d.dragonMoveMode == 2 ? 18.0f : 8.0f)) {
-        if (!d.isMagmaDragon || boostHeld || rand01() < dt * 22.0f) {
+    // Ambient elemental jaw sparks (fiery embers, volcanic magma ash, necromantic green soul-fire, or cyan arcs!)
+    if (boostHeld || d.isMagmaDragon || d.isSkeletalDragon || rand01() < dt * (d.dragonMoveMode == 2 ? 18.0f : 8.0f)) {
+        if ((!d.isMagmaDragon && !d.isSkeletalDragon) || boostHeld || rand01() < dt * 20.0f) {
             Vec4 sparkCol = d.isWaterDragon
                 ? (boostHeld ? Vec4{4.5f, 11.5f, 15.0f, 1.0f} : Vec4{2.4f, 8.8f, 13.5f, 0.95f})
-                : (d.isMagmaDragon
-                    ? Vec4{15.0f, 4.8f, 0.6f, 1.0f}
-                    : (boostHeld ? Vec4{12.0f, 6.4f, 1.4f, 1.0f} : Vec4{10.0f, 4.2f, 0.8f, 0.95f}));
+                : (d.isSkeletalDragon
+                    ? Vec4{2.4f, 14.0f, 4.2f, 1.0f}
+                    : (d.isMagmaDragon
+                        ? Vec4{15.0f, 4.8f, 0.6f, 1.0f}
+                        : (boostHeld ? Vec4{12.0f, 6.4f, 1.4f, 1.0f} : Vec4{10.0f, 4.2f, 0.8f, 0.95f})));
             spawnParticle(
                 jawPos,
                 d.vel * 0.45f + noseDir * randRange(2.5f, 7.5f) + Vec3{randRange(-0.8f, 0.8f), randRange(-0.4f, 0.9f), randRange(-0.8f, 0.8f)},
                 sparkCol,
-                (boostHeld || d.isMagmaDragon) ? randRange(0.45f, 0.95f) : randRange(0.22f, 0.42f),
-                d.isMagmaDragon ? 0.34f : 0.22f,
+                (boostHeld || d.isMagmaDragon || d.isSkeletalDragon) ? randRange(0.45f, 0.95f) : randRange(0.22f, 0.42f),
+                (d.isMagmaDragon || d.isSkeletalDragon) ? 0.34f : 0.22f,
                 1.0f
             );
         }
     }
 
-    // Left Click (LMB): Fire Dragon = Blazing Fireballs | Magma Dragon = Giant Volcanic Magma Meteors | Water Dragon = Lightning Bolts!
+    // Left Click (LMB): Skeletal Dragon = Exploding Skull Bombs | Fire = Fireballs | Magma = Magma Meteors | Water = Lightning!
     if (input.mouseDown(0) && d.cannonCooldown <= 0.0f) {
         Vec3 fireDir = noseDir;
         if (dot(m_camera.forward, noseDir) > 0.45f) {
@@ -6406,19 +6438,30 @@ void GameWorld::updateDragonPhysics(Vehicle& d, float dt, const InputState& inpu
         Projectile bolt{};
         bolt.pos         = jawPos;
         bolt.prevPos     = jawPos;
-        bolt.vel         = fireDir * (std::max(d.speed, 32.0f) + (d.isWaterDragon ? 195.0f : (d.isMagmaDragon ? 168.0f : 148.0f)));
+        bolt.vel         = fireDir * (std::max(d.speed, 32.0f) + (d.isSkeletalDragon ? 128.0f : (d.isWaterDragon ? 195.0f : (d.isMagmaDragon ? 168.0f : 148.0f))));
         bolt.life        = 5.2f;
-        bolt.damage      = d.isWaterDragon ? 310.0f : (d.isMagmaDragon ? 420.0f : 285.0f);
-        bolt.blastRadius = d.isWaterDragon ? 22.0f  : (d.isMagmaDragon ? 28.0f  : 20.5f);
+        bolt.damage      = d.isSkeletalDragon ? 380.0f : (d.isWaterDragon ? 310.0f : (d.isMagmaDragon ? 420.0f : 285.0f));
+        bolt.blastRadius = d.isSkeletalDragon ? 25.0f  : (d.isWaterDragon ? 22.0f  : (d.isMagmaDragon ? 28.0f  : 20.5f));
         bolt.yaw         = fYaw;
         bolt.pitch       = fPitch;
-        bolt.kind        = d.isWaterDragon ? 6 : 5; // 6=Water Dragon Lightning Bolt, 5=Fire/Magma Dragon Fireball!
+        bolt.kind        = d.isSkeletalDragon ? 10 : (d.isWaterDragon ? 6 : 5); // 10=Skull Bomb, 6=Lightning, 5=Fire/Magma Fireball!
         bolt.fromPlayer  = true;
         m_projectiles.push_back(bolt);
 
-        d.cannonCooldown = d.isWaterDragon ? 0.24f : (d.isMagmaDragon ? 0.24f : 0.28f);
-        d.fireBreathTimer = 0.38f;
-        if (d.isWaterDragon) {
+        d.cannonCooldown = d.isSkeletalDragon ? 0.30f : (d.isWaterDragon ? 0.24f : (d.isMagmaDragon ? 0.24f : 0.28f));
+        d.fireBreathTimer = 0.42f;
+        if (d.isSkeletalDragon) {
+            if (m_audio) m_audio->playFireball(jawPos);
+            for (int s = 0; s < 16; ++s) {
+                spawnParticle(
+                    jawPos,
+                    d.vel * 0.35f + fireDir * randRange(8.0f, 22.0f) + Vec3{randRange(-2.4f, 2.4f), randRange(-1.8f, 2.0f), randRange(-2.4f, 2.4f)},
+                    (s < 10) ? Vec4{2.2f, 15.0f, 4.4f, 1.0f} : Vec4{0.85f, 0.90f, 0.78f, 0.92f},
+                    randRange(0.45f, 1.10f), randRange(0.18f, 0.42f), (s < 10) ? 1.0f : 0.0f
+                );
+            }
+            addWantedHeat(0.45f, "SKELETAL DRAGON SKULL BOMBARDMENT");
+        } else if (d.isWaterDragon) {
             if (m_audio) m_audio->playThunder(1.05f);
             // Blazing 3D forked lightning spear leaping ahead of the jaws!
             emitLightningArc(jawPos, jawPos + fireDir * 42.0f, 7, 1.95f, 0.16f);
@@ -6449,11 +6492,58 @@ void GameWorld::updateDragonPhysics(Vehicle& d, float dt, const InputState& inpu
         }
     }
 
-    // Right Click (RMB): Fire Dragon = Continuous Flame Breath | Water Dragon = Roaring Chain-Lightning Stream!
+    // Right Click (RMB): Skeletal Dragon = Blazing Green Death Ray | Fire/Magma = Flame Breath | Water = Chain-Lightning!
     if (input.mouseDown(1)) {
-        d.fireBreathTimer = 0.28f;
-        Vec3 breathDir = (dot(m_camera.forward, noseDir) > 0.45f) ? m_camera.forward : noseDir;
-        if (d.isWaterDragon) {
+        d.fireBreathTimer = 0.34f;
+        Vec3 breathDir = (dot(m_camera.forward, noseDir) > 0.35f) ? m_camera.forward : noseDir;
+        if (d.isSkeletalDragon) {
+            constexpr float kDeathRayRange = 195.0f;
+            float hitT = kDeathRayRange;
+            Vec3 hitPos = jawPos + breathDir * kDeathRayRange;
+            if (m_city) {
+                float bt = 0.0f; Vec3 bn{};
+                if (m_city->raycastBuildings(jawPos, breathDir, hitT, bt, bn)) {
+                    hitT = bt; hitPos = jawPos + breathDir * bt;
+                }
+                for (float s = 6.0f; s < hitT; s += 5.0f) {
+                    const Vec3 sp = jawPos + breathDir * s;
+                    const float gy = m_city->isWater(sp.x, sp.z) ? 0.0f : m_city->getGroundHeight(sp.x, sp.z);
+                    if (sp.y <= gy + 0.30f) { hitT = s; hitPos = {sp.x, gy + 0.30f, sp.z}; break; }
+                }
+            }
+            const Vec3 deathGreen{0.16f, 1.00f, 0.24f};
+            const Vec3 deathCore{0.78f, 1.00f, 0.72f};
+            m_laserBeams.push_back(LaserBeamFx{jawPos, hitPos, 0.08f, 0.08f, 0.78f, deathGreen});
+            m_laserBeams.push_back(LaserBeamFx{jawPos, hitPos, 0.07f, 0.07f, 0.30f, deathCore});
+            for (int k = 0; k < 5; ++k) {
+                spawnParticle(hitPos + Vec3{randRange(-2.2f, 2.2f), randRange(-1.5f, 2.5f), randRange(-2.2f, 2.2f)},
+                              {randRange(-12.0f, 12.0f), randRange(4.0f, 15.0f), randRange(-12.0f, 12.0f)},
+                              Vec4{2.4f, 15.0f, 4.2f, 1.0f}, randRange(0.75f, 1.85f), 0.38f, 1.0f);
+            }
+            if (d.fireCooldown <= 0.0f) {
+                d.fireCooldown = 0.15f;
+                const float rayDmg = 290.0f;
+                float tB = 0.0f; bool weak = false; int idx = -1;
+                if (rayHitKaiju(jawPos, breathDir, hitT, tB, weak)) { hitT = tB; hitPos = jawPos + breathDir * tB; damageKaiju(rayDmg * (weak ? 1.5f : 1.0f), hitPos, true); }
+                if (rayHitLavaMonster(jawPos, breathDir, hitT, tB, weak)) { hitT = tB; hitPos = jawPos + breathDir * tB; damageLavaMonster(rayDmg * (weak ? 1.5f : 1.0f), hitPos, true); }
+                if (rayHitMummy(jawPos, breathDir, hitT, tB, weak)) { hitT = tB; hitPos = jawPos + breathDir * tB; damageMummy(rayDmg * (weak ? 1.5f : 1.0f), hitPos, true); }
+                if (rayHitSnowMonster(jawPos, breathDir, hitT, tB, weak)) { hitT = tB; hitPos = jawPos + breathDir * tB; damageSnowMonster(rayDmg * (weak ? 1.5f : 1.0f), hitPos, true); }
+                if (rayHitTigerKing(jawPos, breathDir, hitT, tB, weak)) { hitT = tB; hitPos = jawPos + breathDir * tB; damageTigerKing(rayDmg * (weak ? 1.5f : 1.0f), hitPos, true); }
+                if (rayHitGhostShip(jawPos, breathDir, hitT, tB)) { hitT = tB; hitPos = jawPos + breathDir * tB; damageGhostShip(rayDmg, hitPos, true); }
+                if (rayHitWildDragon(jawPos, breathDir, hitT, tB, idx)) { hitT = tB; hitPos = jawPos + breathDir * tB; damageWildDragon(idx, rayDmg, hitPos, true); }
+                if (rayHitUfo(jawPos, breathDir, hitT, tB, idx)) { hitT = tB; hitPos = jawPos + breathDir * tB; damageUfo(idx, rayDmg, hitPos, true); }
+                damageEnvironmentAt(hitPos, 15.0f, 240.0f, true);
+                smashPropsAlongMotion(hitPos, breathDir * 12.0f, 11.0f, true, true);
+                spawnExplosion(hitPos, 1.05f, true);
+                for (int i = 0; i < static_cast<int>(m_pyramid.skeletons.size()); ++i)
+                    if (m_pyramid.skeletons[static_cast<size_t>(i)].alive && distance(m_pyramid.skeletons[static_cast<size_t>(i)].pos, hitPos) < 15.0f)
+                        damageSkeleton(i, rayDmg, m_pyramid.skeletons[static_cast<size_t>(i)].pos + Vec3{0.0f, 1.0f, 0.0f}, true);
+                for (int i = 0; i < static_cast<int>(m_ufoInvasion.aliens.size()); ++i)
+                    if (m_ufoInvasion.aliens[static_cast<size_t>(i)].alive && distance(m_ufoInvasion.aliens[static_cast<size_t>(i)].pos, hitPos) < 15.0f)
+                        damageGrayAlien(i, rayDmg, m_ufoInvasion.aliens[static_cast<size_t>(i)].pos + Vec3{0.0f, 1.0f, 0.0f}, true);
+                if (m_audio) m_audio->playThunder(0.75f);
+            }
+        } else if (d.isWaterDragon) {
             // Crackling 3D electric chain-lightning arcs + dazzling cyan sparks!
             if (rand01() < dt * 26.0f) {
                 Vec3 endPt = jawPos + breathDir * randRange(24.0f, 44.0f) + Vec3{randRange(-3.2f, 3.2f), randRange(-2.4f, 2.4f), randRange(-3.2f, 3.2f)};
@@ -9798,16 +9888,19 @@ void GameWorld::updateTrafficAI(float dt) {
                     v.prevWingFlapPhase = v.wingFlapPhase;
                     v.wingFlapPhase = std::fmod(v.wingFlapPhase + dt * 1.45f, TWO_PI * 100.0f);
                     if (v.fireBreathTimer > 0.0f) v.fireBreathTimer = std::max(0.0f, v.fireBreathTimer - dt);
-                    // Occasional glowing ember breath puff while resting inside its Cave or atop the Volcano!
-                    if (distanceSqXZ(v.pos, m_camera.position) < (v.isMagmaDragon ? 240.0f * 240.0f : 95.0f * 95.0f) &&
-                        rand01() < dt * (v.isMagmaDragon ? 9.5f : 2.2f)) {
+                    // Occasional glowing breath puff while resting inside its Cave, Pyramid, or Volcano!
+                    if (distanceSqXZ(v.pos, m_camera.position) < ((v.isMagmaDragon || v.isSkeletalDragon) ? 240.0f * 240.0f : 95.0f * 95.0f) &&
+                        rand01() < dt * ((v.isMagmaDragon || v.isSkeletalDragon) ? 8.5f : 2.2f)) {
                         const Mat4 dRot = Mat4::rotateY(v.yaw) * Mat4::rotateX(v.pitch) * Mat4::rotateZ(v.roll);
                         Vec3 jawP = v.pos + dRot.transformPoint(Vec3{0.0f, 3.6f, 4.8f} * v.visualScale);
+                        const Vec4 pCol = v.isSkeletalDragon
+                            ? Vec4{2.2f, 14.5f, 4.0f, 0.96f}
+                            : (v.isMagmaDragon ? Vec4{14.5f, 4.2f, 0.5f, 0.98f} : Vec4{11.0f, 4.6f, 0.9f, 0.95f});
                         spawnParticle(jawP + Vec3{randRange(-1.4f, 1.4f), randRange(-0.6f, 1.6f), randRange(-1.4f, 1.4f)},
                                       forwardFromYaw(v.yaw) * randRange(1.2f, 3.6f) + Vec3{randRange(-0.8f, 0.8f), randRange(0.8f, 2.8f), randRange(-0.8f, 0.8f)},
-                                      v.isMagmaDragon ? Vec4{14.5f, 4.2f, 0.5f, 0.98f} : Vec4{11.0f, 4.6f, 0.9f, 0.95f},
-                                      v.isMagmaDragon ? randRange(0.35f, 0.80f) : randRange(0.22f, 0.44f),
-                                      v.isMagmaDragon ? 0.90f : 0.55f, 1.0f);
+                                      pCol,
+                                      (v.isMagmaDragon || v.isSkeletalDragon) ? randRange(0.32f, 0.72f) : randRange(0.22f, 0.44f),
+                                      (v.isMagmaDragon || v.isSkeletalDragon) ? 0.88f : 0.55f, 1.0f);
                     }
                 }
                 float surfY = sampleOceanWaveHeight(v.pos.x, v.pos.z, m_simTime);
@@ -12595,7 +12688,7 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
 
         if (hitKind != 0) {
             Vec3 hitPos = proj.prevPos + stepDir * bestT;
-            const bool isExpl = (proj.kind >= 1 && proj.kind <= 6);
+            const bool isExpl = ((proj.kind >= 1 && proj.kind <= 6) || proj.kind == 10);
             if (hitKind == 10 && hitIdx >= 0 && hitIdx < static_cast<int>(m_wildDragons.size())) {
                 const float dDmg = isExpl ? std::max(proj.damage * 2.2f, 380.0f) : ((proj.kind == 7) ? proj.damage * 1.3f : std::max(proj.damage * 1.9f, 48.0f));
                 damageWildDragon(hitIdx, dDmg, hitPos, true);
@@ -12734,10 +12827,22 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
                 continue;
             }
             if (isExpl) {
-                // Explosive RPG rocket (1), 120mm tank shell (2), jet AGM missile (3), 500lb heli bomb (4), Dragon Fireball (5), or Water Dragon Lightning Bolt (6)!
-                float blastScale = (proj.kind == 1) ? 1.30f : ((proj.kind == 2) ? 1.48f : ((proj.kind == 3) ? 1.45f : ((proj.kind == 5 || proj.kind == 6) ? 1.70f : 1.72f)));
+                // Explosive RPG rocket (1), 120mm tank shell (2), jet AGM missile (3), 500lb heli bomb (4), Dragon Fireball (5), Water Lightning (6), or Skeletal Skull Bomb (10)!
+                float blastScale = (proj.kind == 10) ? 1.85f : ((proj.kind == 1) ? 1.30f : ((proj.kind == 2) ? 1.48f : ((proj.kind == 3) ? 1.45f : ((proj.kind == 5 || proj.kind == 6) ? 1.70f : 1.72f))));
                 spawnExplosion(hitPos + hitNormal * 0.35f, blastScale, proj.fromPlayer);
-                if (proj.kind == 6) {
+                if (proj.kind == 10) {
+                    // Cursed Necromantic Neon-Green Skull Bomb detonation shockwave!
+                    if (m_audio) m_audio->playThunder(1.15f);
+                    for (int s = 0; s < 26; ++s) {
+                        Vec3 spDir = normalize(Vec3{randRange(-1.0f, 1.0f), randRange(0.15f, 1.3f), randRange(-1.0f, 1.0f)});
+                        spawnParticle(
+                            hitPos + hitNormal * 0.5f,
+                            spDir * randRange(8.0f, 26.0f),
+                            (s % 3 == 0) ? Vec4{0.92f, 0.96f, 0.80f, 1.0f} : Vec4{2.2f, 15.0f, 4.4f, 1.0f},
+                            randRange(0.75f, 1.85f), randRange(0.28f, 0.68f), 1.0f
+                        );
+                    }
+                } else if (proj.kind == 6) {
                     // Electric cyan-white lightning burst & thunderclap on impact!
                     if (m_audio) m_audio->playThunder(1.15f);
                     for (int s = 0; s < 22; ++s) {
@@ -12931,7 +13036,7 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
             continue;
         }
 
-        // Realistic gravity arcs on 120mm tank shells (kind=2) and heavy Helicopter Bombs (kind=4)
+        // Realistic gravity arcs on 120mm tank shells (kind=2), heavy Helicopter Bombs (kind=4) & Skeletal Skull Bombs (kind=10)
         if (proj.kind == 2) {
             proj.vel.y -= 7.5f * dt;
             float spdXZ = std::max(0.01f, std::hypot(proj.vel.x, proj.vel.z));
@@ -12941,9 +13046,27 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
             float spdXZ = std::max(0.01f, std::hypot(proj.vel.x, proj.vel.z));
             proj.yaw   = std::atan2(proj.vel.x, proj.vel.z);
             proj.pitch = -std::atan2(proj.vel.y, spdXZ);
+        } else if (proj.kind == 10) {
+            proj.vel.y -= 10.5f * dt;
+            proj.yaw   = wrapAngle(proj.yaw + dt * 5.2f);
+            proj.pitch = wrapAngle(proj.pitch + dt * 2.8f);
         }
         proj.pos += step;
-        if (proj.kind == 6) {
+        if (proj.kind == 10) {
+            // Exploding Cursed Skull Bomb: neon-green necromantic soul flame trail + bone dust wisps!
+            spawnParticle(
+                proj.pos - stepDir * 0.7f,
+                -stepDir * randRange(4.0f, 10.0f) + Vec3{randRange(-2.0f, 2.0f), randRange(-1.2f, 2.2f), randRange(-2.0f, 2.0f)},
+                Vec4{2.2f, 15.0f, 4.4f, 1.0f},
+                randRange(0.75f, 1.45f), 0.24f, 1.0f
+            );
+            spawnParticle(
+                proj.pos - stepDir * 1.4f,
+                Vec3{randRange(-1.4f, 1.4f), randRange(0.6f, 2.4f), randRange(-1.4f, 1.4f)},
+                Vec4{0.18f, 0.36f, 0.20f, 0.74f},
+                randRange(0.90f, 1.60f), 0.72f, 0.0f
+            );
+        } else if (proj.kind == 6) {
             // Crackling Water Dragon Lightning Bolt: blazing electric blue-white plasma sparks & arc streak!
             spawnParticle(
                 proj.pos - stepDir * 0.7f,
@@ -14169,7 +14292,8 @@ void GameWorld::tryEnterOrExitVehicle() {
             m_playerPrevPos = m_playerPos;
             v.throttleLevel = 0.0f;
             m_hud.statusBanner = v.isDragon
-                ? (v.isMagmaDragon ? "DISMOUNTED VOLCANIC MAGMA DRAGON!" : (v.isWaterDragon ? "DISMOUNTED SEA WATER DRAGON!" : "DISMOUNTED FIRE DRAGON!"))
+                ? (v.isSkeletalDragon ? "DISMOUNTED SKELETAL PYRAMID DRAGON!"
+                    : (v.isMagmaDragon ? "DISMOUNTED VOLCANIC MAGMA DRAGON!" : (v.isWaterDragon ? "DISMOUNTED SEA WATER DRAGON!" : "DISMOUNTED FIRE DRAGON!")))
                 : (v.isHeli ? "EXITED ATTACK CHOPPER!" : "EJECTED FROM STRIKE JET!");
             m_bannerTimer = 2.5f;
             return;
@@ -14201,6 +14325,7 @@ void GameWorld::tryEnterOrExitVehicle() {
     for (int i = 0; i < static_cast<int>(m_vehicles.size()); ++i) {
         const Vehicle& v = m_vehicles[static_cast<size_t>(i)];
         if (v.wrecked) continue;
+        if (v.isSkeletalDragon && !m_pyramid.doorUnlocked) continue;
         float maxR = kInteractRadius + (v.isKaiju ? 11.5f : ((v.isJet || v.isHeli || v.isDragon) ? 4.8f : (v.isTank ? 2.5f : (v.isTruck ? 1.5f : 0.0f))));
         float maxDY = v.isKaiju ? 14.0f : 4.5f;
         float d = distanceXZ(v.pos, m_playerPos);
@@ -14253,11 +14378,14 @@ void GameWorld::tryEnterOrExitVehicle() {
             m_hud.statusBanner = "FRIENDLY KAIJU TITAN  |  [WASD] STRIDE/SWIM  [SPACE] SEISMIC STOMP  [LMB] BIG ATOMIC LAZER  [RMB] HYPER-BEAM  [F] EXIT";
             m_bannerTimer = 6.5f;
         } else if (v.isDragon) {
-            m_hud.statusBanner = v.isMagmaDragon
-                ? "VOLCANIC MAGMA DRAGON  |  [WASD] WALK/SWIM/FLY  [SPACE] LAUNCH/CLIMB  [LMB] MAGMA METEORS  [RMB] LAVA TORRENT"
-                : (v.isWaterDragon
-                    ? "SEA WATER DRAGON  |  [WASD] WALK/SWIM/FLY  [SPACE] LAUNCH/CLIMB  [LMB] LIGHTNING BOLT  [RMB] CHAIN LIGHTNING"
-                    : "FIRE DRAGON  |  [WASD] WALK/SWIM/FLY  [SPACE] LAUNCH/CLIMB  [LMB] FIREBALLS  [RMB] FLAME BREATH");
+            if (v.isSkeletalDragon) m_pyramid.skeletalDragonMounted = true;
+            m_hud.statusBanner = v.isSkeletalDragon
+                ? "SKELETAL PYRAMID DRAGON  |  [WASD] WALK/SWIM/FLY  [SPACE] LAUNCH/CLIMB  [LMB] SKULL BOMBS  [RMB] GREEN DEATH RAY"
+                : (v.isMagmaDragon
+                    ? "VOLCANIC MAGMA DRAGON  |  [WASD] WALK/SWIM/FLY  [SPACE] LAUNCH/CLIMB  [LMB] MAGMA METEORS  [RMB] LAVA TORRENT"
+                    : (v.isWaterDragon
+                        ? "SEA WATER DRAGON  |  [WASD] WALK/SWIM/FLY  [SPACE] LAUNCH/CLIMB  [LMB] LIGHTNING BOLT  [RMB] CHAIN LIGHTNING"
+                        : "FIRE DRAGON  |  [WASD] WALK/SWIM/FLY  [SPACE] LAUNCH/CLIMB  [LMB] FIREBALLS  [RMB] FLAME BREATH"));
             m_bannerTimer = 6.0f;
         } else if (v.isHeli) {
             m_hud.statusBanner = "AH-64 ATTACK CHOPPER  |  [SPACE/CTRL] ALT  [W/S] FLY  [A/D] TURN  [LMB] DROP BOMBS  [RMB] 20MM";
@@ -17209,16 +17337,71 @@ void GameWorld::triggerPyramidDemo(const std::string& mode) {
         m_pyramid.doorUnlocked = true;
         m_pyramid.doorOpenProgress = 1.0f;
         m_pyramid.prevDoorOpenProgress = 1.0f;
-        m_hasFlamethrower = true;
-        m_weapon = WeaponType::Flamethrower;
-        m_magAmmo[5] = kWeapons[5].magSize;
-        m_reserveAmmo[5] = 450;
         m_playerPos = dp.doorPos + Vec3{26.0f, 0.0f, 6.0f};
         m_playerPos.y = std::max(0.5f, m_city->getGroundHeight(m_playerPos.x, m_playerPos.z));
         m_playerPrevPos = m_playerPos;
         m_playerYaw = -HALF_PI;
         m_playerPrevYaw = m_playerYaw;
         awakenMagicalMummy(true);
+    } else if (mode == "dragon") {
+        // Showcase the Ridable Skeletal Dragon waiting inside the unlocked Haunted Pyramid chamber (replaces Flamethrower)!
+        m_pyramid.questActive = true;
+        for (int gi = 0; gi < 4; ++gi) m_pyramid.gemCollected[gi] = true;
+        m_pyramid.doorUnlocked = true;
+        m_pyramid.doorOpenProgress = 1.0f;
+        m_pyramid.prevDoorOpenProgress = 1.0f;
+        m_playerPos = dp.doorPos + Vec3{2.0f, 0.0f, 0.0f};
+        m_playerPrevPos = m_playerPos;
+        m_hud.statusBanner = "HAUNTED PYRAMID UNLOCKED!! A RIDABLE SKELETAL DRAGON AWAITS INSIDE [F]!";
+        m_bannerTimer = 6.5f;
+        // Frame straight down the open East archway into the burial chamber showing the glowing Skeletal Dragon!
+        const Vec3 camP = dp.interiorCenter + Vec3{11.5f, 3.8f, 1.8f};
+        const Vec3 toD  = normalize((dp.interiorCenter + Vec3{0.0f, 2.8f, 0.0f}) - camP);
+        setValidationCamera(camP, yawFromDirXZ(toD.x, toD.z), std::asin(clampf(toD.y, -0.8f, 0.8f)));
+    } else if (mode == "skeletal_flight") {
+        // Showcase riding the Skeletal Dragon soaring outside the Haunted Pyramid firing Green Death Rays & Skull Bombs!
+        m_pyramid.questActive = true;
+        for (int gi = 0; gi < 4; ++gi) m_pyramid.gemCollected[gi] = true;
+        m_pyramid.doorUnlocked = true;
+        m_pyramid.doorOpenProgress = 1.0f;
+        m_pyramid.prevDoorOpenProgress = 1.0f;
+        m_pyramid.skeletalDragonMounted = true;
+        if (m_pyramid.skeletalDragonVehIdx >= 0 && m_pyramid.skeletalDragonVehIdx < static_cast<int>(m_vehicles.size())) {
+            Vehicle& sd = m_vehicles[static_cast<size_t>(m_pyramid.skeletalDragonVehIdx)];
+            sd.pos = dp.doorPos + Vec3{26.0f, 16.0f, 4.0f};
+            sd.prevPos = sd.pos;
+            sd.yaw = HALF_PI;
+            sd.prevYaw = HALF_PI;
+            sd.dragonMoveMode = 2;
+            sd.dragonModeBlend = 2.0f;
+            sd.prevDragonModeBlend = 2.0f;
+            sd.dragonAnimAmp = 0.85f;
+            sd.prevDragonAnimAmp = 0.85f;
+            sd.fireBreathTimer = 1.4f;
+            sd.playerControlled = true;
+            m_activeVehicleIdx = m_pyramid.skeletalDragonVehIdx;
+            const Mat4 dRot = Mat4::rotateY(sd.yaw);
+            const Vec3 jawP = sd.pos + dRot.transformPoint(Vec3{-0.18f, 5.66f, 3.28f} * sd.visualScale);
+            const Vec3 rayDir = normalize(Vec3{1.0f, -0.18f, 0.08f});
+            const Vec3 rayEnd = jawP + rayDir * 95.0f;
+            m_laserBeams.push_back(LaserBeamFx{jawP, rayEnd, 2.5f, 2.5f, 0.82f, {0.16f, 1.00f, 0.24f}});
+            m_laserBeams.push_back(LaserBeamFx{jawP, rayEnd, 2.5f, 2.5f, 0.32f, {0.82f, 1.00f, 0.76f}});
+            // Two glowing Skull Bombs launched right alongside the Green Death Ray!
+            for (int sb = 0; sb < 2; ++sb) {
+                Projectile skb{};
+                skb.pos = jawP + rayDir * (8.5f + float(sb) * 9.5f) + Vec3{0.0f, 1.6f - float(sb) * 1.4f, float(sb == 0 ? 2.4f : -2.6f)};
+                skb.prevPos = skb.pos - rayDir * 0.5f;
+                skb.vel = rayDir * 45.0f;
+                skb.life = 4.0f;
+                skb.kind = 10;
+                skb.yaw = HALF_PI;
+                skb.fromPlayer = true;
+                m_projectiles.push_back(skb);
+            }
+            const Vec3 camP = sd.pos + Vec3{19.0f, 5.5f, 18.0f};
+            const Vec3 toS  = normalize((sd.pos + Vec3{6.0f, 2.6f, 0.0f}) - camP);
+            setValidationCamera(camP, yawFromDirXZ(toS.x, toS.z), std::asin(clampf(toS.y, -0.8f, 0.8f)));
+        }
     }
 }
 
@@ -17503,39 +17686,20 @@ void GameWorld::updateDesertPyramidAndMummy(float dt, const InputState& input) {
         }
     }
 
-    // 3. Inside the Unlocked Haunted Pyramid: Ancient Flamethrower Altar Pickup!
-    if (m_pyramid.doorUnlocked && !m_pyramid.flamethrowerTaken) {
-        const float dFt = distance(m_playerPos, dp.flamethrowerPos);
-        if (distanceXZ(dp.flamethrowerPos, m_camera.position) < 90.0f && rand01() < dt * 9.0f) {
-            spawnParticle(dp.flamethrowerPos + Vec3{randRange(-0.45f, 0.45f), randRange(-0.15f, 0.45f), randRange(-0.45f, 0.45f)},
-                          {randRange(-0.4f, 0.4f), randRange(1.0f, 2.8f), randRange(-0.4f, 0.4f)},
-                          {13.0f, 6.2f, 1.2f, 0.96f}, randRange(0.14f, 0.30f), randRange(0.45f, 0.90f), 1.0f);
-        }
-        if (dFt < 5.5f) {
-            g_aux.pyramidPrompt = "PRESS [E] TO TAKE THE ANCIENT PYRAMID FLAMETHROWER";
-            if (dFt < 2.8f || input.wasPressed('E')) {
-                m_pyramid.flamethrowerTaken = true;
-                m_hasFlamethrower = true;
-                m_weapon = WeaponType::Flamethrower;
-                m_magAmmo[5] = kWeapons[5].magSize;
-                m_reserveAmmo[5] = std::max(m_reserveAmmo[5], 450);
-                m_reloadTimer = 0.0f;
-                if (m_audio) m_audio->playCasinoWin(dp.flamethrowerPos);
-                for (int k = 0; k < 26; ++k) {
-                    spawnParticle(dp.flamethrowerPos, {randRange(-5.0f, 5.0f), randRange(2.0f, 7.5f), randRange(-5.0f, 5.0f)},
-                                  {13.5f, 6.5f, 1.2f, 1.0f}, randRange(0.20f, 0.48f), randRange(0.45f, 0.95f), 1.0f);
-                }
-                m_hud.statusBanner = "ACQUIRED ANCIENT FLAMETHROWER!!  [6] EQUIP  |  HOLD [LMB] TO UNLEASH FIRE!";
-                m_bannerTimer = 6.0f;
-            }
+    // 3. Inside the Unlocked Haunted Pyramid: Ridable Skeletal Dragon Sanctum Aura (replaces Flamethrower)!
+    if (m_pyramid.doorUnlocked && !m_pyramid.skeletalDragonMounted) {
+        if (distanceXZ(dp.interiorCenter, m_camera.position) < 95.0f && rand01() < dt * 10.0f) {
+            spawnParticle(dp.interiorCenter + Vec3{randRange(-2.5f, 2.5f), randRange(0.4f, 4.5f), randRange(-2.5f, 2.5f)},
+                          {randRange(-0.6f, 0.6f), randRange(1.0f, 3.0f), randRange(-0.6f, 0.6f)},
+                          {2.2f, 14.5f, 4.2f, 0.96f}, randRange(0.22f, 0.48f), randRange(0.55f, 1.10f), 1.0f);
         }
     }
 
-    // 4. Update On-Screen Compass HUD (Points to Closest Uncollected Gem -> Pyramid Door once 4/4 -> Flamethrower once open!)
+    // 4. Update On-Screen Compass HUD (Points to Closest Uncollected Gem -> Pyramid Door once 4/4 -> Skeletal Dragon once open!)
     m_hud.hasFlamethrower    = m_hasFlamethrower;
     m_hud.pyramidQuestActive = m_pyramid.questActive;
     m_hud.pyramidGemsFound   = gemsFound;
-    if (m_pyramid.questActive && (!m_pyramid.doorUnlocked || !m_pyramid.flamethrowerTaken)) {
+    if (m_pyramid.questActive && (!m_pyramid.doorUnlocked || !m_pyramid.skeletalDragonMounted)) {
         Vec3 targetPos{};
         Vec4 targetCol{1.0f, 0.82f, 0.22f, 1.0f};
         std::string targetName;
@@ -17548,9 +17712,9 @@ void GameWorld::updateDesertPyramidAndMummy(float dt, const InputState& input) {
             targetCol  = {1.00f, 0.86f, 0.24f, 1.0f};
             targetName = "ALL 4 GEMS FOUND! RETURN TO PYRAMID DOOR [E]";
         } else {
-            targetPos  = dp.flamethrowerPos;
-            targetCol  = {1.00f, 0.54f, 0.14f, 1.0f};
-            targetName = "PYRAMID UNLOCKED! CLAIM FLAMETHROWER INSIDE";
+            targetPos  = dp.interiorCenter;
+            targetCol  = {0.18f, 1.00f, 0.36f, 1.0f};
+            targetName = "PYRAMID UNLOCKED! MOUNT SKELETAL DRAGON INSIDE [F]";
         }
         const Vec2 toTgt{targetPos.x - m_playerPos.x, targetPos.z - m_playerPos.z};
         const float distM = toTgt.length();
@@ -19869,7 +20033,10 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                                            !glbInfo.hasIntegratedWheels &&
                                            v.bodyMesh != MeshID::SemiBoxTruckBody &&
                                            v.bodyMesh != MeshID::PatrolBoatHull);
-                if (v.isMagmaDragon) {
+                if (v.isSkeletalDragon) {
+                    body.albedoTint = {0.92f, 0.90f, 0.78f, 3.0f}; // Triggers bleached bone-ivory + glowing emerald-green soul-fire shader!
+                    body.pbrParams = {0.58f, 0.06f, (v.fireBreathTimer > 0.0f) ? 1.50f : 0.72f, static_cast<float>(16 + glbInfo.albedoTextureLayer)};
+                } else if (v.isMagmaDragon) {
                     body.albedoTint = {1.00f, 0.38f, 0.08f, 1.0f}; // Triggers obsidian + molten magma vein shader mode!
                     body.pbrParams = {0.36f, 0.18f, (v.fireBreathTimer > 0.0f) ? 1.45f : 0.65f, static_cast<float>(16 + glbInfo.albedoTextureLayer)};
                 } else {
@@ -19937,16 +20104,20 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                     mem.mesh = memMesh;
                     mem.model = body.model;
                     mem.prevModel = body.prevModel;
-                    // Tint subtly encodes Fire Dragon (warm amber), Water Dragon (cyan), OR Magma Dragon (molten lava glow w=1.0)!
-                    mem.albedoTint = v.isMagmaDragon
-                        ? Vec4{1.28f, 0.44f, 0.10f, 1.0f}
-                        : (v.isWaterDragon
-                            ? Vec4{0.86f, 0.98f, 1.08f, 0.0f}
-                            : Vec4{1.06f, 0.92f, 0.80f, 0.0f});
+                    // Tint encodes Skeletal Dragon (w=2.0 spectral bone-green), Magma Dragon (w=1.0 lava), Water (cyan) or Fire (amber)!
+                    mem.albedoTint = v.isSkeletalDragon
+                        ? Vec4{0.34f, 1.00f, 0.44f, 2.0f}
+                        : (v.isMagmaDragon
+                            ? Vec4{1.28f, 0.44f, 0.10f, 1.0f}
+                            : (v.isWaterDragon
+                                ? Vec4{0.86f, 0.98f, 1.08f, 0.0f}
+                                : Vec4{1.06f, 0.92f, 0.80f, 0.0f}));
                     mem.pbrParams = {
                         v.isWaterDragon ? 0.38f : 0.48f,
                         0.04f,
-                        v.isMagmaDragon ? ((v.fireBreathTimer > 0.0f) ? 1.45f : 0.78f) : ((v.fireBreathTimer > 0.0f) ? 0.45f : 0.0f),
+                        (v.isSkeletalDragon || v.isMagmaDragon)
+                            ? ((v.fireBreathTimer > 0.0f) ? 1.50f : 0.82f)
+                            : ((v.fireBreathTimer > 0.0f) ? 0.45f : 0.0f),
                         static_cast<float>(16 + memGlb.albedoTextureLayer)
                     };
                     mem.animParams = body.animParams;
@@ -20082,12 +20253,14 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         }
 
         if (!v.wrecked && !v.playerControlled) {
+            if (v.isSkeletalDragon && !m_pyramid.doorUnlocked) continue;
             float maxBlipD = (v.isTank || v.isJet || v.isHeli || v.isAmbulance || v.isDragon || v.isKaiju) ? 2600.0f : 260.0f;
             if (distanceXZ(v.pos, m_playerPos) < maxBlipD) {
                 uint32_t kind = 0;
-                if (v.isKaiju)          kind = 57u;
+                if (v.isKaiju)            kind = 57u;
+                else if (v.isSkeletalDragon) kind = 59u;
                 else if (v.isMagmaDragon) kind = 58u;
-                else if (v.isDragon)    kind = 29u;
+                else if (v.isDragon)      kind = 29u;
                 else if (v.isAmbulance) kind = 20u;
                 else if (v.isHeli)     kind = v.isPolice ? 16u : 10u;
                 else if (v.isJet)      kind = 9u;
@@ -20099,28 +20272,33 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         }
     }
 
-    // ---- 3b. Active Flying Rockets, 120mm Tank Shells, Jet AGM Missiles, Helicopter Bombs & Dragon Fireballs ----
+    // ---- 3b. Active Flying Rockets, 120mm Tank Shells, Jet AGM Missiles, Helicopter Bombs, Dragon Fireballs & Skeletal Skull Bombs ----
     for (const auto& proj : m_projectiles) {
         if (proj.kind < 1) continue;
         const bool isBomb      = (proj.kind == 4);
         const bool isFireball  = (proj.kind == 5);
         const bool isLightning = (proj.kind == 6);
-        float mScale = isLightning ? 1.25f : (isFireball ? 1.45f : (isBomb ? 1.25f : ((proj.kind == 2) ? 0.65f : ((proj.kind == 3) ? 1.15f : 0.85f))));
+        const bool isSkullBomb = (proj.kind == 10);
+        float mScale = isSkullBomb ? 1.65f : (isLightning ? 1.25f : (isFireball ? 1.45f : (isBomb ? 1.25f : ((proj.kind == 2) ? 0.65f : ((proj.kind == 3) ? 1.15f : 0.85f)))));
         RenderInstance mi{};
-        mi.mesh = (isFireball || isLightning) ? MeshID::Fireball : (isBomb ? MeshID::Bomb : MeshID::Missile);
+        mi.mesh = isSkullBomb ? MeshID::SkullBomb : ((isFireball || isLightning) ? MeshID::Fireball : (isBomb ? MeshID::Bomb : MeshID::Missile));
         mi.model = Mat4::trs(proj.pos, proj.yaw, proj.pitch, 0.0f, {mScale, mScale, mScale});
         mi.prevModel = Mat4::trs(proj.prevPos, proj.yaw, proj.pitch, 0.0f, {mScale, mScale, mScale});
-        mi.albedoTint = isLightning
-            ? Vec4{0.34f, 0.94f, 1.00f, -1.0f}
-            : (isFireball ? Vec4{1.00f, 0.62f, 0.14f, -1.0f} : (isBomb ? Vec4{0.92f, 0.94f, 0.88f, -1.0f} : Vec4{0.96f, 0.96f, 0.98f, -1.0f}));
-        mi.pbrParams = (isFireball || isLightning)
-            ? Vec4{0.10f, 0.0f, isLightning ? 8.5f : 6.2f, static_cast<float>(MaterialType::EmissiveNeon)}
-            : (isBomb
-                ? Vec4{0.42f, 0.58f, 0.0f, static_cast<float>(MaterialType::WoodMetal)}
-                : Vec4{0.26f, 0.55f, 0.85f, static_cast<float>(MaterialType::WoodMetal)});
+        mi.albedoTint = isSkullBomb
+            ? Vec4{0.92f, 1.00f, 0.86f, -1.0f}
+            : (isLightning
+                ? Vec4{0.34f, 0.94f, 1.00f, -1.0f}
+                : (isFireball ? Vec4{1.00f, 0.62f, 0.14f, -1.0f} : (isBomb ? Vec4{0.92f, 0.94f, 0.88f, -1.0f} : Vec4{0.96f, 0.96f, 0.98f, -1.0f})));
+        mi.pbrParams = isSkullBomb
+            ? Vec4{0.34f, 0.10f, 3.8f, static_cast<float>(MaterialType::EmissiveNeon)}
+            : ((isFireball || isLightning)
+                ? Vec4{0.10f, 0.0f, isLightning ? 8.5f : 6.2f, static_cast<float>(MaterialType::EmissiveNeon)}
+                : (isBomb
+                    ? Vec4{0.42f, 0.58f, 0.0f, static_cast<float>(MaterialType::WoodMetal)}
+                    : Vec4{0.26f, 0.55f, 0.85f, static_cast<float>(MaterialType::WoodMetal)}));
         mi.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
         mi.prevAnimParams = mi.animParams;
-        mi.castShadow = isBomb;
+        mi.castShadow = isBomb || isSkullBomb;
         m_dynamicInstances.push_back(mi);
     }
 
@@ -20149,7 +20327,7 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         bi.mesh = MeshID::CoasterPillar;
         bi.model = bm;
         bi.prevModel = bm;
-        bi.albedoTint = {0.22f, 0.96f, 1.00f, -1.0f};
+        bi.albedoTint = {lb.color.x, lb.color.y, lb.color.z, -1.0f};
         bi.pbrParams = {0.08f, 0.0f, 14.0f * fade, static_cast<float>(MaterialType::EmissiveNeon)};
         bi.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
         bi.prevAnimParams = bi.animParams;
@@ -20524,19 +20702,6 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
             gem.pbrParams  = {0.12f, 0.20f, 6.4f, static_cast<float>(MaterialType::EmissiveNeon)};
             gem.castShadow = false;
             m_dynamicInstances.push_back(gem);
-        }
-
-        if (!m_pyramid.flamethrowerTaken && distanceSqXZ(dp.flamethrowerPos, m_camera.position) < 160.0f * 160.0f) {
-            const float fh     = 0.14f * std::sin(m_pyramid.flamethrowerSpin * 1.6f);
-            const float prevFh = 0.14f * std::sin(m_pyramid.prevFlamethrowerSpin * 1.6f);
-            RenderInstance ft{};
-            ft.mesh = MeshID::WeaponFlamethrower;
-            ft.model     = Mat4::trs(dp.flamethrowerPos + Vec3{0.0f, fh, 0.0f},     m_pyramid.flamethrowerSpin,     -0.12f, 0.0f, {1.65f, 1.65f, 1.65f});
-            ft.prevModel = Mat4::trs(dp.flamethrowerPos + Vec3{0.0f, prevFh, 0.0f}, m_pyramid.prevFlamethrowerSpin, -0.12f, 0.0f, {1.65f, 1.65f, 1.65f});
-            ft.albedoTint = {1.00f, 0.96f, 0.90f, -1.0f};
-            ft.pbrParams  = {0.30f, 0.55f, 1.45f, static_cast<float>(MaterialType::WoodMetal)};
-            ft.castShadow = false;
-            m_dynamicInstances.push_back(ft);
         }
     }
 
@@ -22042,9 +22207,10 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
     m_hud.inTank = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isTank);
     m_hud.inJet         = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isJet);
     m_hud.inHeli        = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isHeli);
-    m_hud.inDragon      = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isDragon);
-    m_hud.inMagmaDragon = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isMagmaDragon);
-    m_hud.inKaiju       = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isKaiju);
+    m_hud.inDragon         = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isDragon);
+    m_hud.inMagmaDragon    = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isMagmaDragon);
+    m_hud.inSkeletalDragon = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isSkeletalDragon);
+    m_hud.inKaiju          = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isKaiju);
     m_hud.debugFlyMode  = m_debugFlyMode;
     m_hud.debugFlySpeed = m_debugFlySpeed;
     m_hud.speedKmh = (m_activeVehicleIdx >= 0)

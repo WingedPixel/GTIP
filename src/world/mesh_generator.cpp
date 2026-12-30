@@ -9350,6 +9350,44 @@ MeshData buildWeaponPlasmaRifle() {
     return std::move(mb.data);
 }
 
+// Exploding Cursed Necromantic Skull Bomb (Bleached Bone Cranium, Jaw/Teeth & Blazing Green Eye Sockets!)
+MeshData buildSkullBomb() {
+    MeshBuilder mb;
+    auto box = [&](Vec3 c, Vec3 sz, Vec3 col) {
+        Vec3 hs = sz * 0.5f;
+        mb.addBox(c - hs, c + hs, col);
+    };
+    const Vec3 boneHi{0.94f, 0.91f, 0.80f};
+    const Vec3 boneMid{0.82f, 0.78f, 0.66f};
+    const Vec3 boneDark{0.14f, 0.16f, 0.12f};
+    const Vec3 neonGreen{0.20f, 1.00f, 0.34f};
+
+    // Sculpted Cranium Dome
+    mb.addEllipsoid({0.0f, 0.14f, -0.04f}, {0.54f, 0.56f, 0.58f}, 10, 12, boneHi, 0.04f, 991u);
+    // Cheekbones & Brow Ridge
+    box({ 0.00f,  0.22f,  0.40f}, {0.72f, 0.18f, 0.24f}, boneHi);
+    box({-0.32f, -0.02f,  0.34f}, {0.24f, 0.24f, 0.28f}, boneMid);
+    box({ 0.32f, -0.02f,  0.34f}, {0.24f, 0.24f, 0.28f}, boneMid);
+    // Sunken Dark Eye Sockets with Blazing Neon-Green Soul Orbs!
+    box({-0.20f,  0.06f,  0.44f}, {0.22f, 0.20f, 0.16f}, boneDark);
+    box({ 0.20f,  0.06f,  0.44f}, {0.22f, 0.20f, 0.16f}, boneDark);
+    mb.addEllipsoid({-0.20f, 0.06f, 0.50f}, {0.085f, 0.085f, 0.085f}, 6, 8, neonGreen, 0.0f, 992u);
+    mb.addEllipsoid({ 0.20f, 0.06f, 0.50f}, {0.085f, 0.085f, 0.085f}, 6, 8, neonGreen, 0.0f, 993u);
+    // Hollow Nasal Cavity
+    box({0.00f, -0.08f, 0.49f}, {0.12f, 0.16f, 0.12f}, boneDark);
+    // Protruding Upper Jaw, Lower Mandible & Grinning Teeth
+    box({0.00f, -0.22f, 0.34f}, {0.50f, 0.18f, 0.36f}, boneMid);
+    box({0.00f, -0.44f, 0.30f}, {0.42f, 0.14f, 0.34f}, boneMid);
+    for (int t = -2; t <= 2; ++t) {
+        box({float(t) * 0.085f, -0.32f, 0.51f}, {0.055f, 0.14f, 0.08f}, boneHi);
+    }
+    // Glowing Green Necromantic Crown Flame Crest atop Skull
+    mb.addCylinder({0.0f, 0.58f, -0.02f}, {0.0f, 1.04f, -0.02f}, 0.22f, 0.01f, 8, neonGreen);
+    mb.addCylinder({-0.22f, 0.52f, 0.04f}, {-0.26f, 0.84f, 0.04f}, 0.14f, 0.01f, 6, neonGreen);
+    mb.addCylinder({ 0.22f, 0.52f, 0.04f}, { 0.26f, 0.84f, 0.04f}, 0.14f, 0.01f, 6, neonGreen);
+    return std::move(mb.data);
+}
+
 std::vector<MeshData> MeshGenerator::generateAllMeshes() {
     std::vector<MeshData> meshes(static_cast<size_t>(MeshID::Count));
 
@@ -9517,6 +9555,7 @@ std::vector<MeshData> MeshGenerator::generateAllMeshes() {
     meshes[size_t(MeshID::UfoSaucer)]            = buildUfoSaucer();
     meshes[size_t(MeshID::GrayAlien)]            = buildGrayAlien();
     meshes[size_t(MeshID::WeaponPlasmaRifle)]    = buildWeaponPlasmaRifle();
+    meshes[size_t(MeshID::SkullBomb)]            = buildSkullBomb();
     meshes[size_t(MeshID::WaterGrid)]            = buildWaterGrid();
     meshes[size_t(MeshID::TerrainPatch)]      = buildTerrainPatch();
     meshes[size_t(MeshID::DecalCube)]         = buildDecalCube();

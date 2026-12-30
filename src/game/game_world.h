@@ -38,6 +38,7 @@ struct Vehicle {
     bool isDragon = false;
     bool isWaterDragon = false;
     bool isMagmaDragon = false;
+    bool isSkeletalDragon = false;
     bool isKaiju = false;
     float visualScale = 1.0f;
     bool sirenOn = false;
@@ -448,6 +449,7 @@ struct LaserBeamFx {
     float timer = 0.0f;
     float maxTimer = 0.13f;
     float radius = 0.06f; // Support both handheld laser (0.06m) and colossal Kaiju Atomic Plasma Breath (2.4m+)!
+    Vec3  color{0.22f, 0.96f, 1.00f}; // Cyan default, or blazing neon-green for Skeletal Dragon Death Rays!
 };
 
 struct KaijuState {
@@ -736,6 +738,8 @@ struct DesertPyramidState {
     float doorOpenProgress = 0.0f;
     float prevDoorOpenProgress = 0.0f;
     bool  flamethrowerTaken = false;
+    bool  skeletalDragonMounted = false;
+    int   skeletalDragonVehIdx = -1;
     float flamethrowerSpin = 0.0f;
     float prevFlamethrowerSpin = 0.0f;
     MummyBossState mummy{};

@@ -183,6 +183,7 @@ enum class MeshID : uint32_t {
     UfoSaucer,
     GrayAlien,
     WeaponPlasmaRifle,
+    SkullBomb,
     WaterGrid,
     TerrainPatch,
     DecalCube,
@@ -434,6 +435,7 @@ struct HUDState {
     bool inHeli = false;
     bool inDragon = false;
     bool inMagmaDragon = false;
+    bool inSkeletalDragon = false;
     bool inKaiju = false;
     bool debugFlyMode = false;
     float debugFlySpeed = 36.0f;

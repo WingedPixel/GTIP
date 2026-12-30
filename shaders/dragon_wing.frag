@@ -196,10 +196,17 @@ void main() {
     vec3 specCol = sunRad * spec * NdotL + giIrr * fresnel * (isWaterDragon ? 0.18 : 0.08);
 
     // Strictly ZERO self-glow at rest (only gentle scatter pulse while actively breathing fire/lightning,
-    // OR molten volcanic magma veins for the Boss-Reward Magma Dragon where vAlbedoTint.a > 0.5!)
+    // molten volcanic magma veins for Magma Dragon vAlbedoTint.a in (0.5, 1.5),
+    // OR spectral bone-ribbed emerald death-fire for Skeletal Dragon vAlbedoTint.a > 1.5!)
     float breathPulse = max(vPbrParams.z, 0.0);
     vec3 breathScatter = sssAlbedo * breathPulse * 0.25;
-    if (vAlbedoTint.a > 0.5) {
+    if (vAlbedoTint.a > 1.5) {
+        // Skeletal Pyramid Dragon: bleached bone wing spars & eerie glowing neon-green spectral webbing!
+        float boneRib = smoothstep(0.32, 0.72, 1.0 - ao) + smoothstep(0.24, 0.48, luma) * 0.45;
+        vec3 spectralGreen = mix(vec3(0.06, 0.62, 0.16), vec3(0.26, 2.25, 0.44), clamp(thinness, 0.0, 1.0));
+        vec3 boneSpars     = vec3(0.86, 0.84, 0.72);
+        breathScatter += mix(spectralGreen * (0.68 + 0.55 * breathPulse), boneSpars * 0.42, clamp(boneRib, 0.0, 0.85));
+    } else if (vAlbedoTint.a > 0.5) {
         float vein = clamp(smoothstep(0.10, 0.34, luma) * 0.85 + (1.0 - ao) * 0.65, 0.0, 1.0);
         vec3 magmaGlow = mix(vec3(1.15, 0.18, 0.02), vec3(2.40, 0.85, 0.12), vein) * (0.42 + 0.58 * vein);
         breathScatter += magmaGlow * (0.85 + 0.55 * breathPulse);
