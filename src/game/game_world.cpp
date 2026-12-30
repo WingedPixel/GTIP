@@ -3948,7 +3948,10 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
             } else if (sp == AnimalSpecies::Elephant) {
                 m_hud.interactPrompt = "RIDING GIANT ELEPHANT  |  [SHIFT] STAMPEDE  |  [SPACE] STOMP  |  [V] POV  |  [F] DISMOUNT";
             } else if (sp == AnimalSpecies::Tiger) {
-                m_hud.interactPrompt = "RIDING BENGAL TIGER  |  [SHIFT] PREDATOR SPRINT  |  [SPACE] POUNCE LEAP  |  [V] POV  |  [F] DISMOUNT";
+                const bool isPinkKing = m_animals[static_cast<size_t>(m_activeAnimalIdx)].isRoyalPinkKing;
+                m_hud.interactPrompt = isPinkKing
+                    ? "RIDING GIANT PINK KING TIGER  |  [SHIFT] ROYAL SPRINT  |  [SPACE] MEGA POUNCE  |  [V] POV  |  [F] DISMOUNT"
+                    : "RIDING BENGAL TIGER  |  [SHIFT] PREDATOR SPRINT  |  [SPACE] POUNCE LEAP  |  [V] POV  |  [F] DISMOUNT";
             } else if (sp == AnimalSpecies::Sloth) {
                 const bool climbing = (m_animals[static_cast<size_t>(m_activeAnimalIdx)].climbState > 0);
                 m_hud.interactPrompt = climbing
@@ -4029,7 +4032,8 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
                 float aDist = 0.0f;
                 const int nearAnimal = findNearestRideableAnimal(aDist);
                 if (nearAnimal >= 0) {
-                    const AnimalSpecies sp = m_animals[static_cast<size_t>(nearAnimal)].species;
+                    const Animal& na = m_animals[static_cast<size_t>(nearAnimal)];
+                    const AnimalSpecies sp = na.species;
                     if (sp == AnimalSpecies::DinoTRex) {
                         m_hud.interactPrompt = "Press [F] to Ride Tyrannosaurus Rex (Apex Predator)";
                     } else if (sp == AnimalSpecies::DinoTriceratops) {
@@ -4038,6 +4042,8 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
                         m_hud.interactPrompt = "Press [F] to Ride Brachiosaurus (Towering Sauropod)";
                     } else if (sp == AnimalSpecies::Elephant) {
                         m_hud.interactPrompt = "Press [F] to Ride Giant Elephant (Stampede)";
+                    } else if (na.isRoyalPinkKing) {
+                        m_hud.interactPrompt = "Press [F] to Ride Tame Giant Pink King Tiger (Super-Sprint + Royal Leap + Swims!)";
                     } else if (sp == AnimalSpecies::Tiger) {
                         m_hud.interactPrompt = "Press [F] to Ride Bengal Tiger (Forest Predator)";
                     } else if (sp == AnimalSpecies::Sloth) {
@@ -7704,6 +7710,28 @@ void GameWorld::updateAnimals(float dt) {
             case AnimalSpecies::DinoTriceratops:   baseSpeed = 1.85f; break;
             case AnimalSpecies::DinoBrachiosaurus: baseSpeed = 1.45f; break;
             case AnimalSpecies::Tiger:             baseSpeed = 3.35f; break;
+        }
+
+        // Tame Giant Pink King Tiger waits loyally where you tamed/dismounted it!
+        if (a.isRoyalPinkKing) {
+            a.prevPos = a.pos;
+            a.prevYaw = a.yaw;
+            a.prevWalkPhase = a.walkPhase;
+            a.prevStrideAmp = a.strideAmp;
+            a.prevGrazePitch = a.grazePitch;
+            a.strideAmp = lerpf(a.strideAmp, 0.08f, clampf(dt * 4.0f, 0.0f, 1.0f));
+            a.walkPhase = std::fmod(a.walkPhase + dt * 1.4f, TWO_PI * 100.0f);
+            if (distanceXZ(a.pos, m_playerPos) < 22.0f) {
+                const float lookYaw = yawFromDirXZ(m_playerPos.x - a.pos.x, m_playerPos.z - a.pos.z);
+                a.yaw = approachAngle(a.yaw, lookYaw, dt * 2.2f);
+            }
+            if (distanceSqXZ(a.pos, m_camera.position) < 140.0f * 140.0f && rand01() < dt * 2.5f) {
+                spawnParticle(a.pos + Vec3{randRange(-1.8f, 1.8f), randRange(1.2f, 4.2f), randRange(-1.8f, 1.8f)},
+                              {randRange(-0.4f, 0.4f), randRange(0.9f, 2.2f), randRange(-0.4f, 0.4f)},
+                              (rand01() < 0.55f) ? Vec4{10.5f, 3.2f, 7.6f, 0.94f} : Vec4{10.8f, 8.8f, 2.2f, 0.94f},
+                              randRange(0.20f, 0.42f), 0.75f, 1.0f);
+            }
+            continue;
         }
 
         // ---- Dedicated Sloth Tree & Building Wall Climbing AI! ----
@@ -14262,12 +14290,12 @@ static bool isDinosaurSpecies(AnimalSpecies sp) {
 
 int GameWorld::findNearestRideableAnimal(float& outDist) const {
     int bestIdx = -1;
-    float bestD = 7.8f;
+    float bestD = 9.5f;
     for (int i = 0; i < static_cast<int>(m_animals.size()); ++i) {
         const Animal& a = m_animals[static_cast<size_t>(i)];
         if (!isRideableAnimalSpecies(a.species)) continue;
-        const float maxR = isDinosaurSpecies(a.species) ? 7.6f : (a.species == AnimalSpecies::Sloth ? 6.2f : 5.6f);
-        const float maxDY = (a.species == AnimalSpecies::Sloth) ? 7.5f : 6.0f;
+        const float maxR = a.isRoyalPinkKing ? 9.2f : (isDinosaurSpecies(a.species) ? 7.6f : (a.species == AnimalSpecies::Sloth ? 6.2f : 5.6f));
+        const float maxDY = a.isRoyalPinkKing ? 8.0f : ((a.species == AnimalSpecies::Sloth) ? 7.5f : 6.0f);
         const float d = distanceXZ(a.pos, m_playerPos);
         if (d < maxR && d < bestD && std::abs(a.pos.y - m_playerPos.y) < maxDY) {
             bestD = d;
@@ -14313,10 +14341,11 @@ bool GameWorld::tryMountOrDismountAnimal() {
             m_bannerTimer = 2.0f;
             return true;
         }
-        const float sideDist = (a.species == AnimalSpecies::DinoBrachiosaurus) ? 3.8f
+        const float sideDist = a.isRoyalPinkKing ? 3.4f
+                             : ((a.species == AnimalSpecies::DinoBrachiosaurus) ? 3.8f
                              : (isDinosaurSpecies(a.species) ? 3.2f
                              : (a.species == AnimalSpecies::Elephant ? 2.6f
-                             : (a.species == AnimalSpecies::Sloth ? 1.5f : 2.1f)));
+                             : (a.species == AnimalSpecies::Sloth ? 1.5f : 2.1f))));
         Vec3 side = leftFromYaw(a.yaw) * sideDist;
         Vec2 exXZ{a.pos.x + side.x, a.pos.z + side.z};
         if (m_city) {
@@ -14339,6 +14368,7 @@ bool GameWorld::tryMountOrDismountAnimal() {
         else if (a.species == AnimalSpecies::DinoTriceratops)   m_hud.statusBanner = "DISMOUNTED TRICERATOPS";
         else if (a.species == AnimalSpecies::DinoBrachiosaurus) m_hud.statusBanner = "DISMOUNTED BRACHIOSAURUS";
         else if (a.species == AnimalSpecies::Elephant)          m_hud.statusBanner = "DISMOUNTED GIANT ELEPHANT";
+        else if (a.isRoyalPinkKing)                             m_hud.statusBanner = "DISMOUNTED TAME GIANT PINK KING TIGER";
         else if (a.species == AnimalSpecies::Tiger)             m_hud.statusBanner = "DISMOUNTED ROYAL BENGAL TIGER";
         else if (a.species == AnimalSpecies::Sloth)             m_hud.statusBanner = "DISMOUNTED CLIMBING SLOTH";
         else                                                    m_hud.statusBanner = "DISMOUNTED TOWERING GIRAFFE";
@@ -14365,6 +14395,7 @@ bool GameWorld::tryMountOrDismountAnimal() {
     } else {
         float seatY = 2.5f, seatFwd = 0.2f;
         getSeatOffsets(a.species, a.scale, seatY, seatFwd);
+        if (a.isRoyalPinkKing) { seatY = 1.40f * a.scale; seatFwd = -0.15f * a.scale; }
         m_playerPos = a.pos + Vec3{0.0f, seatY, 0.0f} + forwardFromYaw(a.yaw) * seatFwd;
     }
     m_playerPrevPos = m_playerPos;
@@ -14380,6 +14411,8 @@ bool GameWorld::tryMountOrDismountAnimal() {
         m_hud.statusBanner = "MOUNTED BRACHIOSAURUS!  [WASD] MOVE  [SHIFT] TITAN STRIDE  [SPACE] QUAKE STOMP  [F] DISMOUNT";
     } else if (a.species == AnimalSpecies::Elephant) {
         m_hud.statusBanner = "MOUNTED GIANT ELEPHANT!  [WASD] MOVE  [SHIFT] STAMPEDE  [SPACE] STOMP  [F] DISMOUNT";
+    } else if (a.isRoyalPinkKing) {
+        m_hud.statusBanner = "MOUNTED TAME GIANT PINK KING TIGER!!  [WASD] RUN/SWIM  [SHIFT] ROYAL SPRINT  [SPACE] MEGA POUNCE  [F] DISMOUNT";
     } else if (a.species == AnimalSpecies::Tiger) {
         m_hud.statusBanner = "MOUNTED ROYAL BENGAL TIGER!  [WASD] PROWL  [SHIFT] PREDATOR SPRINT  [SPACE] POUNCE LEAP  [F] DISMOUNT";
     } else if (a.species == AnimalSpecies::Sloth) {
@@ -14630,8 +14663,9 @@ void GameWorld::updateMountedAnimal(float dt, const InputState& input) {
     const bool isTrike  = (a.species == AnimalSpecies::DinoTriceratops);
     const bool isBrach  = (a.species == AnimalSpecies::DinoBrachiosaurus);
     const bool isTiger  = (a.species == AnimalSpecies::Tiger);
+    const bool isPinkKing = a.isRoyalPinkKing;
     const bool isDino   = isDinosaurSpecies(a.species);
-    const bool isHeavy  = (a.species == AnimalSpecies::Elephant || isDino);
+    const bool isHeavy  = (a.species == AnimalSpecies::Elephant || isDino || isPinkKing);
 
     m_prevAnimalJumpOffset = m_animalJumpOffset;
     if (m_animalStompCooldown > 0.0f) m_animalStompCooldown = std::max(0.0f, m_animalStompCooldown - dt);
@@ -14658,9 +14692,10 @@ void GameWorld::updateMountedAnimal(float dt, const InputState& input) {
     const float maxSpd = isTRex  ? (sprinting ? 24.5f : 14.5f)
                        : (isTrike ? (sprinting ? 22.0f : 12.8f)
                        : (isBrach ? (sprinting ? 18.5f : 11.0f)
+                       : (isPinkKing ? (sprinting ? 29.5f : 18.5f)
                        : (isTiger ? (sprinting ? 26.5f : 15.8f)
                        : (a.species == AnimalSpecies::Elephant ? (sprinting ? 17.5f : 11.2f)
-                                                               : (sprinting ? 21.5f : 14.2f)))));
+                                                               : (sprinting ? 21.5f : 14.2f))))));
     const float targetSpd = throttle * maxSpd;
     const float accelRate = (std::abs(targetSpd) > std::abs(a.speed)) ? (isHeavy ? 15.0f : 18.0f) : 22.0f;
     a.speed = lerpf(a.speed, targetSpd, clampf(dt * accelRate * 0.25f, 0.0f, 1.0f));
@@ -14676,8 +14711,8 @@ void GameWorld::updateMountedAnimal(float dt, const InputState& input) {
     }
 
     if (m_city) {
-        const float colR = isBrach ? 2.15f : (isDino ? 1.65f : (a.species == AnimalSpecies::Elephant ? 1.35f : 0.92f));
-        const float colH = isBrach ? 8.2f  : (isTRex ? 4.2f : (isTrike ? 3.0f : (a.species == AnimalSpecies::Elephant ? 3.2f : 4.2f)));
+        const float colR = isBrach ? 2.15f : (isPinkKing ? 1.85f : (isDino ? 1.65f : (a.species == AnimalSpecies::Elephant ? 1.35f : 0.92f)));
+        const float colH = isBrach ? 8.2f  : (isPinkKing ? 4.4f  : (isTRex ? 4.2f : (isTrike ? 3.0f : (a.species == AnimalSpecies::Elephant ? 3.2f : 4.2f))));
         m_city->resolveCircleCollision(nextXZ, colR, a.pos.y, colH);
         if (!m_city->isWater(nextXZ.x, nextXZ.y)) {
             a.pos.x = nextXZ.x;
@@ -14687,6 +14722,17 @@ void GameWorld::updateMountedAnimal(float dt, const InputState& input) {
                 a.pos.y = surfY;
             } else {
                 a.pos.y = std::max(0.15f, m_city->getGroundHeight(a.pos.x, a.pos.z));
+            }
+        } else if (isPinkKing) {
+            // Tame Giant Pink King Tiger swims powerfully across the ocean back to the mainland city!
+            a.pos.x = nextXZ.x;
+            a.pos.z = nextXZ.y;
+            const float waveH = sampleOceanWaveHeight(a.pos.x, a.pos.z, m_simTime);
+            a.pos.y = lerpf(a.pos.y, waveH - 1.35f, clampf(dt * 6.0f, 0.0f, 1.0f));
+            if (std::abs(a.speed) > 1.5f && rand01() < dt * 10.0f) {
+                spawnParticle(a.pos + Vec3{randRange(-1.5f, 1.5f), 1.4f, randRange(-1.5f, 1.5f)},
+                              {randRange(-3.0f, 3.0f), randRange(1.5f, 4.5f), randRange(-3.0f, 3.0f)},
+                              {0.84f, 0.96f, 1.00f, 0.80f}, randRange(0.55f, 1.25f), 0.65f, 0.0f);
             }
         } else {
             a.speed *= 0.4f;
@@ -14698,7 +14744,22 @@ void GameWorld::updateMountedAnimal(float dt, const InputState& input) {
 
     // Spacebar: T-Rex Seismic Stomp / Triceratops Armored Horn Ram / Brachiosaurus Quake Stomp / Elephant Stomp / Giraffe Hop!
     if (input.wasPressed(VK_SPACE) && m_animalJumpOffset <= 0.02f && m_animalStompCooldown <= 0.0f) {
-        if (isHeavy) {
+        if (isPinkKing) {
+            m_animalJumpVel = 12.8f;
+            m_animalStompCooldown = 0.80f;
+            a.speed = std::max(a.speed, 29.5f); // Colossal Royal Pink King Tiger Mega-Pounce!
+            smashPropsAlongMotion(a.pos + fwd * 2.2f, fwd * 26.0f, 5.2f, true, true);
+            if (m_audio) m_audio->playAnimalCall(0, a.pos, 1.15f);
+            for (int k = 0; k < 18; ++k) {
+                float ang = (static_cast<float>(k) / 18.0f) * TWO_PI;
+                spawnParticle(
+                    a.pos + Vec3{std::cos(ang) * 2.2f, 0.35f, std::sin(ang) * 2.2f},
+                    {std::cos(ang) * randRange(4.0f, 9.0f), randRange(1.5f, 4.5f), std::sin(ang) * randRange(4.0f, 9.0f)},
+                    (k % 2 == 0) ? Vec4{10.8f, 3.2f, 7.6f, 0.92f} : Vec4{11.0f, 9.0f, 2.2f, 0.90f},
+                    randRange(0.35f, 0.78f), randRange(0.45f, 0.95f), 1.0f
+                );
+            }
+        } else if (isHeavy) {
             m_animalJumpVel = isBrach ? 3.6f : (isTRex ? 5.8f : 4.6f);
             m_animalStompCooldown = 1.10f;
             if (isTrike) {
@@ -14795,7 +14856,7 @@ void GameWorld::updateMountedAnimal(float dt, const InputState& input) {
         case AnimalSpecies::DinoTriceratops:   seatY = 2.15f * a.scale; seatFwd =  0.22f * a.scale; break;
         case AnimalSpecies::DinoBrachiosaurus: seatY = 4.65f * a.scale; seatFwd =  0.35f * a.scale; break;
         case AnimalSpecies::Elephant:          seatY = 2.28f * a.scale; seatFwd =  0.28f * a.scale; break;
-        case AnimalSpecies::Tiger:             seatY = 1.18f * a.scale; seatFwd =  0.08f * a.scale; break;
+        case AnimalSpecies::Tiger:             seatY = (a.isRoyalPinkKing ? 1.40f : 1.18f) * a.scale; seatFwd = (a.isRoyalPinkKing ? -0.15f : 0.08f) * a.scale; break;
         default:                               seatY = 2.52f * a.scale; seatFwd =  0.14f * a.scale; break;
     }
     const float bob = std::abs(std::sin(a.walkPhase)) * a.strideAmp * (isDino ? 0.11f : (a.species == AnimalSpecies::Elephant ? 0.07f : 0.085f));
@@ -15546,10 +15607,12 @@ void GameWorld::updateCamera(float dt, const InputState& input) {
             desiredDist = (m_activeRideType == 0) ? 7.8f : ((m_activeRideType == 3) ? 8.4f : 5.8f);
             shoulderOffset = 0.0f;
         } else if (m_activeAnimalIdx >= 0 && m_activeAnimalIdx < static_cast<int>(m_animals.size())) {
-            const AnimalSpecies sp = m_animals[static_cast<size_t>(m_activeAnimalIdx)].species;
-            pivot = m_playerPos + Vec3{0.0f, (sp == AnimalSpecies::DinoBrachiosaurus) ? 1.6f : (sp == AnimalSpecies::Sloth ? 0.85f : 1.05f), 0.0f};
+            const Animal& ra = m_animals[static_cast<size_t>(m_activeAnimalIdx)];
+            const AnimalSpecies sp = ra.species;
+            pivot = m_playerPos + Vec3{0.0f, (sp == AnimalSpecies::DinoBrachiosaurus) ? 1.6f : (ra.isRoyalPinkKing ? 1.35f : (sp == AnimalSpecies::Sloth ? 0.85f : 1.05f)), 0.0f};
             desiredDist = (sp == AnimalSpecies::DinoBrachiosaurus) ? 15.5f
                         : (sp == AnimalSpecies::DinoTRex)          ? 11.4f
+                        : (ra.isRoyalPinkKing)                     ? 11.8f
                         : (sp == AnimalSpecies::DinoTriceratops)   ? 10.2f
                         : (sp == AnimalSpecies::Tiger)             ?  6.0f
                         : (sp == AnimalSpecies::Sloth)             ?  4.8f
@@ -17186,14 +17249,14 @@ void GameWorld::updateVolcanoAndEruptions(float dt) {
     const auto& vol = m_city->volcano();
     constexpr float kVolcGrav = 24.0f;
 
-    // 1. Eruption Cycle State Machine (smokes continuously; periodically erupts for ~11.5s!)
+    // 1. Eruption Cycle State Machine (smokes continuously; occasionally erupts for ~7s with fewer fireballs!)
     if (!m_volcano.erupting) {
         m_volcano.eruptionIntensity = std::max(0.0f, m_volcano.eruptionIntensity - dt * 0.45f);
         m_volcano.nextEruptionTimer -= dt;
         if (m_volcano.nextEruptionTimer <= 0.0f) {
             m_volcano.erupting = true;
-            m_volcano.eruptionTimer = randRange(10.5f, 13.5f);
-            m_volcano.fireballCooldown = 0.25f;
+            m_volcano.eruptionTimer = randRange(6.0f, 8.0f);
+            m_volcano.fireballCooldown = 0.85f;
             const float distCam = distanceXZ(vol.center, m_camera.position);
             if (distCam < 920.0f) {
                 const float prox = clampf(1.0f - distCam / 920.0f, 0.0f, 1.0f);
@@ -17210,7 +17273,7 @@ void GameWorld::updateVolcanoAndEruptions(float dt) {
         m_volcano.eruptionIntensity = std::min(1.0f, m_volcano.eruptionIntensity + dt * 1.4f);
         if (m_volcano.eruptionTimer <= 0.0f) {
             m_volcano.erupting = false;
-            m_volcano.nextEruptionTimer = randRange(36.0f, 54.0f);
+            m_volcano.nextEruptionTimer = randRange(75.0f, 110.0f);
         }
     }
 
@@ -17243,11 +17306,11 @@ void GameWorld::updateVolcanoAndEruptions(float dt) {
         }
     }
 
-    // 3. Launch Giant Ballistic Molten Lava Fireballs Straight Into Whispering Pines Forest During Eruptions!
+    // 3. Launch Occasional Giant Ballistic Molten Lava Fireballs Into Whispering Pines Forest During Eruptions!
     if (m_volcano.erupting) {
         m_volcano.fireballCooldown -= dt;
-        if (m_volcano.fireballCooldown <= 0.0f && m_volcano.fireballs.size() < 16) {
-            m_volcano.fireballCooldown = randRange(0.75f, 1.25f);
+        if (m_volcano.fireballCooldown <= 0.0f && m_volcano.fireballs.size() < 4) {
+            m_volcano.fireballCooldown = randRange(2.2f, 3.4f);
             // Pick a dramatic target right inside Whispering Pines Forest (z in [-680, -390], x in [-260, +230])!
             float tx = randRange(-255.0f, 225.0f);
             float tz = randRange(-680.0f, -390.0f);
@@ -19098,6 +19161,28 @@ void GameWorld::triggerRainforestDemo(const std::string& mode) {
         const Vec3 camP = kingP + Vec3{11.5f, 6.2f, -15.5f};
         const Vec3 toK = normalize((kingP + Vec3{0.0f, 3.6f, 0.0f}) - camP);
         setValidationCamera(camP, yawFromDirXZ(toK.x, toK.z), std::asin(clampf(toK.y, -0.8f, 0.8f)));
+    } else if (mode == "tame") {
+        m_rainforest.questActive = true;
+        for (int li = 0; li < 4; ++li) m_rainforest.leafCollected[li] = true;
+        unlockJunglePalaceAndAwakenTigerKing(true);
+        // Defeat the Pink King Tiger so it immediately becomes tame & rideable, then mount it!
+        damageTigerKing(99999.0f, m_rainforest.kingTiger.pos + Vec3{0.0f, 3.0f, 0.0f}, true);
+        int tameIdx = -1;
+        for (int i = static_cast<int>(m_animals.size()) - 1; i >= 0; --i) {
+            if (m_animals[static_cast<size_t>(i)].isRoyalPinkKing) { tameIdx = i; break; }
+        }
+        if (tameIdx >= 0) {
+            Animal& tk = m_animals[static_cast<size_t>(tameIdx)];
+            m_activeAnimalIdx = tameIdx;
+            m_playerPos = tk.pos + Vec3{0.0f, 1.40f * tk.scale, 0.0f} + forwardFromYaw(tk.yaw) * (-0.15f * tk.scale);
+            m_playerPrevPos = m_playerPos;
+            m_playerYaw = tk.yaw;
+            m_hud.statusBanner = "GIANT PINK KING TIGER TAMED & MOUNTED!! [WASD] RUN/SWIM  [SHIFT] ROYAL SPRINT  [SPACE] MEGA POUNCE!";
+            m_bannerTimer = 6.5f;
+            const Vec3 camP = tk.pos + Vec3{10.5f, 5.6f, -12.5f};
+            const Vec3 toK  = normalize((tk.pos + Vec3{0.0f, 3.2f, 0.0f}) - camP);
+            setValidationCamera(camP, yawFromDirXZ(toK.x, toK.z), std::asin(clampf(toK.y, -0.8f, 0.8f)));
+        }
     }
 }
 
@@ -19184,16 +19269,47 @@ void GameWorld::damageTigerKing(float dmg, const Vec3& hitPos, bool fromPlayer) 
                       randRange(0.32f, 0.78f), randRange(0.35f, 0.75f), 1.0f);
     }
     if (kt.health <= 0.0f) {
+        // Instead of vanishing, the defeated Giant Pink King Tiger bows, becomes TAME, and can now be ridden!
         kt.phase = 3;
-        kt.collapseProgress = 0.0f;
+        kt.collapseProgress = 1.0f;
+        kt.defeated = true;
+        kt.active = false;
+        kt.restingInPalace = false;
+
+        Animal tameKing{};
+        tameKing.id = g_aux.nextEntityId++;
+        tameKing.species = AnimalSpecies::Tiger;
+        tameKing.pos = kt.pos;
+        if (m_city) tameKing.pos.y = std::max(0.8f, m_city->getGroundHeight(tameKing.pos.x, tameKing.pos.z));
+        tameKing.prevPos = tameKing.pos;
+        tameKing.homePos = tameKing.pos;
+        tameKing.roamRadius = 18.0f;
+        tameKing.yaw = kt.yaw;
+        tameKing.prevYaw = kt.yaw;
+        tameKing.scale = 3.8f; // Giant rideable crowned Royal Pink King Tiger!
+        tameKing.tint = {1.00f, 0.28f, 0.72f};
+        tameKing.targetXZ = {tameKing.pos.x, tameKing.pos.z};
+        tameKing.wandering = false;
+        tameKing.inZoo = false;
+        tameKing.isRoyalPinkKing = true;
+        m_animals.push_back(tameKing);
+
+        for (int k = 0; k < 42; ++k) {
+            const float a = (TWO_PI * float(k)) / 42.0f;
+            spawnParticle(tameKing.pos + Vec3{std::cos(a) * 2.5f, randRange(0.8f, 5.2f), std::sin(a) * 2.5f},
+                          {std::cos(a) * randRange(4.0f, 11.0f), randRange(3.0f, 10.0f), std::sin(a) * randRange(4.0f, 11.0f)},
+                          (k % 2 == 0) ? Vec4{11.0f, 3.4f, 8.0f, 1.0f} : Vec4{11.0f, 9.2f, 2.2f, 1.0f},
+                          randRange(0.45f, 1.25f), randRange(0.75f, 1.45f), 1.0f);
+        }
+
         m_playerCash += 25000;
         m_hud.score  += 18000;
-        g_aux.camShake = 1.75f;
-        m_hud.statusBanner = "GIANT PINK KING TIGER DEFEATED!!  +$25,000 ROYAL JUNGLE CROWN BOUNTY!";
-        m_bannerTimer = 8.0f;
+        g_aux.camShake = 1.25f;
+        m_hud.statusBanner = "GIANT PINK KING TIGER TAMED!! +$25,000! APPROACH IT & PRESS [F] TO RIDE THE PINK TIGER KING!";
+        m_bannerTimer = 8.5f;
         if (m_audio) {
-            m_audio->playThunder(1.45f);
-            m_audio->playCasinoWin(kt.pos);
+            m_audio->playAnimalCall(0, tameKing.pos, 1.15f);
+            m_audio->playCasinoWin(tameKing.pos);
         }
     }
 }
@@ -19417,11 +19533,11 @@ void GameWorld::updateRainforestIslandAndTigerKing(float dt, const InputState& i
         }
 
         if (aggro && distP < 3.4f && gt.attackCooldown <= 0.0f) {
-            gt.attackCooldown = 1.45f;
-            m_hud.health = std::max(0.0f, m_hud.health - 12.0f);
-            m_hud.damageFlashTimer = 0.28f;
-            g_aux.camShake = std::max(g_aux.camShake, 0.45f);
-            if (m_audio) m_audio->playImpact(0.75f, m_playerPos, true);
+            gt.attackCooldown = 1.65f;
+            m_hud.health = std::max(0.0f, m_hud.health - 6.0f);
+            m_hud.damageFlashTimer = 0.24f;
+            g_aux.camShake = std::max(g_aux.camShake, 0.35f);
+            if (m_audio) m_audio->playImpact(0.65f, m_playerPos, true);
         }
     }
 
@@ -19486,36 +19602,36 @@ void GameWorld::updateRainforestIslandAndTigerKing(float dt, const InputState& i
                 kt.strideAmp = lerpf(kt.strideAmp, 0.15f, clampf(dt * 5.0f, 0.0f, 1.0f));
             }
 
-            // Royal Pink-Gold Sonic Roar Energy Wave at mid-range!
-            if (!m_debugFlyMode && distP > 10.0f && distP < 120.0f && kt.roarCooldown <= 0.0f) {
-                kt.roarCooldown = randRange(3.4f, 4.8f);
+            // Royal Pink-Gold Sonic Roar Energy Wave at mid-range (balanced fair damage)!
+            if (!m_debugFlyMode && distP > 10.0f && distP < 110.0f && kt.roarCooldown <= 0.0f) {
+                kt.roarCooldown = randRange(4.6f, 6.2f);
                 const Vec3 fwd = forwardFromYaw(kt.yaw);
                 const Vec3 mouthPos = kt.pos + fwd * (1.35f * kt.scale) + Vec3{0.0f, 1.08f * kt.scale, 0.0f};
                 const Vec3 aimDir = normalize((m_playerPos + Vec3{0.0f, 1.1f, 0.0f}) - mouthPos);
                 Projectile roarOrb{};
                 roarOrb.pos         = mouthPos;
                 roarOrb.prevPos     = mouthPos;
-                roarOrb.vel         = aimDir * 48.0f;
+                roarOrb.vel         = aimDir * 36.0f;
                 roarOrb.life        = 3.8f;
-                roarOrb.damage      = 16.0f;
+                roarOrb.damage      = 7.0f;
                 roarOrb.blastRadius = 0.0f;
                 roarOrb.kind        = 8; // Royal sonic energy orb
                 roarOrb.fromPlayer  = false;
                 m_projectiles.push_back(roarOrb);
-                if (m_audio && distP < 240.0f) m_audio->playAnimalCall(10, mouthPos, 1.35f);
+                if (m_audio && distP < 240.0f) m_audio->playAnimalCall(10, mouthPos, 1.15f);
                 for (int k = 0; k < 10; ++k) {
                     spawnParticle(mouthPos, aimDir * randRange(5.0f, 12.0f) + Vec3{randRange(-3,3), randRange(-2,3), randRange(-3,3)},
                                   {11.0f, 3.2f, 8.2f, 1.0f}, randRange(0.45f, 1.10f), 0.42f, 1.0f);
                 }
             }
 
-            // Colossal Royal Claw Swipe up close!
-            if (!m_debugFlyMode && distP < 8.5f && kt.meleeCooldown <= 0.0f) {
-                kt.meleeCooldown = 1.65f;
-                m_hud.health = std::max(0.0f, m_hud.health - 18.0f);
-                m_hud.damageFlashTimer = 0.36f;
-                g_aux.camShake = std::max(g_aux.camShake, 0.95f);
-                if (m_audio) m_audio->playImpact(1.1f, m_playerPos, true);
+            // Royal Claw Swipe up close (fairer damage & cooldown)!
+            if (!m_debugFlyMode && distP < 7.2f && kt.meleeCooldown <= 0.0f) {
+                kt.meleeCooldown = 2.25f;
+                m_hud.health = std::max(0.0f, m_hud.health - 8.0f);
+                m_hud.damageFlashTimer = 0.30f;
+                g_aux.camShake = std::max(g_aux.camShake, 0.65f);
+                if (m_audio) m_audio->playImpact(0.90f, m_playerPos, true);
             }
         }
     }
@@ -22550,8 +22666,11 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
     // ---- 4b. Live GPU-Articulated Zoo, Forest Wildlife & House Pet Dogs/Cats! ----
     for (int aIdx = 0; aIdx < static_cast<int>(m_animals.size()); ++aIdx) {
         const auto& a = m_animals[static_cast<size_t>(aIdx)];
+        if (a.isRoyalPinkKing && aIdx != m_activeAnimalIdx) {
+            m_hud.blips.push_back({a.pos.x, a.pos.z, 52u});
+        }
         const float distToCamSq = distanceSqXZ(a.pos, m_camera.position);
-        const float maxD = a.isPet ? 185.0f : (isDinosaurSpecies(a.species) ? 390.0f : 270.0f);
+        const float maxD = a.isRoyalPinkKing ? 420.0f : (a.isPet ? 185.0f : (isDinosaurSpecies(a.species) ? 390.0f : 270.0f));
         if (distToCamSq > maxD * maxD) continue;
 
         MeshID mesh = MeshID::AnimalElephant;
@@ -22591,13 +22710,36 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
             ? Vec3{0.0f, 0.0f, 0.0f} : Vec3{0.0f, prevBob, 0.0f};
         ai.model     = Mat4::trs(a.pos + bobVec, a.yaw, pitch, waddle, sc);
         ai.prevModel = Mat4::trs(a.prevPos + prevBobVec, a.prevYaw, prevPitch, prevWaddle, sc);
-        ai.albedoTint = {tint.x, tint.y, tint.z, -1.0f};
-        ai.pbrParams  = {0.80f, 0.02f, 0.0f, static_cast<float>(MaterialType::FabricSkin)};
+        if (a.isRoyalPinkKing) {
+            // Vibrant Royal Pink volumetric shell fur remap (albedoTint.w = 4.0f) + subtle royal shimmer!
+            ai.albedoTint = {1.00f, 0.28f, 0.72f, 4.0f};
+            ai.pbrParams  = {0.72f, 0.02f, 0.30f, static_cast<float>(MaterialType::FabricSkin)};
+        } else {
+            ai.albedoTint = {tint.x, tint.y, tint.z, -1.0f};
+            ai.pbrParams  = {0.80f, 0.02f, 0.0f, static_cast<float>(MaterialType::FabricSkin)};
+        }
         // animParams.w = 4.0f activates articulated 4-leg quadruped walk, head grazing & tail swish in common.glsl!
         ai.animParams     = {a.walkPhase, a.strideAmp, a.grazePitch, 4.0f};
         ai.prevAnimParams = {a.prevWalkPhase, a.prevStrideAmp, a.prevGrazePitch, 4.0f};
-        ai.castShadow = (distToCamSq < 160.0f * 160.0f);
+        ai.castShadow = (distToCamSq < (a.isRoyalPinkKing ? 320.0f * 320.0f : 160.0f * 160.0f));
         m_dynamicInstances.push_back(ai);
+
+        // Gleaming Golden Royal Crown perched atop the Tame Rideable Giant Pink King Tiger!
+        if (a.isRoyalPinkKing) {
+            const Vec3 fwd     = forwardFromYaw(a.yaw);
+            const Vec3 prevFwd = forwardFromYaw(a.prevYaw);
+            const Vec3 crownP     = a.pos     + fwd     * (0.86f * a.scale) + Vec3{0.0f, 1.56f * a.scale + bob,     0.0f};
+            const Vec3 prevCrownP = a.prevPos + prevFwd * (0.86f * a.scale) + Vec3{0.0f, 1.56f * a.scale + prevBob, 0.0f};
+            const float cSc = a.scale * 0.34f;
+            RenderInstance crown{};
+            crown.mesh = MeshID::RoyalCrown;
+            crown.model     = Mat4::trs(crownP,     a.yaw,     0.0f, 0.0f, {cSc, cSc, cSc});
+            crown.prevModel = Mat4::trs(prevCrownP, a.prevYaw, 0.0f, 0.0f, {cSc, cSc, cSc});
+            crown.albedoTint = {1.00f, 0.92f, 0.55f, -1.0f};
+            crown.pbrParams  = {0.18f, 0.92f, 1.65f, static_cast<float>(MaterialType::ChromeMetal)};
+            crown.castShadow = true;
+            m_dynamicInstances.push_back(crown);
+        }
     }
 
     // ---- 4b2. Active Opt-In Express Delivery Drop Beacon & Hovering Package ----

@@ -186,6 +186,7 @@ struct Animal {
     bool wandering = true;
     bool panicked = false;
     bool inZoo = true;
+    bool isRoyalPinkKing = false; // Defeated & tamed Giant Pink King Tiger (rideable + crowned + ocean swimmer!)
     bool isPet = false; // Live house/yard pet Dog or Cat!
 
     // Tree & Building Climbing State (used by City Sloths!)
@@ -611,7 +612,7 @@ struct VolcanoFireball {
 
 struct VolcanoState {
     float smokeAccum = 0.0f;
-    float nextEruptionTimer = 22.0f;
+    float nextEruptionTimer = 45.0f;
     bool  erupting = false;
     float eruptionTimer = 0.0f;
     float eruptionIntensity = 0.0f;
@@ -841,12 +842,12 @@ struct TigerKingBossState {
     float strideAmp = 0.0f;
     float prevStrideAmp = 0.0f;
     float scale = 4.6f;           // Colossal ~10.5m long x ~5.4m tall Giant Pink King Tiger!
-    float health = 9500.0f;
-    float maxHealth = 9500.0f;
+    float health = 4200.0f;
+    float maxHealth = 4200.0f;
     float damageFlash = 0.0f;
     float phaseTimer = 0.0f;
-    float roarCooldown = 3.2f;
-    float meleeCooldown = 1.0f;
+    float roarCooldown = 4.5f;
+    float meleeCooldown = 1.8f;
     float collapseProgress = 0.0f;
 };
 

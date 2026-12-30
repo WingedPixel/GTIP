@@ -23,7 +23,7 @@
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
 > **Token Measurement Note**: Exact per-turn API token counts (`input_tokens` uncached, `cache_read_tokens` prompt-cached, and `output_tokens` including reasoning & tool calls) are parsed directly from Antigravity's `transcript.jsonl` logs for the main coordinator and all spawned subagents via `tools/prompt_tokens.py`.
-> **Cumulative Exact API Usage (140 logged turns + 55 subagents, 4,175 API turns)**: **`1,112,181,151`** input (`35,466,959` uncached + `1,076,714,192` cached) / **`7,104,028`** output / **`1,119,285,179`** total tokens (Main coordinator: `1,028,604,386` in / `5,320,886` out; Subagents: `83,576,765` in / `1,783,142` out).
+> **Cumulative Exact API Usage (142 logged turns + 55 subagents, 4,203 API turns)**: **`1,123,502,021`** input (`35,974,639` uncached + `1,087,527,382` cached) / **`7,133,234`** output / **`1,130,635,255`** total tokens (Main coordinator: `1,039,925,256` in / `5,350,092` out; Subagents: `83,576,765` in / `1,783,142` out).
 
 ---
 
@@ -4490,7 +4490,7 @@ Added the **Cat Temple** right beside the Rainbow Temple at **`(-532, 386)`** an
 - **Duration**: `~10m 42s` (Updated all 28 Evil Kittens inside the deep underground Cat Chamber in `src/game/game_world.cpp` so they NEVER attack or deal damage — instead they prowl around the glowing purple summoning circle, stop to stare menacingly at the player with blazing neon-red eyes, and occasionally do mischievous in-place hops with eerie crimson sparks; added 1 **Giant Rideable Fluffy Cat** [`Vehicle::isFluffyCat = true`, `HUDState::inFluffyCat`, `MeshID::AnimalCat` at `visualScale = 6.2f` in `src/core/types.h`, `src/game/game_world.h/.cpp`] waiting in front of the Demon Cat Throne with boosted 24-layer ultra-plush GPU shell fur [`furLenM = 0.22f, density = 28.0f`, `88 m` LOD range in `src/renderer/vulkan_renderer.cpp`], Mode 4 GPU quadruped running animation, seated player riding atop its fluffy back, agile sprinting & `[SPACE]` giant feline super-leaps, two-way `[E]` portal teleportation so you can ride it right out to the surface city, and **`[LMB]` Forked Red Lightning Bolts** + **`[RMB]` Crimson Chain-Lightning Storm** shooting jagged multi-segment crackling 3D crimson arcs from both blazing red eyes with explosive impact damage, crimson sparks & dynamic flash lights, plus crimson lightning HUD readout, reticle, and minimap blip `64u` `'F'`; rebuilt Release x64 with 0 warnings/0 errors, visually verified & polished via `--cat-demo chamber` and `--cat-demo ride`, and passed `validate_headless.ps1` with `ValErrors=0, ValWarnings=0`)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `114 chars` / `21 words` (`~29 est. input tokens`)
-- **Exact API Tokens**: `7,897,265` input (`133,387` uncached + `7,763,878` cached) / `67,418` output (`7,964,683` total across `26` API turns)
+- **Exact API Tokens**: `8,928,850` input (`140,335` uncached + `8,788,515` cached) / `68,470` output (`8,997,320` total across `29` API turns)
 
 #### Exact Prompt
 ```text
@@ -4500,6 +4500,46 @@ evil kitties should not attack, just look evil.  add one giant fluffy cat that y
 #### Assistant Response
 ```text
 Made all 28 **Evil Kittens** completely peaceful (they prowl, hop mischievously, and glare at you with glowing red eyes without ever attacking) and added a **Giant Rideable Fluffy Cat** in front of the Demon Cat Throne (`[F]` to ride, ultra-plush 24-layer GPU shell fur, `[SPACE]` super-leap, `[E]` at the Violet Portal to warp out to the surface, and **`[LMB]` / `[RMB]` Forked Red Lightning** shooting from its blazing red eyes) — rebuilt Release x64, visually verified both `fluffy_chamber.png` and `fluffy_ride.png`, and passed headless Vulkan validation (`ValErrors=0, ValWarnings=0`).
+```
+
+---
+
+### Prompt #134 — Full 3D Spatial Audio & WAV Loudness Diagnostic Audit
+- **Timestamp (Start)**: `2026-12-29T23:04:31-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-29T23:06:10-05:00`
+- **Duration**: `~1m 39s` (Audited `src/audio/audio_engine.h/.cpp`, all `m_audio->` call sites in `src/game/game_world.cpp`, and measured peak/active RMS dBFS and channel layout across all 61 WAVs in `assets/audio/`; identified 5 3D spatialization bugs [non-spatial NPC/police/UFO gunfire & impacts, 2D `playThunder` on bosses/weapons, miniaudio default `ma_attenuation_model_inverse` never reaching silence past `maxDist`, beehive/siren distance mismatch & pop, rideable creatures playing jet/V8 engine loops] and a ~22 dB active-RMS loudness spread across WAV banks, with a recommended fix plan)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `96 chars` / `16 words` (`~24 est. input tokens`)
+- **Exact API Tokens**: `1,836,020` input (`38,538` uncached + `1,797,482` cached) / `7,314` output (`1,843,334` total across `5` API turns)
+
+#### Exact Prompt
+```text
+are sound volumes correct? are all sounds properly 3d spatial? the volume of some sounds seems wrong
+```
+
+#### Assistant Response
+```text
+Delivered a full diagnostic audit of `AudioEngine` and all 61 WAV assets: identified 5 spatialization bugs (2D NPC/police/UFO gunfire & impacts, 2D `playThunder` for bosses, `ma_attenuation_model_inverse` never reaching zero past `maxDist`, beehive/siren 160m pop & listener mismatch, and V8/jet engines playing on rideable creatures) plus a ~22 dB active-RMS spread across WAV banks (`-4.9 dB` dino calls & `-6.0 dB` explosions vs `-16.9..-19.6 dB` pistol & `-27.3 dB` footsteps), and proposed a one-pass normalization + true-3D fix plan.
+```
+
+---
+
+### Prompt #135 — Rebalance Pink King Tiger Boss, Make It Tame & Rideable on Defeat, & Reduce Volcano Fireballs
+- **Timestamp (Start)**: `2026-12-30T10:24:13-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-30T10:29:30-05:00`
+- **Duration**: `~5m 17s` (Rebalanced the **Giant Pink King Tiger** boss in `src/game/game_world.h/.cpp`: cut HP from `9500 -> 4200`, halved Royal Sonic Roar Orb damage `16 -> 7` with slower `36 m/s` speed & longer `4.6..6.2s` cooldown, cut close melee swipe damage `18 -> 8` with `2.25s` cooldown & tighter `7.2 m` reach, and halved Guardian Tiger melee damage `12 -> 6`; updated `damageTigerKing()` so defeating the boss tames it into a **Rideable Crowned Giant Pink King Tiger** [`Animal::isRoyalPinkKing = true`, `scale = 3.8f`, vibrant Royal Pink volumetric shell fur remap `albedoTint.w = 4.0f` + Golden Royal Crown + minimap marker `52u`, `[F]` mount/dismount, `[Shift]` `29.5 m/s` Royal Sprint, `[SPACE]` `12.8 m/s` Mega-Pounce with pink-gold shockwave, and ocean swimming back to the mainland city!]; dialed back **Volcano Island** eruptions in `updateVolcanoAndEruptions()` [initial timer `22 -> 45s`, inter-eruption cooldown `36..54s -> 75..110s`, burst duration `10.5..13.5s -> 6..8s`, fireball interval `0.75..1.25s -> 2.2..3.4s`, max active fireballs `16 -> 4`]; rebuilt Release x64 with 0 warnings/0 errors, visually verified `--rainforest-demo tame`, and passed `validate_headless.ps1` with `ValErrors=0, ValWarnings=0`)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `145 chars` / `28 words` (`~36 est. input tokens`)
+- **Exact API Tokens**: `8,453,265` input (`462,194` uncached + `7,991,071` cached) / `20,840` output (`8,474,105` total across `20` API turns)
+
+#### Exact Prompt
+```text
+the pink tiger boss is too strong, do less damage. after defeating the tiger it becomes tame and you can ride it.  the volcano should shoot less fireballs.
+```
+
+#### Assistant Response
+```text
+Nerfed the **Giant Pink King Tiger** boss (`4,200 HP` vs `9,500`, melee `18 -> 8`, sonic roar `16 -> 7`, guardian tigers `12 -> 6`), made it **tame & rideable upon defeat** (`[F]` to mount, vibrant Royal Pink fur & Golden Crown, `[Shift]` Royal Sprint, `[SPACE]` Mega-Pounce, and ocean swimming back to the mainland), and reduced **Volcano** fireball frequency & count (`75–110 s` between eruptions, `2–3` fireballs per burst, max `4` active) — rebuilt Release x64, visually verified `pink_tiger_tame.png`, and passed headless Vulkan validation (`ValErrors=0, ValWarnings=0`).
 ```
 
 ---
