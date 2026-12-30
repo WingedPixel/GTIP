@@ -40,6 +40,7 @@ struct Vehicle {
     bool isMagmaDragon = false;
     bool isSkeletalDragon = false;
     bool isPegasus = false;
+    bool isFluffyCat = false;
     bool isKaiju = false;
     float visualScale = 1.0f;
     bool sirenOn = false;
@@ -963,6 +964,7 @@ struct CatTempleState {
     float prevPortalPhase = 0.0f;
     float teleportCooldown = 0.0f;
     int   kittensDefeated = 0;
+    int   fluffyCatVehIdx = -1;
     std::vector<EvilKitten> kittens;
 };
 
@@ -1290,6 +1292,7 @@ private:
     void updateJetPhysics(Vehicle& j, float dt, const InputState& input);
     void updateDragonPhysics(Vehicle& d, float dt, const InputState& input);
     void updatePegasusPhysics(Vehicle& p, float dt, const InputState& input);
+    void updateFluffyCatPhysics(Vehicle& c, float dt, const InputState& input);
     void updateFriendlyKaijuPhysics(Vehicle& k, float dt, const InputState& input);
     void spawnFriendlyKaiju(const Vec3& pos, float yaw, bool autoMount = false);
     void spawnMagmaDragonAtVolcano();

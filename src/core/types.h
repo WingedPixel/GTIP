@@ -446,6 +446,7 @@ struct HUDState {
     bool inMagmaDragon = false;
     bool inSkeletalDragon = false;
     bool inPegasus = false;
+    bool inFluffyCat = false;
     bool inKaiju = false;
     bool debugFlyMode = false;
     float debugFlySpeed = 36.0f;

@@ -23,7 +23,7 @@
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
 > **Token Measurement Note**: Exact per-turn API token counts (`input_tokens` uncached, `cache_read_tokens` prompt-cached, and `output_tokens` including reasoning & tool calls) are parsed directly from Antigravity's `transcript.jsonl` logs for the main coordinator and all spawned subagents via `tools/prompt_tokens.py`.
-> **Cumulative Exact API Usage (139 logged turns + 55 subagents, 4,146 API turns)**: **`1,103,581,264`** input (`35,326,890` uncached + `1,068,254,374` cached) / **`7,035,201`** output / **`1,110,616,465`** total tokens (Main coordinator: `1,020,004,499` in / `5,252,059` out; Subagents: `83,576,765` in / `1,783,142` out).
+> **Cumulative Exact API Usage (140 logged turns + 55 subagents, 4,175 API turns)**: **`1,112,181,151`** input (`35,466,959` uncached + `1,076,714,192` cached) / **`7,104,028`** output / **`1,119,285,179`** total tokens (Main coordinator: `1,028,604,386` in / `5,320,886` out; Subagents: `83,576,765` in / `1,783,142` out).
 
 ---
 
@@ -4470,7 +4470,7 @@ Relocated the **Small Rainbow Temple & Rainbow Bridge** to the open Southwest Me
 - **Duration**: `~8m 41s` (Added 2 new procedural meshes in `src/core/types.h`, `src/world/mesh_generator.cpp`, and `src/main.cpp`: `MeshID::CatTemple` [obsidian & gold feline sanctuary crowned with a giant golden cat head, pointed ears, glowing crimson eyes, golden whiskers, twin sitting golden cat guardians, and a glowing purple-crimson teleport altar] and `MeshID::CatChamber` [sealed `44×10.5×44 m` deep subterranean obsidian-basalt crypt with crimson carpet, glowing cat-paw summoning circle, 8 gold-banded pillars with torch braziers, giant red-eyed Obsidian Demon Cat Throne, giant yarn balls & golden scratching posts, and a glowing violet escape portal dais]; placed the **Cat Temple** right beside the Rainbow Temple at **`(-532, tY, 386)`** on an expanded flat emerald grass meadow pad (`-546, 394, halfW=46, halfD=30`) and the **Deep Underground Evil Kitten Chamber** 60 m beneath it at **`(-532, -48, 386)`** with `CityWorld::isInsideCatChamber`, `sampleSupportSurface`, exact perimeter/pillar/throne colliders, and rain exclusion in `src/world/city.h/.cpp`; spawned **28 Evil Kittens + 1 Giant Crowned Overlord Kitten** (`EvilKitten`, `CatTempleState`) with blazing neon-red glowing eyes, golden crown, aggressive flanking/pouncing/scratching AI, full bullet/laser/plasma/explosion combat (`+$120` per kitten, `+$2,500` Overlord, `+$5,000` room-clear bonus + auto-respawn on re-entry), two-way `[E]` teleport portals, underground camera clamping, acoustic zone & torchlit crypt dynamic point lights in `src/game/game_world.h/.cpp`, plus minimap icon `'K'` (`kind 63`) in `src/renderer/vulkan_renderer.cpp` and `--cat-demo temple|chamber` in `src/main.cpp`; rebuilt Release x64 with 0 warnings/0 errors, re-baked `.gtippack` (`276.7 MB`), visually verified `cat_temple.png` and `cat_chamber.png`, and passed `validate_headless.ps1` with `ValErrors=0, ValWarnings=0`)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `117 chars` / `23 words` (`~29 est. input tokens`)
-- **Exact API Tokens**: `5,122,172` input (`250,359` uncached + `4,871,813` cached) / `48,139` output (`5,170,311` total across `27` API turns)
+- **Exact API Tokens**: `5,824,794` input (`257,041` uncached + `5,567,753` cached) / `49,548` output (`5,874,342` total across `30` API turns)
 
 #### Exact Prompt
 ```text
@@ -4480,6 +4480,26 @@ add a temple next to the rainbow temple, this is a cat temple that teleports you
 #### Assistant Response
 ```text
 Added the **Cat Temple** right beside the Rainbow Temple at **`(-532, 386)`** and its **Deep Underground Evil Kitten Chamber** (`Y = -48 m`) swarming with **28 glowing-red-eyed Evil Kittens + a Giant Crowned Overlord Kitten** (`[E]` two-way violet-crimson portal teleportation, leaping/scratching kitten swarm AI, full weapon & explosion combat with cash rewards, subterranean torchlight & giant Demon Cat Throne) — rebuilt Release x64, re-baked `.gtippack`, visually verified both `cat_temple.png` and `cat_chamber.png`, and passed headless Vulkan validation (`ValErrors=0, ValWarnings=0`).
+```
+
+---
+
+### Prompt #133 — Non-Attacking Evil Kittens + Rideable Giant Fluffy Cat Shooting Red Lightning
+- **Timestamp (Start)**: `2026-12-29T23:03:18-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-29T23:14:00-05:00`
+- **Duration**: `~10m 42s` (Updated all 28 Evil Kittens inside the deep underground Cat Chamber in `src/game/game_world.cpp` so they NEVER attack or deal damage — instead they prowl around the glowing purple summoning circle, stop to stare menacingly at the player with blazing neon-red eyes, and occasionally do mischievous in-place hops with eerie crimson sparks; added 1 **Giant Rideable Fluffy Cat** [`Vehicle::isFluffyCat = true`, `HUDState::inFluffyCat`, `MeshID::AnimalCat` at `visualScale = 6.2f` in `src/core/types.h`, `src/game/game_world.h/.cpp`] waiting in front of the Demon Cat Throne with boosted 24-layer ultra-plush GPU shell fur [`furLenM = 0.22f, density = 28.0f`, `88 m` LOD range in `src/renderer/vulkan_renderer.cpp`], Mode 4 GPU quadruped running animation, seated player riding atop its fluffy back, agile sprinting & `[SPACE]` giant feline super-leaps, two-way `[E]` portal teleportation so you can ride it right out to the surface city, and **`[LMB]` Forked Red Lightning Bolts** + **`[RMB]` Crimson Chain-Lightning Storm** shooting jagged multi-segment crackling 3D crimson arcs from both blazing red eyes with explosive impact damage, crimson sparks & dynamic flash lights, plus crimson lightning HUD readout, reticle, and minimap blip `64u` `'F'`; rebuilt Release x64 with 0 warnings/0 errors, visually verified & polished via `--cat-demo chamber` and `--cat-demo ride`, and passed `validate_headless.ps1` with `ValErrors=0, ValWarnings=0`)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `114 chars` / `21 words` (`~29 est. input tokens`)
+- **Exact API Tokens**: `7,897,265` input (`133,387` uncached + `7,763,878` cached) / `67,418` output (`7,964,683` total across `26` API turns)
+
+#### Exact Prompt
+```text
+evil kitties should not attack, just look evil.  add one giant fluffy cat that you can ride. make it shoot red lighting 
+```
+
+#### Assistant Response
+```text
+Made all 28 **Evil Kittens** completely peaceful (they prowl, hop mischievously, and glare at you with glowing red eyes without ever attacking) and added a **Giant Rideable Fluffy Cat** in front of the Demon Cat Throne (`[F]` to ride, ultra-plush 24-layer GPU shell fur, `[SPACE]` super-leap, `[E]` at the Violet Portal to warp out to the surface, and **`[LMB]` / `[RMB]` Forked Red Lightning** shooting from its blazing red eyes) — rebuilt Release x64, visually verified both `fluffy_chamber.png` and `fluffy_ride.png`, and passed headless Vulkan validation (`ValErrors=0, ValWarnings=0`).
 ```
 
 ---

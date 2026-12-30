@@ -189,6 +189,12 @@ const VehicleProfile& getVehicleProfile(MeshID mesh) {
         MeshID::CarWheel, 0,
         {{}, {}, {}, {}, {}, {}}
     };
+    static const VehicleProfile kFluffyCat = {
+        "Giant Fluffy Cat", 34.0f, 12.0f, 28.0f, 24.0f, 10.0f, 2.65f, 5.0f, 2.10f, 2.40f, 3600.0f,
+        0.34f, 1.00f, 2.10f, 2.50f, 0.0f, -2.20f, 1.25f, -2.20f, 0.0f, 1.75f, 2.60f, 2.75f, 7.8f,
+        MeshID::CarWheel, 0,
+        {{}, {}, {}, {}, {}, {}}
+    };
 
     switch (mesh) {
         case MeshID::SportsCarBody:    return kSports;
@@ -205,6 +211,7 @@ const VehicleProfile& getVehicleProfile(MeshID mesh) {
         case MeshID::WaterDragonBody:  return kDragon;
         case MeshID::KaijuTitan:       return kFriendlyKaiju;
         case MeshID::PegasusBody:      return kPegasus;
+        case MeshID::AnimalCat:        return kFluffyCat;
         case MeshID::SedanBody:
         default:                       return kSedan;
     }
@@ -1081,8 +1088,12 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
         for (int i = 0; i < 4; ++i) m_cloudCity.pegasusVehIndices[i] = savedPeg[i];
     }
 
-    // Initialize Cat Temple & Deep Underground Evil Kitten Chamber!
-    m_catTemple = CatTempleState{};
+    // Initialize Cat Temple & Deep Underground Evil Kitten Chamber (preserving spawned Giant Fluffy Cat index!)
+    {
+        const int savedCatIdx = m_catTemple.fluffyCatVehIdx;
+        m_catTemple = CatTempleState{};
+        m_catTemple.fluffyCatVehIdx = savedCatIdx;
+    }
     spawnEvilKittens();
 
     // Initialize camera facing skyline behind player
@@ -1332,6 +1343,26 @@ void GameWorld::spawnInitialWorldEntities() {
             m_vehicles.push_back(peg);
             m_cloudCity.pegasusVehIndices[pi] = static_cast<int>(m_vehicles.size()) - 1;
         }
+    }
+
+    // 2i. Spawn 1 Giant Rideable Fluffy Cat (Shoots Red Lightning!) inside the Deep Underground Evil Kitten Chamber!
+    if (m_city && m_city->catTemple().valid) {
+        const auto& ct = m_city->catTemple();
+        Vehicle fcat{};
+        fcat.id = g_aux.nextEntityId++;
+        fcat.pos = {ct.chamberCenter.x, ct.floorY + 0.16f, ct.chamberCenter.z - 10.5f};
+        fcat.prevPos = fcat.pos;
+        fcat.yaw = 0.0f; // Faces South (+Z) straight at arriving visitors!
+        fcat.prevYaw = fcat.yaw;
+        fcat.bodyColor = {1.00f, 0.96f, 0.90f};
+        fcat.bodyMesh = MeshID::AnimalCat;
+        fcat.health = 3600.0f;
+        fcat.isFluffyCat = true;
+        fcat.visualScale = 6.2f; // Giant ~2.4m tall, 3.6m long ultra-fluffy rideable cat!
+        fcat.occupiedByAI = false;
+        fcat.playerControlled = false;
+        m_vehicles.push_back(fcat);
+        m_catTemple.fluffyCatVehIdx = static_cast<int>(m_vehicles.size()) - 1;
     }
 
     // 3. Spawn 56+ AI civilian traffic vehicles (all 6 car/truck types!) + 8 patrolling Police Cruisers
@@ -3466,6 +3497,8 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
                 updateDragonPhysics(veh, dt, gfx.debugMenuOpen ? InputState{} : input);
             } else if (veh.isPegasus) {
                 updatePegasusPhysics(veh, dt, gfx.debugMenuOpen ? InputState{} : input);
+            } else if (veh.isFluffyCat) {
+                updateFluffyCatPhysics(veh, dt, gfx.debugMenuOpen ? InputState{} : input);
             } else if (veh.isKaiju) {
                 updateFriendlyKaijuPhysics(veh, dt, gfx.debugMenuOpen ? InputState{} : input);
             } else if (veh.isJet) {
@@ -3489,6 +3522,11 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
                 } else if (curVeh.isPegasus) {
                     const float ps = curVeh.visualScale;
                     m_playerPos = curVeh.pos + Vec3{0.0f, 2.02f * ps, 0.0f};
+                    m_playerVel = curVeh.vel;
+                    m_playerYaw = curVeh.yaw;
+                } else if (curVeh.isFluffyCat) {
+                    const float cs = curVeh.visualScale;
+                    m_playerPos = curVeh.pos - forwardFromYaw(curVeh.yaw) * (0.04f * cs) + Vec3{0.0f, 0.39f * cs, 0.0f};
                     m_playerVel = curVeh.vel;
                     m_playerYaw = curVeh.yaw;
                 } else {
@@ -3950,7 +3988,7 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
                 const Vehicle& v = m_vehicles[static_cast<size_t>(i)];
                 if (v.wrecked) continue;
                 if (v.isSkeletalDragon && !m_pyramid.doorUnlocked) continue;
-                float maxR = kInteractRadius + (v.isKaiju ? 11.5f : ((v.isJet || v.isHeli || v.isDragon || v.isPegasus) ? 4.8f : (v.isTank ? 2.5f : (v.isTruck ? 1.5f : 0.0f))));
+                float maxR = kInteractRadius + (v.isKaiju ? 11.5f : ((v.isJet || v.isHeli || v.isDragon || v.isPegasus || v.isFluffyCat) ? 4.8f : (v.isTank ? 2.5f : (v.isTruck ? 1.5f : 0.0f))));
                 float d = distanceXZ(v.pos, m_playerPos);
                 if (d < maxR && std::abs(v.pos.y - m_playerPos.y) < (v.isKaiju ? 14.0f : 4.5f) && d < bestDist) {
                     bestDist = d;
@@ -3963,6 +4001,8 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
                     m_hud.interactPrompt = "Press [F] to Ride Friendly Kaiju Titan (Land/Sea + Big Atomic Lazer Beams!)";
                 } else if (v.isPegasus) {
                     m_hud.interactPrompt = "Press [F] to Ride Winged Pegasus (Sky Flight + Rainbow Lazers!)";
+                } else if (v.isFluffyCat) {
+                    m_hud.interactPrompt = "Press [F] to Ride Giant Fluffy Cat (Super-Leap + Red Lightning!)";
                 } else if (v.isDragon) {
                     m_hud.interactPrompt = v.isSkeletalDragon
                         ? "Press [F] to Mount Skeletal Pyramid Dragon (Green Death Rays + Skull Bombs!)"
@@ -6987,6 +7027,204 @@ void GameWorld::spawnFriendlyKaiju(const Vec3& pos, float yaw, bool autoMount) {
     g_aux.camShake = std::max(g_aux.camShake, 0.95f);
     m_hud.statusBanner = "THE KAIJU EGG HATCHED!! A FRIENDLY RIDABLE KAIJU IS BORN!  PRESS [F] TO RIDE & SHOOT BIG LAZER BEAMS!!";
     m_bannerTimer = 8.0f;
+}
+
+void GameWorld::updateFluffyCatPhysics(Vehicle& c, float dt, const InputState& input) {
+    c.prevPos = c.pos;
+    c.prevYaw = c.yaw;
+    c.prevWingFlapPhase = c.wingFlapPhase;   // walkPhase for Mode 4 GPU quadruped skinning
+    c.prevDragonAnimAmp = c.dragonAnimAmp;   // strideAmp for Mode 4 GPU quadruped skinning
+    if (c.cannonCooldown > 0.0f) c.cannonCooldown = std::max(0.0f, c.cannonCooldown - dt);
+    if (c.fireCooldown > 0.0f)   c.fireCooldown   = std::max(0.0f, c.fireCooldown - dt);
+    if (c.fireBreathTimer > 0.0f) c.fireBreathTimer = std::max(0.0f, c.fireBreathTimer - dt);
+    c.health = std::min(3600.0f, c.health + dt * 55.0f);
+
+    const bool boostHeld = input.isDown(VK_SHIFT);
+    float throttle = 0.0f;
+    if (input.isDown('W')) throttle += 1.0f;
+    if (input.isDown('S')) throttle -= 0.55f;
+    float steer = 0.0f;
+    if (input.isDown('A')) steer -= 1.0f;
+    if (input.isDown('D')) steer += 1.0f;
+
+    const float maxSpd = boostHeld ? 32.0f : 18.5f;
+    c.speed = lerpf(c.speed, throttle * maxSpd, clampf(dt * 6.5f, 0.0f, 1.0f));
+    c.yaw   = wrapAngle(c.yaw - steer * (boostHeld ? 2.55f : 2.15f) * dt);
+    c.pitch = lerpf(c.pitch, clampf(-c.vel.y * 0.018f, -0.25f, 0.25f), clampf(dt * 6.0f, 0.0f, 1.0f));
+    c.roll  = lerpf(c.roll, -steer * 0.14f, clampf(dt * 6.0f, 0.0f, 1.0f));
+
+    const Vec3 fwd = forwardFromYaw(c.yaw);
+    c.vel.x = fwd.x * c.speed;
+    c.vel.z = fwd.z * c.speed;
+
+    const bool inCatChamber = (m_city && m_city->isInsideCatChamber(c.pos));
+    float surfY = CityWorld::GROUND_LEVEL;
+    if (m_city) {
+        if (!m_city->sampleSupportSurface(c.pos.x, c.pos.z, c.pos.y + 3.0f, surfY)) {
+            surfY = std::max(CityWorld::WATER_LEVEL - 0.15f, m_city->getGroundHeight(c.pos.x, c.pos.z));
+        }
+    }
+
+    const bool grounded = (c.pos.y <= surfY + 0.12f && c.vel.y <= 0.1f);
+    if (grounded && input.wasPressed(VK_SPACE)) {
+        c.vel.y = inCatChamber ? 10.5f : 14.8f; // Agile Giant Feline Super-Leap!
+        if (m_audio) m_audio->playImpact(0.55f, c.pos, false);
+    }
+    if (!grounded || c.vel.y > 0.0f) {
+        c.vel.y -= 24.5f * dt;
+    }
+
+    c.pos += c.vel * dt;
+    if (c.pos.y <= surfY) {
+        c.pos.y = surfY;
+        if (c.vel.y < 0.0f) c.vel.y = 0.0f;
+    }
+
+    if (inCatChamber && m_city) {
+        const auto& ct = m_city->catTemple();
+        c.pos.x = clampf(c.pos.x, ct.chamberCenter.x - ct.halfW + 2.2f, ct.chamberCenter.x + ct.halfW - 2.2f);
+        c.pos.z = clampf(c.pos.z, ct.chamberCenter.z - ct.halfD + 2.2f, ct.chamberCenter.z + ct.halfD - 2.2f);
+        c.pos.y = std::min(c.pos.y, ct.floorY + ct.ceilingH - 2.8f);
+        if (c.pos.z < ct.chamberCenter.z - 13.6f && std::abs(c.pos.x - ct.chamberCenter.x) < 7.2f) {
+            c.pos.z = ct.chamberCenter.z - 13.6f;
+        }
+    } else if (m_city) {
+        constexpr float kLimit = CityWorld::CITY_HALF_EXTENT + 290.0f;
+        c.pos.x = clampf(c.pos.x, -kLimit, kLimit);
+        c.pos.z = clampf(c.pos.z, -kLimit, kLimit);
+        Vec2 cxz{c.pos.x, c.pos.z};
+        if (m_city->resolveCircleCollision(cxz, 1.85f, c.pos.y + 0.5f, 2.2f)) {
+            c.pos.x = cxz.x;
+            c.pos.z = cxz.y;
+        }
+    }
+
+    const float absSpd = std::abs(c.speed);
+    c.wingFlapPhase = std::fmod(c.wingFlapPhase + dt * (2.6f + absSpd * 0.52f), TWO_PI * 100.0f);
+    c.dragonAnimAmp = lerpf(c.dragonAnimAmp, (absSpd > 0.4f || !grounded) ? clampf(0.35f + absSpd / 20.0f, 0.35f, 1.0f) : 0.08f, clampf(dt * 7.0f, 0.0f, 1.0f));
+
+    // Crackling jagged 3D Red Lightning helper shooting from BOTH blazing crimson eyes!
+    const Mat4 cRot = Mat4::rotateY(c.yaw) * Mat4::rotateX(c.pitch) * Mat4::rotateZ(c.roll);
+    const Vec3 eyeL = c.pos + cRot.transformPoint(Vec3{-0.036f, 0.352f, 0.292f} * c.visualScale);
+    const Vec3 eyeR = c.pos + cRot.transformPoint(Vec3{ 0.036f, 0.352f, 0.292f} * c.visualScale);
+    const Vec3 eyeMid = (eyeL + eyeR) * 0.5f;
+
+    auto emitRedLightningArc = [&](const Vec3& p0, const Vec3& p1, int segs, float jitter, float dur, bool heavy) {
+        Vec3 delta = p1 - p0;
+        float len = delta.length();
+        if (len < 0.4f) return;
+        Vec3 dir = delta / len;
+        Vec3 ref = (std::abs(dir.y) < 0.92f) ? Vec3{0.0f, 1.0f, 0.0f} : Vec3{1.0f, 0.0f, 0.0f};
+        Vec3 rA = normalize(cross(ref, dir));
+        Vec3 uA = normalize(cross(dir, rA));
+        Vec3 prevP = p0;
+        const Vec3 redOuter{1.00f, 0.02f, 0.03f};
+        const Vec3 redCore{1.00f, 0.14f, 0.06f};
+        for (int s = 1; s <= segs; ++s) {
+            float t = float(s) / float(segs);
+            Vec3 curP = p0 + delta * t;
+            if (s < segs) {
+                float env = std::sin(t * PI);
+                curP += rA * randRange(-jitter, jitter) * env + uA * randRange(-jitter, jitter) * env;
+            }
+            m_laserBeams.push_back(LaserBeamFx{prevP, curP, dur, dur, heavy ? 0.13f : 0.085f, redOuter});
+            m_laserBeams.push_back(LaserBeamFx{prevP, curP, dur * 0.85f, dur, heavy ? 0.055f : 0.038f, redCore});
+            if (s > 1 && s < segs && rand01() < (heavy ? 0.72f : 0.52f)) {
+                Vec3 forkEnd = curP + (dir * 0.55f + rA * randRange(-1.1f, 1.1f) + uA * randRange(-1.1f, 1.1f)) * (len * 0.20f);
+                m_laserBeams.push_back(LaserBeamFx{curP, forkEnd, dur * 0.82f, dur, heavy ? 0.065f : 0.045f, redOuter});
+            }
+            prevP = curP;
+        }
+    };
+
+    auto fireRedLightning = [&](bool stormMode) {
+        Vec3 aimDir = m_camera.forward;
+        if (dot(aimDir, fwd) < 0.05f) {
+            aimDir = normalize(fwd * 0.90f + Vec3{0.0f, -0.04f, 0.0f});
+        }
+        const float aimYaw = std::atan2(aimDir.x, aimDir.z);
+        c.yaw = wrapAngle(c.yaw + clampf(wrapAngle(aimYaw - c.yaw), -3.2f * dt, 3.2f * dt));
+
+        constexpr float kMaxRange = 190.0f;
+        float hitT = kMaxRange;
+        Vec3 hitPos = eyeMid + aimDir * kMaxRange;
+        if (m_city) {
+            float bt = 0.0f;
+            Vec3 bn{};
+            if (m_city->raycastBuildings(eyeMid, aimDir, hitT, bt, bn)) {
+                hitT = bt;
+                hitPos = eyeMid + aimDir * bt;
+            }
+            if (!inCatChamber) {
+                for (float s = 4.0f; s < hitT; s += 3.5f) {
+                    const Vec3 sp = eyeMid + aimDir * s;
+                    if (sp.y <= m_city->getGroundHeight(sp.x, sp.z)) {
+                        hitT = s;
+                        hitPos = sp;
+                        break;
+                    }
+                }
+            }
+        }
+
+        const int segs = std::clamp(static_cast<int>(hitT / 5.5f), 5, 16);
+        const float jit = stormMode ? 1.85f : 1.05f;
+        emitRedLightningArc(eyeL, hitPos, segs, jit, stormMode ? 0.30f : 0.18f, stormMode);
+        emitRedLightningArc(eyeR, hitPos, segs, jit, stormMode ? 0.30f : 0.18f, stormMode);
+        if (stormMode) {
+            const Vec3 rA = normalize(cross(Vec3{0.0f, 1.0f, 0.0f}, aimDir));
+            emitRedLightningArc(eyeL, hitPos + rA * 4.5f, segs, 2.2f, 0.28f, true);
+            emitRedLightningArc(eyeR, hitPos - rA * 4.5f, segs, 2.2f, 0.28f, true);
+        }
+
+        for (int s = 0; s < (stormMode ? 24 : 12); ++s) {
+            spawnParticle(hitPos,
+                          {randRange(-9.0f, 9.0f), randRange(1.5f, 10.0f), randRange(-9.0f, 9.0f)},
+                          (s % 3 == 0) ? Vec4{14.0f, 6.5f, 6.5f, 1.0f} : Vec4{14.0f, 0.8f, 1.2f, 1.0f},
+                          randRange(0.28f, stormMode ? 0.95f : 0.55f), randRange(0.25f, 0.55f), 1.0f);
+        }
+        g_aux.explosionLights.push_back(ExplosionLight{hitPos + Vec3{0.0f, 0.8f, 0.0f}, stormMode ? 0.34f : 0.20f, 0.34f});
+
+        const float dmg = stormMode ? 420.0f : 155.0f;
+        const float rad = stormMode ? 14.0f : 7.0f;
+        if (!inCatChamber) {
+            damageEnvironmentAt(hitPos, rad, dmg, true);
+            if (stormMode) spawnExplosion(hitPos, 1.15f, true);
+        }
+        for (auto& v : m_vehicles) {
+            if (v.wrecked || v.isFluffyCat || v.playerControlled) continue;
+            if (distance(v.pos, hitPos) < rad + 2.5f) {
+                v.health -= dmg;
+                m_hud.hitMarkerTimer = 0.14f;
+                if (v.health <= 0.0f) { v.wrecked = true; spawnExplosion(v.pos + Vec3{0.0f, 1.0f, 0.0f}, 1.05f, true); m_hud.score += 500; }
+            }
+        }
+        if (m_kaiju.active && !m_kaiju.defeated && distance(m_kaiju.pos + Vec3{0.0f, 20.0f, 0.0f}, hitPos) < 26.0f) damageKaiju(dmg * 1.4f, hitPos, true);
+        if (m_lavaBoss.active && !m_lavaBoss.defeated && distance(m_lavaBoss.pos + Vec3{0.0f, 18.0f, 0.0f}, hitPos) < 24.0f) damageLavaMonster(dmg * 1.4f, hitPos, true);
+        if (m_snowBoss.active && !m_snowBoss.defeated && distance(m_snowBoss.pos + Vec3{0.0f, 20.0f, 0.0f}, hitPos) < 26.0f) damageSnowMonster(dmg * 1.4f, hitPos, true);
+        if (m_pyramid.mummy.active && !m_pyramid.mummy.defeated && distance(m_pyramid.mummy.pos + Vec3{0.0f, 4.0f, 0.0f}, hitPos) < 16.0f) damageMummy(dmg * 1.4f, hitPos, true);
+        if (m_rainforest.kingTiger.active && !m_rainforest.kingTiger.defeated && distance(m_rainforest.kingTiger.pos + Vec3{0.0f, 4.0f, 0.0f}, hitPos) < 16.0f) damageTigerKing(dmg * 1.4f, hitPos, true);
+        for (int ui = 0; ui < static_cast<int>(m_ufoInvasion.ufos.size()); ++ui) {
+            if (m_ufoInvasion.ufos[static_cast<size_t>(ui)].phase < 3 && distance(m_ufoInvasion.ufos[static_cast<size_t>(ui)].pos, hitPos) < 18.0f)
+                damageUfo(ui, dmg * 1.5f, hitPos, true);
+        }
+        for (int ai = 0; ai < static_cast<int>(m_ufoInvasion.aliens.size()); ++ai) {
+            if (m_ufoInvasion.aliens[static_cast<size_t>(ai)].alive && distance(m_ufoInvasion.aliens[static_cast<size_t>(ai)].pos, hitPos) < rad + 2.0f)
+                damageGrayAlien(ai, dmg, hitPos, true);
+        }
+
+        c.fireBreathTimer = stormMode ? 0.55f : 0.26f;
+        g_aux.camShake = std::max(g_aux.camShake, stormMode ? 0.42f : 0.14f);
+        if (m_audio) m_audio->playGunshot(4);
+    };
+
+    if (input.mouseDown(1) && c.cannonCooldown <= 0.0f) {
+        fireRedLightning(true);
+        c.cannonCooldown = 0.45f;
+    } else if (input.mouseDown(0) && c.fireCooldown <= 0.0f) {
+        fireRedLightning(false);
+        c.fireCooldown = 0.15f;
+    }
 }
 
 void GameWorld::updateFriendlyKaijuPhysics(Vehicle& k, float dt, const InputState& input) {
@@ -10145,6 +10383,25 @@ void GameWorld::updateTrafficAI(float dt) {
                 }
                 continue;
             }
+            if (v.isFluffyCat) {
+                v.prevPos = v.pos;
+                v.prevYaw = v.yaw;
+                v.prevWingFlapPhase = v.wingFlapPhase;
+                v.prevDragonAnimAmp = v.dragonAnimAmp;
+                v.wingFlapPhase = std::fmod(v.wingFlapPhase + dt * 1.4f, TWO_PI * 100.0f);
+                v.dragonAnimAmp = lerpf(v.dragonAnimAmp, 0.08f, clampf(dt * 3.0f, 0.0f, 1.0f));
+                v.pitch = lerpf(v.pitch, 0.0f, clampf(dt * 5.0f, 0.0f, 1.0f));
+                v.roll  = lerpf(v.roll,  0.0f, clampf(dt * 5.0f, 0.0f, 1.0f));
+                v.speed = lerpf(v.speed, 0.0f, clampf(dt * 5.0f, 0.0f, 1.0f));
+                v.vel   = {0.0f, 0.0f, 0.0f};
+                v.health = std::min(3600.0f, v.health + dt * 50.0f);
+                if (distance(v.pos, m_camera.position) < 60.0f && rand01() < dt * 2.5f) {
+                    spawnParticle(v.pos + Vec3{randRange(-0.9f, 0.9f), randRange(1.2f, 2.5f), randRange(-0.9f, 0.9f)},
+                                  {randRange(-0.5f, 0.5f), randRange(0.8f, 2.2f), randRange(-0.5f, 0.5f)},
+                                  {12.0f, 0.8f, 1.2f, 0.94f}, randRange(0.14f, 0.30f), 0.55f, 1.0f);
+                }
+                continue;
+            }
             if (v.isKaiju) {
                 v.prevPos = v.pos;
                 v.prevYaw = v.yaw;
@@ -12433,6 +12690,7 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
          m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isHeli ||
          m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isDragon ||
          m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isPegasus ||
+         m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isFluffyCat ||
          m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isKaiju);
     const bool aiming = !m_debugFlyMode && (m_activeVehicleIdx < 0) && !g_aux.playerSwimming && input.mouseDown(1);
     m_hud.aiming = aiming;
@@ -14604,9 +14862,9 @@ void GameWorld::tryEnterOrExitVehicle() {
             m_hud.statusBanner = "DISMOUNTED FRIENDLY KAIJU TITAN!";
             m_bannerTimer = 2.8f;
             return;
-        } else if (v.isJet || v.isHeli || v.isDragon || v.isPegasus) {
-            // Safe pilot ejection / dragon / pegasus dismount!
-            Vec3 exitPos = v.pos + leftFromYaw(v.yaw) * (v.isPegasus ? 2.6f : 4.2f);
+        } else if (v.isJet || v.isHeli || v.isDragon || v.isPegasus || v.isFluffyCat) {
+            // Safe pilot ejection / dragon / pegasus / giant fluffy cat dismount!
+            Vec3 exitPos = v.pos + leftFromYaw(v.yaw) * ((v.isPegasus || v.isFluffyCat) ? 2.6f : 4.2f);
             float surfY = CityWorld::GROUND_LEVEL;
             if (m_city) {
                 if (m_city->sampleSupportSurface(exitPos.x, exitPos.z, exitPos.y + 4.0f, surfY)) {
@@ -14615,15 +14873,17 @@ void GameWorld::tryEnterOrExitVehicle() {
             }
             m_playerPos = exitPos;
         if (m_audio) m_audio->playCarDoor(v.pos);
-            m_playerVel = {v.vel.x * 0.25f, v.isPegasus ? 1.5f : 4.5f, v.vel.z * 0.25f};
+            m_playerVel = {v.vel.x * 0.25f, (v.isPegasus || v.isFluffyCat) ? 1.5f : 4.5f, v.vel.z * 0.25f};
             m_playerPrevPos = m_playerPos;
             v.throttleLevel = 0.0f;
-            m_hud.statusBanner = v.isPegasus
-                ? "DISMOUNTED WINGED PEGASUS!"
-                : (v.isDragon
-                    ? (v.isSkeletalDragon ? "DISMOUNTED SKELETAL PYRAMID DRAGON!"
-                        : (v.isMagmaDragon ? "DISMOUNTED VOLCANIC MAGMA DRAGON!" : (v.isWaterDragon ? "DISMOUNTED SEA WATER DRAGON!" : "DISMOUNTED FIRE DRAGON!")))
-                    : (v.isHeli ? "EXITED ATTACK CHOPPER!" : "EJECTED FROM STRIKE JET!"));
+            m_hud.statusBanner = v.isFluffyCat
+                ? "DISMOUNTED GIANT FLUFFY CAT!"
+                : (v.isPegasus
+                    ? "DISMOUNTED WINGED PEGASUS!"
+                    : (v.isDragon
+                        ? (v.isSkeletalDragon ? "DISMOUNTED SKELETAL PYRAMID DRAGON!"
+                            : (v.isMagmaDragon ? "DISMOUNTED VOLCANIC MAGMA DRAGON!" : (v.isWaterDragon ? "DISMOUNTED SEA WATER DRAGON!" : "DISMOUNTED FIRE DRAGON!")))
+                        : (v.isHeli ? "EXITED ATTACK CHOPPER!" : "EJECTED FROM STRIKE JET!")));
             m_bannerTimer = 2.5f;
             return;
         } else {
@@ -14655,7 +14915,7 @@ void GameWorld::tryEnterOrExitVehicle() {
         const Vehicle& v = m_vehicles[static_cast<size_t>(i)];
         if (v.wrecked) continue;
         if (v.isSkeletalDragon && !m_pyramid.doorUnlocked) continue;
-        float maxR = kInteractRadius + (v.isKaiju ? 11.5f : ((v.isJet || v.isHeli || v.isDragon || v.isPegasus) ? 4.8f : (v.isTank ? 2.5f : (v.isTruck ? 1.5f : 0.0f))));
+        float maxR = kInteractRadius + (v.isKaiju ? 11.5f : ((v.isJet || v.isHeli || v.isDragon || v.isPegasus || v.isFluffyCat) ? 4.8f : (v.isTank ? 2.5f : (v.isTruck ? 1.5f : 0.0f))));
         float maxDY = v.isKaiju ? 14.0f : 4.5f;
         float d = distanceXZ(v.pos, m_playerPos);
         if (d < maxR && std::abs(v.pos.y - m_playerPos.y) < maxDY && d < bestDist) {
@@ -14708,6 +14968,9 @@ void GameWorld::tryEnterOrExitVehicle() {
             m_bannerTimer = 6.5f;
         } else if (v.isPegasus) {
             m_hud.statusBanner = "WINGED PEGASUS  |  [WASD] GALLOP/FLY  [SPACE] LAUNCH/CLIMB  [SHIFT] RAINBOW BOOST  [LMB] RAINBOW LAZERS  [RMB] RAINBOW NOVA";
+            m_bannerTimer = 6.5f;
+        } else if (v.isFluffyCat) {
+            m_hud.statusBanner = "GIANT FLUFFY CAT  |  [WASD] RUN  [SHIFT] SPRINT  [SPACE] SUPER-LEAP  [LMB] RED LIGHTNING  [RMB] CRIMSON STORM  [E] PORTAL";
             m_bannerTimer = 6.5f;
         } else if (v.isDragon) {
             if (v.isSkeletalDragon) m_pyramid.skeletalDragonMounted = true;
@@ -15255,6 +15518,8 @@ void GameWorld::updateCamera(float dt, const InputState& input) {
                 m_camera.position = v.pos + Vec3{0.0f, 43.2f * ks, 0.0f} + forwardFromYaw(v.yaw) * (11.2f * ks);
             } else if (v.isPegasus) {
                 m_camera.position = v.pos + Vec3{0.0f, 3.05f * v.visualScale, 0.0f} + forwardFromYaw(v.yaw) * (0.95f * v.visualScale);
+            } else if (v.isFluffyCat) {
+                m_camera.position = v.pos + Vec3{0.0f, 0.42f * v.visualScale, 0.0f} + forwardFromYaw(v.yaw) * (0.34f * v.visualScale);
             } else if (v.isDragon) {
                 m_camera.position = v.pos + Vec3{0.0f, 3.85f * v.visualScale, 0.0f} + forwardFromYaw(v.yaw) * (1.45f * v.visualScale);
             } else if (v.isHeli) {
@@ -20012,32 +20277,17 @@ void GameWorld::spawnEvilKittens() {
         {0.34f, 0.28f, 0.36f}  // Ghostly Lilac-Smoke
     };
 
-    // 1. Crowned Giant OVERLORD KITTEN guarding the Obsidian Demon Cat Throne!
-    {
-        EvilKitten boss{};
-        boss.id = g_aux.nextEntityId++;
-        boss.pos = {ct.chamberCenter.x, fY, ct.chamberCenter.z - 11.5f};
-        boss.prevPos = boss.pos;
-        boss.yaw = 0.0f; // Faces South (+Z) straight at arriving intruders!
-        boss.prevYaw = boss.yaw;
-        boss.scale = 2.45f;
-        boss.health = 360.0f;
-        boss.maxHealth = 360.0f;
-        boss.pounceCooldown = 1.2f;
-        boss.isOverlord = true;
-        boss.alive = true;
-        boss.furTint = {0.07f, 0.06f, 0.10f};
-        m_catTemple.kittens.push_back(boss);
-    }
-
-    // 2. 28 Swarming Evil Kittens filling the underground chamber!
+    // 28 Menacing-Looking (Non-Attacking!) Evil Kittens filling the underground chamber around the Giant Fluffy Cat!
     for (int i = 0; i < 28; ++i) {
-        const float ring = (i < 10) ? randRange(2.5f, 8.2f) : randRange(8.5f, 16.5f);
+        const float ring = (i < 10) ? randRange(3.2f, 8.6f) : randRange(9.0f, 16.5f);
         const float ang  = (TWO_PI * float(i)) / 14.0f + randRange(-0.22f, 0.22f);
         float kx = ct.chamberCenter.x + std::cos(ang) * ring;
-        float kz = ct.chamberCenter.z + std::sin(ang) * ring - 1.5f;
+        float kz = ct.chamberCenter.z + std::sin(ang) * ring + 0.5f;
         kx = clampf(kx, ct.chamberCenter.x - ct.halfW + 2.4f, ct.chamberCenter.x + ct.halfW - 2.4f);
-        kz = clampf(kz, ct.chamberCenter.z - ct.halfD + 6.5f, ct.chamberCenter.z + ct.halfD - 5.5f);
+        kz = clampf(kz, ct.chamberCenter.z - ct.halfD + 7.0f, ct.chamberCenter.z + ct.halfD - 5.5f);
+        if (std::abs(kx - ct.chamberCenter.x) < 3.6f && kz < ct.chamberCenter.z - 6.0f) {
+            kx += (i % 2 == 0) ? -4.5f : 4.5f;
+        }
 
         EvilKitten ek{};
         ek.id = g_aux.nextEntityId++;
@@ -20047,10 +20297,10 @@ void GameWorld::spawnEvilKittens() {
         ek.prevYaw = ek.yaw;
         ek.walkPhase = randRange(0.0f, TWO_PI);
         ek.prevWalkPhase = ek.walkPhase;
-        ek.scale = randRange(0.95f, 1.32f);
+        ek.scale = randRange(0.95f, 1.30f);
         ek.health = 38.0f;
         ek.maxHealth = 38.0f;
-        ek.pounceCooldown = randRange(0.5f, 2.8f);
+        ek.pounceCooldown = randRange(0.8f, 3.8f);
         ek.isOverlord = false;
         ek.alive = true;
         ek.furTint = kEvilCoats[i % 6];
@@ -20062,7 +20312,6 @@ void GameWorld::triggerCatTempleDemo(const std::string& mode) {
     if (!m_city || !m_city->catTemple().valid) return;
     const auto& ct = m_city->catTemple();
     if (mode == "temple") {
-        // Show BOTH the Rainbow Temple (-560, 386) and Cat Temple (-532, 386) standing side-by-side!
         m_cloudCity.bridgeActive = true;
         m_cloudCity.bridgeBuildProgress = 1.0f;
         m_playerPos = ct.templePos + Vec3{0.0f, 0.25f, 6.2f};
@@ -20077,11 +20326,59 @@ void GameWorld::triggerCatTempleDemo(const std::string& mode) {
         m_playerPos = ct.returnPortalPos + Vec3{0.0f, 0.15f, -4.5f};
         m_playerPrevPos = m_playerPos;
         m_playerYaw = PI;
-        m_hud.statusBanner = "DEEP UNDERGROUND EVIL KITTEN CHAMBER!! 28 EVIL KITTENS + OVERLORD KITTEN ATTACK!";
+        m_hud.statusBanner = "EVIL KITTEN CHAMBER!! APPROACH THE GIANT FLUFFY CAT & PRESS [F] TO RIDE & SHOOT RED LIGHTNING!";
         m_bannerTimer = 6.5f;
         const Vec3 camP = ct.chamberCenter + Vec3{0.0f, 4.8f, 15.8f};
-        const Vec3 toC  = normalize((ct.chamberCenter + Vec3{0.0f, 1.5f, -5.5f}) - camP);
+        const Vec3 toC  = normalize((ct.chamberCenter + Vec3{0.0f, 1.8f, -7.5f}) - camP);
         setValidationCamera(camP, yawFromDirXZ(toC.x, toC.z), std::asin(clampf(toC.y, -0.8f, 0.8f)));
+    } else if (mode == "ride") {
+        if (m_catTemple.kittens.empty()) spawnEvilKittens();
+        const int cIdx = m_catTemple.fluffyCatVehIdx;
+        if (cIdx >= 0 && cIdx < static_cast<int>(m_vehicles.size())) {
+            Vehicle& fc = m_vehicles[static_cast<size_t>(cIdx)];
+            fc.pos = {ct.chamberCenter.x - 1.0f, ct.floorY + 0.16f, ct.chamberCenter.z - 2.0f};
+            fc.prevPos = fc.pos;
+            fc.yaw = 0.28f;
+            fc.prevYaw = fc.yaw;
+            fc.fireBreathTimer = 1.5f;
+            fc.playerControlled = true;
+            m_activeVehicleIdx = cIdx;
+            m_playerPos = fc.pos - forwardFromYaw(fc.yaw) * (0.04f * fc.visualScale) + Vec3{0.0f, 0.39f * fc.visualScale, 0.0f};
+            m_playerPrevPos = m_playerPos;
+            m_playerYaw = fc.yaw;
+
+            const Mat4 cRot = Mat4::rotateY(fc.yaw);
+            const Vec3 eyeL = fc.pos + cRot.transformPoint(Vec3{-0.036f, 0.352f, 0.292f} * fc.visualScale);
+            const Vec3 eyeR = fc.pos + cRot.transformPoint(Vec3{ 0.036f, 0.352f, 0.292f} * fc.visualScale);
+            const Vec3 aimD = normalize(cRot.transformPoint({0.0f, -0.06f, 1.0f}));
+            const Vec3 tgt  = (eyeL + eyeR) * 0.5f + aimD * 18.0f;
+            const Vec3 rA   = normalize(cross(Vec3{0.0f, 1.0f, 0.0f}, aimD));
+            const Vec3 uA   = normalize(cross(aimD, rA));
+            auto addArc = [&](const Vec3& p0, const Vec3& p1, float phaseOff) {
+                Vec3 prevP = p0;
+                for (int s = 1; s <= 12; ++s) {
+                    float t = float(s) / 12.0f;
+                    Vec3 curP = p0 + (p1 - p0) * t;
+                    if (s < 12) {
+                        float env = std::sin(t * PI);
+                        curP += rA * std::sin(float(s) * 2.9f + phaseOff) * 1.15f * env
+                              + uA * std::cos(float(s) * 3.7f - phaseOff) * 0.85f * env;
+                    }
+                    m_laserBeams.push_back(LaserBeamFx{prevP, curP, 2.5f, 2.5f, 0.11f, Vec3{1.00f, 0.02f, 0.03f}});
+                    m_laserBeams.push_back(LaserBeamFx{prevP, curP, 2.5f, 2.5f, 0.048f, Vec3{1.00f, 0.16f, 0.06f}});
+                    if (s == 3 || s == 6 || s == 9) {
+                        Vec3 fork = curP + (aimD * 0.45f + rA * ((s % 2 == 0) ? -1.15f : 1.15f) + uA * 0.45f) * 3.2f;
+                        m_laserBeams.push_back(LaserBeamFx{curP, fork, 2.5f, 2.5f, 0.055f, Vec3{1.00f, 0.02f, 0.04f}});
+                    }
+                    prevP = curP;
+                }
+            };
+            addArc(eyeL, tgt, 0.0f);
+            addArc(eyeR, tgt, 1.9f);
+            const Vec3 camP = fc.pos + Vec3{6.8f, 3.8f, 7.2f};
+            const Vec3 toP  = normalize((fc.pos + Vec3{0.4f, 1.9f, 2.0f}) - camP);
+            setValidationCamera(camP, yawFromDirXZ(toP.x, toP.z), std::asin(clampf(toP.y, -0.8f, 0.8f)));
+        }
     }
 }
 
@@ -20163,13 +20460,13 @@ void GameWorld::updateCatTempleAndEvilKittens(float dt, const InputState& input)
     }
 
     // Two-Way Teleportation between Surface Cat Temple (-532, tY, 386) & Deep Underground Evil Kitten Chamber (-532, -48, 386)!
+    // Works BOTH on foot AND while riding the Giant Fluffy Cat!
     if (m_activeVehicleIdx < 0 && m_activeAnimalIdx < 0 && !m_debugFlyMode) {
         const float dSurface = distance(m_playerPos, ct.portalPos);
         const float dReturn  = distance(m_playerPos, ct.returnPortalPos);
         if (dSurface < 5.6f) {
             g_aux.catTemplePrompt = "CAT TEMPLE PORTAL  -  PRESS [E] TO TELEPORT DEEP UNDERGROUND TO THE EVIL KITTEN CHAMBER!";
             if (input.wasPressed('E') && m_catTemple.teleportCooldown <= 0.0f) {
-                // Respawn the evil kitten swarm if the room was previously cleared!
                 int aliveCount = 0;
                 for (const auto& ek : m_catTemple.kittens) if (ek.alive) ++aliveCount;
                 if (aliveCount == 0) spawnEvilKittens();
@@ -20178,10 +20475,10 @@ void GameWorld::updateCatTempleAndEvilKittens(float dt, const InputState& input)
                 m_playerPos = ct.returnPortalPos + Vec3{0.0f, 0.25f, -3.6f};
                 m_playerPrevPos = m_playerPos;
                 m_playerVel = {0.0f, 0.0f, 0.0f};
-                m_playerYaw = PI; // Face North (-Z) straight toward the swarming evil kittens!
+                m_playerYaw = PI;
                 m_catTemple.teleportCooldown = 1.6f;
                 emitCatPortalBurst(m_playerPos);
-                m_hud.statusBanner = "TELEPORTED DEEP UNDERGROUND!! SURVIVE THE EVIL KITTEN CHAMBER (PORTAL [E] BEHIND YOU)!";
+                m_hud.statusBanner = "EVIL KITTEN CHAMBER!! RIDE THE GIANT FLUFFY CAT [F] TO SHOOT RED LIGHTNING (PORTAL [E] BEHIND YOU)!";
                 m_bannerTimer = 7.5f;
             }
         } else if (dReturn < 4.6f) {
@@ -20194,22 +20491,63 @@ void GameWorld::updateCatTempleAndEvilKittens(float dt, const InputState& input)
                 m_playerYaw = 0.0f;
                 m_catTemple.teleportCooldown = 1.6f;
                 emitCatPortalBurst(m_playerPos);
-                m_hud.statusBanner = "ESCAPED THE EVIL KITTEN CHAMBER! BACK AT THE CAT TEMPLE!";
+                m_hud.statusBanner = "RETURNED TO THE CAT TEMPLE IN THE SOUTHWEST MEADOW!";
                 m_bannerTimer = 5.0f;
+            }
+        }
+    } else if (!m_debugFlyMode && m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) {
+        Vehicle& fc = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
+        if (fc.isFluffyCat) {
+            const float dReturn  = distance(fc.pos, ct.returnPortalPos);
+            const float dSurface = distance(fc.pos, ct.portalPos);
+            if (dReturn < 6.8f) {
+                g_aux.catTemplePrompt = "VIOLET PORTAL  -  PRESS [E] TO WARP OUT TO THE SURFACE ON YOUR GIANT FLUFFY CAT!";
+                if (input.wasPressed('E') && m_catTemple.teleportCooldown <= 0.0f) {
+                    emitCatPortalBurst(fc.pos);
+                    fc.pos = ct.templePos + Vec3{0.0f, 0.20f, 9.5f};
+                    fc.prevPos = fc.pos;
+                    fc.vel = {0.0f, 0.0f, 0.0f};
+                    fc.speed = 0.0f;
+                    fc.yaw = 0.0f;
+                    fc.prevYaw = 0.0f;
+                    m_playerPos = fc.pos + Vec3{0.0f, 0.285f * fc.visualScale, 0.0f};
+                    m_playerPrevPos = m_playerPos;
+                    m_catTemple.teleportCooldown = 1.6f;
+                    emitCatPortalBurst(fc.pos);
+                    m_hud.statusBanner = "BROUGHT THE GIANT FLUFFY CAT TO THE SURFACE!! SHOOT RED LIGHTNING [LMB/RMB]!";
+                    m_bannerTimer = 6.5f;
+                }
+            } else if (dSurface < 7.8f) {
+                g_aux.catTemplePrompt = "CAT TEMPLE PORTAL  -  PRESS [E] TO WARP DOWN TO THE EVIL KITTEN CHAMBER!";
+                if (input.wasPressed('E') && m_catTemple.teleportCooldown <= 0.0f) {
+                    emitCatPortalBurst(fc.pos);
+                    fc.pos = ct.returnPortalPos + Vec3{0.0f, 0.20f, -5.2f};
+                    fc.prevPos = fc.pos;
+                    fc.vel = {0.0f, 0.0f, 0.0f};
+                    fc.speed = 0.0f;
+                    fc.yaw = PI;
+                    fc.prevYaw = PI;
+                    m_playerPos = fc.pos + Vec3{0.0f, 0.285f * fc.visualScale, 0.0f};
+                    m_playerPrevPos = m_playerPos;
+                    m_catTemple.teleportCooldown = 1.6f;
+                    emitCatPortalBurst(fc.pos);
+                    m_hud.statusBanner = "RETURNED TO THE EVIL KITTEN CHAMBER!";
+                    m_bannerTimer = 4.5f;
+                }
             }
         }
     }
 
-    // Update all 29 Evil Kittens (28 swarm kittens + 1 Crowned Overlord Kitten) when anyone is inside the deep chamber!
+    // Update all 28 Evil Kittens: completely peaceful (NEVER attack!) — they just prowl, glare with blazing red eyes & look adorably evil!
     const bool playerInChamber = m_city->isInsideCatChamber(m_playerPos);
     const bool camInChamber    = m_city->isInsideCatChamber(m_camera.position);
     if (!playerInChamber && !camInChamber) return;
 
     const float floorY = ct.floorY + 0.16f;
-    const float minX = ct.chamberCenter.x - ct.halfW + 1.2f;
-    const float maxX = ct.chamberCenter.x + ct.halfW - 1.2f;
-    const float minZ = ct.chamberCenter.z - ct.halfD + 1.2f;
-    const float maxZ = ct.chamberCenter.z + ct.halfD - 1.2f;
+    const float minX = ct.chamberCenter.x - ct.halfW + 1.4f;
+    const float maxX = ct.chamberCenter.x + ct.halfW - 1.4f;
+    const float minZ = ct.chamberCenter.z - ct.halfD + 1.4f;
+    const float maxZ = ct.chamberCenter.z + ct.halfD - 1.4f;
 
     for (auto& ek : m_catTemple.kittens) {
         if (!ek.alive) continue;
@@ -20217,49 +20555,54 @@ void GameWorld::updateCatTempleAndEvilKittens(float dt, const InputState& input)
         ek.prevYaw = ek.yaw;
         ek.prevWalkPhase = ek.walkPhase;
         ek.prevStrideAmp = ek.strideAmp;
-        if (ek.hitFlash > 0.0f)        ek.hitFlash        = std::max(0.0f, ek.hitFlash - dt);
-        if (ek.pounceCooldown > 0.0f)  ek.pounceCooldown  = std::max(0.0f, ek.pounceCooldown - dt);
-        if (ek.scratchCooldown > 0.0f) ek.scratchCooldown = std::max(0.0f, ek.scratchCooldown - dt);
+        if (ek.hitFlash > 0.0f)       ek.hitFlash       = std::max(0.0f, ek.hitFlash - dt);
+        if (ek.pounceCooldown > 0.0f) ek.pounceCooldown = std::max(0.0f, ek.pounceCooldown - dt);
 
-        Vec3 targetP = playerInChamber ? m_playerPos : (ct.chamberCenter + Vec3{std::sin(m_simTime * 0.9f + float(ek.id)) * 9.0f, 0.0f, std::cos(m_simTime * 0.7f + float(ek.id) * 1.3f) * 9.0f});
-        Vec2 toT{targetP.x - ek.pos.x, targetP.z - ek.pos.z};
-        const float distXZ = toT.length();
-        Vec2 dirXZ = (distXZ > 0.08f) ? (toT / distXZ) : Vec2{0.0f, 1.0f};
+        const float orbitR = 4.5f + float(ek.id % 7) * 1.75f;
+        const float orbitA = m_simTime * (0.24f + float(ek.id % 4) * 0.07f) * ((ek.id % 2 == 0) ? 1.0f : -1.0f) + float(ek.id) * 0.77f;
+        const Vec3 patrolPt{ct.chamberCenter.x + std::cos(orbitA) * orbitR, floorY, ct.chamberCenter.z + std::sin(orbitA) * orbitR};
+        const bool glaringAtPlayer = playerInChamber && (distanceXZ(ek.pos, m_playerPos) < 9.5f) && (std::sin(m_simTime * 0.7f + float(ek.id)) > -0.15f);
 
-        // Smooth agile feline turning toward target
-        const float desiredYaw = std::atan2(dirXZ.x, dirXZ.y);
-        ek.yaw = wrapAngle(ek.yaw + clampf(wrapAngle(desiredYaw - ek.yaw), -8.0f * dt, 8.0f * dt));
-
-        // Sprint aggressively toward player (with slight flank weave so the swarm surrounds you!)
-        const float flankAng = std::sin(m_simTime * 2.4f + float(ek.id) * 1.7f) * 0.42f;
-        const float cF = std::cos(flankAng), sF = std::sin(flankAng);
-        Vec2 moveDir{dirXZ.x * cF - dirXZ.y * sF, dirXZ.x * sF + dirXZ.y * cF};
-        const float runSpd = playerInChamber ? (ek.isOverlord ? 8.2f : (7.8f + (ek.id % 5) * 0.72f)) : 3.6f;
-
-        if (ek.pos.y <= floorY + 0.05f) {
-            ek.vel.x = lerpf(ek.vel.x, moveDir.x * runSpd, clampf(dt * 7.5f, 0.0f, 1.0f));
-            ek.vel.z = lerpf(ek.vel.z, moveDir.y * runSpd, clampf(dt * 7.5f, 0.0f, 1.0f));
-
-            // Ferocious leaping kitten pounce attack!
-            if (playerInChamber && distXZ < (ek.isOverlord ? 8.5f : 6.2f) && distXZ > 1.4f && ek.pounceCooldown <= 0.0f) {
-                ek.vel.x = dirXZ.x * (runSpd * 1.55f);
-                ek.vel.z = dirXZ.y * (runSpd * 1.55f);
-                ek.vel.y = ek.isOverlord ? 6.8f : randRange(4.8f, 6.6f);
-                ek.pounceCooldown = randRange(1.4f, 3.0f);
-                spawnParticle(ek.pos + Vec3{0.0f, 0.3f, 0.0f},
-                              {randRange(-2.0f, 2.0f), randRange(1.5f, 3.8f), randRange(-2.0f, 2.0f)},
-                              {11.0f, 1.2f, 1.6f, 0.92f}, 0.24f, 0.38f, 1.0f);
+        if (glaringAtPlayer) {
+            Vec2 toP{m_playerPos.x - ek.pos.x, m_playerPos.z - ek.pos.z};
+            const float dP = toP.length();
+            if (dP > 0.1f) {
+                const float lookYaw = std::atan2(toP.x, toP.y);
+                ek.yaw = wrapAngle(ek.yaw + clampf(wrapAngle(lookYaw - ek.yaw), -6.0f * dt, 6.0f * dt));
+            }
+            ek.vel.x = lerpf(ek.vel.x, 0.0f, clampf(dt * 8.0f, 0.0f, 1.0f));
+            ek.vel.z = lerpf(ek.vel.z, 0.0f, clampf(dt * 8.0f, 0.0f, 1.0f));
+            if (ek.pos.y <= floorY + 0.05f && ek.pounceCooldown <= 0.0f) {
+                ek.vel.y = randRange(2.4f, 3.6f);
+                ek.pounceCooldown = randRange(2.8f, 5.5f);
+                spawnParticle(ek.pos + Vec3{0.0f, 0.35f * ek.scale, 0.0f},
+                              {randRange(-0.8f, 0.8f), randRange(1.0f, 2.2f), randRange(-0.8f, 0.8f)},
+                              {11.5f, 0.9f, 1.4f, 0.92f}, 0.16f, 0.42f, 1.0f);
             }
         } else {
-            ek.vel.y -= 18.5f * dt;
+            Vec2 toPat{patrolPt.x - ek.pos.x, patrolPt.z - ek.pos.z};
+            const float distP = toPat.length();
+            if (distP > 0.35f) {
+                Vec2 dirXZ = toPat / distP;
+                const float desiredYaw = std::atan2(dirXZ.x, dirXZ.y);
+                ek.yaw = wrapAngle(ek.yaw + clampf(wrapAngle(desiredYaw - ek.yaw), -5.0f * dt, 5.0f * dt));
+                const float prowlSpd = 1.6f + float(ek.id % 4) * 0.35f;
+                ek.vel.x = lerpf(ek.vel.x, dirXZ.x * prowlSpd, clampf(dt * 5.0f, 0.0f, 1.0f));
+                ek.vel.z = lerpf(ek.vel.z, dirXZ.y * prowlSpd, clampf(dt * 5.0f, 0.0f, 1.0f));
+            } else {
+                ek.vel.x *= std::max(0.0f, 1.0f - dt * 6.0f);
+                ek.vel.z *= std::max(0.0f, 1.0f - dt * 6.0f);
+            }
         }
 
+        if (ek.pos.y > floorY + 0.02f || ek.vel.y > 0.0f) {
+            ek.vel.y -= 18.5f * dt;
+        }
         ek.pos += ek.vel * dt;
         if (ek.pos.y <= floorY) {
             ek.pos.y = floorY;
             ek.vel.y = 0.0f;
         }
-        // Keep kittens strictly inside the underground crypt walls & out of the north throne block
         ek.pos.x = clampf(ek.pos.x, minX, maxX);
         ek.pos.z = clampf(ek.pos.z, minZ, maxZ);
         if (ek.pos.z < ct.chamberCenter.z - 14.3f && std::abs(ek.pos.x - ct.chamberCenter.x) < 6.6f) {
@@ -20267,31 +20610,8 @@ void GameWorld::updateCatTempleAndEvilKittens(float dt, const InputState& input)
         }
 
         const float hSpd = std::hypot(ek.vel.x, ek.vel.z);
-        ek.walkPhase = std::fmod(ek.walkPhase + dt * (4.0f + hSpd * 2.4f), TWO_PI * 100.0f);
-        ek.strideAmp = lerpf(ek.strideAmp, clampf(hSpd / 5.5f, 0.15f, 1.0f), clampf(dt * 8.0f, 0.0f, 1.0f));
-
-        // Claw scratch damage on close contact with player!
-        if (playerInChamber && !m_debugFlyMode && !m_validationCamActive &&
-            distXZ < (ek.isOverlord ? 1.85f : 1.18f) && std::abs(ek.pos.y - m_playerPos.y) < 1.8f &&
-            ek.scratchCooldown <= 0.0f) {
-            ek.scratchCooldown = ek.isOverlord ? 1.05f : 1.25f;
-            const float dmg = ek.isOverlord ? 11.0f : 4.0f;
-            if (m_hud.armor > 0.0f) {
-                const float ab = std::min(m_hud.armor, dmg * 0.6f);
-                m_hud.armor -= ab;
-                m_hud.health = std::max(0.0f, m_hud.health - (dmg - ab));
-            } else {
-                m_hud.health = std::max(0.0f, m_hud.health - dmg);
-            }
-            m_hud.damageFlashTimer = 0.24f;
-            g_aux.camShake = std::max(g_aux.camShake, ek.isOverlord ? 0.45f : 0.18f);
-            if (m_audio) m_audio->playImpact(0.45f);
-            for (int s = 0; s < 6; ++s) {
-                spawnParticle(m_playerPos + Vec3{randRange(-0.4f, 0.4f), randRange(0.5f, 1.3f), randRange(-0.4f, 0.4f)},
-                              {randRange(-3.0f, 3.0f), randRange(1.0f, 4.0f), randRange(-3.0f, 3.0f)},
-                              {11.5f, 0.9f, 1.4f, 0.96f}, 0.18f, 0.32f, 1.0f);
-            }
-        }
+        ek.walkPhase = std::fmod(ek.walkPhase + dt * (2.2f + hSpd * 2.6f), TWO_PI * 100.0f);
+        ek.strideAmp = lerpf(ek.strideAmp, clampf(hSpd / 2.8f, 0.06f, 0.85f), clampf(dt * 7.0f, 0.0f, 1.0f));
     }
 }
 
@@ -20451,15 +20771,17 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                                       m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isKaiju);
     const bool ridingPegasus       = (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size()) &&
                                       m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isPegasus);
-    if ((m_activeVehicleIdx < 0 || ridingFriendlyKaiju || ridingPegasus) && !m_debugFlyMode) {
+    const bool ridingFluffyCat     = (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size()) &&
+                                      m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isFluffyCat);
+    if ((m_activeVehicleIdx < 0 || ridingFriendlyKaiju || ridingPegasus || ridingFluffyCat) && !m_debugFlyMode) {
         const bool ridingAttraction = (m_activeRideType >= 0);
-        const bool ridingAnimal = (m_activeAnimalIdx >= 0) || ridingFriendlyKaiju || ridingPegasus;
+        const bool ridingAnimal = (m_activeAnimalIdx >= 0) || ridingFriendlyKaiju || ridingPegasus || ridingFluffyCat;
         const bool seatedPose = ridingAttraction || ridingAnimal;
-        const float playerAimPitch = (!ridingAttraction && !ridingFriendlyKaiju && !ridingPegasus && (m_hud.aiming || m_muzzleFlashTimer > 0.0f))
+        const float playerAimPitch = (!ridingAttraction && !ridingFriendlyKaiju && !ridingPegasus && !ridingFluffyCat && (m_hud.aiming || m_muzzleFlashTimer > 0.0f))
             ? clampf(m_camera.pitch, -0.75f, 0.75f)
             : (ridingAttraction ? 0.15f : 0.0f);
         if (!m_camera.firstPerson) {
-            const bool useDefaultRifle = (!ridingAttraction && !ridingFriendlyKaiju && !ridingPegasus && !g_aux.playerSwimming && m_weapon == WeaponType::AssaultRifle);
+            const bool useDefaultRifle = (!ridingAttraction && !ridingFriendlyKaiju && !ridingPegasus && !ridingFluffyCat && !g_aux.playerSwimming && m_weapon == WeaponType::AssaultRifle);
             const Vec3 renderPos = seatedPose ? (m_playerPos + Vec3{0.0f, -0.42f, 0.0f}) : m_playerPos;
             const Vec3 renderPrevPos = seatedPose ? (m_playerPrevPos + Vec3{0.0f, -0.42f, 0.0f}) : m_playerPrevPos;
             const float rideAmp = (m_activeRideType == 2 || (m_activeRideType == 3 && m_dropTowerPhase == 3)) ? 0.48f : 0.16f;
@@ -20885,7 +21207,7 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         }
 
         const float distToCam = distanceXZ(v.pos, m_camera.position);
-        const float maxVisDist = (v.isKaiju || v.isMagmaDragon || v.isPegasus) ? 750.0f : 480.0f;
+        const float maxVisDist = (v.isKaiju || v.isMagmaDragon || v.isPegasus || v.isFluffyCat) ? 750.0f : 480.0f;
         if (distToCam < maxVisDist) {
             const GlbVehicleOverrideInfo& glbInfo = GlbLoader::getVehicleOverride(v.bodyMesh);
             const float vs = v.visualScale;
@@ -20893,7 +21215,16 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
             body.mesh = v.bodyMesh;
             body.model = Mat4::trs(v.pos, v.yaw, v.pitch, v.roll, {vs, vs, vs});
             body.prevModel = Mat4::trs(v.prevPos, v.prevYaw, v.pitch, v.roll, {vs, vs, vs});
-            if (v.isPegasus) {
+            if (v.isFluffyCat) {
+                // Giant Fluffy Rideable Cat: plush warm fur coat (plus 24-layer ultra-long shell fur in VulkanRenderer!)
+                body.albedoTint = {1.00f, 0.96f, 0.90f, 0.0f};
+                body.pbrParams  = {
+                    0.82f, 0.04f, (v.fireBreathTimer > 0.0f) ? 0.45f : 0.06f,
+                    (glbInfo.loaded && glbInfo.albedoTextureLayer >= 0)
+                        ? static_cast<float>(16 + glbInfo.albedoTextureLayer)
+                        : static_cast<float>(MaterialType::FabricSkin)
+                };
+            } else if (v.isPegasus) {
                 body.albedoTint = {v.bodyColor.x, v.bodyColor.y, v.bodyColor.z, -1.0f};
                 body.pbrParams  = {0.34f, 0.14f, (v.fireBreathTimer > 0.0f) ? 0.65f : 0.16f, static_cast<float>(MaterialType::FabricSkin)};
             } else if (v.isKaiju) {
@@ -20954,6 +21285,9 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
             if (v.isKaiju) {
                 body.animParams     = {v.wingFlapPhase,     v.dragonAnimAmp,     v.dragonModeBlend,     9.0f};
                 body.prevAnimParams = {v.prevWingFlapPhase, v.prevDragonAnimAmp, v.prevDragonModeBlend, 9.0f};
+            } else if (v.isFluffyCat) {
+                body.animParams     = {v.wingFlapPhase,     v.dragonAnimAmp,     0.0f, 4.0f};
+                body.prevAnimParams = {v.prevWingFlapPhase, v.prevDragonAnimAmp, 0.0f, 4.0f};
             } else if (v.isDragon) {
                 // Mode 7 = Winged Fire/Magma Dragon (Land/Sea/Air flaps), Mode 8 = East Asian Serpentine Sea Lung!
                 const float skinMode = v.isWaterDragon ? 8.0f : 7.0f;
@@ -21065,6 +21399,25 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                 }
             }
 
+            // Blazing Crimson-Red Lightning Eyes on the Giant Rideable Fluffy Cat!
+            if (v.isFluffyCat) {
+                const Mat4 cRot     = Mat4::rotateY(v.yaw) * Mat4::rotateX(v.pitch) * Mat4::rotateZ(v.roll);
+                const Mat4 prevCRot = Mat4::rotateY(v.prevYaw) * Mat4::rotateX(v.pitch) * Mat4::rotateZ(v.roll);
+                const float eyeScale = (v.fireBreathTimer > 0.0f) ? (0.14f * vs) : (0.11f * vs);
+                const float eyeGlow  = (v.fireBreathTimer > 0.0f) ? 14.0f : 9.5f;
+                for (float sx : {-0.036f, 0.036f}) {
+                    const Vec3 localEye{sx * vs, 0.352f * vs, 0.292f * vs};
+                    RenderInstance eye{};
+                    eye.mesh = MeshID::TrafficSignalBulb;
+                    eye.model     = Mat4::trs(v.pos     + cRot.transformPoint(localEye),     0.0f, 0.0f, 0.0f, Vec3(eyeScale));
+                    eye.prevModel = Mat4::trs(v.prevPos + prevCRot.transformPoint(localEye), 0.0f, 0.0f, 0.0f, Vec3(eyeScale));
+                    eye.albedoTint = {1.00f, 0.02f, 0.03f, -1.0f};
+                    eye.pbrParams  = {0.06f, 0.0f, eyeGlow, static_cast<float>(MaterialType::EmissiveNeon)};
+                    eye.castShadow = false;
+                    m_dynamicInstances.push_back(eye);
+                }
+            }
+
             // Render spinning 4-blade Main Rotor Assembly atop HelicopterBody!
             if (v.isHeli) {
                 const Mat4 hRot     = Mat4::rotateY(v.yaw) * Mat4::rotateX(v.pitch) * Mat4::rotateZ(v.roll);
@@ -21168,10 +21521,11 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
 
         if (!v.wrecked && !v.playerControlled) {
             if (v.isSkeletalDragon && !m_pyramid.doorUnlocked) continue;
-            float maxBlipD = (v.isTank || v.isJet || v.isHeli || v.isAmbulance || v.isDragon || v.isKaiju || v.isPegasus) ? 2600.0f : 260.0f;
+            float maxBlipD = (v.isTank || v.isJet || v.isHeli || v.isAmbulance || v.isDragon || v.isKaiju || v.isPegasus || v.isFluffyCat) ? 2600.0f : 260.0f;
             if (distanceXZ(v.pos, m_playerPos) < maxBlipD) {
                 uint32_t kind = 0;
                 if (v.isKaiju)               kind = 57u;
+                else if (v.isFluffyCat)      kind = 64u;
                 else if (v.isPegasus)        kind = 62u;
                 else if (v.isSkeletalDragon) kind = 59u;
                 else if (v.isMagmaDragon) kind = 58u;
@@ -23335,6 +23689,7 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
     m_hud.inMagmaDragon    = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isMagmaDragon);
     m_hud.inSkeletalDragon = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isSkeletalDragon);
     m_hud.inPegasus        = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isPegasus);
+    m_hud.inFluffyCat      = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isFluffyCat);
     m_hud.inKaiju          = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isKaiju);
     m_hud.debugFlyMode  = m_debugFlyMode;
     m_hud.debugFlySpeed = m_debugFlySpeed;
@@ -23356,6 +23711,9 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
     } else if (m_hud.inPegasus) {
         const Vehicle& pv = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
         m_hud.vehicleWeaponReady = clampf(1.0f - pv.cannonCooldown / 1.05f, 0.0f, 1.0f);
+    } else if (m_hud.inFluffyCat) {
+        const Vehicle& fv = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
+        m_hud.vehicleWeaponReady = clampf(1.0f - fv.cannonCooldown / 0.45f, 0.0f, 1.0f);
     } else if (m_hud.inDragon) {
         const Vehicle& dv = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
         m_hud.vehicleWeaponReady = clampf(1.0f - dv.cannonCooldown / 0.28f, 0.0f, 1.0f);

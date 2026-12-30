@@ -5367,6 +5367,7 @@ struct VulkanRenderer::Impl {
             if (hud.inTank) wName = "120MM TANK CANNON";
             else if (hud.inKaiju) wName = "KAIJU ATOMIC LAZER BEAM";
             else if (hud.inPegasus) wName = "PEGASUS RAINBOW LAZERS";
+            else if (hud.inFluffyCat) wName = "FLUFFY CAT RED LIGHTNING";
             else if (hud.inSkeletalDragon) wName = "DEATH RAYS + SKULL BOMBS";
             else if (hud.inMagmaDragon) wName = "MAGMA METEORS + LAVA BREATH";
             else if (hud.inDragon) wName = "DRAGON FIREBALLS + BREATH";
@@ -5386,22 +5387,24 @@ struct VulkanRenderer::Impl {
             };
             hb.addText(px + 14.0f, py + 92.0f, 1.55f, wName,
                        hud.inPegasus ? rainbowCol :
+                       (hud.inFluffyCat ? Vec4{1.00f, 0.16f, 0.22f, 1.0f} :
                        (hud.inSkeletalDragon ? Vec4{0.24f, 1.00f, 0.36f, 1.0f} :
                        ((hud.weapon == WeaponType::PlasmaRifle) ? Vec4{0.92f, 0.34f, 1.00f, 1.0f} :
                        ((hud.inDragon || hud.weapon == WeaponType::Flamethrower) ? Vec4{1.00f, 0.48f, 0.10f, 1.0f} :
-                       ((hud.inKaiju || hud.inTank || hud.inJet || hud.inHeli || hud.weapon == WeaponType::LaserGun) ? colCyan : colMuted)))));
+                       ((hud.inKaiju || hud.inTank || hud.inJet || hud.inHeli || hud.weapon == WeaponType::LaserGun) ? colCyan : colMuted))))));
 
             char ammoBuf[64];
-            if (hud.inTank || hud.inJet || hud.inHeli || hud.inDragon || hud.inKaiju || hud.inPegasus) {
+            if (hud.inTank || hud.inJet || hud.inHeli || hud.inDragon || hud.inKaiju || hud.inPegasus || hud.inFluffyCat) {
                 const bool ready = (hud.vehicleWeaponReady >= 0.99f);
                 const char* readyLabel = hud.inPegasus ? "RAINBOW LAZER [LMB/RMB]"
+                                       : (hud.inFluffyCat ? "RED LIGHTNING [LMB/RMB]"
                                        : (hud.inKaiju ? "LAZER READY [LMB/RMB]"
                                        : (hud.inSkeletalDragon ? "SKULLS / RAY [LMB/RMB]"
                                        : (hud.inDragon ? "FIRE READY [LMB/RMB]"
-                                       : (hud.inHeli ? "BOMBS READY [LMB]" : "WEAPON READY [LMB]"))));
+                                       : (hud.inHeli ? "BOMBS READY [LMB]" : "WEAPON READY [LMB]")))));
                 std::snprintf(ammoBuf, sizeof(ammoBuf), ready ? readyLabel : "CHARGING %d%%",
                               static_cast<int>(hud.vehicleWeaponReady * 100.0f));
-                hb.addText(px + 14.0f, py + 111.0f, 1.65f, ammoBuf, ready ? (hud.inPegasus ? rainbowCol : (hud.inSkeletalDragon ? Vec4{0.34f, 1.00f, 0.44f, 1.0f} : (hud.inKaiju ? colCyan : (hud.inDragon ? Vec4{1.00f, 0.62f, 0.16f, 1.0f} : colGreen)))) : colGold);
+                hb.addText(px + 14.0f, py + 111.0f, 1.65f, ammoBuf, ready ? (hud.inPegasus ? rainbowCol : (hud.inFluffyCat ? Vec4{1.00f, 0.22f, 0.24f, 1.0f} : (hud.inSkeletalDragon ? Vec4{0.34f, 1.00f, 0.44f, 1.0f} : (hud.inKaiju ? colCyan : (hud.inDragon ? Vec4{1.00f, 0.62f, 0.16f, 1.0f} : colGreen))))) : colGold);
             } else if (hud.reloading) {
                 std::snprintf(ammoBuf, sizeof(ammoBuf), "RELOADING...");
                 hb.addText(px + 14.0f, py + 111.0f, 1.8f, ammoBuf, colGold);
@@ -5535,7 +5538,7 @@ struct VulkanRenderer::Impl {
                         b.kind == 42 || b.kind == 43 || b.kind == 44 ||
                         b.kind == 46 || b.kind == 47 || b.kind == 48 ||
                         b.kind == 50 || b.kind == 51 || b.kind == 52 ||
-                        b.kind == 54 || b.kind == 55 || b.kind == 57 || b.kind == 58 || b.kind == 59 || b.kind == 60 || b.kind == 61 || b.kind == 62 || b.kind == 63) {
+                        b.kind == 54 || b.kind == 55 || b.kind == 57 || b.kind == 58 || b.kind == 59 || b.kind == 60 || b.kind == 61 || b.kind == 62 || b.kind == 63 || b.kind == 64) {
                         // Clamp Landmarks, Heavy Military Vehicles, Bosses, Quests, Friendly Kaiju & Magma Dragon to radar rim!
                         rp = rp * (maxR / dist);
                     } else {
@@ -5881,6 +5884,11 @@ struct VulkanRenderer::Impl {
                     hb.addCircle(bx, by, 8.6f, 14, Vec4{0.82f, 0.16f, 0.96f, 0.99f});
                     hb.addCircle(bx, by, 6.2f, 14, Vec4{0.98f, 0.80f, 0.22f, 0.99f});
                     hb.addText(bx - 2.6f, by - 3.5f, 1.02f, "K", Vec4{0.18f, 0.04f, 0.22f, 1.0f}, false);
+                } else if (b.kind == 64) {
+                    // RIDEABLE GIANT FLUFFY CAT (Red Lightning!): blazing crimson-gold diamond 'F'!
+                    hb.addDiamond(bx, by, 8.2f, Vec4{1.00f, 0.14f, 0.18f, 0.99f});
+                    hb.addDiamond(bx, by, 6.0f, Vec4{1.00f, 0.92f, 0.72f, 0.99f});
+                    hb.addText(bx - 2.4f, by - 3.2f, 0.96f, "F", Vec4{0.62f, 0.04f, 0.08f, 1.0f}, false);
                 }
             }
 
@@ -6373,6 +6381,17 @@ struct VulkanRenderer::Impl {
                     hb.addLine({cx, cy - 30.0f}, {cx, cy - 20.0f}, 2.4f, rb2);
                     hb.addLine({cx, cy + 20.0f}, {cx, cy + 30.0f}, 2.4f, rb1);
                     hb.addCircle(cx, cy, 3.0f, 10, Vec4{1.0f, 0.99f, 0.92f, 1.0f});
+                } else if (hud.inFluffyCat) {
+                    // Crackling Crimson-Red Lightning Reticle for the Giant Fluffy Cat!
+                    const Vec4 rCol{1.00f, 0.12f, 0.16f, 0.98f};
+                    const Vec4 rCore{1.00f, 0.82f, 0.82f, 1.00f};
+                    hb.addRing(cx, cy, 16.5f, 19.2f, 26, rCol);
+                    hb.addDiamond(cx, cy, 8.5f, Vec4{1.00f, 0.12f, 0.18f, 0.24f});
+                    hb.addLine({cx - 30.0f, cy - 8.0f}, {cx - 18.0f, cy}, 2.4f, rCol);
+                    hb.addLine({cx - 30.0f, cy + 8.0f}, {cx - 18.0f, cy}, 2.4f, rCol);
+                    hb.addLine({cx + 30.0f, cy - 8.0f}, {cx + 18.0f, cy}, 2.4f, rCol);
+                    hb.addLine({cx + 30.0f, cy + 8.0f}, {cx + 18.0f, cy}, 2.4f, rCol);
+                    hb.addCircle(cx, cy, 3.0f, 10, rCore);
                 } else if (hud.inKaiju) {
                     // Electric-Cyan Friendly Kaiju Atomic Laser Beam targeting reticle!
                     const Vec4 kCol{0.14f, 0.96f, 1.00f, 0.96f};
@@ -7955,10 +7974,13 @@ struct VulkanRenderer::Impl {
                         const float dy = M.m[13] - furCamPos.y;
                         const float dz = M.m[14] - furCamPos.z;
                         const float distSq = dx * dx + dy * dy + dz * dz;
-                        if (distSq >= 54.0f * 54.0f) continue;
+                        const float instScale = std::sqrt(M.m[0] * M.m[0] + M.m[1] * M.m[1] + M.m[2] * M.m[2]);
+                        const bool isGiantFluffyCat = (mid == MeshID::AnimalCat && instScale > 2.5f);
+                        const float maxFurD = isGiantFluffyCat ? 88.0f : 54.0f;
+                        if (distSq >= maxFurD * maxFurD) continue;
 
-                        uint32_t shellCount = (distSq < 18.0f * 18.0f) ? 24u
-                                            : ((distSq < 34.0f * 34.0f) ? 12u : 6u);
+                        uint32_t shellCount = (distSq < (isGiantFluffyCat ? 36.0f * 36.0f : 18.0f * 18.0f)) ? 24u
+                                            : ((distSq < (isGiantFluffyCat ? 60.0f * 60.0f : 34.0f * 34.0f)) ? 12u : 6u);
                         if (!furPipeBound) {
                             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeFurShell);
                             furPipeBound = true;
@@ -7966,8 +7988,8 @@ struct VulkanRenderer::Impl {
                         PushDraw fp{};
                         fp.instanceOffset = instIdx;
                         fp.cascadeIndex   = shellCount;
-                        fp.param0         = furLenM;
-                        fp.param1         = density;
+                        fp.param0         = isGiantFluffyCat ? 0.22f : furLenM;
+                        fp.param1         = isGiantFluffyCat ? 28.0f : density;
                         vkCmdPushConstants(cmd, layoutSet0Push, VK_SHADER_STAGE_ALL, 0, sizeof(PushDraw), &fp);
                         vkCmdDrawIndexed(cmd, meshSlices[m].indexCount, shellCount,
                                          meshSlices[m].firstIndex, meshSlices[m].vertexOffset, 0);
