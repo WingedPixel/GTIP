@@ -39,6 +39,7 @@ struct Vehicle {
     bool isWaterDragon = false;
     bool isMagmaDragon = false;
     bool isSkeletalDragon = false;
+    bool isPegasus = false;
     bool isKaiju = false;
     float visualScale = 1.0f;
     bool sirenOn = false;
@@ -924,6 +925,15 @@ struct UfoInvasionState {
     std::vector<GrayAlienEntity> aliens;
 };
 
+struct RainbowCloudCityState {
+    bool  bridgeActive = false;
+    float bridgeBuildProgress = 0.0f;
+    float gemSpinPhase = 0.0f;
+    float prevGemSpinPhase = 0.0f;
+    float teleportCooldown = 0.0f;
+    int   pegasusVehIndices[4] = {-1, -1, -1, -1};
+};
+
 struct Particle {
     Vec3 pos;
     Vec3 vel;
@@ -949,6 +959,7 @@ public:
     void triggerSnowDemo(const std::string& mode);    // "cave" or "city" for automated visual verification
     void triggerRainforestDemo(const std::string& mode); // "palace" or "king" for automated visual verification
     void triggerUfoDemo(const std::string& mode);        // "tower", "invasion", or "aliens" for automated visual verification
+    void triggerCloudCityDemo(const std::string& mode);  // "temple", "city", or "pegasus" for automated visual verification
     Vec3 volcanoGemPos() const { return m_lavaBoss.gemPos; }
     Vec3 pirateEggPos() const { return m_kaiju.eggPos; }
     Vec3 fairgroundsChestPos() const { return m_ghostRaid.chestPos; }
@@ -1228,6 +1239,7 @@ private:
     SnowBossState m_snowBoss{};
     RainforestIslandState m_rainforest{};
     UfoInvasionState m_ufoInvasion{};
+    RainbowCloudCityState m_cloudCity{};
 
     void rebuildDynamicSpatialGrids();
 
@@ -1243,6 +1255,7 @@ private:
     void updateTankPhysics(Vehicle& t, float dt, float throttle, float steer, const InputState& input);
     void updateJetPhysics(Vehicle& j, float dt, const InputState& input);
     void updateDragonPhysics(Vehicle& d, float dt, const InputState& input);
+    void updatePegasusPhysics(Vehicle& p, float dt, const InputState& input);
     void updateFriendlyKaijuPhysics(Vehicle& k, float dt, const InputState& input);
     void spawnFriendlyKaiju(const Vec3& pos, float yaw, bool autoMount = false);
     void spawnMagmaDragonAtVolcano();
@@ -1295,6 +1308,7 @@ private:
     void damageTigerKing(float dmg, const Vec3& hitPos, bool fromPlayer);
     void damageGuardianTiger(int idx, float dmg, const Vec3& hitPos, bool fromPlayer);
     void updateRadioTowerAndUfoInvasion(float dt, const InputState& input);
+    void updateRainbowTempleAndCloudCity(float dt, const InputState& input);
     void triggerUfoSwarmInvasion(bool instantLowOrbit = false);
     bool rayHitUfo(const Vec3& orig, const Vec3& dir, float maxDist, float& outT, int& outIdx) const;
     void damageUfo(int idx, float dmg, const Vec3& hitPos, bool fromPlayer);

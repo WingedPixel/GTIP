@@ -5366,6 +5366,7 @@ struct VulkanRenderer::Impl {
             const char* wName = "PISTOL";
             if (hud.inTank) wName = "120MM TANK CANNON";
             else if (hud.inKaiju) wName = "KAIJU ATOMIC LAZER BEAM";
+            else if (hud.inPegasus) wName = "PEGASUS RAINBOW LAZERS";
             else if (hud.inSkeletalDragon) wName = "DEATH RAYS + SKULL BOMBS";
             else if (hud.inMagmaDragon) wName = "MAGMA METEORS + LAVA BREATH";
             else if (hud.inDragon) wName = "DRAGON FIREBALLS + BREATH";
@@ -5377,19 +5378,30 @@ struct VulkanRenderer::Impl {
             else if (hud.weapon == WeaponType::LaserGun) wName = "PULSE LASER GUN";
             else if (hud.weapon == WeaponType::Flamethrower) wName = "FLAMETHROWER";
             else if (hud.weapon == WeaponType::PlasmaRifle) wName = "ALIEN PLASMA RIFLE [7]";
+            const Vec4 rainbowCol{
+                0.55f + 0.45f * std::sin(simTime * 3.8f),
+                0.55f + 0.45f * std::sin(simTime * 3.8f + 2.094f),
+                0.55f + 0.45f * std::sin(simTime * 3.8f + 4.188f),
+                1.0f
+            };
             hb.addText(px + 14.0f, py + 92.0f, 1.55f, wName,
-                       hud.inSkeletalDragon ? Vec4{0.24f, 1.00f, 0.36f, 1.0f} :
+                       hud.inPegasus ? rainbowCol :
+                       (hud.inSkeletalDragon ? Vec4{0.24f, 1.00f, 0.36f, 1.0f} :
                        ((hud.weapon == WeaponType::PlasmaRifle) ? Vec4{0.92f, 0.34f, 1.00f, 1.0f} :
                        ((hud.inDragon || hud.weapon == WeaponType::Flamethrower) ? Vec4{1.00f, 0.48f, 0.10f, 1.0f} :
-                       ((hud.inKaiju || hud.inTank || hud.inJet || hud.inHeli || hud.weapon == WeaponType::LaserGun) ? colCyan : colMuted))));
+                       ((hud.inKaiju || hud.inTank || hud.inJet || hud.inHeli || hud.weapon == WeaponType::LaserGun) ? colCyan : colMuted)))));
 
             char ammoBuf[64];
-            if (hud.inTank || hud.inJet || hud.inHeli || hud.inDragon || hud.inKaiju) {
+            if (hud.inTank || hud.inJet || hud.inHeli || hud.inDragon || hud.inKaiju || hud.inPegasus) {
                 const bool ready = (hud.vehicleWeaponReady >= 0.99f);
-                const char* readyLabel = hud.inKaiju ? "LAZER READY [LMB/RMB]" : (hud.inSkeletalDragon ? "SKULLS / RAY [LMB/RMB]" : (hud.inDragon ? "FIRE READY [LMB/RMB]" : (hud.inHeli ? "BOMBS READY [LMB]" : "WEAPON READY [LMB]")));
+                const char* readyLabel = hud.inPegasus ? "RAINBOW LAZER [LMB/RMB]"
+                                       : (hud.inKaiju ? "LAZER READY [LMB/RMB]"
+                                       : (hud.inSkeletalDragon ? "SKULLS / RAY [LMB/RMB]"
+                                       : (hud.inDragon ? "FIRE READY [LMB/RMB]"
+                                       : (hud.inHeli ? "BOMBS READY [LMB]" : "WEAPON READY [LMB]"))));
                 std::snprintf(ammoBuf, sizeof(ammoBuf), ready ? readyLabel : "CHARGING %d%%",
                               static_cast<int>(hud.vehicleWeaponReady * 100.0f));
-                hb.addText(px + 14.0f, py + 111.0f, 1.65f, ammoBuf, ready ? (hud.inSkeletalDragon ? Vec4{0.34f, 1.00f, 0.44f, 1.0f} : (hud.inKaiju ? colCyan : (hud.inDragon ? Vec4{1.00f, 0.62f, 0.16f, 1.0f} : colGreen))) : colGold);
+                hb.addText(px + 14.0f, py + 111.0f, 1.65f, ammoBuf, ready ? (hud.inPegasus ? rainbowCol : (hud.inSkeletalDragon ? Vec4{0.34f, 1.00f, 0.44f, 1.0f} : (hud.inKaiju ? colCyan : (hud.inDragon ? Vec4{1.00f, 0.62f, 0.16f, 1.0f} : colGreen)))) : colGold);
             } else if (hud.reloading) {
                 std::snprintf(ammoBuf, sizeof(ammoBuf), "RELOADING...");
                 hb.addText(px + 14.0f, py + 111.0f, 1.8f, ammoBuf, colGold);
@@ -5523,7 +5535,7 @@ struct VulkanRenderer::Impl {
                         b.kind == 42 || b.kind == 43 || b.kind == 44 ||
                         b.kind == 46 || b.kind == 47 || b.kind == 48 ||
                         b.kind == 50 || b.kind == 51 || b.kind == 52 ||
-                        b.kind == 54 || b.kind == 55 || b.kind == 57 || b.kind == 58 || b.kind == 59) {
+                        b.kind == 54 || b.kind == 55 || b.kind == 57 || b.kind == 58 || b.kind == 59 || b.kind == 60 || b.kind == 61 || b.kind == 62) {
                         // Clamp Landmarks, Heavy Military Vehicles, Bosses, Quests, Friendly Kaiju & Magma Dragon to radar rim!
                         rp = rp * (maxR / dist);
                     } else {
@@ -5843,6 +5855,27 @@ struct VulkanRenderer::Impl {
                     hb.addDiamond(bx, by, 9.6f + 1.8f * p01, Vec4{0.18f, 1.00f, 0.34f, 0.98f});
                     hb.addDiamond(bx, by, 7.6f, Vec4{0.90f, 0.88f, 0.76f, 0.99f});
                     hb.addText(bx - 2.6f, by - 3.6f, 1.05f, "S", Vec4{0.04f, 0.18f, 0.06f, 1.0f}, false);
+                } else if (b.kind == 60) {
+                    // SMALL RAINBOW TEMPLE (Eastern Meadow Field): animated rainbow ring + white temple diamond 'R'!
+                    const Vec4 rb{0.55f + 0.45f * std::sin(simTime * 3.8f),
+                                  0.55f + 0.45f * std::sin(simTime * 3.8f + 2.094f),
+                                  0.55f + 0.45f * std::sin(simTime * 3.8f + 4.188f), 0.99f};
+                    hb.addCircle(bx, by, 8.6f, 14, rb);
+                    hb.addCircle(bx, by, 6.2f, 14, Vec4{0.98f, 0.98f, 1.00f, 0.99f});
+                    hb.addText(bx - 2.6f, by - 3.5f, 1.02f, "R", Vec4{0.16f, 0.10f, 0.32f, 1.0f}, false);
+                } else if (b.kind == 61) {
+                    // FLOATING CLOUD CITY: sky-gold & cumulus white diamond 'C'!
+                    hb.addDiamond(bx, by, 9.4f, Vec4{1.00f, 0.86f, 0.30f, 0.98f});
+                    hb.addDiamond(bx, by, 7.4f, Vec4{0.95f, 0.98f, 1.00f, 0.99f});
+                    hb.addText(bx - 2.6f, by - 3.5f, 1.04f, "C", Vec4{0.10f, 0.34f, 0.68f, 1.0f}, false);
+                } else if (b.kind == 62) {
+                    // RIDABLE WINGED PEGASUS: rainbow-halo pearl diamond 'P'!
+                    const Vec4 rb{0.55f + 0.45f * std::sin(simTime * 4.5f),
+                                  0.55f + 0.45f * std::sin(simTime * 4.5f + 2.094f),
+                                  0.55f + 0.45f * std::sin(simTime * 4.5f + 4.188f), 0.98f};
+                    hb.addDiamond(bx, by, 7.8f, rb);
+                    hb.addDiamond(bx, by, 5.8f, Vec4{1.00f, 0.99f, 1.00f, 0.99f});
+                    hb.addText(bx - 2.4f, by - 3.2f, 0.94f, "P", Vec4{0.22f, 0.16f, 0.44f, 1.0f}, false);
                 }
             }
 
@@ -6324,6 +6357,17 @@ struct VulkanRenderer::Impl {
                     hb.addRect(cx - 1.2f, cy - 30.0f, 2.4f, 10.0f, tCol);
                     hb.addRect(cx - 1.2f, cy + 20.0f, 2.4f, 10.0f, tCol);
                     hb.addRect(cx - 2.0f, cy - 2.0f, 4.0f, 4.0f, colRed);
+                } else if (hud.inPegasus) {
+                    // Prismatic Rainbow Laser targeting reticle for Winged Pegasus!
+                    const Vec4 rb1{0.55f + 0.45f * std::sin(simTime * 4.2f), 0.55f + 0.45f * std::sin(simTime * 4.2f + 2.094f), 0.55f + 0.45f * std::sin(simTime * 4.2f + 4.188f), 0.98f};
+                    const Vec4 rb2{0.55f + 0.45f * std::sin(simTime * 4.2f + 3.14f), 0.55f + 0.45f * std::sin(simTime * 4.2f + 5.23f), 0.55f + 0.45f * std::sin(simTime * 4.2f + 1.05f), 0.98f};
+                    hb.addRing(cx, cy, 17.0f, 19.8f, 28, rb1);
+                    hb.addRing(cx, cy, 11.5f, 13.5f, 24, rb2);
+                    hb.addLine({cx - 30.0f, cy}, {cx - 20.0f, cy}, 2.4f, rb1);
+                    hb.addLine({cx + 20.0f, cy}, {cx + 30.0f, cy}, 2.4f, rb2);
+                    hb.addLine({cx, cy - 30.0f}, {cx, cy - 20.0f}, 2.4f, rb2);
+                    hb.addLine({cx, cy + 20.0f}, {cx, cy + 30.0f}, 2.4f, rb1);
+                    hb.addCircle(cx, cy, 3.0f, 10, Vec4{1.0f, 0.99f, 0.92f, 1.0f});
                 } else if (hud.inKaiju) {
                     // Electric-Cyan Friendly Kaiju Atomic Laser Beam targeting reticle!
                     const Vec4 kCol{0.14f, 0.96f, 1.00f, 0.96f};

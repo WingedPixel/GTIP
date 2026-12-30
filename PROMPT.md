@@ -23,7 +23,7 @@
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
 > **Token Measurement Note**: Exact per-turn API token counts (`input_tokens` uncached, `cache_read_tokens` prompt-cached, and `output_tokens` including reasoning & tool calls) are parsed directly from Antigravity's `transcript.jsonl` logs for the main coordinator and all spawned subagents via `tools/prompt_tokens.py`.
-> **Cumulative Exact API Usage (135 logged turns + 55 subagents, 4,046 API turns)**: **`1,076,095,464`** input (`34,762,363` uncached + `1,041,333,101` cached) / **`6,889,061`** output / **`1,082,984,525`** total tokens (Main coordinator: `992,518,699` in / `5,105,919` out; Subagents: `83,576,765` in / `1,783,142` out).
+> **Cumulative Exact API Usage (137 logged turns + 55 subagents, 4,082 API turns)**: **`1,092,657,519`** input (`34,899,535` uncached + `1,057,757,984` cached) / **`6,952,239`** output / **`1,099,609,758`** total tokens (Main coordinator: `1,009,080,754` in / `5,169,097` out; Subagents: `83,576,765` in / `1,783,142` out).
 
 ---
 
@@ -4390,7 +4390,7 @@ Delivered a complete line-referenced breakdown of all 7 phases of `VulkanRendere
 - **Duration**: `~5m 44s` (Parallelized startup in `src/main.cpp`, `src/renderer/vulkan_renderer.h/.cpp`, and `src/world/city.h/.cpp`: launched `CityWorld::generate` on a `BELOW_NORMAL` background worker reserving 2 hardware threads so Vulkan/DMA never starve, fired `AudioEngine::init` on a second worker right after `vkCreateInstance` via `RendererConfig::onInstanceReady` to avoid Win32 `LdrpLoaderLock` contention with Vulkan ICD DLL loading, and synchronized `CityWorld` cleanly via `RendererConfig::waitForCity` right after Dedicated DMA submission before `rebuildStaticBuckets(city)` & `HeightmapUpload`; eliminated direct background log writes via `CityWorld::lastProfileSummary()`; measured warm startup dropping from `864–869 ms` -> **`504.9–532.0 ms`** (`InitTotal = 499.2 ms`, `CityWait = 0.0 ms`, `AssetPack+DMA = 113.3 ms`, **`8.38×` faster** than original `4,232 ms`!), and passed `validate_headless.ps1` with `ValErrors=0, ValWarnings=0`)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `33 chars` / `5 words` (`~8 est. input tokens`)
-- **Exact API Tokens**: `7,065,154` input (`66,109` uncached + `6,999,045` cached) / `21,448` output (`7,086,602` total across `18` API turns)
+- **Exact API Tokens**: `8,303,173` input (`73,141` uncached + `8,230,032` cached) / `22,783` output (`8,325,956` total across `21` API turns)
 
 #### Exact Prompt
 ```text
@@ -4400,6 +4400,46 @@ lets overlap generation with init
 #### Assistant Response
 ```text
 Overlapped `CityWorld::generate` and `AudioEngine::init` on background worker threads with `VulkanRenderer::init` (reserving 2 CPU threads for Vulkan/DMA, staggering Audio launch via `onInstanceReady` right after `vkCreateInstance` to eliminate Win32 `LdrpLoaderLock` contention, and synchronizing `CityWorld` via `waitForCity` right after Dedicated DMA submission) — slashing warm startup-to-first-frame from **`864–869 ms` -> `504.9 ms`** (`InitTotal = 499.2 ms`, `CityWait = 0.0 ms`, **`8.38×` faster** than the original `4,232 ms`), with `validate_headless.ps1` passing cleanly (`ValErrors=0, ValWarnings=0`).
+```
+
+---
+
+### Prompt #129 — Directions to the Rainforest Tiger Jungle Island
+- **Timestamp (Start)**: `2026-12-29T20:57:52-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-29T20:58:02-05:00`
+- **Duration**: `~0m 10s` (Provided exact coordinates `(+120, +985)`, South-Southeast direction, emerald/pink minimap marker, Jungle Palace entrance coordinates, and fastest travel methods)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `33 chars` / `6 words` (`~8 est. input tokens`)
+- **Exact API Tokens**: `414,069` input (`3,143` uncached + `410,926` cached) / `671` output (`414,740` total across `1` API turns)
+
+#### Exact Prompt
+```text
+where is the tiger jungle island?
+```
+
+#### Assistant Response
+```text
+Provided directions to the Southern Rainforest Island ("Emerald Monsoon Isle") at `(+120, +985)`, its Jungle Palace at `(120, 8.4, 992)`, and its emerald-gold/pink minimap marker clamped to the bottom (South) rim of the radar.
+```
+
+---
+
+### Prompt #130 — Small Rainbow Temple, Rainbow Magic Gem, Arching Rainbow Bridge/Teleporter, Floating Cloud City & Ridable Winged Pegasus Shooting Rainbow Lasers
+- **Timestamp (Start)**: `2026-12-29T21:02:25-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-29T21:14:00-05:00`
+- **Duration**: `~11m 35s` (Added 7 new procedural meshes in `src/core/types.h`, `src/world/mesh_generator.cpp`, and `src/main.cpp`: `RainbowTemple`, `RainbowBridgeSeg`, `CloudIsland`, `CloudCastle`, `PegasusBody`, `PegasusWingL`, and `PegasusWingR`; placed the open-colonnade **Small Rainbow Temple** in the sunlit Emerald Central Park field at `(-162, baseY, -46)` with its spinning prismatic **Rainbow Magic Gem** and the walkable **Floating Cloud City** high above at `(-162, 168, 62)` (`92 m` diameter pillowy white cumulus cloud platform registered in `CityWorld::sampleSupportSurface`, Celestial Cloud Palace, 4 floating satellite clouds, 2 mini rainbow pavilions, and glowing promenade lanterns) in `src/world/city.h/.cpp`; implemented `[E]` Rainbow Magic Gem interaction unfurling a 24-segment glowing **Arching Rainbow Bridge & Two-Way Sky Teleporter**, plus **4 Ridable Winged Pegasus** (`Vehicle::isPegasus = true`, `[F]` mount/dismount, gallop + agile winged sky flight, rainbow sparkle trail, animated flapping feathered wings, `[LMB]` continuous **7-Band Vivid Rainbow Laser Ribbon**, and `[RMB]` **Rainbow Nova Hyper-Beam** damaging buildings & all bosses/enemies) in `src/game/game_world.h/.cpp`; added animated rainbow HUD weapon readout, rainbow targeting reticle, and minimap markers `60..62` (`'R'` Temple, `'C'` Cloud City, `'P'` Pegasus) in `src/renderer/vulkan_renderer.cpp`; rebuilt Release x64, re-baked `.gtippack` (`276.1 MB`), visually verified `cloud_temple.png`, `cloud_city.png`, and `cloud_pegasus.png`, and passed `validate_headless.ps1` with `ValErrors=0, ValWarnings=0`)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `237 chars` / `45 words` (`~58 est. input tokens`)
+- **Exact API Tokens**: `14,909,967` input (`126,997` uncached + `14,782,970` cached) / `61,172` output (`14,971,139` total across `32` API turns)
+
+#### Exact Prompt
+```text
+in the large field add a small rainbow temple. in side there's a magic gem. when you interact with the gem create a rainbow bridge / teleporter that takes you to a floating cloud city. in this cloud city there is are pegasus that you can ride. when riding a pegasus you can shoot rainbow lazers
+```
+
+#### Assistant Response
+```text
+Built the **Small Rainbow Temple** in the open sunlit Emerald Central Park field (`(-162, -46)`), its interactive spinning **Rainbow Magic Gem**, the glowing **24-segment Arching Rainbow Bridge & Two-Way Sky Teleporter**, the walkable **Floating Cloud City** (`Y = 168 m`) with its soft pillowy cumulus clouds and Celestial Cloud Palace, and **4 Ridable Winged Pegasus** (`[F]` to ride, `[SPACE]` to fly, `[LMB]` continuous **7-Color Rainbow Laser Ribbon**, `[RMB]` **Rainbow Nova Hyper-Beam**) — visually verified in `build/validation/cloud_temple.png`, `build/validation/cloud_city.png` (`108.6 FPS`), `build/validation/cloud_pegasus.png` (`110.2 FPS`), and `validate_headless.ps1` (`ValErrors=0, ValWarnings=0`).
 ```
 
 ---

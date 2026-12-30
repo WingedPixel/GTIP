@@ -446,6 +446,7 @@ struct CliOptions {
     std::string snowDemo;      // "", "cave", or "city"
     std::string rainforestDemo; // "", "palace", or "king"
     std::string ufoDemo;        // "", "tower", "invasion", or "aliens"
+    std::string cloudDemo;      // "", "temple", "city", or "pegasus"
     bool bakeAssets = false;
     bool forceBake = false;
     bool noAssetPack = false;
@@ -607,6 +608,13 @@ const char* meshIdToString(gtip::MeshID id) {
         case MeshID::GrayAlien:            return "GrayAlien";
         case MeshID::WeaponPlasmaRifle:    return "WeaponPlasmaRifle";
         case MeshID::SkullBomb:            return "SkullBomb";
+        case MeshID::RainbowTemple:        return "RainbowTemple";
+        case MeshID::RainbowBridgeSeg:     return "RainbowBridgeSeg";
+        case MeshID::CloudIsland:          return "CloudIsland";
+        case MeshID::CloudCastle:          return "CloudCastle";
+        case MeshID::PegasusBody:          return "PegasusBody";
+        case MeshID::PegasusWingL:         return "PegasusWingL";
+        case MeshID::PegasusWingR:         return "PegasusWingR";
         case MeshID::WaterGrid:            return "WaterGrid";
         case MeshID::TerrainPatch:      return "TerrainPatch";
         case MeshID::DecalCube:         return "DecalCube";
@@ -1165,6 +1173,8 @@ CliOptions parseCli(const wchar_t* fullCmdLine) {
             opt.rainforestDemo = nextVal();
         } else if (a == "--ufo-demo") {
             opt.ufoDemo = nextVal();
+        } else if (a == "--cloud-demo") {
+            opt.cloudDemo = nextVal();
         } else if (a == "--bake-assets") {
             opt.bakeAssets = true;
         } else if (a == "--force-bake") {
@@ -1462,6 +1472,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR /*lp
     }
     if (!cli.ufoDemo.empty()) {
         game.triggerUfoDemo(cli.ufoDemo);
+    }
+    if (!cli.cloudDemo.empty()) {
+        game.triggerCloudCityDemo(cli.cloudDemo);
     }
     if (cli.hasCustomCamPos) {
         game.setValidationCamera(cli.customCamPos,

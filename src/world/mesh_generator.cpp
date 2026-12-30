@@ -9388,6 +9388,236 @@ MeshData buildSkullBomb() {
     return std::move(mb.data);
 }
 
+// Small Prismatic Rainbow Temple (Open White-Marble Pavilion w/ 6 Columns, 7-Band Rainbow Arch Roof & Crystal Altar!)
+MeshData buildRainbowTemple() {
+    MeshBuilder mb;
+    auto box = [&](Vec3 c, Vec3 sz, Vec3 col) {
+        Vec3 hs = sz * 0.5f;
+        mb.addBox(c - hs, c + hs, col);
+    };
+    const Vec3 marble{0.96f, 0.96f, 0.98f};
+    const Vec3 marbleWarm{0.92f, 0.90f, 0.86f};
+    const Vec3 gold{0.98f, 0.82f, 0.26f};
+    const Vec3 rb[7] = {
+        {1.00f, 0.16f, 0.18f}, {1.00f, 0.54f, 0.12f}, {1.00f, 0.92f, 0.18f},
+        {0.20f, 0.92f, 0.34f}, {0.14f, 0.88f, 1.00f}, {0.26f, 0.44f, 1.00f}, {0.76f, 0.24f, 1.00f}
+    };
+
+    // 3-Tier Stepped White Marble Sanctuary Plinth (walkable open base!)
+    box({0.0f, 0.18f, 0.0f}, {12.4f, 0.36f, 12.4f}, marbleWarm);
+    box({0.0f, 0.50f, 0.0f}, {10.8f, 0.28f, 10.8f}, marble);
+    box({0.0f, 0.72f, 0.0f}, { 9.4f, 0.18f,  9.4f}, marble);
+
+    // 6 Fluted Marble Columns arranged in a wide open hexagon (easy walk-in from every side!)
+    for (int i = 0; i < 6; ++i) {
+        const float a = (TWO_PI * float(i)) / 6.0f + PI / 6.0f;
+        const float cx = std::cos(a) * 4.25f;
+        const float cz = std::sin(a) * 4.25f;
+        mb.addCylinder({cx, 0.80f, cz}, {cx, 5.85f, cz}, 0.42f, 0.36f, 10, marble);
+        // Rainbow collar ring & golden capital
+        mb.addCylinder({cx, 5.35f, cz}, {cx, 5.65f, cz}, 0.48f, 0.48f, 10, rb[i % 7]);
+        box({cx, 5.95f, cz}, {1.05f, 0.26f, 1.05f}, gold);
+        box({cx, 0.92f, cz}, {1.05f, 0.24f, 1.05f}, marbleWarm);
+    }
+
+    // Ornate White-Marble & Gold Cornice Ring
+    box({0.0f, 6.28f, 0.0f}, {10.2f, 0.46f, 10.2f}, marble);
+    box({0.0f, 6.58f, 0.0f}, {10.6f, 0.18f, 10.6f}, gold);
+
+    // 7-Band Prismatic Rainbow Stepped Dome Roof & Golden Spire Finial!
+    for (int b = 0; b < 7; ++b) {
+        const float t = float(b) / 6.0f;
+        const float w = lerpf(8.8f, 2.2f, t);
+        const float y = 6.82f + float(b) * 0.38f;
+        box({0.0f, y, 0.0f}, {w, 0.34f, w}, rb[b]);
+    }
+    mb.addCylinder({0.0f, 9.28f, 0.0f}, {0.0f, 11.2f, 0.0f}, 0.24f, 0.02f, 8, gold);
+    mb.addEllipsoid({0.0f, 11.25f, 0.0f}, {0.34f, 0.34f, 0.34f}, 8, 10, rb[4], 0.0f, 512u);
+
+    // Central Crystal Altar Pedestal (holds the spinning Rainbow Magic Gem at y = 1.95m!)
+    box({0.0f, 1.10f, 0.0f}, {1.85f, 0.58f, 1.85f}, marbleWarm);
+    mb.addCylinder({0.0f, 1.38f, 0.0f}, {0.0f, 1.68f, 0.0f}, 0.62f, 0.72f, 10, gold);
+    return std::move(mb.data);
+}
+
+// Luminous 7-Stripe Prismatic Rainbow Bridge Segment (Length = 1.0 along +Z, Width = 5.6m along X!)
+MeshData buildRainbowBridgeSeg() {
+    MeshBuilder mb;
+    auto box = [&](Vec3 c, Vec3 sz, Vec3 col) {
+        Vec3 hs = sz * 0.5f;
+        mb.addBox(c - hs, c + hs, col);
+    };
+    const Vec3 rb[7] = {
+        {1.00f, 0.14f, 0.16f}, {1.00f, 0.52f, 0.10f}, {1.00f, 0.92f, 0.14f},
+        {0.18f, 0.94f, 0.32f}, {0.12f, 0.88f, 1.00f}, {0.24f, 0.42f, 1.00f}, {0.78f, 0.22f, 1.00f}
+    };
+    const float stripeW = 0.76f;
+    for (int i = 0; i < 7; ++i) {
+        const float x = (float(i) - 3.0f) * stripeW;
+        box({x, 0.0f, 0.0f}, {stripeW * 0.98f, 0.34f, 1.02f}, rb[i]);
+    }
+    // Gleaming golden cloud-crystal edge rails
+    const Vec3 gold{1.00f, 0.90f, 0.48f};
+    box({-2.82f, 0.38f, 0.0f}, {0.22f, 0.42f, 1.02f}, gold);
+    box({ 2.82f, 0.38f, 0.0f}, {0.22f, 0.42f, 1.02f}, gold);
+    return std::move(mb.data);
+}
+
+// Huge Billowy Sunlit Floating Cloud City Island (Walkable flat marble-cloud plaza at Y = 0, lush cumulus puffs underneath!)
+MeshData buildCloudIsland() {
+    MeshBuilder mb;
+    const Vec3 cloudTop{0.98f, 0.99f, 1.00f};
+    const Vec3 cloudMid{0.90f, 0.94f, 0.99f};
+    const Vec3 cloudBase{0.76f, 0.84f, 0.95f};
+    const Vec3 goldTrim{0.98f, 0.86f, 0.44f};
+
+    // Flat walkable celestial marble & cloud-turf upper plaza (radius ~46m at Y = 0)
+    mb.addCylinder({0.0f, -1.6f, 0.0f}, {0.0f, 0.0f, 0.0f}, 46.5f, 45.8f, 24, cloudTop);
+    mb.addCylinder({0.0f, -0.35f, 0.0f}, {0.0f, 0.06f, 0.0f}, 45.2f, 45.2f, 24, goldTrim);
+    mb.addCylinder({0.0f, -0.25f, 0.0f}, {0.0f, 0.08f, 0.0f}, 43.8f, 43.8f, 24, cloudTop);
+
+    // Sculpted concentric rings of billowy cumulus cloud puffs forming the iconic floating sky-island underside!
+    for (int i = 0; i < 16; ++i) {
+        const float a = (TWO_PI * float(i)) / 16.0f;
+        const float r = 38.0f + ((i & 1) ? 4.5f : -2.5f);
+        const float puffR = 11.5f + ((i % 3) * 2.2f);
+        mb.addEllipsoid({std::cos(a) * r, -4.5f - float(i % 2) * 2.0f, std::sin(a) * r},
+                        {puffR, puffR * 0.68f, puffR}, 8, 10, cloudTop, 0.08f, 700u + uint32_t(i));
+    }
+    for (int i = 0; i < 10; ++i) {
+        const float a = (TWO_PI * float(i)) / 10.0f + 0.25f;
+        const float r = 21.0f + ((i & 1) ? 4.0f : -2.0f);
+        mb.addEllipsoid({std::cos(a) * r, -11.5f, std::sin(a) * r},
+                        {14.5f, 9.5f, 14.5f}, 8, 10, cloudMid, 0.10f, 740u + uint32_t(i));
+    }
+    mb.addEllipsoid({0.0f, -15.5f, 0.0f}, {22.0f, 11.0f, 22.0f}, 8, 10, cloudBase, 0.10f, 780u);
+    return std::move(mb.data);
+}
+
+// Celestial Cloud City Palace (Pearl-White & Sky-Gold Spires, Rainbow Arches & Floating Crystal Domes!)
+MeshData buildCloudCastle() {
+    MeshBuilder mb;
+    auto box = [&](Vec3 c, Vec3 sz, Vec3 col) {
+        Vec3 hs = sz * 0.5f;
+        mb.addBox(c - hs, c + hs, col);
+    };
+    const Vec3 pearl{0.97f, 0.97f, 0.99f};
+    const Vec3 skyBlue{0.58f, 0.86f, 1.00f};
+    const Vec3 gold{1.00f, 0.84f, 0.30f};
+    const Vec3 pinkGold{1.00f, 0.68f, 0.88f};
+
+    // Grand Raised Palace Base & Central Hall
+    box({0.0f, 1.0f, 0.0f}, {26.0f, 2.0f, 18.0f}, pearl);
+    box({0.0f, 6.2f, -1.0f}, {22.0f, 8.6f, 14.0f}, pearl);
+    box({0.0f, 10.8f, -1.0f}, {23.2f, 0.65f, 15.2f}, gold);
+
+    // Rainbow-lit grand facade arched windows
+    for (int i = -2; i <= 2; ++i) {
+        box({float(i) * 3.8f, 6.2f, 6.1f}, {2.0f, 5.4f, 0.45f}, (i == 0) ? gold : skyBlue);
+    }
+
+    // Central Soaring Celestial Spire & Sky-Gold Dome
+    mb.addCylinder({0.0f, 11.0f, -1.0f}, {0.0f, 21.0f, -1.0f}, 4.8f, 3.6f, 14, pearl);
+    mb.addEllipsoid({0.0f, 21.4f, -1.0f}, {4.2f, 4.4f, 4.2f}, 10, 12, skyBlue, 0.0f, 810u);
+    mb.addCylinder({0.0f, 25.0f, -1.0f}, {0.0f, 33.5f, -1.0f}, 1.25f, 0.06f, 10, gold);
+
+    // 4 Corner Turret Spires with Iridescent Rose-Gold & Sky-Blue Roof Cones!
+    const float sx[4] = {-11.5f, 11.5f, -11.5f, 11.5f};
+    const float sz[4] = {  6.2f,  6.2f,  -8.2f, -8.2f};
+    for (int c = 0; c < 4; ++c) {
+        mb.addCylinder({sx[c], 0.5f, sz[c]}, {sx[c], 15.5f, sz[c]}, 2.4f, 2.0f, 12, pearl);
+        mb.addCylinder({sx[c], 15.5f, sz[c]}, {sx[c], 22.8f, sz[c]}, 2.75f, 0.08f, 12, (c < 2) ? pinkGold : skyBlue);
+        mb.addCylinder({sx[c], 14.8f, sz[c]}, {sx[c], 15.6f, sz[c]}, 2.65f, 2.65f, 12, gold);
+    }
+    return std::move(mb.data);
+}
+
+// Graceful Mythical Winged Pegasus Body (Facing +Z, Snow-White Equine Sculpt, Golden Bridle & Rainbow-Gold Mane/Tail!)
+MeshData buildPegasusBody() {
+    MeshBuilder mb;
+    const Vec3 whiteCoat{0.98f, 0.98f, 1.00f};
+    const Vec3 pearlShade{0.90f, 0.92f, 0.97f};
+    const Vec3 gold{1.00f, 0.84f, 0.28f};
+    const Vec3 rainbowMane{1.00f, 0.62f, 0.88f};
+    const Vec3 cyanTip{0.42f, 0.94f, 1.00f};
+    const Vec3 hoofGold{0.94f, 0.78f, 0.34f};
+    const Vec3 eyeBlue{0.18f, 0.72f, 1.00f};
+
+    // Sculpted Athletic Equine Barrel & Haunches
+    mb.addEllipsoid({0.0f, 1.56f,  0.00f}, {0.56f, 0.52f, 1.24f}, 10, 14, whiteCoat, 0.01f, 820u);
+    mb.addEllipsoid({0.0f, 1.62f,  0.72f}, {0.50f, 0.48f, 0.56f}, 8, 12, whiteCoat, 0.01f, 821u);
+    mb.addEllipsoid({0.0f, 1.62f, -0.78f}, {0.52f, 0.50f, 0.62f}, 8, 12, pearlShade, 0.01f, 822u);
+
+    // Graceful Arched Neck & Noble Equine Head + Golden Crown/Horn Tip!
+    mb.addCylinder({0.0f, 1.72f, 0.88f}, {0.0f, 2.52f, 1.38f}, 0.38f, 0.24f, 10, whiteCoat);
+    mb.addEllipsoid({0.0f, 2.58f, 1.54f}, {0.24f, 0.26f, 0.44f}, 8, 10, whiteCoat, 0.0f, 823u);
+    mb.addCylinder({0.0f, 2.52f, 1.68f}, {0.0f, 2.38f, 2.08f}, 0.19f, 0.13f, 8, pearlShade); // Muzzle
+    // Ears
+    mb.addCylinder({-0.14f, 2.74f, 1.44f}, {-0.18f, 3.04f, 1.48f}, 0.07f, 0.015f, 6, whiteCoat);
+    mb.addCylinder({ 0.14f, 2.74f, 1.44f}, { 0.18f, 3.04f, 1.48f}, 0.07f, 0.015f, 6, whiteCoat);
+    // Sparkling Sapphire Eyes
+    mb.addEllipsoid({-0.19f, 2.60f, 1.68f}, {0.055f, 0.055f, 0.055f}, 6, 8, eyeBlue, 0.0f, 824u);
+    mb.addEllipsoid({ 0.19f, 2.60f, 1.68f}, {0.055f, 0.055f, 0.055f}, 6, 8, eyeBlue, 0.0f, 825u);
+    // Shimmering Golden Crown Crest & Prism Horn (Rainbow Laser Emitter!)
+    mb.addCylinder({0.0f, 2.74f, 1.62f}, {0.0f, 3.22f, 1.92f}, 0.075f, 0.012f, 8, gold);
+    // Golden Celestial Saddle
+    mb.addEllipsoid({0.0f, 1.96f, -0.05f}, {0.48f, 0.14f, 0.56f}, 8, 10, gold, 0.0f, 826u);
+
+    // Flowing Rainbow-Gold Crest Mane & Sweeping Celestial Tail!
+    for (int m = 0; m < 6; ++m) {
+        const float t = float(m) / 5.0f;
+        const Vec3 mc = (m % 3 == 0) ? gold : ((m % 3 == 1) ? rainbowMane : cyanTip);
+        mb.addEllipsoid({0.0f, lerpf(1.98f, 2.76f, t), lerpf(0.68f, 1.38f, t) - 0.18f},
+                        {0.14f, 0.18f, 0.24f}, 6, 8, mc, 0.02f, 830u + uint32_t(m));
+    }
+    mb.addCylinder({0.0f, 1.64f, -1.25f}, {0.0f, 1.18f, -1.92f}, 0.18f, 0.10f, 8, rainbowMane);
+    mb.addCylinder({0.0f, 1.18f, -1.92f}, {0.0f, 0.68f, -2.18f}, 0.12f, 0.03f, 8, cyanTip);
+
+    // 4 Slender Equine Legs with Gleaming Golden Hooves (GPU-skinned quadruped bones 1..4!)
+    const float lx[4] = {-0.32f,  0.32f, -0.32f,  0.32f};
+    const float lz[4] = { 0.72f,  0.72f, -0.78f, -0.78f};
+    for (int l = 0; l < 4; ++l) {
+        mb.addCylinder({lx[l], 1.32f, lz[l]}, {lx[l], 0.14f, lz[l]}, 0.14f, 0.095f, 8, whiteCoat);
+        mb.addCylinder({lx[l], 0.16f, lz[l]}, {lx[l], 0.00f, lz[l]}, 0.115f, 0.125f, 8, hoofGold);
+    }
+    return std::move(mb.data);
+}
+
+// Sculpted Feathered Angelic Pegasus Wing (Root at local origin, extends along -X for Left / +X for Right!)
+MeshData buildPegasusWing(bool rightSide) {
+    MeshBuilder mb;
+    const float sx = rightSide ? 1.0f : -1.0f;
+    const Vec3 pureWhite{0.99f, 0.99f, 1.00f};
+    const Vec3 goldTrim{1.00f, 0.88f, 0.42f};
+    const Vec3 rbTip[5] = {
+        {1.00f, 0.46f, 0.78f}, {1.00f, 0.76f, 0.36f}, {0.42f, 0.96f, 0.68f},
+        {0.34f, 0.88f, 1.00f}, {0.74f, 0.52f, 1.00f}
+    };
+    // Wing Arm Leading Edge (shoulder -> wrist -> outer pinion!)
+    mb.addCylinder({0.0f, 0.0f, 0.10f}, {sx * 1.45f, 0.42f, 0.22f}, 0.16f, 0.12f, 8, pureWhite);
+    mb.addCylinder({sx * 1.45f, 0.42f, 0.22f}, {sx * 3.15f, 0.28f, -0.18f}, 0.12f, 0.05f, 8, goldTrim);
+
+    // 10 Layered Sweeping Primary & Secondary Feathers with Iridescent Rainbow Tips!
+    for (int f = 0; f < 10; ++f) {
+        const float t = float(f) / 9.0f;
+        const Vec3 baseP{
+            sx * lerpf(0.22f, 2.95f, t),
+            lerpf(0.06f, 0.34f, std::sin(t * PI * 0.75f)),
+            lerpf(0.14f, -0.10f, t)
+        };
+        const float fLen = lerpf(1.35f, 2.35f, std::sin(t * PI * 0.65f + 0.35f));
+        const Vec3 tipP{
+            baseP.x + sx * (0.28f + t * 0.48f),
+            baseP.y - 0.16f,
+            baseP.z - fLen
+        };
+        const Vec3 midP = (baseP + tipP) * 0.5f;
+        mb.addCylinder(baseP, midP, 0.18f, 0.15f, 6, pureWhite);
+        mb.addCylinder(midP, tipP, 0.15f, 0.03f, 6, rbTip[f % 5]);
+    }
+    return std::move(mb.data);
+}
+
 std::vector<MeshData> MeshGenerator::generateAllMeshes() {
     std::vector<MeshData> meshes(static_cast<size_t>(MeshID::Count));
 
@@ -9556,6 +9786,13 @@ std::vector<MeshData> MeshGenerator::generateAllMeshes() {
     meshes[size_t(MeshID::GrayAlien)]            = buildGrayAlien();
     meshes[size_t(MeshID::WeaponPlasmaRifle)]    = buildWeaponPlasmaRifle();
     meshes[size_t(MeshID::SkullBomb)]            = buildSkullBomb();
+    meshes[size_t(MeshID::RainbowTemple)]        = buildRainbowTemple();
+    meshes[size_t(MeshID::RainbowBridgeSeg)]     = buildRainbowBridgeSeg();
+    meshes[size_t(MeshID::CloudIsland)]          = buildCloudIsland();
+    meshes[size_t(MeshID::CloudCastle)]          = buildCloudCastle();
+    meshes[size_t(MeshID::PegasusBody)]          = buildPegasusBody();
+    meshes[size_t(MeshID::PegasusWingL)]         = buildPegasusWing(false);
+    meshes[size_t(MeshID::PegasusWingR)]         = buildPegasusWing(true);
     meshes[size_t(MeshID::WaterGrid)]            = buildWaterGrid();
     meshes[size_t(MeshID::TerrainPatch)]      = buildTerrainPatch();
     meshes[size_t(MeshID::DecalCube)]         = buildDecalCube();

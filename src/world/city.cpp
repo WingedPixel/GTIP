@@ -665,6 +665,17 @@ bool CityWorld::sampleSupportSurface(float x, float z, float currentY, float& ou
         }
     }
 
+    // Floating Cloud City Walkable Sky-Plaza (high above the Eastern Meadow Field at Y = 168m!)
+    if (m_cloudCity.valid && currentY >= m_cloudCity.cloudDeckY - 3.8f) {
+        const float cdx = x - m_cloudCity.cloudCityCenter.x;
+        const float cdz = z - m_cloudCity.cloudCityCenter.z;
+        if (cdx * cdx + cdz * cdz <= (m_cloudCity.cloudCityRadius + 1.0f) * (m_cloudCity.cloudCityRadius + 1.0f)) {
+            outY = m_cloudCity.cloudDeckY;
+            if (outNormal) *outNormal = Vec3{0.0f, 1.0f, 0.0f};
+            return true;
+        }
+    }
+
     // Overhanging Coastal Sea Caves: support players & cameras cleanly on the dry sandy cavern floor
     // beneath the cliff bluff without snapping them up onto the 20m hillside overhead!
     const SeaCaveInfo* seaCave = nullptr;
@@ -2874,6 +2885,13 @@ void CityWorld::generate(uint32_t seed) {
     m_radioTower.basePos     = {-228.0f, GROUND_LEVEL, -445.0f};
     m_radioTower.towerHeight = 32.0f;
     m_radioTower.deckHalfW   = 3.8f;
+    m_cloudCity = RainbowCloudCityInfo{};
+    m_cloudCity.valid             = true;
+    m_cloudCity.templePos         = {-162.0f, GROUND_LEVEL, -46.0f}; // Wide-open sunlit Emerald Central Park field!
+    m_cloudCity.cloudCityCenter   = {-162.0f, 168.0f, 62.0f};        // Floating Cloud City soaring high above the field!
+    m_cloudCity.cloudReturnPadPos = {-162.0f, 168.0f, 24.0f};
+    m_cloudCity.cloudDeckY        = 168.0f;
+    m_cloudCity.cloudCityRadius   = 46.0f;
     m_coralReefZones.clear();
     m_undergroundBase = UndergroundBaseInfo{};
     m_school = SchoolInfo{};
@@ -3388,10 +3406,11 @@ void CityWorld::generate(uint32_t seed) {
                     for (int t = 0; t < 44; ++t) {
                         float tx = pcx + rng.range(-54.0f, 54.0f);
                         float tz = pcz + rng.range(-54.0f, 54.0f);
-                        // Keep central cross paths, pond basin, and helipad clear
+                        // Keep central cross paths, pond basin, helipad, and Rainbow Temple meadow clearing open!
                         if (std::abs(tx - pcx) < 7.5f || std::abs(tz - pcz) < 7.5f) continue;
                         if (tx > -126.0f && tz > -46.0f) continue; // Helipad clearing
                         if (tx < -144.0f && tx > -188.0f && tz < -74.0f && tz > -110.0f) continue; // Pond clearing
+                        if (tx > -184.0f && tx < -140.0f && tz > -66.0f && tz < -22.0f) continue;  // Rainbow Temple field clearing!
                         if ((t % 3) == 0) queuePine(tx, tz, rng.range(0.95f, 1.40f));
                         else              queueTree(tx, tz, rng.range(1.05f, 1.45f));
                         if (rng.next01() < 0.60f) {
@@ -7075,6 +7094,93 @@ void CityWorld::generate(uint32_t seed) {
                              {rtx + sx + 0.55f, rt.deckY - 0.4f, rtz + sz + 0.55f}}, DistrictType::PineForest);
             }
         }
+    }
+
+    // Emit the Small Rainbow Temple in the Large Sunlit Eastern Meadow Field (+310, -18) & Floating Cloud City (+310, 168, +92)!
+    if (m_cloudCity.valid) {
+        auto& cc = m_cloudCity;
+        const float tx = cc.templePos.x;
+        const float tz = cc.templePos.z;
+        const float tY = std::max(GROUND_LEVEL + 1.0f, getGroundHeight(tx, tz));
+        cc.templePos     = {tx, tY, tz};
+        cc.gemPos        = {tx, tY + 2.25f, tz};
+        cc.teleporterPos = {tx, std::max(GROUND_LEVEL + 0.5f, getGroundHeight(tx, tz + 14.0f)) + 0.15f, tz + 14.0f};
+
+        // 1. Small Open-Colonnade Rainbow Temple in the large grassy field!
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::RainbowTemple,
+            Mat4::trs({tx, tY - 0.12f, tz}, 0.0f, 0.0f, 0.0f, {1.0f, 1.0f, 1.0f}),
+            {1.0f, 1.0f, 1.0f}, MaterialType::MarbleStorefront, 0.24f, 0.12f, 0.18f, true
+        ));
+        // 6 glowing rainbow-prism crystal orb finials ringing the temple courtyard
+        const Vec3 rbCols[6] = {
+            {1.00f, 0.16f, 0.20f}, {1.00f, 0.58f, 0.12f}, {1.00f, 0.94f, 0.18f},
+            {0.18f, 0.96f, 0.36f}, {0.14f, 0.88f, 1.00f}, {0.76f, 0.26f, 1.00f}
+        };
+        for (int i = 0; i < 6; ++i) {
+            const float a = (TWO_PI * float(i)) / 6.0f + PI / 6.0f;
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::TrafficSignalBulb,
+                Mat4::trs({tx + std::cos(a) * 4.25f, tY + 6.72f, tz + std::sin(a) * 4.25f}, 0.0f, 0.0f, 0.0f, Vec3(1.1f)),
+                rbCols[i], MaterialType::EmissiveNeon, 0.12f, 0.0f, 6.2f, false
+            ));
+        }
+
+        // 2. Floating Cloud City soaring high above the field at (-162, 168, 62)!
+        // Uses smooth soft FabricSkin material (ZERO concrete grid lines!) so cumulus puffs look fluffy & pillowy!
+        const Vec3 cCenter = cc.cloudCityCenter;
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::CloudIsland,
+            Mat4::trs(cCenter, 0.0f, 0.0f, 0.0f, {1.0f, 1.0f, 1.0f}),
+            {1.0f, 1.0f, 1.0f}, MaterialType::FabricSkin, 0.92f, 0.0f, 0.24f, true
+        ));
+        // 4 floating satellite cumulus clouds framing the Cloud City skyline!
+        const Vec3 satOff[4] = {{-56.0f, 7.0f, -12.0f}, {58.0f, 9.0f, 8.0f}, {-44.0f, 13.0f, 44.0f}, {48.0f, 5.0f, -34.0f}};
+        const float satSc[4] = {0.32f, 0.36f, 0.28f, 0.30f};
+        for (int s = 0; s < 4; ++s) {
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::CloudIsland,
+                Mat4::trs(cCenter + satOff[s], float(s) * 1.4f, 0.0f, 0.0f, {satSc[s], satSc[s] * 0.85f, satSc[s]}),
+                {1.0f, 1.0f, 1.0f}, MaterialType::FabricSkin, 0.94f, 0.0f, 0.28f, false
+            ));
+        }
+
+        // Grand Celestial Cloud Palace at the northern crown of the Floating Cloud City facing South (-Z) toward the Rainbow Bridge!
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::CloudCastle,
+            Mat4::trs({cCenter.x, cc.cloudDeckY, cCenter.z + 24.0f}, PI, 0.0f, 0.0f, {1.0f, 1.0f, 1.0f}),
+            {1.0f, 1.0f, 1.0f}, MaterialType::FabricSkin, 0.34f, 0.18f, 0.14f, true
+        ));
+        // 2 Flanking Mini Rainbow Sky-Pavilions overlooking the Pegasus promenade!
+        for (float side : {-26.0f, 26.0f}) {
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::RainbowTemple,
+                Mat4::trs({cCenter.x + side, cc.cloudDeckY, cCenter.z + 2.0f}, 0.0f, 0.0f, 0.0f, {0.62f, 0.62f, 0.62f}),
+                {1.0f, 1.0f, 1.0f}, MaterialType::MarbleStorefront, 0.24f, 0.14f, 0.20f, true
+            ));
+        }
+        // 8 Glowing Rainbow Promenade Lanterns lining the arrival walkway from the Rainbow Portal to the Cloud Palace!
+        for (int p = 0; p < 4; ++p) {
+            const float pz = cCenter.z - 30.0f + float(p) * 12.0f;
+            for (float side : {-7.5f, 7.5f}) {
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::CoasterPillar,
+                    Mat4::trs({cCenter.x + side, cc.cloudDeckY, pz}, 0.0f, 0.0f, 0.0f, {0.42f, 4.4f, 0.42f}),
+                    {0.96f, 0.96f, 0.99f}, MaterialType::MarbleStorefront, 0.24f, 0.15f, 0.0f, true
+                ));
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::TrafficSignalBulb,
+                    Mat4::trs({cCenter.x + side, cc.cloudDeckY + 4.75f, pz}, 0.0f, 0.0f, 0.0f, Vec3(1.25f)),
+                    rbCols[(p + (side > 0.0f ? 2 : 0)) % 6], MaterialType::EmissiveNeon, 0.10f, 0.0f, 6.8f, false
+                ));
+            }
+        }
+
+        // 4 Spacious Pegasus Sky-Promenade Spawn Positions atop the Floating Cloud City!
+        cc.pegasusSpawns[0] = {cCenter.x - 13.0f, cc.cloudDeckY, cCenter.z - 10.0f};
+        cc.pegasusSpawns[1] = {cCenter.x + 13.0f, cc.cloudDeckY, cCenter.z - 10.0f};
+        cc.pegasusSpawns[2] = {cCenter.x - 15.0f, cc.cloudDeckY, cCenter.z +  6.0f};
+        cc.pegasusSpawns[3] = {cCenter.x + 15.0f, cc.cloudDeckY, cCenter.z +  6.0f};
     }
 
     // Emit the Dramatic Forest Edge Dragon's Lair Cave at (-116, -376) with glowing volcanic fire braziers!

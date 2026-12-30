@@ -183,6 +183,12 @@ const VehicleProfile& getVehicleProfile(MeshID mesh) {
         MeshID::CarWheel, 0,
         {{}, {}, {}, {}, {}, {}}
     };
+    static const VehicleProfile kPegasus = {
+        "Winged Pegasus", 92.0f, 16.0f, 44.0f, 36.0f, 8.0f, 2.55f, 4.5f, 2.20f, 2.90f, 1800.0f,
+        0.34f, 1.00f, 2.20f, 2.85f, 0.0f, -2.40f, 1.40f, -2.40f, 0.0f, 1.80f, 2.60f, 2.65f, 9.2f,
+        MeshID::CarWheel, 0,
+        {{}, {}, {}, {}, {}, {}}
+    };
 
     switch (mesh) {
         case MeshID::SportsCarBody:    return kSports;
@@ -198,6 +204,7 @@ const VehicleProfile& getVehicleProfile(MeshID mesh) {
         case MeshID::DragonBody:
         case MeshID::WaterDragonBody:  return kDragon;
         case MeshID::KaijuTitan:       return kFriendlyKaiju;
+        case MeshID::PegasusBody:      return kPegasus;
         case MeshID::SedanBody:
         default:                       return kSedan;
     }
@@ -234,6 +241,7 @@ struct WorldAuxState {
     std::string snowDiamondPrompt;
     std::string rainforestPrompt;
     std::string radioTowerPrompt;
+    std::string cloudCityPrompt;
     float camShake = 0.0f;
     std::vector<ExplosionLight> explosionLights;
 
@@ -262,6 +270,7 @@ struct WorldAuxState {
         snowDiamondPrompt.clear();
         rainforestPrompt.clear();
         radioTowerPrompt.clear();
+        cloudCityPrompt.clear();
         camShake = 0.0f;
         explosionLights.clear();
     }
@@ -1062,6 +1071,14 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
     // Initialize Forest Radio Tower Satellite Dish & 4-UFO Alien Invasion state!
     m_ufoInvasion = UfoInvasionState{};
 
+    // Initialize Small Rainbow Temple, Rainbow Bridge/Teleporter & Floating Cloud City state (preserving spawned Pegasus indices!)
+    {
+        int savedPeg[4] = {m_cloudCity.pegasusVehIndices[0], m_cloudCity.pegasusVehIndices[1],
+                           m_cloudCity.pegasusVehIndices[2], m_cloudCity.pegasusVehIndices[3]};
+        m_cloudCity = RainbowCloudCityState{};
+        for (int i = 0; i < 4; ++i) m_cloudCity.pegasusVehIndices[i] = savedPeg[i];
+    }
+
     // Initialize camera facing skyline behind player
     m_camera = CameraState{};
     m_camera.yaw = m_playerYaw;
@@ -1281,6 +1298,34 @@ void GameWorld::spawnInitialWorldEntities() {
         sdragon.playerControlled = false;
         m_vehicles.push_back(sdragon);
         m_pyramid.skeletalDragonVehIdx = static_cast<int>(m_vehicles.size()) - 1;
+    }
+
+    // 2h. Spawn 4 Rideable Winged Pegasus atop the Floating Cloud City!
+    if (m_city && m_city->cloudCity().valid) {
+        const auto& cc = m_city->cloudCity();
+        const Vec3 pegTints[4] = {
+            {1.00f, 1.00f, 1.00f}, // Snow-White & Gold
+            {1.00f, 0.90f, 0.96f}, // Starlight Rose-Pearl
+            {0.88f, 0.96f, 1.00f}, // Celestial Sky-Pearl
+            {1.00f, 0.96f, 0.86f}  // Sunburst Cream-Gold
+        };
+        for (int pi = 0; pi < 4; ++pi) {
+            Vehicle peg{};
+            peg.id = g_aux.nextEntityId++;
+            peg.pos = cc.pegasusSpawns[pi];
+            peg.prevPos = peg.pos;
+            peg.yaw = (pi & 1) ? -HALF_PI * 0.65f : HALF_PI * 0.65f;
+            peg.prevYaw = peg.yaw;
+            peg.bodyColor = pegTints[pi];
+            peg.bodyMesh = MeshID::PegasusBody;
+            peg.health = 1800.0f;
+            peg.isPegasus = true;
+            peg.visualScale = 1.12f;
+            peg.occupiedByAI = false;
+            peg.playerControlled = false;
+            m_vehicles.push_back(peg);
+            m_cloudCity.pegasusVehIndices[pi] = static_cast<int>(m_vehicles.size()) - 1;
+        }
     }
 
     // 3. Spawn 56+ AI civilian traffic vehicles (all 6 car/truck types!) + 8 patrolling Police Cruisers
@@ -3413,6 +3458,8 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
                 updateTankPhysics(veh, dt, throttle, steer, gfx.debugMenuOpen ? InputState{} : input);
             } else if (veh.isDragon) {
                 updateDragonPhysics(veh, dt, gfx.debugMenuOpen ? InputState{} : input);
+            } else if (veh.isPegasus) {
+                updatePegasusPhysics(veh, dt, gfx.debugMenuOpen ? InputState{} : input);
             } else if (veh.isKaiju) {
                 updateFriendlyKaijuPhysics(veh, dt, gfx.debugMenuOpen ? InputState{} : input);
             } else if (veh.isJet) {
@@ -3431,6 +3478,11 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
                 if (curVeh.isKaiju) {
                     const float ks = curVeh.visualScale;
                     m_playerPos = curVeh.pos + forwardFromYaw(curVeh.yaw) * (2.8f * ks) + Vec3{0.0f, 33.4f * ks, 0.0f};
+                    m_playerVel = curVeh.vel;
+                    m_playerYaw = curVeh.yaw;
+                } else if (curVeh.isPegasus) {
+                    const float ps = curVeh.visualScale;
+                    m_playerPos = curVeh.pos + Vec3{0.0f, 2.02f * ps, 0.0f};
                     m_playerVel = curVeh.vel;
                     m_playerYaw = curVeh.yaw;
                 } else {
@@ -3503,6 +3555,7 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
     updateSnowIslandAndYeti(dt, (casinoSessionActive || m_debugFlyMode || gfx.debugMenuOpen) ? InputState{} : input);
     updateRainforestIslandAndTigerKing(dt, (casinoSessionActive || m_debugFlyMode || gfx.debugMenuOpen) ? InputState{} : input, gfx);
     updateRadioTowerAndUfoInvasion(dt, (casinoSessionActive || m_debugFlyMode || gfx.debugMenuOpen) ? InputState{} : input);
+    updateRainbowTempleAndCloudCity(dt, (casinoSessionActive || m_debugFlyMode || gfx.debugMenuOpen) ? InputState{} : input);
     updatePoliceSystem(dt);
     rebuildDynamicSpatialGrids();
     if (!casinoSessionActive && m_casinoActiveGame == 0 && m_activeRideType < 0) {
@@ -3873,6 +3926,8 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
             m_hud.interactPrompt = g_aux.rainforestPrompt;
         } else if (!g_aux.radioTowerPrompt.empty()) {
             m_hud.interactPrompt = g_aux.radioTowerPrompt;
+        } else if (!g_aux.cloudCityPrompt.empty()) {
+            m_hud.interactPrompt = g_aux.cloudCityPrompt;
         } else if (m_activeVehicleIdx < 0 && !g_aux.storeInteractPrompt.empty()) {
             m_hud.interactPrompt = g_aux.storeInteractPrompt;
         } else if (!g_aux.miniGameInteractPrompt.empty()) {
@@ -3886,9 +3941,9 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
                 const Vehicle& v = m_vehicles[static_cast<size_t>(i)];
                 if (v.wrecked) continue;
                 if (v.isSkeletalDragon && !m_pyramid.doorUnlocked) continue;
-                float maxR = kInteractRadius + (v.isKaiju ? 11.5f : ((v.isJet || v.isHeli || v.isDragon) ? 4.8f : (v.isTank ? 2.5f : (v.isTruck ? 1.5f : 0.0f))));
+                float maxR = kInteractRadius + (v.isKaiju ? 11.5f : ((v.isJet || v.isHeli || v.isDragon || v.isPegasus) ? 4.8f : (v.isTank ? 2.5f : (v.isTruck ? 1.5f : 0.0f))));
                 float d = distanceXZ(v.pos, m_playerPos);
-                if (d < maxR && d < bestDist) {
+                if (d < maxR && std::abs(v.pos.y - m_playerPos.y) < (v.isKaiju ? 14.0f : 4.5f) && d < bestDist) {
                     bestDist = d;
                     bestIdx = i;
                 }
@@ -3897,6 +3952,8 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
                 const Vehicle& v = m_vehicles[static_cast<size_t>(bestIdx)];
                 if (v.isKaiju) {
                     m_hud.interactPrompt = "Press [F] to Ride Friendly Kaiju Titan (Land/Sea + Big Atomic Lazer Beams!)";
+                } else if (v.isPegasus) {
+                    m_hud.interactPrompt = "Press [F] to Ride Winged Pegasus (Sky Flight + Rainbow Lazers!)";
                 } else if (v.isDragon) {
                     m_hud.interactPrompt = v.isSkeletalDragon
                         ? "Press [F] to Mount Skeletal Pyramid Dragon (Green Death Rays + Skull Bombs!)"
@@ -6652,6 +6709,199 @@ void GameWorld::updateDragonPhysics(Vehicle& d, float dt, const InputState& inpu
 
     if (d.dragonMoveMode == 0 && std::abs(d.speed) > 4.0f) {
         smashPropsAlongMotion(d.pos, d.vel, 4.8f * d.visualScale, true, true);
+    }
+}
+
+// ============================================================================
+// Mythical Winged Pegasus Flight & Prismatic Rainbow Lasers!
+// ============================================================================
+void GameWorld::updatePegasusPhysics(Vehicle& p, float dt, const InputState& input) {
+    p.prevPos = p.pos;
+    p.prevYaw = p.yaw;
+    p.prevWingFlapPhase = p.wingFlapPhase;
+    p.prevDragonAnimAmp = p.dragonAnimAmp;
+    p.prevDragonModeBlend = p.dragonModeBlend;
+    if (p.cannonCooldown > 0.0f) p.cannonCooldown = std::max(0.0f, p.cannonCooldown - dt);
+    if (p.fireCooldown > 0.0f) p.fireCooldown = std::max(0.0f, p.fireCooldown - dt);
+    if (p.fireBreathTimer > 0.0f) p.fireBreathTimer = std::max(0.0f, p.fireBreathTimer - dt);
+    p.health = std::min(1800.0f, p.health + dt * 35.0f);
+
+    const bool boostHeld = input.isDown(VK_SHIFT) && input.isDown('W');
+    float turnInput = 0.0f;
+    if (input.isDown('A')) turnInput -= 1.0f;
+    if (input.isDown('D')) turnInput += 1.0f;
+    float pitchInput = 0.0f;
+    if (input.isDown(VK_SPACE)) pitchInput += 1.0f;
+    if (input.isDown(VK_CONTROL) || input.isDown('C')) pitchInput -= 1.0f;
+
+    float surfY = CityWorld::GROUND_LEVEL;
+    if (m_city) {
+        float supY = 0.0f;
+        if (m_city->sampleSupportSurface(p.pos.x, p.pos.z, p.pos.y + 3.0f, supY)) {
+            surfY = supY;
+        } else {
+            surfY = std::max(sampleOceanWaveHeight(p.pos.x, p.pos.z, m_simTime) + 0.15f,
+                             m_city->getGroundHeight(p.pos.x, p.pos.z));
+        }
+    }
+
+    // Seamless Ground/Cloud-City Gallop (0) <-> Winged Sky Flight (2)
+    if (p.dragonMoveMode == 2) {
+        if (p.pos.y <= surfY + 0.50f && pitchInput <= 0.0f && (p.vel.y <= 1.2f || pitchInput < -0.5f)) {
+            p.dragonMoveMode = 0u;
+            p.pos.y = surfY;
+            p.vel.y = 0.0f;
+            p.pitch = 0.0f;
+            p.roll  = 0.0f;
+        }
+    } else {
+        if (input.isDown(VK_SPACE)) {
+            p.dragonMoveMode = 2u;
+            p.pitch = -0.24f;
+            p.speed = std::max(std::abs(p.speed), 24.0f);
+            p.vel.y = 14.0f;
+            p.pos.y = std::max(p.pos.y, surfY + 0.85f);
+            if (m_audio) m_audio->playCasinoWin(p.pos);
+        }
+    }
+
+    if (p.dragonMoveMode == 0) {
+        float walkThrottle = 0.0f;
+        if (input.isDown('W')) walkThrottle += 1.0f;
+        if (input.isDown('S')) walkThrottle -= 0.45f;
+        const float maxSpd = boostHeld ? 36.0f : 22.0f;
+        p.speed = lerpf(p.speed, walkThrottle * maxSpd, clampf(dt * 6.5f, 0.0f, 1.0f));
+        p.yaw = wrapAngle(p.yaw - turnInput * 2.25f * dt);
+        p.pitch = lerpf(p.pitch, 0.0f, clampf(dt * 7.0f, 0.0f, 1.0f));
+        p.roll  = lerpf(p.roll, -turnInput * 0.14f, clampf(dt * 7.0f, 0.0f, 1.0f));
+        const Vec3 fwd = forwardFromYaw(p.yaw);
+        p.vel = fwd * p.speed;
+        p.pos.x += p.vel.x * dt;
+        p.pos.z += p.vel.z * dt;
+        p.pos.y = lerpf(p.pos.y, surfY, clampf(dt * 12.0f, 0.0f, 1.0f));
+        const float absS = std::abs(p.speed);
+        p.wingFlapPhase = std::fmod(p.wingFlapPhase + dt * (1.8f + absS * 0.25f), TWO_PI * 100.0f);
+        p.dragonAnimAmp = lerpf(p.dragonAnimAmp, (absS > 1.0f) ? 0.34f : 0.10f, clampf(dt * 6.0f, 0.0f, 1.0f));
+    } else {
+        float tgtSpd = input.isDown('W') ? (boostHeld ? 86.0f : 56.0f) : (input.isDown('S') ? 10.0f : 28.0f);
+        p.speed = lerpf(p.speed, tgtSpd, clampf(dt * 3.8f, 0.0f, 1.0f));
+        p.yaw = wrapAngle(p.yaw - turnInput * 1.95f * dt);
+        float targetPitch = (pitchInput > 0.1f) ? -0.45f : ((pitchInput < -0.1f) ? 0.45f : 0.0f);
+        p.pitch = lerpf(p.pitch, targetPitch, clampf(dt * 4.5f, 0.0f, 1.0f));
+        p.roll  = lerpf(p.roll, -turnInput * 0.46f, clampf(dt * 5.2f, 0.0f, 1.0f));
+
+        const float climbAng = -p.pitch;
+        const Vec3 dir3 = normalize(Vec3{
+            std::sin(p.yaw) * std::cos(climbAng),
+            std::sin(climbAng),
+            std::cos(p.yaw) * std::cos(climbAng)
+        });
+        Vec3 tgtVel = dir3 * p.speed;
+        if (pitchInput > 0.5f && p.speed < 28.0f) tgtVel.y += 16.0f;
+        else if (pitchInput < -0.5f && p.speed < 28.0f) tgtVel.y -= 16.0f;
+        p.vel = p.vel + (tgtVel - p.vel) * clampf(dt * 5.8f, 0.0f, 1.0f);
+        p.pos += p.vel * dt;
+
+        const float flapRate = 6.2f + (boostHeld ? 3.5f : 0.0f) + (pitchInput > 0.5f ? 2.6f : 0.0f);
+        p.wingFlapPhase = std::fmod(p.wingFlapPhase + dt * flapRate, TWO_PI * 100.0f);
+        p.dragonAnimAmp = lerpf(p.dragonAnimAmp, boostHeld ? 1.15f : 0.85f, clampf(dt * 6.0f, 0.0f, 1.0f));
+    }
+
+    p.dragonModeBlend = lerpf(p.dragonModeBlend, static_cast<float>(p.dragonMoveMode), clampf(dt * 5.0f, 0.0f, 1.0f));
+    constexpr float kSkyLimit = CityWorld::CITY_HALF_EXTENT + 320.0f;
+    p.pos.x = clampf(p.pos.x, -kSkyLimit, kSkyLimit);
+    p.pos.z = clampf(p.pos.z, -kSkyLimit, kSkyLimit);
+    p.pos.y = clampf(p.pos.y, surfY, 420.0f);
+
+    // Sparkling 7-color Rainbow Trail behind soaring/galloping Pegasus!
+    static const Vec3 kRb[7] = {
+        {1.00f, 0.14f, 0.18f}, {1.00f, 0.52f, 0.10f}, {1.00f, 0.94f, 0.16f},
+        {0.18f, 0.96f, 0.34f}, {0.14f, 0.88f, 1.00f}, {0.26f, 0.44f, 1.00f}, {0.78f, 0.24f, 1.00f}
+    };
+    if (p.dragonMoveMode == 2 || std::abs(p.speed) > 6.0f) {
+        const int trailCnt = boostHeld ? 4 : 2;
+        for (int t = 0; t < trailCnt; ++t) {
+            const Vec3& c = kRb[(static_cast<int>(m_simTime * 18.0f) + t * 2) % 7];
+            spawnParticle(
+                p.pos + Vec3{randRange(-1.4f, 1.4f), randRange(0.8f, 2.2f), randRange(-1.4f, 1.4f)},
+                -p.vel * 0.12f + Vec3{randRange(-1.5f, 1.5f), randRange(-0.5f, 1.5f), randRange(-1.5f, 1.5f)},
+                {c.x * 11.0f, c.y * 11.0f, c.z * 11.0f, 0.96f},
+                boostHeld ? randRange(0.45f, 0.95f) : randRange(0.24f, 0.55f),
+                boostHeld ? 0.65f : 0.42f, 1.0f
+            );
+        }
+    }
+
+    // Golden Prism Horn emitter position on Pegasus brow!
+    const Mat4 pRot = Mat4::rotateY(p.yaw) * Mat4::rotateX(p.pitch) * Mat4::rotateZ(p.roll);
+    const Vec3 hornPos = p.pos + pRot.transformPoint(Vec3{0.0f, 3.15f, 1.92f} * p.visualScale);
+    const Vec3 noseDir = normalize(pRot.transformPoint({0.0f, 0.0f, 1.0f}));
+
+    auto emitRainbowLaser = [&](bool novaBlast) {
+        Vec3 aimDir = (dot(m_camera.forward, noseDir) > 0.25f) ? m_camera.forward : noseDir;
+        constexpr float kMaxRange = 205.0f;
+        float hitT = kMaxRange;
+        Vec3 hitPos = hornPos + aimDir * kMaxRange;
+        if (m_city) {
+            float bt = 0.0f; Vec3 bn{};
+            if (m_city->raycastBuildings(hornPos, aimDir, hitT, bt, bn)) {
+                hitT = bt; hitPos = hornPos + aimDir * bt;
+            }
+            for (float s = 5.0f; s < hitT; s += 5.0f) {
+                const Vec3 sp = hornPos + aimDir * s;
+                const float gy = m_city->isWater(sp.x, sp.z) ? 0.0f : m_city->getGroundHeight(sp.x, sp.z);
+                if (sp.y <= gy + 0.30f) { hitT = s; hitPos = {sp.x, gy + 0.30f, sp.z}; break; }
+            }
+        }
+
+        // Emit 7 distinct vibrant parallel rainbow laser bands (Red -> Violet ribbon!) so every rainbow hue pops vividly!
+        const Vec3 ref = (std::abs(aimDir.y) < 0.92f) ? Vec3{0.0f, 1.0f, 0.0f} : Vec3{1.0f, 0.0f, 0.0f};
+        const Vec3 rA  = normalize(cross(ref, aimDir));
+        const Vec3 uA  = normalize(cross(aimDir, rA));
+        const float bandStep = novaBlast ? 0.36f : 0.22f;
+        const float strandR  = novaBlast ? 0.22f : 0.13f;
+        const float dur      = novaBlast ? 0.26f : 0.10f;
+        for (int b = 0; b < 7; ++b) {
+            const float f = float(b) - 3.0f;
+            const Vec3 off = (uA * f * bandStep) + (rA * std::sin(m_simTime * 6.0f + float(b) * 0.7f) * 0.06f);
+            m_laserBeams.push_back(LaserBeamFx{hornPos + off * 0.28f, hitPos + off * 1.15f, dur, dur, strandR, kRb[b]});
+        }
+
+        const float dmg = novaBlast ? 750.0f : 310.0f;
+        float tB = 0.0f; bool weak = false; int idx = -1;
+        if (rayHitKaiju(hornPos, aimDir, hitT, tB, weak)) { hitT = tB; hitPos = hornPos + aimDir * tB; damageKaiju(dmg * (weak ? 1.5f : 1.0f), hitPos, true); }
+        if (rayHitLavaMonster(hornPos, aimDir, hitT, tB, weak)) { hitT = tB; hitPos = hornPos + aimDir * tB; damageLavaMonster(dmg * (weak ? 1.5f : 1.0f), hitPos, true); }
+        if (rayHitMummy(hornPos, aimDir, hitT, tB, weak)) { hitT = tB; hitPos = hornPos + aimDir * tB; damageMummy(dmg * (weak ? 1.5f : 1.0f), hitPos, true); }
+        if (rayHitSnowMonster(hornPos, aimDir, hitT, tB, weak)) { hitT = tB; hitPos = hornPos + aimDir * tB; damageSnowMonster(dmg * (weak ? 1.5f : 1.0f), hitPos, true); }
+        if (rayHitTigerKing(hornPos, aimDir, hitT, tB, weak)) { hitT = tB; hitPos = hornPos + aimDir * tB; damageTigerKing(dmg * (weak ? 1.5f : 1.0f), hitPos, true); }
+        if (rayHitGhostShip(hornPos, aimDir, hitT, tB)) { hitT = tB; hitPos = hornPos + aimDir * tB; damageGhostShip(dmg, hitPos, true); }
+        if (rayHitWildDragon(hornPos, aimDir, hitT, tB, idx)) { hitT = tB; hitPos = hornPos + aimDir * tB; damageWildDragon(idx, dmg, hitPos, true); }
+        if (rayHitUfo(hornPos, aimDir, hitT, tB, idx)) { hitT = tB; hitPos = hornPos + aimDir * tB; damageUfo(idx, dmg, hitPos, true); }
+
+        const float blastR = novaBlast ? 24.0f : 14.0f;
+        damageEnvironmentAt(hitPos, blastR, novaBlast ? 680.0f : 260.0f, true);
+        smashPropsAlongMotion(hitPos, aimDir * 12.0f, blastR * 0.7f, true, true);
+        spawnExplosion(hitPos, novaBlast ? 1.85f : 0.95f, true);
+        for (int k = 0; k < (novaBlast ? 24 : 9); ++k) {
+            const Vec3& c = kRb[k % 7];
+            spawnParticle(hitPos + Vec3{randRange(-2.5f, 2.5f), randRange(-1.5f, 3.0f), randRange(-2.5f, 2.5f)},
+                          {randRange(-16.0f, 16.0f), randRange(4.0f, 20.0f), randRange(-16.0f, 16.0f)},
+                          {c.x * 13.0f, c.y * 13.0f, c.z * 13.0f, 1.0f},
+                          randRange(0.75f, 2.2f), randRange(0.32f, 0.78f), 1.0f);
+        }
+        if (m_audio) m_audio->playThunder(novaBlast ? 1.15f : 0.72f);
+    };
+
+    if (input.mouseDown(1) && p.cannonCooldown <= 0.0f) {
+        p.cannonCooldown = 1.05f;
+        p.fireBreathTimer = 1.0f;
+        emitRainbowLaser(true);
+    } else if (input.mouseDown(0)) {
+        p.fireBreathTimer = 0.6f;
+        if (p.fireCooldown <= 0.0f) {
+            p.fireCooldown = 0.14f;
+            emitRainbowLaser(false);
+        }
     }
 }
 
@@ -9855,6 +10105,31 @@ void GameWorld::updateTrafficAI(float dt) {
         }
 
         if (!v.occupiedByAI) {
+            if (v.isPegasus) {
+                v.prevPos = v.pos;
+                v.prevYaw = v.yaw;
+                v.prevWingFlapPhase = v.wingFlapPhase;
+                v.prevDragonAnimAmp = v.dragonAnimAmp;
+                v.prevDragonModeBlend = v.dragonModeBlend;
+                v.wingFlapPhase = std::fmod(v.wingFlapPhase + dt * 1.9f, TWO_PI * 100.0f);
+                v.dragonAnimAmp = lerpf(v.dragonAnimAmp, 0.16f, clampf(dt * 3.0f, 0.0f, 1.0f));
+                v.dragonMoveMode = 0u;
+                v.dragonModeBlend = lerpf(v.dragonModeBlend, 0.0f, clampf(dt * 4.0f, 0.0f, 1.0f));
+                v.pitch = lerpf(v.pitch, 0.0f, clampf(dt * 5.0f, 0.0f, 1.0f));
+                v.roll  = lerpf(v.roll, 0.0f, clampf(dt * 5.0f, 0.0f, 1.0f));
+                v.speed = lerpf(v.speed, 0.0f, clampf(dt * 5.0f, 0.0f, 1.0f));
+                v.vel   = {0.0f, 0.0f, 0.0f};
+                v.health = std::min(1800.0f, v.health + dt * 60.0f);
+                if (distanceSqXZ(v.pos, m_camera.position) < 140.0f * 140.0f && rand01() < dt * 2.5f) {
+                    const Vec4 rc{0.55f + 0.45f * std::sin(m_simTime * 3.0f + float(v.id)),
+                                  0.55f + 0.45f * std::sin(m_simTime * 3.0f + float(v.id) + 2.1f),
+                                  0.55f + 0.45f * std::sin(m_simTime * 3.0f + float(v.id) + 4.2f), 0.96f};
+                    spawnParticle(v.pos + Vec3{randRange(-1.2f, 1.2f), randRange(1.2f, 3.0f), randRange(-1.2f, 1.2f)},
+                                  {randRange(-0.5f, 0.5f), randRange(1.0f, 2.4f), randRange(-0.5f, 0.5f)},
+                                  {rc.x * 10.0f, rc.y * 10.0f, rc.z * 10.0f, 0.95f}, randRange(0.18f, 0.36f), 0.72f, 1.0f);
+                }
+                continue;
+            }
             if (v.isKaiju) {
                 v.prevPos = v.pos;
                 v.prevYaw = v.yaw;
@@ -12142,6 +12417,7 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
          m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isJet ||
          m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isHeli ||
          m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isDragon ||
+         m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isPegasus ||
          m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isKaiju);
     const bool aiming = !m_debugFlyMode && (m_activeVehicleIdx < 0) && !g_aux.playerSwimming && input.mouseDown(1);
     m_hud.aiming = aiming;
@@ -14277,9 +14553,9 @@ void GameWorld::tryEnterOrExitVehicle() {
             m_hud.statusBanner = "DISMOUNTED FRIENDLY KAIJU TITAN!";
             m_bannerTimer = 2.8f;
             return;
-        } else if (v.isJet || v.isHeli || v.isDragon) {
-            // Safe pilot ejection / dragon dismount!
-            Vec3 exitPos = v.pos + leftFromYaw(v.yaw) * 4.2f;
+        } else if (v.isJet || v.isHeli || v.isDragon || v.isPegasus) {
+            // Safe pilot ejection / dragon / pegasus dismount!
+            Vec3 exitPos = v.pos + leftFromYaw(v.yaw) * (v.isPegasus ? 2.6f : 4.2f);
             float surfY = CityWorld::GROUND_LEVEL;
             if (m_city) {
                 if (m_city->sampleSupportSurface(exitPos.x, exitPos.z, exitPos.y + 4.0f, surfY)) {
@@ -14288,13 +14564,15 @@ void GameWorld::tryEnterOrExitVehicle() {
             }
             m_playerPos = exitPos;
         if (m_audio) m_audio->playCarDoor(v.pos);
-            m_playerVel = {v.vel.x * 0.25f, 4.5f, v.vel.z * 0.25f};
+            m_playerVel = {v.vel.x * 0.25f, v.isPegasus ? 1.5f : 4.5f, v.vel.z * 0.25f};
             m_playerPrevPos = m_playerPos;
             v.throttleLevel = 0.0f;
-            m_hud.statusBanner = v.isDragon
-                ? (v.isSkeletalDragon ? "DISMOUNTED SKELETAL PYRAMID DRAGON!"
-                    : (v.isMagmaDragon ? "DISMOUNTED VOLCANIC MAGMA DRAGON!" : (v.isWaterDragon ? "DISMOUNTED SEA WATER DRAGON!" : "DISMOUNTED FIRE DRAGON!")))
-                : (v.isHeli ? "EXITED ATTACK CHOPPER!" : "EJECTED FROM STRIKE JET!");
+            m_hud.statusBanner = v.isPegasus
+                ? "DISMOUNTED WINGED PEGASUS!"
+                : (v.isDragon
+                    ? (v.isSkeletalDragon ? "DISMOUNTED SKELETAL PYRAMID DRAGON!"
+                        : (v.isMagmaDragon ? "DISMOUNTED VOLCANIC MAGMA DRAGON!" : (v.isWaterDragon ? "DISMOUNTED SEA WATER DRAGON!" : "DISMOUNTED FIRE DRAGON!")))
+                    : (v.isHeli ? "EXITED ATTACK CHOPPER!" : "EJECTED FROM STRIKE JET!"));
             m_bannerTimer = 2.5f;
             return;
         } else {
@@ -14326,7 +14604,7 @@ void GameWorld::tryEnterOrExitVehicle() {
         const Vehicle& v = m_vehicles[static_cast<size_t>(i)];
         if (v.wrecked) continue;
         if (v.isSkeletalDragon && !m_pyramid.doorUnlocked) continue;
-        float maxR = kInteractRadius + (v.isKaiju ? 11.5f : ((v.isJet || v.isHeli || v.isDragon) ? 4.8f : (v.isTank ? 2.5f : (v.isTruck ? 1.5f : 0.0f))));
+        float maxR = kInteractRadius + (v.isKaiju ? 11.5f : ((v.isJet || v.isHeli || v.isDragon || v.isPegasus) ? 4.8f : (v.isTank ? 2.5f : (v.isTruck ? 1.5f : 0.0f))));
         float maxDY = v.isKaiju ? 14.0f : 4.5f;
         float d = distanceXZ(v.pos, m_playerPos);
         if (d < maxR && std::abs(v.pos.y - m_playerPos.y) < maxDY && d < bestDist) {
@@ -14376,6 +14654,9 @@ void GameWorld::tryEnterOrExitVehicle() {
 
         if (v.isKaiju) {
             m_hud.statusBanner = "FRIENDLY KAIJU TITAN  |  [WASD] STRIDE/SWIM  [SPACE] SEISMIC STOMP  [LMB] BIG ATOMIC LAZER  [RMB] HYPER-BEAM  [F] EXIT";
+            m_bannerTimer = 6.5f;
+        } else if (v.isPegasus) {
+            m_hud.statusBanner = "WINGED PEGASUS  |  [WASD] GALLOP/FLY  [SPACE] LAUNCH/CLIMB  [SHIFT] RAINBOW BOOST  [LMB] RAINBOW LAZERS  [RMB] RAINBOW NOVA";
             m_bannerTimer = 6.5f;
         } else if (v.isDragon) {
             if (v.isSkeletalDragon) m_pyramid.skeletalDragonMounted = true;
@@ -14910,6 +15191,8 @@ void GameWorld::updateCamera(float dt, const InputState& input) {
             if (v.isKaiju) {
                 const float ks = v.visualScale;
                 m_camera.position = v.pos + Vec3{0.0f, 43.2f * ks, 0.0f} + forwardFromYaw(v.yaw) * (11.2f * ks);
+            } else if (v.isPegasus) {
+                m_camera.position = v.pos + Vec3{0.0f, 3.05f * v.visualScale, 0.0f} + forwardFromYaw(v.yaw) * (0.95f * v.visualScale);
             } else if (v.isDragon) {
                 m_camera.position = v.pos + Vec3{0.0f, 3.85f * v.visualScale, 0.0f} + forwardFromYaw(v.yaw) * (1.45f * v.visualScale);
             } else if (v.isHeli) {
@@ -19413,6 +19696,175 @@ void GameWorld::updateRadioTowerAndUfoInvasion(float dt, const InputState& input
 }
 
 // ============================================================================
+// Large Eastern Meadow Field: Small Rainbow Temple -> Magic Gem -> Rainbow Bridge/Teleporter
+// -> Floating Cloud City -> 4 Rideable Winged Pegasus Shooting Rainbow Lasers!
+// ============================================================================
+void GameWorld::triggerCloudCityDemo(const std::string& mode) {
+    if (!m_city || !m_city->cloudCity().valid) return;
+    const auto& cc = m_city->cloudCity();
+    if (mode == "temple") {
+        m_cloudCity.bridgeActive = true;
+        m_cloudCity.bridgeBuildProgress = 1.0f;
+        m_playerPos = cc.templePos + Vec3{0.0f, 0.25f, 3.2f};
+        m_playerPrevPos = m_playerPos;
+        m_hud.statusBanner = "RAINBOW BRIDGE ACTIVATED!! STEP ONTO THE RAINBOW TELEPORTER [E] TO ASCEND TO CLOUD CITY!";
+        m_bannerTimer = 6.5f;
+        const Vec3 camP = cc.templePos + Vec3{-18.5f, 8.8f, -15.5f};
+        const Vec3 toF  = normalize((cc.templePos + Vec3{0.0f, 5.2f, 4.5f}) - camP);
+        setValidationCamera(camP, yawFromDirXZ(toF.x, toF.z), std::asin(clampf(toF.y, -0.8f, 0.8f)));
+    } else if (mode == "city") {
+        m_cloudCity.bridgeActive = true;
+        m_cloudCity.bridgeBuildProgress = 1.0f;
+        m_playerPos = cc.cloudReturnPadPos + Vec3{0.0f, 0.0f, 5.0f};
+        m_playerPrevPos = m_playerPos;
+        m_hud.statusBanner = "WELCOME TO THE FLOATING CLOUD CITY!! PRESS [F] TO RIDE A WINGED PEGASUS!";
+        m_bannerTimer = 6.5f;
+        const Vec3 camP = cc.cloudCityCenter + Vec3{-26.0f, 16.5f, -38.0f};
+        const Vec3 toC  = normalize((cc.cloudCityCenter + Vec3{0.0f, 6.5f, 8.0f}) - camP);
+        setValidationCamera(camP, yawFromDirXZ(toC.x, toC.z), std::asin(clampf(toC.y, -0.8f, 0.8f)));
+    } else if (mode == "pegasus") {
+        m_cloudCity.bridgeActive = true;
+        m_cloudCity.bridgeBuildProgress = 1.0f;
+        const int pIdx = m_cloudCity.pegasusVehIndices[0];
+        if (pIdx >= 0 && pIdx < static_cast<int>(m_vehicles.size())) {
+            Vehicle& peg = m_vehicles[static_cast<size_t>(pIdx)];
+            peg.pos = cc.cloudCityCenter + Vec3{-12.0f, 18.0f, -26.0f};
+            peg.prevPos = peg.pos;
+            peg.yaw = -HALF_PI * 0.72f;
+            peg.prevYaw = peg.yaw;
+            peg.dragonMoveMode = 2u;
+            peg.dragonModeBlend = 2.0f;
+            peg.prevDragonModeBlend = 2.0f;
+            peg.wingFlapPhase = 0.75f;
+            peg.prevWingFlapPhase = 0.75f;
+            peg.dragonAnimAmp = 1.0f;
+            peg.prevDragonAnimAmp = 1.0f;
+            peg.playerControlled = true;
+            m_activeVehicleIdx = pIdx;
+            m_playerPos = peg.pos + Vec3{0.0f, 2.02f * peg.visualScale, 0.0f};
+            m_playerPrevPos = m_playerPos;
+            m_playerYaw = peg.yaw;
+
+            // Emit blazing 7-band Prismatic Rainbow Laser Ribbon straight from Pegasus's brow horn!
+            const Mat4 pRot = Mat4::rotateY(peg.yaw);
+            const Vec3 hornP = peg.pos + pRot.transformPoint(Vec3{0.0f, 3.15f, 1.92f} * peg.visualScale);
+            const Vec3 aimD  = normalize(pRot.transformPoint({0.0f, -0.14f, 1.0f}));
+            const Vec3 endP  = hornP + aimD * 115.0f;
+            const Vec3 rA    = normalize(cross(Vec3{0.0f, 1.0f, 0.0f}, aimD));
+            const Vec3 uA    = normalize(cross(aimD, rA));
+            static const Vec3 kRb[7] = {
+                {1.00f, 0.08f, 0.10f}, {1.00f, 0.46f, 0.04f}, {1.00f, 0.92f, 0.06f},
+                {0.10f, 0.96f, 0.24f}, {0.06f, 0.86f, 1.00f}, {0.16f, 0.34f, 1.00f}, {0.76f, 0.14f, 1.00f}
+            };
+            for (int b = 0; b < 7; ++b) {
+                const float f  = float(b) - 3.0f;
+                const Vec3 off = uA * (f * 0.34f);
+                m_laserBeams.push_back(LaserBeamFx{hornP + off * 0.35f, endP + off * 1.45f, 2.5f, 2.5f, 0.18f, kRb[b]});
+            }
+            const Vec3 camP = peg.pos + Vec3{-11.5f, 4.8f, -11.5f};
+            const Vec3 toP  = normalize((peg.pos + Vec3{-3.5f, 2.2f, 1.5f}) - camP);
+            setValidationCamera(camP, yawFromDirXZ(toP.x, toP.z), std::asin(clampf(toP.y, -0.8f, 0.8f)));
+        }
+    }
+}
+
+void GameWorld::updateRainbowTempleAndCloudCity(float dt, const InputState& input) {
+    g_aux.cloudCityPrompt.clear();
+    if (!m_city || !m_city->cloudCity().valid) return;
+    const auto& cc = m_city->cloudCity();
+
+    m_cloudCity.prevGemSpinPhase = m_cloudCity.gemSpinPhase;
+    m_cloudCity.gemSpinPhase = wrapAngle(m_cloudCity.gemSpinPhase + dt * 2.4f);
+    if (m_cloudCity.teleportCooldown > 0.0f) m_cloudCity.teleportCooldown = std::max(0.0f, m_cloudCity.teleportCooldown - dt);
+    if (m_cloudCity.bridgeActive && m_cloudCity.bridgeBuildProgress < 1.0f) {
+        m_cloudCity.bridgeBuildProgress = std::min(1.0f, m_cloudCity.bridgeBuildProgress + dt * 0.75f);
+    }
+
+    static const Vec3 kRb[7] = {
+        {1.00f, 0.14f, 0.18f}, {1.00f, 0.52f, 0.10f}, {1.00f, 0.94f, 0.16f},
+        {0.18f, 0.96f, 0.34f}, {0.14f, 0.88f, 1.00f}, {0.26f, 0.44f, 1.00f}, {0.78f, 0.24f, 1.00f}
+    };
+
+    // Sparkling prismatic motes rising from the Rainbow Temple Magic Gem!
+    if (distanceXZ(cc.gemPos, m_camera.position) < 110.0f && rand01() < dt * 11.0f) {
+        const Vec3& c = kRb[static_cast<int>(m_simTime * 12.0f + randRange(0.0f, 7.0f)) % 7];
+        spawnParticle(cc.gemPos + Vec3{randRange(-0.7f, 0.7f), randRange(-0.3f, 0.9f), randRange(-0.7f, 0.7f)},
+                      {randRange(-0.6f, 0.6f), randRange(1.0f, 2.8f), randRange(-0.6f, 0.6f)},
+                      {c.x * 11.0f, c.y * 11.0f, c.z * 11.0f, 0.98f}, randRange(0.16f, 0.36f), 0.95f, 1.0f);
+    }
+
+    auto emitRainbowTeleportBurst = [&](const Vec3& p) {
+        for (int k = 0; k < 36; ++k) {
+            const float a = (TWO_PI * float(k)) / 36.0f;
+            const Vec3& c = kRb[k % 7];
+            spawnParticle(p + Vec3{std::cos(a) * 1.4f, randRange(0.3f, 3.2f), std::sin(a) * 1.4f},
+                          {std::cos(a) * randRange(4.0f, 11.0f), randRange(3.0f, 12.0f), std::sin(a) * randRange(4.0f, 11.0f)},
+                          {c.x * 12.0f, c.y * 12.0f, c.z * 12.0f, 1.0f}, randRange(0.30f, 0.75f), randRange(0.65f, 1.35f), 1.0f);
+        }
+        if (m_audio) m_audio->playCasinoWin(p);
+    };
+
+    if (m_activeVehicleIdx < 0 && m_activeAnimalIdx < 0 && !m_debugFlyMode) {
+        const float dGem   = distance(m_playerPos, cc.gemPos);
+        const float dTele  = distance(m_playerPos, cc.teleporterPos);
+        const float dCloud = distance(m_playerPos, cc.cloudReturnPadPos);
+
+        if (dGem < 5.6f) {
+            if (!m_cloudCity.bridgeActive) {
+                g_aux.cloudCityPrompt = "PRESS [E] TO TOUCH THE RAINBOW MAGIC GEM & SUMMON THE RAINBOW BRIDGE TO CLOUD CITY!";
+                if (input.wasPressed('E')) {
+                    m_cloudCity.bridgeActive = true;
+                    m_cloudCity.bridgeBuildProgress = 0.05f;
+                    emitRainbowTeleportBurst(cc.gemPos);
+                    emitRainbowTeleportBurst(cc.teleporterPos);
+                    g_aux.camShake = 0.75f;
+                    m_hud.statusBanner = "A RAINBOW BRIDGE & TELEPORTER APPEARED!! STEP ONTO IT [E] TO VISIT THE FLOATING CLOUD CITY!";
+                    m_bannerTimer = 7.5f;
+                }
+            } else {
+                g_aux.cloudCityPrompt = "PRESS [E] TO TELEPORT UP THE RAINBOW BRIDGE TO THE FLOATING CLOUD CITY!";
+                if (input.wasPressed('E') && m_cloudCity.teleportCooldown <= 0.0f) {
+                    emitRainbowTeleportBurst(m_playerPos);
+                    m_playerPos = cc.cloudReturnPadPos + Vec3{0.0f, 0.25f, 5.5f};
+                    m_playerPrevPos = m_playerPos;
+                    m_playerVel = {0.0f, 0.0f, 0.0f};
+                    m_playerYaw = 0.0f;
+                    m_cloudCity.teleportCooldown = 1.6f;
+                    emitRainbowTeleportBurst(m_playerPos);
+                    m_hud.statusBanner = "ARRIVED AT THE FLOATING CLOUD CITY!! APPROACH A WINGED PEGASUS & PRESS [F] TO RIDE!";
+                    m_bannerTimer = 7.0f;
+                }
+            }
+        } else if (m_cloudCity.bridgeActive && dTele < 5.2f) {
+            g_aux.cloudCityPrompt = "RAINBOW BRIDGE TELEPORTER  -  PRESS [E] TO ASCEND TO THE FLOATING CLOUD CITY!";
+            if ((dTele < 2.2f || input.wasPressed('E')) && m_cloudCity.teleportCooldown <= 0.0f) {
+                emitRainbowTeleportBurst(m_playerPos);
+                m_playerPos = cc.cloudReturnPadPos + Vec3{0.0f, 0.25f, 5.5f};
+                m_playerPrevPos = m_playerPos;
+                m_playerVel = {0.0f, 0.0f, 0.0f};
+                m_playerYaw = 0.0f;
+                m_cloudCity.teleportCooldown = 1.8f;
+                emitRainbowTeleportBurst(m_playerPos);
+                m_hud.statusBanner = "ARRIVED AT THE FLOATING CLOUD CITY!! APPROACH A WINGED PEGASUS & PRESS [F] TO RIDE!";
+                m_bannerTimer = 7.0f;
+            }
+        } else if (dCloud < 5.2f) {
+            g_aux.cloudCityPrompt = "CLOUD CITY RAINBOW PORTAL  -  PRESS [E] TO TELEPORT BACK DOWN TO THE RAINBOW TEMPLE";
+            if (input.wasPressed('E') && m_cloudCity.teleportCooldown <= 0.0f) {
+                emitRainbowTeleportBurst(m_playerPos);
+                m_playerPos = cc.teleporterPos + Vec3{0.0f, 0.25f, -3.5f};
+                m_playerPrevPos = m_playerPos;
+                m_playerVel = {0.0f, 0.0f, 0.0f};
+                m_cloudCity.teleportCooldown = 1.8f;
+                emitRainbowTeleportBurst(m_playerPos);
+                m_hud.statusBanner = "RETURNED TO THE RAINBOW TEMPLE IN THE EASTERN MEADOW!";
+                m_bannerTimer = 4.5f;
+            }
+        }
+    }
+}
+
+// ============================================================================
 // GameWorld::appendCharacterInstances (Modular 4-part GPU-Skinned Humanoid + Ragdoll!)
 // ============================================================================
 void GameWorld::appendCharacterInstances(
@@ -19566,15 +20018,17 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
     // ---- 1. Player Modular GPU-Skinned Character & Equipped Weapon ----
     const bool ridingFriendlyKaiju = (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size()) &&
                                       m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isKaiju);
-    if ((m_activeVehicleIdx < 0 || ridingFriendlyKaiju) && !m_debugFlyMode) {
+    const bool ridingPegasus       = (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size()) &&
+                                      m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isPegasus);
+    if ((m_activeVehicleIdx < 0 || ridingFriendlyKaiju || ridingPegasus) && !m_debugFlyMode) {
         const bool ridingAttraction = (m_activeRideType >= 0);
-        const bool ridingAnimal = (m_activeAnimalIdx >= 0) || ridingFriendlyKaiju;
+        const bool ridingAnimal = (m_activeAnimalIdx >= 0) || ridingFriendlyKaiju || ridingPegasus;
         const bool seatedPose = ridingAttraction || ridingAnimal;
-        const float playerAimPitch = (!ridingAttraction && !ridingFriendlyKaiju && (m_hud.aiming || m_muzzleFlashTimer > 0.0f))
+        const float playerAimPitch = (!ridingAttraction && !ridingFriendlyKaiju && !ridingPegasus && (m_hud.aiming || m_muzzleFlashTimer > 0.0f))
             ? clampf(m_camera.pitch, -0.75f, 0.75f)
             : (ridingAttraction ? 0.15f : 0.0f);
         if (!m_camera.firstPerson) {
-            const bool useDefaultRifle = (!ridingAttraction && !ridingFriendlyKaiju && !g_aux.playerSwimming && m_weapon == WeaponType::AssaultRifle);
+            const bool useDefaultRifle = (!ridingAttraction && !ridingFriendlyKaiju && !ridingPegasus && !g_aux.playerSwimming && m_weapon == WeaponType::AssaultRifle);
             const Vec3 renderPos = seatedPose ? (m_playerPos + Vec3{0.0f, -0.42f, 0.0f}) : m_playerPos;
             const Vec3 renderPrevPos = seatedPose ? (m_playerPrevPos + Vec3{0.0f, -0.42f, 0.0f}) : m_playerPrevPos;
             const float rideAmp = (m_activeRideType == 2 || (m_activeRideType == 3 && m_dropTowerPhase == 3)) ? 0.48f : 0.16f;
@@ -19598,8 +20052,8 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         }
         m_playerPrevAimPitch = playerAimPitch;
 
-        // First-person weapon OR Pistol/Shotgun/RocketLauncher/LaserGun in 3rd-person (stowed while riding fairground attractions or Friendly Kaiju!)
-        if (!ridingAttraction && !ridingFriendlyKaiju && !g_aux.playerSwimming && (m_camera.firstPerson || m_weapon != WeaponType::AssaultRifle)) {
+        // First-person weapon OR Pistol/Shotgun/RocketLauncher/LaserGun in 3rd-person (stowed while riding fairground attractions, Kaiju or Pegasus!)
+        if (!ridingAttraction && !ridingFriendlyKaiju && !ridingPegasus && !g_aux.playerSwimming && (m_camera.firstPerson || m_weapon != WeaponType::AssaultRifle)) {
             Vec3 wScale{1.0f, 1.0f, 1.0f};
             if (m_weapon == WeaponType::Pistol) wScale = {0.72f, 0.72f, 0.52f};
             else if (m_weapon == WeaponType::Shotgun) wScale = {1.12f, 1.05f, 1.18f};
@@ -20000,7 +20454,7 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         }
 
         const float distToCam = distanceXZ(v.pos, m_camera.position);
-        const float maxVisDist = (v.isKaiju || v.isMagmaDragon) ? 750.0f : 480.0f;
+        const float maxVisDist = (v.isKaiju || v.isMagmaDragon || v.isPegasus) ? 750.0f : 480.0f;
         if (distToCam < maxVisDist) {
             const GlbVehicleOverrideInfo& glbInfo = GlbLoader::getVehicleOverride(v.bodyMesh);
             const float vs = v.visualScale;
@@ -20008,7 +20462,10 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
             body.mesh = v.bodyMesh;
             body.model = Mat4::trs(v.pos, v.yaw, v.pitch, v.roll, {vs, vs, vs});
             body.prevModel = Mat4::trs(v.prevPos, v.prevYaw, v.pitch, v.roll, {vs, vs, vs});
-            if (v.isKaiju) {
+            if (v.isPegasus) {
+                body.albedoTint = {v.bodyColor.x, v.bodyColor.y, v.bodyColor.z, -1.0f};
+                body.pbrParams  = {0.34f, 0.14f, (v.fireBreathTimer > 0.0f) ? 0.65f : 0.16f, static_cast<float>(MaterialType::FabricSkin)};
+            } else if (v.isKaiju) {
                 // Friendly Hatched Half-Size Kaiju Titan: rich Ocean Kaiju scales with radiant cyan dorsal spines!
                 body.albedoTint = {0.96f, 1.04f, 1.06f, -1.0f};
                 const float dorsalGlow = 0.42f + 0.65f * clampf(v.dragonModeBlend, 0.0f, 1.4f) + 0.85f * clampf(v.fireBreathTimer, 0.0f, 1.4f);
@@ -20151,6 +20608,32 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                 }
             }
 
+            // Render Articulated Flapping Angelic Wings atop each Winged Pegasus!
+            if (v.isPegasus) {
+                const Mat4 pRot     = Mat4::rotateY(v.yaw) * Mat4::rotateX(v.pitch) * Mat4::rotateZ(v.roll);
+                const Mat4 prevPRot = Mat4::rotateY(v.prevYaw) * Mat4::rotateX(v.pitch) * Mat4::rotateZ(v.roll);
+                const bool flying   = (v.dragonMoveMode == 2);
+                const float amp     = flying ? 0.68f : 0.14f;
+                const float baseAng = flying ? 0.10f : 0.42f;
+                const float flapAng     = baseAng + std::sin(v.wingFlapPhase)     * amp;
+                const float prevFlapAng = baseAng + std::sin(v.prevWingFlapPhase) * amp;
+                const Mat4 wSc = Mat4::scale({vs, vs, vs});
+                for (int side = 0; side < 2; ++side) {
+                    const float sx = (side == 0) ? -1.0f : 1.0f;
+                    const Vec3 sock = Vec3{sx * 0.42f, 1.88f, 0.34f} * vs;
+                    RenderInstance wi{};
+                    wi.mesh = (side == 0) ? MeshID::PegasusWingL : MeshID::PegasusWingR;
+                    wi.model     = Mat4::translate(v.pos     + pRot.transformPoint(sock))     * pRot     * Mat4::rotateZ(sx * flapAng)     * wSc;
+                    wi.prevModel = Mat4::translate(v.prevPos + prevPRot.transformPoint(sock)) * prevPRot * Mat4::rotateZ(sx * prevFlapAng) * wSc;
+                    wi.albedoTint = {v.bodyColor.x, v.bodyColor.y, v.bodyColor.z, -1.0f};
+                    wi.pbrParams  = {0.32f, 0.12f, 0.28f + (v.fireBreathTimer > 0.0f ? 0.55f : 0.0f), static_cast<float>(MaterialType::FabricSkin)};
+                    wi.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
+                    wi.prevAnimParams = wi.animParams;
+                    wi.castShadow = (distToCam < 280.0f);
+                    m_dynamicInstances.push_back(wi);
+                }
+            }
+
             // Render spinning 4-blade Main Rotor Assembly atop HelicopterBody!
             if (v.isHeli) {
                 const Mat4 hRot     = Mat4::rotateY(v.yaw) * Mat4::rotateX(v.pitch) * Mat4::rotateZ(v.roll);
@@ -20254,10 +20737,11 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
 
         if (!v.wrecked && !v.playerControlled) {
             if (v.isSkeletalDragon && !m_pyramid.doorUnlocked) continue;
-            float maxBlipD = (v.isTank || v.isJet || v.isHeli || v.isAmbulance || v.isDragon || v.isKaiju) ? 2600.0f : 260.0f;
+            float maxBlipD = (v.isTank || v.isJet || v.isHeli || v.isAmbulance || v.isDragon || v.isKaiju || v.isPegasus) ? 2600.0f : 260.0f;
             if (distanceXZ(v.pos, m_playerPos) < maxBlipD) {
                 uint32_t kind = 0;
-                if (v.isKaiju)            kind = 57u;
+                if (v.isKaiju)               kind = 57u;
+                else if (v.isPegasus)        kind = 62u;
                 else if (v.isSkeletalDragon) kind = 59u;
                 else if (v.isMagmaDragon) kind = 58u;
                 else if (v.isDragon)      kind = 29u;
@@ -20328,7 +20812,9 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         bi.model = bm;
         bi.prevModel = bm;
         bi.albedoTint = {lb.color.x, lb.color.y, lb.color.z, -1.0f};
-        bi.pbrParams = {0.08f, 0.0f, 14.0f * fade, static_cast<float>(MaterialType::EmissiveNeon)};
+        // Keep distinct saturated rainbow laser colors vivid instead of blowing out to white!
+        const bool isRainbowStrand = (lb.radius >= 0.11f && lb.radius <= 0.25f && (lb.color.x > 0.7f || lb.color.z > 0.9f) && (lb.color.y < 0.95f || lb.color.x > 0.95f));
+        bi.pbrParams = {0.08f, 0.0f, (isRainbowStrand ? 4.8f : 14.0f) * fade, static_cast<float>(MaterialType::EmissiveNeon)};
         bi.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
         bi.prevAnimParams = bi.animParams;
         bi.castShadow = false;
@@ -21011,6 +21497,84 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         ai.prevAnimParams = {al.prevWalkPhase, al.prevStrideAmp, 0.22f, 1.0f};
         ai.castShadow = (distanceSqXZ(al.pos, m_camera.position) < 120.0f * 120.0f);
         m_dynamicInstances.push_back(ai);
+    }
+
+    // ---- 3b12. Small Rainbow Temple Magic Gem, Arching Rainbow Bridge & Sky Teleporter Portals! ----
+    if (m_city && m_city->cloudCity().valid) {
+        const auto& cc = m_city->cloudCity();
+        m_hud.blips.push_back({cc.templePos.x, cc.templePos.z, 60u});
+        m_hud.blips.push_back({cc.cloudCityCenter.x, cc.cloudCityCenter.z, 61u});
+
+        // Spinning Rainbow Magic Gem hovering above the temple crystal altar!
+        const Vec3 gemCol{
+            0.55f + 0.45f * std::sin(m_simTime * 3.5f),
+            0.55f + 0.45f * std::sin(m_simTime * 3.5f + 2.094f),
+            0.55f + 0.45f * std::sin(m_simTime * 3.5f + 4.188f)
+        };
+        const float gHover     = 0.22f * std::sin(m_cloudCity.gemSpinPhase * 1.4f);
+        const float prevGHover = 0.22f * std::sin(m_cloudCity.prevGemSpinPhase * 1.4f);
+        RenderInstance gem{};
+        gem.mesh = MeshID::VolcanoMagicGem;
+        gem.model     = Mat4::trs(cc.gemPos + Vec3{0.0f, gHover,     0.0f}, m_cloudCity.gemSpinPhase,     0.0f, 0.0f, {0.95f, 1.15f, 0.95f});
+        gem.prevModel = Mat4::trs(cc.gemPos + Vec3{0.0f, prevGHover, 0.0f}, m_cloudCity.prevGemSpinPhase, 0.0f, 0.0f, {0.95f, 1.15f, 0.95f});
+        gem.albedoTint = {gemCol.x, gemCol.y, gemCol.z, -1.0f};
+        gem.pbrParams  = {0.08f, 0.12f, 9.5f, static_cast<float>(MaterialType::EmissiveNeon)};
+        gem.castShadow = false;
+        m_dynamicInstances.push_back(gem);
+
+        // Once activated: 24-segment luminous 3D Arching Rainbow Bridge sweeping from Temple -> Floating Cloud City + Portal Rings!
+        if (m_cloudCity.bridgeActive) {
+            constexpr int kBridgeSegs = 24;
+            const int visibleSegs = std::max(1, static_cast<int>(std::ceil(m_cloudCity.bridgeBuildProgress * float(kBridgeSegs))));
+            const Vec3 p0 = cc.teleporterPos;
+            const Vec3 p1 = cc.cloudReturnPadPos;
+            auto evalArc = [&](float t) -> Vec3 {
+                Vec3 p = p0 + (p1 - p0) * t;
+                // Graceful upward rainbow arch bow!
+                p.y += std::sin(t * PI) * 26.0f;
+                return p;
+            };
+            for (int s = 0; s < visibleSegs; ++s) {
+                const float tA = float(s) / float(kBridgeSegs);
+                const float tB = float(s + 1) / float(kBridgeSegs);
+                const Vec3 a = evalArc(tA);
+                const Vec3 b = evalArc(tB);
+                const Vec3 mid = (a + b) * 0.5f;
+                const Vec3 diff = b - a;
+                const float segLen = diff.length();
+                const float yaw = std::atan2(diff.x, diff.z);
+                const float pitch = -std::atan2(diff.y, std::max(0.01f, std::hypot(diff.x, diff.z)));
+                RenderInstance bs{};
+                bs.mesh = MeshID::RainbowBridgeSeg;
+                bs.model     = Mat4::trs(mid, yaw, pitch, 0.0f, {1.0f, 1.0f, segLen * 1.04f});
+                bs.prevModel = bs.model;
+                bs.albedoTint = {1.0f, 1.0f, 1.0f, -1.0f};
+                bs.pbrParams  = {0.14f, 0.08f, 3.8f, static_cast<float>(MaterialType::EmissiveNeon)};
+                bs.castShadow = false;
+                m_dynamicInstances.push_back(bs);
+            }
+
+            // Shimmering Rainbow Sky-Teleporter Vortex Beacons at BOTH ends (Temple Base & Cloud City Gate)!
+            for (const Vec3& portalP : {cc.teleporterPos, cc.cloudReturnPadPos}) {
+                RenderInstance ring{};
+                ring.mesh = MeshID::CoasterPillar;
+                ring.model     = Mat4::trs(portalP + Vec3{0.0f, 0.05f, 0.0f}, m_cloudCity.gemSpinPhase, 0.0f, 0.0f, {2.6f, 0.22f, 2.6f});
+                ring.prevModel = ring.model;
+                ring.albedoTint = {gemCol.x, gemCol.y, gemCol.z, -1.0f};
+                ring.pbrParams  = {0.10f, 0.0f, 7.5f, static_cast<float>(MaterialType::EmissiveNeon)};
+                ring.castShadow = false;
+                m_dynamicInstances.push_back(ring);
+
+                RenderInstance beam{};
+                beam.mesh = MeshID::CoasterPillar;
+                beam.model     = Mat4::trs(portalP + Vec3{0.0f, 0.2f, 0.0f}, 0.0f, 0.0f, 0.0f, {0.42f, 9.5f, 0.42f});
+                beam.prevModel = beam.model;
+                beam.albedoTint = {gemCol.x, gemCol.y, gemCol.z, -1.0f};
+                beam.pbrParams  = {0.08f, 0.0f, 5.2f, static_cast<float>(MaterialType::EmissiveNeon)};
+                beam.castShadow = false;
+                m_dynamicInstances.push_back(beam);
+            }
+        }
     }
 
     // ---- 3c. Live Tumbling Knocked-Over Street Props & Demolished Building Rubble ----
@@ -22210,6 +22774,7 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
     m_hud.inDragon         = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isDragon);
     m_hud.inMagmaDragon    = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isMagmaDragon);
     m_hud.inSkeletalDragon = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isSkeletalDragon);
+    m_hud.inPegasus        = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isPegasus);
     m_hud.inKaiju          = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isKaiju);
     m_hud.debugFlyMode  = m_debugFlyMode;
     m_hud.debugFlySpeed = m_debugFlySpeed;
@@ -22228,6 +22793,9 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
     } else if (m_hud.inKaiju) {
         const Vehicle& kv = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
         m_hud.vehicleWeaponReady = clampf(1.0f - kv.cannonCooldown / 1.15f, 0.0f, 1.0f);
+    } else if (m_hud.inPegasus) {
+        const Vehicle& pv = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
+        m_hud.vehicleWeaponReady = clampf(1.0f - pv.cannonCooldown / 1.05f, 0.0f, 1.0f);
     } else if (m_hud.inDragon) {
         const Vehicle& dv = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
         m_hud.vehicleWeaponReady = clampf(1.0f - dv.cannonCooldown / 0.28f, 0.0f, 1.0f);

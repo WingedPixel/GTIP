@@ -323,6 +323,18 @@ struct RadioTowerInfo {
     float towerHeight = 32.0f;
 };
 
+struct RainbowCloudCityInfo {
+    bool  valid = false;
+    Vec3  templePos{310.0f, 20.0f, -18.0f};       // Small Rainbow Temple in the large sunlit Eastern Meadow Field!
+    Vec3  gemPos{310.0f, 21.95f, -18.0f};         // Spinning Rainbow Magic Gem inside the temple
+    Vec3  teleporterPos{310.0f, 20.15f, -4.0f};   // Rainbow Bridge base / Sky Teleporter pad right beside the temple
+    Vec3  cloudCityCenter{310.0f, 168.0f, 92.0f}; // Floating Cloud City soaring high above the field (y = 168m)
+    Vec3  cloudReturnPadPos{310.0f, 168.0f, 54.0f}; // Rainbow arrival/return portal on the Floating Cloud City edge
+    float cloudDeckY = 168.0f;
+    float cloudCityRadius = 46.0f;
+    Vec3  pegasusSpawns[4]{};
+};
+
 struct EnterableBuildingInfo {
     uint32_t id = 0;
     std::string name;
@@ -587,6 +599,7 @@ public:
     const SnowIslandInfo& snowIsland() const { return m_snowIsland; }
     const RainforestIslandInfo& rainforestIsland() const { return m_rainforestIsland; }
     const RadioTowerInfo& radioTower() const { return m_radioTower; }
+    const RainbowCloudCityInfo& cloudCity() const { return m_cloudCity; }
     const std::vector<CoralReefZone>& coralReefZones() const { return m_coralReefZones; }
     const UndergroundBaseInfo& undergroundBase() const { return m_undergroundBase; }
     const SchoolInfo& school() const { return m_school; }
@@ -634,6 +647,7 @@ private:
     SnowIslandInfo m_snowIsland;
     RainforestIslandInfo m_rainforestIsland;
     RadioTowerInfo m_radioTower;
+    RainbowCloudCityInfo m_cloudCity;
     std::string m_lastProfileSummary;
     std::vector<CoralReefZone> m_coralReefZones;
     UndergroundBaseInfo m_undergroundBase;
