@@ -93,7 +93,9 @@ void parallelForRows(int totalRows, Fn&& fn) {
         fn(0, totalRows);
         return;
     }
-    numThreads = std::min(numThreads, 12u);
+    // Leave 2 hardware threads free so Vulkan init / AssetPack DMA & Audio init never starve during overlapped startup!
+    unsigned int budget = (numThreads > 4u) ? (numThreads - 2u) : (numThreads - 1u);
+    numThreads = std::min(budget, 10u);
     std::vector<std::thread> workers;
     workers.reserve(numThreads);
     int chunk = (totalRows + int(numThreads) - 1) / int(numThreads);
@@ -8388,7 +8390,7 @@ void CityWorld::generate(uint32_t seed) {
     const auto tCityEnd = ProfileClock::now();
     char cityProf[512];
     std::snprintf(cityProf, sizeof(cityProf),
-                  "[GTIP][Profile] CityWorld::generate (ms): Setup=%.1f | Ph1_Roads=%.1f | Ph2a_BaseHM=%.1f | Ph2b_SmoothRoads=%.1f | Ph3_Plan=%.1f | Ph4a_CarvePads=%.1f | Ph4b_Recess=%.1f | Ph4c_BakeGpuQT=%.1f | Ph5_8_Geom=%.1f | Ph9_11_DecalsGrids=%.1f | Total=%.1f\n",
+                  "[GTIP][Profile] CityWorld::generate (ms): Setup=%.1f | Ph1_Roads=%.1f | Ph2a_BaseHM=%.1f | Ph2b_SmoothRoads=%.1f | Ph3_Plan=%.1f | Ph4a_CarvePads=%.1f | Ph4b_Recess=%.1f | Ph4c_BakeGpuQT=%.1f | Ph5_8_Geom=%.1f | Ph9_11_DecalsGrids=%.1f | Total=%.1f",
                   profMs(tCityStart, tAfterSetup),
                   profMs(tAfterSetup, tAfterPhase1),
                   profMs(tAfterPhase1, tAfterBaseHm),
@@ -8400,10 +8402,7 @@ void CityWorld::generate(uint32_t seed) {
                   profMs(tAfterBakeHm, tAfterPhase5to8),
                   profMs(tAfterPhase5to8, tCityEnd),
                   profMs(tCityStart, tCityEnd));
-    std::ofstream profOfs("gtip_runtime.log", std::ios::app);
-    if (profOfs.is_open()) {
-        profOfs << cityProf;
-    }
+    m_lastProfileSummary = cityProf;
 }
 
 } // namespace gtip

@@ -505,7 +505,18 @@ struct VulkanRenderer::Impl {
     bool hasDedicatedTransferQueue = false;
     bool bcCompressionSupported = false;
     bool useAssetPack = true;
+    std::function<void()> waitForCityFn;
+    double cityWaitMs = 0.0;
     VkPhysicalDeviceMemoryProperties memProps{};
+
+    void ensureCityReady() {
+        if (waitForCityFn) {
+            const auto tw0 = std::chrono::steady_clock::now();
+            waitForCityFn();
+            waitForCityFn = nullptr;
+            cityWaitMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tw0).count();
+        }
+    }
     bool samplerAnisotropySupported = false;
     bool fillModeNonSolidSupported = false;
     float maxAnisotropy = 1.0f;
@@ -2287,7 +2298,8 @@ struct VulkanRenderer::Impl {
             subXfer.pSignalSemaphoreInfos = &sigInfo;
             vkQueueSubmit2(transferQueue, 1, &subXfer, VK_NULL_HANDLE);
 
-            // Overlap CPU static bucket building WHILE RTX 3060 Hardware Copy Engine streams over PCIe!
+            // Overlap CityWorld completion wait + CPU static bucket building WHILE RTX 3060 Hardware Copy Engine streams over PCIe!
+            ensureCityReady();
             rebuildStaticBuckets(city);
 
             // Acquire ownership on Graphics Queue & transition to SHADER_READ_ONLY_OPTIMAL
@@ -2367,6 +2379,7 @@ struct VulkanRenderer::Impl {
             sub.pCommandBufferInfos = &cbsi;
             vkQueueSubmit2(transferQueue, 1, &sub, doneFence);
 
+            ensureCityReady();
             rebuildStaticBuckets(city);
         }
 
@@ -2462,6 +2475,7 @@ struct VulkanRenderer::Impl {
                std::to_string(allIndices.size()) + " indices.");
 
         // Pre-bucket CityWorld static instances ONCE at startup for zero-rebuild per-frame updates!
+        ensureCityReady();
         rebuildStaticBuckets(city);
 
         if (!uploadToDeviceBuffer(allVerts.data(), allVerts.size() * sizeof(Vertex),
@@ -2545,6 +2559,7 @@ struct VulkanRenderer::Impl {
         } // end legacy fallback (!loadedFromPack)
 
         // 2b. Upload 4096x4096 RGBA16F Carved Heightmap Terrain Texture (R=height, G=nx, B=nz, A=biome)
+        ensureCityReady();
         const auto& hmGpu = city.terrainHeightmapRgba16f();
         if (hmGpu.size() == size_t(CityWorld::HEIGHTMAP_RES) * CityWorld::HEIGHTMAP_RES * 4u) {
             if (!uploadTexture2DRgba16f(CityWorld::HEIGHTMAP_RES, CityWorld::HEIGHTMAP_RES,
@@ -8978,6 +8993,8 @@ bool VulkanRenderer::init(const RendererConfig& cfg, CityWorld& city) {
     m_impl->headless = cfg.headless || (cfg.hwnd == nullptr);
     m_impl->validationRequested = cfg.enableValidation;
     m_impl->useAssetPack = cfg.useAssetPack;
+    m_impl->waitForCityFn = cfg.waitForCity;
+    m_impl->cityWaitMs = 0.0;
     m_impl->validationErrors.store(0u, std::memory_order_relaxed);
     m_impl->validationWarnings.store(0u, std::memory_order_relaxed);
 
@@ -8992,6 +9009,7 @@ bool VulkanRenderer::init(const RendererConfig& cfg, CityWorld& city) {
     const auto t0 = ProfClock::now();
     if (!m_impl->createInstanceAndSurface()) return false;
     const auto t1 = ProfClock::now();
+    if (cfg.onInstanceReady) cfg.onInstanceReady();
     if (!m_impl->pickPhysicalDeviceAndCreateDevice()) return false;
     const auto t2 = ProfClock::now();
     if (!m_impl->createSamplers()) return false;
@@ -9009,8 +9027,8 @@ bool VulkanRenderer::init(const RendererConfig& cfg, CityWorld& city) {
 
     char vkProf[512];
     std::snprintf(vkProf, sizeof(vkProf),
-                  "[Profile] VulkanRenderer::init (ms): Instance=%.1f | Device=%.1f | DescSamplers=%.1f | StaticRes=%.1f | Swap+RTs=%.1f | Pipelines=%.1f(cache=%zuKB) | BakeLUTs=%.1f | Total=%.1f",
-                  profMs(t0, t1), profMs(t1, t2), profMs(t2, t3), profMs(t3, t4),
+                  "[Profile] VulkanRenderer::init (ms): Instance=%.1f | Device=%.1f | DescSamplers=%.1f | StaticRes=%.1f(CityWait=%.1f) | Swap+RTs=%.1f | Pipelines=%.1f(cache=%zuKB) | BakeLUTs=%.1f | Total=%.1f",
+                  profMs(t0, t1), profMs(t1, t2), profMs(t2, t3), profMs(t3, t4), m_impl->cityWaitMs,
                   profMs(t4, t5), profMs(t5, t6), m_impl->pipelineCacheLoadedBytes / 1024u,
                   profMs(t6, t7), profMs(t0, t7));
     logMsg(vkProf);

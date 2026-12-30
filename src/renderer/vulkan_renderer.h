@@ -9,6 +9,7 @@
 #include "../world/city.h"
 #include "../game/game_world.h"
 #include <cstdint>
+#include <functional>
 #include <vector>
 #include <string>
 
@@ -21,6 +22,8 @@ struct RendererConfig {
     bool headless = false;          // Pure offscreen Vulkan mode: no Win32 window, no surface, no swapchain!
     bool enableValidation = false;  // Enables VK_LAYER_KHRONOS_validation + VK_EXT_debug_utils error counting
     bool useAssetPack = true;       // Loads pre-baked BC5/BC7 .gtippack directly via Vulkan Transfer (DMA) Queue!
+    std::function<void()> onInstanceReady; // Optional hook fired right after vkCreateInstance (avoids Win32 LdrpLoaderLock contention with WASAPI!)
+    std::function<void()> waitForCity;     // Optional barrier invoked right before static buckets / heightmap touch CityWorld!
 };
 
 class VulkanRenderer {

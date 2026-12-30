@@ -35,6 +35,7 @@
 #include <cwchar>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iomanip>
 #include <sstream>
 #include <string>
@@ -1315,11 +1316,72 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR /*lp
     }
     const auto tAfterWindow = ProfileClock::now();
 
-    // Initialize World, Audio (skipped in headless mode), Gameplay, and Vulkan 1.4 Renderer
+    // Overlap CityWorld::generate + AudioEngine::init on worker threads WITH VulkanRenderer::init on the main thread!
+    // CityWorld leaves 2 cores free (and runs BELOW_NORMAL priority) so vkCreateInstance/vkCreateDevice/AssetPack DMA never stall;
+    // AudioEngine launches right after vkCreateInstance via onInstanceReady to avoid Win32 LdrpLoaderLock contention with Vulkan ICD loading!
     gtip::CityWorld city;
-    logApp("Generating procedural open-world city...");
-    city.generate(2026);
-    const auto tAfterCity = ProfileClock::now();
+    logApp("Launching parallel startup: CityWorld::generate + AudioEngine::init overlapped with VulkanRenderer::init...");
+    auto cityFuture = std::async(std::launch::async, [&city]() -> double {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+        const auto t0 = ProfileClock::now();
+        city.generate(2026);
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
+        return std::chrono::duration<double, std::milli>(ProfileClock::now() - t0).count();
+    });
+
+    gtip::AudioEngine audio;
+    std::future<std::pair<bool, double>> audioFuture;
+    bool audioLaunched = false;
+    auto launchAudioOnce = [&]() {
+        if (!headless && !audioLaunched) {
+            audioLaunched = true;
+            audioFuture = std::async(std::launch::async, [&audio]() -> std::pair<bool, double> {
+                const auto t0 = ProfileClock::now();
+                const bool ok = audio.init();
+                return {ok, std::chrono::duration<double, std::milli>(ProfileClock::now() - t0).count()};
+            });
+        }
+    };
+
+    double cityGenMs = 0.0;
+    bool cityJoined = false;
+    auto joinCityOnce = [&]() {
+        if (!cityJoined) {
+            cityGenMs = cityFuture.get();
+            cityJoined = true;
+        }
+    };
+
+    gtip::VulkanRenderer renderer;
+    appState.renderer = &renderer;
+    gtip::RendererConfig rcfg{};
+    rcfg.hwnd = hwnd;
+    rcfg.width = appState.clientWidth;
+    rcfg.height = appState.clientHeight;
+    rcfg.headless = headless;
+    rcfg.enableValidation = cli.validate;
+    rcfg.useAssetPack = !cli.noAssetPack;
+    rcfg.onInstanceReady = launchAudioOnce;
+    rcfg.waitForCity = joinCityOnce;
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+    const auto tBeforeRenderer = ProfileClock::now();
+    const bool rendererOk = renderer.init(rcfg, city);
+    const auto tAfterRenderer = ProfileClock::now();
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
+
+    // Ensure both background workers are joined cleanly before using city/audio or handling errors
+    joinCityOnce();
+    bool audioOk = false;
+    double audioInitMs = 0.0;
+    if (!headless && audioFuture.valid()) {
+        const auto res = audioFuture.get();
+        audioOk = res.first;
+        audioInitMs = res.second;
+    }
+
+    if (!city.lastProfileSummary().empty()) {
+        logApp(city.lastProfileSummary());
+    }
     logApp("City generated: " + std::to_string(city.staticInstances().size()) + " static instances, " +
            std::to_string(city.roadNodes().size()) + " road nodes, " +
            std::to_string(city.dockSpawns().size()) + " harbor docks, " +
@@ -1341,16 +1403,26 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR /*lp
             break;
         }
     }
-
-    gtip::AudioEngine audio;
-    const auto tBeforeAudio = ProfileClock::now();
-    const bool audioOk = (!headless) && audio.init();
-    const auto tAfterAudio = ProfileClock::now();
     logApp(headless ? "AudioEngine bypassed in headless validation mode."
                     : (audioOk ? ("miniaudio WASAPI 3D Spatial Audio initialized (" +
                                   std::to_string(audio.loadedBankCount()) + " banks, " +
                                   std::to_string(audio.loadedSampleCount()) + " AI-generated SFX samples).")
                                : "AudioEngine unavailable (continuing muted)."));
+
+    if (!rendererOk) {
+        logApp("FATAL: VulkanRenderer::init failed!");
+        if (!smokeTest && !headless) {
+            MessageBoxA(hwnd,
+                        "Failed to initialize Vulkan 1.4 Renderer.\nSee gtip_runtime.log for details.",
+                        "GTIP Startup Error", MB_ICONERROR | MB_OK);
+        }
+        if (audioOk) audio.shutdown();
+        if (hwnd) {
+            DestroyWindow(hwnd);
+            UnregisterClassW(kClassName, hInstance);
+        }
+        return 2;
+    }
 
     gtip::GameWorld game;
     const auto tBeforeGame = ProfileClock::now();
@@ -1407,32 +1479,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR /*lp
         game.setValidationCamera({40.0f, 16.0f, 40.0f}, 0.55f, 0.42f);
     }
     logApp("GameWorld simulation initialized.");
-
-    gtip::VulkanRenderer renderer;
-    appState.renderer = &renderer;
-    gtip::RendererConfig rcfg{};
-    rcfg.hwnd = hwnd;
-    rcfg.width = appState.clientWidth;
-    rcfg.height = appState.clientHeight;
-    rcfg.headless = headless;
-    rcfg.enableValidation = cli.validate;
-    rcfg.useAssetPack = !cli.noAssetPack;
-    const auto tBeforeRenderer = ProfileClock::now();
-    if (!renderer.init(rcfg, city)) {
-        logApp("FATAL: VulkanRenderer::init failed!");
-        if (!smokeTest && !headless) {
-            MessageBoxA(hwnd,
-                        "Failed to initialize Vulkan 1.4 Renderer.\nSee gtip_runtime.log for details.",
-                        "GTIP Startup Error", MB_ICONERROR | MB_OK);
-        }
-        if (audioOk) audio.shutdown();
-        if (hwnd) {
-            DestroyWindow(hwnd);
-            UnregisterClassW(kClassName, hInstance);
-        }
-        return 2;
-    }
-    const auto tAfterRenderer = ProfileClock::now();
     bool loggedStartupProfile = false;
 
     if (!smokeTest && !headless) {
@@ -1571,14 +1617,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR /*lp
             const auto tAfterFirstFrame = ProfileClock::now();
             char profBuf[512];
             std::snprintf(profBuf, sizeof(profBuf),
-                          "[Profile] Startup Summary (ms): Window=%.1f | CityWorld=%.1f | Audio=%.1f | GameWorld=%.1f | VulkanInit=%.1f | FirstFrame=%.1f | InitTotal=%.1f | TotalToFirstFrame=%.1f",
+                          "[Profile] Startup Summary (ms): Window=%.1f | CityWorld(bg)=%.1f | Audio(bg)=%.1f | VulkanInit=%.1f | GameWorld=%.1f | FirstFrame=%.1f | InitTotal=%.1f | TotalToFirstFrame=%.1f",
                           msSince(tStartupBegin, tAfterWindow),
-                          msSince(tAfterWindow, tAfterCity),
-                          msSince(tBeforeAudio, tAfterAudio),
-                          msSince(tBeforeGame, tAfterGame),
+                          cityGenMs,
+                          audioInitMs,
                           msSince(tBeforeRenderer, tAfterRenderer),
-                          msSince(tAfterRenderer, tAfterFirstFrame),
-                          msSince(tStartupBegin, tAfterRenderer),
+                          msSince(tBeforeGame, tAfterGame),
+                          msSince(tAfterGame, tAfterFirstFrame),
+                          msSince(tStartupBegin, tAfterGame),
                           msSince(tStartupBegin, tAfterFirstFrame));
             logApp(profBuf);
         }

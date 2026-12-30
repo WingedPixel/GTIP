@@ -491,6 +491,7 @@ public:
     };
 
     void generate(uint32_t seed = 2026);
+    const std::string& lastProfileSummary() const { return m_lastProfileSummary; }
 
     // Terrain, bridge & water queries
     bool isWater(float x, float z) const;
@@ -633,6 +634,7 @@ private:
     SnowIslandInfo m_snowIsland;
     RainforestIslandInfo m_rainforestIsland;
     RadioTowerInfo m_radioTower;
+    std::string m_lastProfileSummary;
     std::vector<CoralReefZone> m_coralReefZones;
     UndergroundBaseInfo m_undergroundBase;
     SchoolInfo m_school;
