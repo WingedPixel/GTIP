@@ -325,12 +325,12 @@ struct RadioTowerInfo {
 
 struct RainbowCloudCityInfo {
     bool  valid = false;
-    Vec3  templePos{310.0f, 20.0f, -18.0f};       // Small Rainbow Temple in the large sunlit Eastern Meadow Field!
-    Vec3  gemPos{310.0f, 21.95f, -18.0f};         // Spinning Rainbow Magic Gem inside the temple
-    Vec3  teleporterPos{310.0f, 20.15f, -4.0f};   // Rainbow Bridge base / Sky Teleporter pad right beside the temple
-    Vec3  cloudCityCenter{310.0f, 168.0f, 92.0f}; // Floating Cloud City soaring high above the field (y = 168m)
-    Vec3  cloudReturnPadPos{310.0f, 168.0f, 54.0f}; // Rainbow arrival/return portal on the Floating Cloud City edge
-    float cloudDeckY = 168.0f;
+    Vec3  templePos{-560.0f, 12.0f, 386.0f};        // Small Rainbow Temple in the Southwest Meadow Field
+    Vec3  gemPos{-560.0f, 14.25f, 386.0f};          // Spinning Rainbow Magic Gem inside the temple
+    Vec3  teleporterPos{-560.0f, 12.15f, 400.0f};   // Rainbow Bridge base / Sky Teleporter pad right at (-560, 400)
+    Vec3  cloudCityCenter{-560.0f, 620.0f, 476.0f}; // Floating Cloud City high in the unreachable sky realm (y = 620m)
+    Vec3  cloudReturnPadPos{-560.0f, 620.0f, 438.0f}; // Rainbow arrival/return portal on the Floating Cloud City edge
+    float cloudDeckY = 620.0f;
     float cloudCityRadius = 46.0f;
     Vec3  pegasusSpawns[4]{};
 };

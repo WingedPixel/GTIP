@@ -2887,10 +2887,11 @@ void CityWorld::generate(uint32_t seed) {
     m_radioTower.deckHalfW   = 3.8f;
     m_cloudCity = RainbowCloudCityInfo{};
     m_cloudCity.valid             = true;
-    m_cloudCity.templePos         = {-162.0f, GROUND_LEVEL, -46.0f}; // Wide-open sunlit Emerald Central Park field!
-    m_cloudCity.cloudCityCenter   = {-162.0f, 168.0f, 62.0f};        // Floating Cloud City soaring high above the field!
-    m_cloudCity.cloudReturnPadPos = {-162.0f, 168.0f, 24.0f};
-    m_cloudCity.cloudDeckY        = 168.0f;
+    m_cloudCity.templePos         = {-560.0f, GROUND_LEVEL, 386.0f}; // Wide-open sunlit Southwest Meadow Field!
+    m_cloudCity.teleporterPos     = {-560.0f, GROUND_LEVEL, 400.0f}; // Rainbow Bridge / Sky Teleporter right at (-560, 400)!
+    m_cloudCity.cloudCityCenter   = {-560.0f, 620.0f, 476.0f};       // Floating Cloud City high in the unreachable sky realm (y = 620m)!
+    m_cloudCity.cloudReturnPadPos = {-560.0f, 620.0f, 438.0f};
+    m_cloudCity.cloudDeckY        = 620.0f;
     m_cloudCity.cloudCityRadius   = 46.0f;
     m_coralReefZones.clear();
     m_undergroundBase = UndergroundBaseInfo{};
@@ -3406,11 +3407,10 @@ void CityWorld::generate(uint32_t seed) {
                     for (int t = 0; t < 44; ++t) {
                         float tx = pcx + rng.range(-54.0f, 54.0f);
                         float tz = pcz + rng.range(-54.0f, 54.0f);
-                        // Keep central cross paths, pond basin, helipad, and Rainbow Temple meadow clearing open!
+                        // Keep central cross paths, pond basin, and helipad clearing open!
                         if (std::abs(tx - pcx) < 7.5f || std::abs(tz - pcz) < 7.5f) continue;
                         if (tx > -126.0f && tz > -46.0f) continue; // Helipad clearing
                         if (tx < -144.0f && tx > -188.0f && tz < -74.0f && tz > -110.0f) continue; // Pond clearing
-                        if (tx > -184.0f && tx < -140.0f && tz > -66.0f && tz < -22.0f) continue;  // Rainbow Temple field clearing!
                         if ((t % 3) == 0) queuePine(tx, tz, rng.range(0.95f, 1.40f));
                         else              queueTree(tx, tz, rng.range(1.05f, 1.45f));
                         if (rng.next01() < 0.60f) {
@@ -4611,6 +4611,12 @@ void CityWorld::generate(uint32_t seed) {
             queueTreeKind(PendingProp::Kind::Cypress, -344.0f, sz, 1.05f, 0);
             queueTreeKind(PendingProp::Kind::Blossom, -168.0f, sz, 1.02f, 0); // Soft sakura pink!
         }
+    }
+
+    // Carve a smooth emerald grass meadow pad for the Small Rainbow Temple (-560, 386) & Rainbow Bridge (-560, 400)!
+    if (m_cloudCity.valid) {
+        const float rtY = std::max(GROUND_LEVEL + 0.6f, sampleHeightGridBilinear(m_heightmap, -560.0f, 394.0f));
+        m_carvedPads.push_back(BuildingPad{-560.0f, 394.0f, 28.0f, 30.0f, 0.0f, rtY, 16.0f, kBiomeGrass});
     }
 
     // ------------------------------------------------------------------------
@@ -7096,12 +7102,12 @@ void CityWorld::generate(uint32_t seed) {
         }
     }
 
-    // Emit the Small Rainbow Temple in the Large Sunlit Eastern Meadow Field (+310, -18) & Floating Cloud City (+310, 168, +92)!
+    // Emit the Small Rainbow Temple (-560, 386), Rainbow Bridge (-560, 400) & Unreachable Floating Cloud City (-560, 620, 476)!
     if (m_cloudCity.valid) {
         auto& cc = m_cloudCity;
         const float tx = cc.templePos.x;
         const float tz = cc.templePos.z;
-        const float tY = std::max(GROUND_LEVEL + 1.0f, getGroundHeight(tx, tz));
+        const float tY = std::max(GROUND_LEVEL + 0.5f, getGroundHeight(tx, tz));
         cc.templePos     = {tx, tY, tz};
         cc.gemPos        = {tx, tY + 2.25f, tz};
         cc.teleporterPos = {tx, std::max(GROUND_LEVEL + 0.5f, getGroundHeight(tx, tz + 14.0f)) + 0.15f, tz + 14.0f};
@@ -7126,7 +7132,7 @@ void CityWorld::generate(uint32_t seed) {
             ));
         }
 
-        // 2. Floating Cloud City soaring high above the field at (-162, 168, 62)!
+        // 2. Floating Cloud City soaring high in the sky realm at (-560, 620, 476) — unreachable without the teleporter!
         // Uses smooth soft FabricSkin material (ZERO concrete grid lines!) so cumulus puffs look fluffy & pillowy!
         const Vec3 cCenter = cc.cloudCityCenter;
         m_staticInstances.push_back(makeStaticInst(

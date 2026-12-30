@@ -5315,7 +5315,7 @@ void GameWorld::updateDebugFly(float dt, const InputState& input) {
     constexpr float kFlyLimitXZ = CityWorld::CITY_HALF_EXTENT + 420.0f;
     m_playerPos.x = clampf(m_playerPos.x, -kFlyLimitXZ, kFlyLimitXZ);
     m_playerPos.z = clampf(m_playerPos.z, -kFlyLimitXZ, kFlyLimitXZ);
-    m_playerPos.y = clampf(m_playerPos.y, -25.0f, 650.0f);
+    m_playerPos.y = clampf(m_playerPos.y, -25.0f, 760.0f);
 
     m_playerYaw = m_camera.yaw;
     m_playerGrounded = false;
@@ -6377,7 +6377,7 @@ void GameWorld::updateDragonPhysics(Vehicle& d, float dt, const InputState& inpu
     constexpr float kAirLimit = CityWorld::CITY_HALF_EXTENT + 320.0f;
     d.pos.x = clampf(d.pos.x, -kAirLimit, kAirLimit);
     d.pos.z = clampf(d.pos.z, -kAirLimit, kAirLimit);
-    d.pos.y = clampf(d.pos.y, surfY, 400.0f);
+    d.pos.y = clampf(d.pos.y, surfY, 380.0f);
 
     if (d.pos.y <= surfY + 0.05f && d.dragonMoveMode == 2) {
         d.pos.y = surfY;
@@ -6811,7 +6811,13 @@ void GameWorld::updatePegasusPhysics(Vehicle& p, float dt, const InputState& inp
     constexpr float kSkyLimit = CityWorld::CITY_HALF_EXTENT + 320.0f;
     p.pos.x = clampf(p.pos.x, -kSkyLimit, kSkyLimit);
     p.pos.z = clampf(p.pos.z, -kSkyLimit, kSkyLimit);
-    p.pos.y = clampf(p.pos.y, surfY, 420.0f);
+    // Floating Cloud City (y = 620m) is unreachable without the Rainbow Bridge Teleporter:
+    // diving down below 420m leaves the Cloud Realm and enforces the 380m world flight ceiling!
+    if (m_cloudCity.inCloudRealm && p.pos.y < 420.0f) {
+        m_cloudCity.inCloudRealm = false;
+    }
+    const float pegasusMaxY = m_cloudCity.inCloudRealm ? 740.0f : 380.0f;
+    p.pos.y = clampf(p.pos.y, surfY, pegasusMaxY);
 
     // Sparkling 7-color Rainbow Trail behind soaring/galloping Pegasus!
     static const Vec3 kRb[7] = {
@@ -19704,16 +19710,18 @@ void GameWorld::triggerCloudCityDemo(const std::string& mode) {
     const auto& cc = m_city->cloudCity();
     if (mode == "temple") {
         m_cloudCity.bridgeActive = true;
+        m_cloudCity.inCloudRealm = false;
         m_cloudCity.bridgeBuildProgress = 1.0f;
         m_playerPos = cc.templePos + Vec3{0.0f, 0.25f, 3.2f};
         m_playerPrevPos = m_playerPos;
-        m_hud.statusBanner = "RAINBOW BRIDGE ACTIVATED!! STEP ONTO THE RAINBOW TELEPORTER [E] TO ASCEND TO CLOUD CITY!";
+        m_hud.statusBanner = "RAINBOW BRIDGE ACTIVATED AT (-560, 400)!! STEP ONTO THE TELEPORTER [E] TO REACH CLOUD CITY!";
         m_bannerTimer = 6.5f;
-        const Vec3 camP = cc.templePos + Vec3{-18.5f, 8.8f, -15.5f};
-        const Vec3 toF  = normalize((cc.templePos + Vec3{0.0f, 5.2f, 4.5f}) - camP);
+        const Vec3 camP = cc.templePos + Vec3{-20.0f, 9.5f, -15.0f};
+        const Vec3 toF  = normalize((cc.templePos + Vec3{0.0f, 6.2f, 9.0f}) - camP);
         setValidationCamera(camP, yawFromDirXZ(toF.x, toF.z), std::asin(clampf(toF.y, -0.8f, 0.8f)));
     } else if (mode == "city") {
         m_cloudCity.bridgeActive = true;
+        m_cloudCity.inCloudRealm = true;
         m_cloudCity.bridgeBuildProgress = 1.0f;
         m_playerPos = cc.cloudReturnPadPos + Vec3{0.0f, 0.0f, 5.0f};
         m_playerPrevPos = m_playerPos;
@@ -19724,6 +19732,7 @@ void GameWorld::triggerCloudCityDemo(const std::string& mode) {
         setValidationCamera(camP, yawFromDirXZ(toC.x, toC.z), std::asin(clampf(toC.y, -0.8f, 0.8f)));
     } else if (mode == "pegasus") {
         m_cloudCity.bridgeActive = true;
+        m_cloudCity.inCloudRealm = true;
         m_cloudCity.bridgeBuildProgress = 1.0f;
         const int pIdx = m_cloudCity.pegasusVehIndices[0];
         if (pIdx >= 0 && pIdx < static_cast<int>(m_vehicles.size())) {
@@ -19776,8 +19785,39 @@ void GameWorld::updateRainbowTempleAndCloudCity(float dt, const InputState& inpu
     m_cloudCity.prevGemSpinPhase = m_cloudCity.gemSpinPhase;
     m_cloudCity.gemSpinPhase = wrapAngle(m_cloudCity.gemSpinPhase + dt * 2.4f);
     if (m_cloudCity.teleportCooldown > 0.0f) m_cloudCity.teleportCooldown = std::max(0.0f, m_cloudCity.teleportCooldown - dt);
+    if (m_cloudCity.barrierWarnCooldown > 0.0f) m_cloudCity.barrierWarnCooldown = std::max(0.0f, m_cloudCity.barrierWarnCooldown - dt);
     if (m_cloudCity.bridgeActive && m_cloudCity.bridgeBuildProgress < 1.0f) {
         m_cloudCity.bridgeBuildProgress = std::min(1.0f, m_cloudCity.bridgeBuildProgress + dt * 0.75f);
+    }
+
+    // Track Cloud Realm membership & enforce unreachable sky barrier without the Rainbow Bridge Teleporter!
+    if (!m_debugFlyMode) {
+        const float activeAlt = (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size()))
+                              ? m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].pos.y
+                              : m_playerPos.y;
+        if (m_cloudCity.inCloudRealm && activeAlt < 420.0f) {
+            m_cloudCity.inCloudRealm = false;
+        }
+        if (!m_cloudCity.inCloudRealm) {
+            // Hard ceiling barrier on foot (prevents launch/explosion exploits from reaching y = 620m)
+            if (m_activeVehicleIdx < 0 && m_playerPos.y > 385.0f) {
+                m_playerPos.y = 385.0f;
+                if (m_playerVel.y > 0.0f) m_playerVel.y = 0.0f;
+            }
+            // Warn pilots attempting to fly a Jet, Heli, Dragon, or Pegasus up to Cloud City without the teleporter!
+            if (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) {
+                const Vehicle& av = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
+                const bool isFlyer = (av.isJet || av.isHeli || av.isDragon || av.isPegasus);
+                const float flyerCap = av.isHeli ? 320.0f : 380.0f;
+                if (isFlyer && av.pos.y >= flyerCap - 2.5f &&
+                    distanceXZ(av.pos, cc.cloudCityCenter) < 380.0f &&
+                    m_cloudCity.barrierWarnCooldown <= 0.0f) {
+                    m_hud.statusBanner = "CLOUD CITY IS SEALED BY SKY WINDS! USE THE RAINBOW BRIDGE TELEPORTER AT (-560, 400)!";
+                    m_bannerTimer = 5.0f;
+                    m_cloudCity.barrierWarnCooldown = 5.5f;
+                }
+            }
+        }
     }
 
     static const Vec3 kRb[7] = {
@@ -19825,6 +19865,7 @@ void GameWorld::updateRainbowTempleAndCloudCity(float dt, const InputState& inpu
                 g_aux.cloudCityPrompt = "PRESS [E] TO TELEPORT UP THE RAINBOW BRIDGE TO THE FLOATING CLOUD CITY!";
                 if (input.wasPressed('E') && m_cloudCity.teleportCooldown <= 0.0f) {
                     emitRainbowTeleportBurst(m_playerPos);
+                    m_cloudCity.inCloudRealm = true;
                     m_playerPos = cc.cloudReturnPadPos + Vec3{0.0f, 0.25f, 5.5f};
                     m_playerPrevPos = m_playerPos;
                     m_playerVel = {0.0f, 0.0f, 0.0f};
@@ -19839,6 +19880,7 @@ void GameWorld::updateRainbowTempleAndCloudCity(float dt, const InputState& inpu
             g_aux.cloudCityPrompt = "RAINBOW BRIDGE TELEPORTER  -  PRESS [E] TO ASCEND TO THE FLOATING CLOUD CITY!";
             if ((dTele < 2.2f || input.wasPressed('E')) && m_cloudCity.teleportCooldown <= 0.0f) {
                 emitRainbowTeleportBurst(m_playerPos);
+                m_cloudCity.inCloudRealm = true;
                 m_playerPos = cc.cloudReturnPadPos + Vec3{0.0f, 0.25f, 5.5f};
                 m_playerPrevPos = m_playerPos;
                 m_playerVel = {0.0f, 0.0f, 0.0f};
@@ -19852,13 +19894,36 @@ void GameWorld::updateRainbowTempleAndCloudCity(float dt, const InputState& inpu
             g_aux.cloudCityPrompt = "CLOUD CITY RAINBOW PORTAL  -  PRESS [E] TO TELEPORT BACK DOWN TO THE RAINBOW TEMPLE";
             if (input.wasPressed('E') && m_cloudCity.teleportCooldown <= 0.0f) {
                 emitRainbowTeleportBurst(m_playerPos);
+                m_cloudCity.inCloudRealm = false;
                 m_playerPos = cc.teleporterPos + Vec3{0.0f, 0.25f, -3.5f};
                 m_playerPrevPos = m_playerPos;
                 m_playerVel = {0.0f, 0.0f, 0.0f};
                 m_cloudCity.teleportCooldown = 1.8f;
                 emitRainbowTeleportBurst(m_playerPos);
-                m_hud.statusBanner = "RETURNED TO THE RAINBOW TEMPLE IN THE EASTERN MEADOW!";
+                m_hud.statusBanner = "RETURNED TO THE RAINBOW TEMPLE & BRIDGE AT (-560, 400)!";
                 m_bannerTimer = 4.5f;
+            }
+        }
+    } else if (!m_debugFlyMode && m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) {
+        // Also let riders on a Pegasus warp back up to Cloud City through the Rainbow Bridge Teleporter!
+        Vehicle& peg = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
+        if (peg.isPegasus && m_cloudCity.bridgeActive && distance(peg.pos, cc.teleporterPos) < 9.5f) {
+            g_aux.cloudCityPrompt = "RAINBOW BRIDGE TELEPORTER  -  PRESS [E] TO WARP BACK UP TO CLOUD CITY WITH PEGASUS!";
+            if (input.wasPressed('E') && m_cloudCity.teleportCooldown <= 0.0f) {
+                emitRainbowTeleportBurst(peg.pos);
+                m_cloudCity.inCloudRealm = true;
+                peg.pos = cc.cloudReturnPadPos + Vec3{0.0f, 2.0f, 8.0f};
+                peg.prevPos = peg.pos;
+                peg.vel = {0.0f, 0.0f, 0.0f};
+                peg.speed = 0.0f;
+                peg.yaw = 0.0f;
+                peg.prevYaw = 0.0f;
+                m_playerPos = peg.pos + Vec3{0.0f, 2.02f * peg.visualScale, 0.0f};
+                m_playerPrevPos = m_playerPos;
+                m_cloudCity.teleportCooldown = 1.8f;
+                emitRainbowTeleportBurst(peg.pos);
+                m_hud.statusBanner = "WARPED BACK UP TO THE FLOATING CLOUD CITY!";
+                m_bannerTimer = 5.0f;
             }
         }
     }
@@ -21522,37 +21587,41 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         gem.castShadow = false;
         m_dynamicInstances.push_back(gem);
 
-        // Once activated: 24-segment luminous 3D Arching Rainbow Bridge sweeping from Temple -> Floating Cloud City + Portal Rings!
+        // Once activated: Sweeping luminous 3D Arching Rainbow Bridge rising from (-560, 400) into the heavens
+        // + matching Rainbow Arrival Bridge descending from the unreachable Floating Cloud City (y = 620m)!
         if (m_cloudCity.bridgeActive) {
-            constexpr int kBridgeSegs = 24;
-            const int visibleSegs = std::max(1, static_cast<int>(std::ceil(m_cloudCity.bridgeBuildProgress * float(kBridgeSegs))));
-            const Vec3 p0 = cc.teleporterPos;
-            const Vec3 p1 = cc.cloudReturnPadPos;
-            auto evalArc = [&](float t) -> Vec3 {
-                Vec3 p = p0 + (p1 - p0) * t;
-                // Graceful upward rainbow arch bow!
-                p.y += std::sin(t * PI) * 26.0f;
-                return p;
+            auto emitRainbowArch = [&](const Vec3& p0, const Vec3& p1, float archLift, int segCount) {
+                const int visibleSegs = std::max(1, static_cast<int>(std::ceil(m_cloudCity.bridgeBuildProgress * float(segCount))));
+                auto evalArc = [&](float t) -> Vec3 {
+                    Vec3 p = p0 + (p1 - p0) * t;
+                    p.y += std::sin(t * PI) * archLift;
+                    return p;
+                };
+                for (int s = 0; s < visibleSegs; ++s) {
+                    const float tA = float(s) / float(segCount);
+                    const float tB = float(s + 1) / float(segCount);
+                    const Vec3 a = evalArc(tA);
+                    const Vec3 b = evalArc(tB);
+                    const Vec3 mid = (a + b) * 0.5f;
+                    const Vec3 diff = b - a;
+                    const float segLen = diff.length();
+                    const float yaw = std::atan2(diff.x, diff.z);
+                    const float pitch = -std::atan2(diff.y, std::max(0.01f, std::hypot(diff.x, diff.z)));
+                    RenderInstance bs{};
+                    bs.mesh = MeshID::RainbowBridgeSeg;
+                    bs.model     = Mat4::trs(mid, yaw, pitch, 0.0f, {1.0f, 1.0f, segLen * 1.04f});
+                    bs.prevModel = bs.model;
+                    bs.albedoTint = {1.0f, 1.0f, 1.0f, -1.0f};
+                    bs.pbrParams  = {0.14f, 0.08f, 3.8f, static_cast<float>(MaterialType::EmissiveNeon)};
+                    bs.castShadow = false;
+                    m_dynamicInstances.push_back(bs);
+                }
             };
-            for (int s = 0; s < visibleSegs; ++s) {
-                const float tA = float(s) / float(kBridgeSegs);
-                const float tB = float(s + 1) / float(kBridgeSegs);
-                const Vec3 a = evalArc(tA);
-                const Vec3 b = evalArc(tB);
-                const Vec3 mid = (a + b) * 0.5f;
-                const Vec3 diff = b - a;
-                const float segLen = diff.length();
-                const float yaw = std::atan2(diff.x, diff.z);
-                const float pitch = -std::atan2(diff.y, std::max(0.01f, std::hypot(diff.x, diff.z)));
-                RenderInstance bs{};
-                bs.mesh = MeshID::RainbowBridgeSeg;
-                bs.model     = Mat4::trs(mid, yaw, pitch, 0.0f, {1.0f, 1.0f, segLen * 1.04f});
-                bs.prevModel = bs.model;
-                bs.albedoTint = {1.0f, 1.0f, 1.0f, -1.0f};
-                bs.pbrParams  = {0.14f, 0.08f, 3.8f, static_cast<float>(MaterialType::EmissiveNeon)};
-                bs.castShadow = false;
-                m_dynamicInstances.push_back(bs);
-            }
+
+            // 1) Ground-side Rainbow Bridge sweeping up from (-560, tpY, 400) into the sky clouds!
+            emitRainbowArch(cc.teleporterPos, cc.teleporterPos + Vec3{0.0f, 118.0f, 88.0f}, 24.0f, 28);
+            // 2) Cloud City-side Rainbow Arrival Bridge descending gracefully from the sky gate at y = 620m!
+            emitRainbowArch(cc.cloudReturnPadPos, cc.cloudReturnPadPos + Vec3{0.0f, -62.0f, -64.0f}, 16.0f, 18);
 
             // Shimmering Rainbow Sky-Teleporter Vortex Beacons at BOTH ends (Temple Base & Cloud City Gate)!
             for (const Vec3& portalP : {cc.teleporterPos, cc.cloudReturnPadPos}) {
@@ -21567,7 +21636,7 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
 
                 RenderInstance beam{};
                 beam.mesh = MeshID::CoasterPillar;
-                beam.model     = Mat4::trs(portalP + Vec3{0.0f, 0.2f, 0.0f}, 0.0f, 0.0f, 0.0f, {0.42f, 9.5f, 0.42f});
+                beam.model     = Mat4::trs(portalP + Vec3{0.0f, 0.2f, 0.0f}, 0.0f, 0.0f, 0.0f, {0.42f, 14.0f, 0.42f});
                 beam.prevModel = beam.model;
                 beam.albedoTint = {gemCol.x, gemCol.y, gemCol.z, -1.0f};
                 beam.pbrParams  = {0.08f, 0.0f, 5.2f, static_cast<float>(MaterialType::EmissiveNeon)};

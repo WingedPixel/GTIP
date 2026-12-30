@@ -23,7 +23,7 @@
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
 > **Token Measurement Note**: Exact per-turn API token counts (`input_tokens` uncached, `cache_read_tokens` prompt-cached, and `output_tokens` including reasoning & tool calls) are parsed directly from Antigravity's `transcript.jsonl` logs for the main coordinator and all spawned subagents via `tools/prompt_tokens.py`.
-> **Cumulative Exact API Usage (137 logged turns + 55 subagents, 4,082 API turns)**: **`1,092,657,519`** input (`34,899,535` uncached + `1,057,757,984` cached) / **`6,952,239`** output / **`1,099,609,758`** total tokens (Main coordinator: `1,009,080,754` in / `5,169,097` out; Subagents: `83,576,765` in / `1,783,142` out).
+> **Cumulative Exact API Usage (138 logged turns + 55 subagents, 4,114 API turns)**: **`1,097,796,741`** input (`35,064,909` uncached + `1,062,731,832` cached) / **`6,985,533`** output / **`1,104,782,274`** total tokens (Main coordinator: `1,014,219,976` in / `5,202,391` out; Subagents: `83,576,765` in / `1,783,142` out).
 
 ---
 
@@ -4430,7 +4430,7 @@ Provided directions to the Southern Rainforest Island ("Emerald Monsoon Isle") a
 - **Duration**: `~11m 35s` (Added 7 new procedural meshes in `src/core/types.h`, `src/world/mesh_generator.cpp`, and `src/main.cpp`: `RainbowTemple`, `RainbowBridgeSeg`, `CloudIsland`, `CloudCastle`, `PegasusBody`, `PegasusWingL`, and `PegasusWingR`; placed the open-colonnade **Small Rainbow Temple** in the sunlit Emerald Central Park field at `(-162, baseY, -46)` with its spinning prismatic **Rainbow Magic Gem** and the walkable **Floating Cloud City** high above at `(-162, 168, 62)` (`92 m` diameter pillowy white cumulus cloud platform registered in `CityWorld::sampleSupportSurface`, Celestial Cloud Palace, 4 floating satellite clouds, 2 mini rainbow pavilions, and glowing promenade lanterns) in `src/world/city.h/.cpp`; implemented `[E]` Rainbow Magic Gem interaction unfurling a 24-segment glowing **Arching Rainbow Bridge & Two-Way Sky Teleporter**, plus **4 Ridable Winged Pegasus** (`Vehicle::isPegasus = true`, `[F]` mount/dismount, gallop + agile winged sky flight, rainbow sparkle trail, animated flapping feathered wings, `[LMB]` continuous **7-Band Vivid Rainbow Laser Ribbon**, and `[RMB]` **Rainbow Nova Hyper-Beam** damaging buildings & all bosses/enemies) in `src/game/game_world.h/.cpp`; added animated rainbow HUD weapon readout, rainbow targeting reticle, and minimap markers `60..62` (`'R'` Temple, `'C'` Cloud City, `'P'` Pegasus) in `src/renderer/vulkan_renderer.cpp`; rebuilt Release x64, re-baked `.gtippack` (`276.1 MB`), visually verified `cloud_temple.png`, `cloud_city.png`, and `cloud_pegasus.png`, and passed `validate_headless.ps1` with `ValErrors=0, ValWarnings=0`)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `237 chars` / `45 words` (`~58 est. input tokens`)
-- **Exact API Tokens**: `14,909,967` input (`126,997` uncached + `14,782,970` cached) / `61,172` output (`14,971,139` total across `32` API turns)
+- **Exact API Tokens**: `16,435,541` input (`134,145` uncached + `16,301,396` cached) / `62,371` output (`16,497,912` total across `35` API turns)
 
 #### Exact Prompt
 ```text
@@ -4440,6 +4440,26 @@ in the large field add a small rainbow temple. in side there's a magic gem. when
 #### Assistant Response
 ```text
 Built the **Small Rainbow Temple** in the open sunlit Emerald Central Park field (`(-162, -46)`), its interactive spinning **Rainbow Magic Gem**, the glowing **24-segment Arching Rainbow Bridge & Two-Way Sky Teleporter**, the walkable **Floating Cloud City** (`Y = 168 m`) with its soft pillowy cumulus clouds and Celestial Cloud Palace, and **4 Ridable Winged Pegasus** (`[F]` to ride, `[SPACE]` to fly, `[LMB]` continuous **7-Color Rainbow Laser Ribbon**, `[RMB]` **Rainbow Nova Hyper-Beam**) — visually verified in `build/validation/cloud_temple.png`, `build/validation/cloud_city.png` (`108.6 FPS`), `build/validation/cloud_pegasus.png` (`110.2 FPS`), and `validate_headless.ps1` (`ValErrors=0, ValWarnings=0`).
+```
+
+---
+
+### Prompt #131 — Relocate Rainbow Temple & Bridge to (-560, 400) & Gate Cloud City Exclusively Behind the Teleporter
+- **Timestamp (Start)**: `2026-12-29T21:29:07-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-29T21:38:00-05:00`
+- **Duration**: `~8m 53s` (Relocated the **Small Rainbow Temple** to `(-560, tY, 386)` and **Rainbow Bridge / Sky Teleporter** to `(-560, tpY, 400)` on a newly carved sunlit emerald grass meadow pad (`halfW = 28, halfD = 30, kBiomeGrass`) in the wide-open Southwest Meadow Field west of West Hills Scenic Parkway, restoring Central Park's natural tree placement in `src/world/city.h/.cpp`; raised the **Floating Cloud City** into an unreachable high-altitude sky realm at **`(-560, 620, 476)`** (`cloudDeckY = 620 m`, `cloudReturnPadPos = {-560, 620, 438}` — 240–300 m above Jets, Helicopters, Dragons, and un-teleported Pegasus!); added `RainbowCloudCityState::inCloudRealm` + `barrierWarnCooldown` in `src/game/game_world.h/.cpp` so Cloud City access is strictly granted ONLY via the Rainbow Bridge Teleporter (on foot or while riding a Pegasus `[E]`), automatically resets when teleporting back down or diving below `Y = 420 m`, enforces a `380 m` sky-wind flight barrier on Dragons, Jets, Helicopters (`320 m`), un-teleported Pegasus, and on-foot launches with a HUD warning pointing to `(-560, 400)`, and renders matching arching Rainbow Bridges at both the ground teleporter and Cloud City sky gate; rebuilt Release x64 with 0 warnings/0 errors, visually verified `cloud_temple.png`, `cloud_city.png`, and `cloud_pegasus.png`, and passed `validate_headless.ps1` with `ValErrors=0, ValWarnings=0`)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `99 chars` / `16 words` (`~25 est. input tokens`)
+- **Exact API Tokens**: `3,613,648` input (`158,226` uncached + `3,455,422` cached) / `32,095` output (`3,645,743` total across `29` API turns)
+
+#### Exact Prompt
+```text
+the rainbow bridge should be around -560x, 400z. the cloud city should be unreachable without the teleporter
+```
+
+#### Assistant Response
+```text
+Relocated the **Small Rainbow Temple & Rainbow Bridge** to the open Southwest Meadow Field around **`(-560, 400)`** and sealed the **Floating Cloud City** high in an unreachable sky realm (`Y = 620 m`) accessible **only** through the Rainbow Bridge Teleporter — rebuilt Release x64, visually verified all three scenes (`temple`, `city`, `pegasus`), and passed headless Vulkan validation (`ValErrors=0, ValWarnings=0`).
 ```
 
 ---

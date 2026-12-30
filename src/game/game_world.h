@@ -927,10 +927,12 @@ struct UfoInvasionState {
 
 struct RainbowCloudCityState {
     bool  bridgeActive = false;
+    bool  inCloudRealm = false;      // Only granted by using the Rainbow Bridge Teleporter (prevents flying up from below!)
     float bridgeBuildProgress = 0.0f;
     float gemSpinPhase = 0.0f;
     float prevGemSpinPhase = 0.0f;
     float teleportCooldown = 0.0f;
+    float barrierWarnCooldown = 0.0f;
     int   pegasusVehIndices[4] = {-1, -1, -1, -1};
 };
 
