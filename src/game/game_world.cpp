@@ -48,7 +48,7 @@ struct WeaponSpec {
     bool fullAuto;
 };
 
-constexpr WeaponSpec kWeapons[6] = {
+constexpr WeaponSpec kWeapons[7] = {
     // 0: Pistol
     {"9mm Pistol", 15, 0.21f, 34.0f, 1, 0.009f, 0.0025f, 0.026f, 1.20f, 130.0f, false},
     // 1: Assault Rifle
@@ -60,7 +60,9 @@ constexpr WeaponSpec kWeapons[6] = {
     // 4: Sci-Fi Pulse Laser Gun (pinpoint instant cyan-plasma beam!)
     {"Pulse Laser Gun", 50, 0.11f, 52.0f, 1, 0.002f, 0.0005f, 0.008f, 1.35f, 240.0f, true},
     // 5: Ancient Haunted Pyramid Flamethrower (roaring stream of incandescent fire!)
-    {"Ancient Flamethrower", 150, 0.045f, 16.0f, 1, 0.045f, 0.024f, 0.004f, 2.00f, 24.0f, true}
+    {"Ancient Flamethrower", 150, 0.045f, 16.0f, 1, 0.045f, 0.024f, 0.004f, 2.00f, 24.0f, true},
+    // 6: Alien-Tech Superpowerful Plasma Rifle (colossal vaporizing cyan-violet superlaser beam + shockwave!)
+    {"Alien Plasma Rifle", 100, 0.22f, 480.0f, 1, 0.001f, 0.0002f, 0.032f, 1.50f, 360.0f, true}
 };
 
 struct VehicleProfile {
@@ -175,6 +177,12 @@ const VehicleProfile& getVehicleProfile(MeshID mesh) {
         MeshID::CarWheel, 0,
         {{}, {}, {}, {}, {}, {}}
     };
+    static const VehicleProfile kFriendlyKaiju = {
+        "Friendly Kaiju Titan", 24.0f, 10.0f, 16.0f, 28.0f, 12.0f, 1.60f, 240.0f, 5.80f, 24.0f, 12000.0f,
+        0.50f, 1.00f, 5.80f, 20.2f, 0.0f, -9.50f, 6.50f, -9.50f, 0.0f, 8.50f, 8.50f, 15.5f, 34.0f,
+        MeshID::CarWheel, 0,
+        {{}, {}, {}, {}, {}, {}}
+    };
 
     switch (mesh) {
         case MeshID::SportsCarBody:    return kSports;
@@ -189,6 +197,7 @@ const VehicleProfile& getVehicleProfile(MeshID mesh) {
         case MeshID::HelicopterBody:   return kHeli;
         case MeshID::DragonBody:
         case MeshID::WaterDragonBody:  return kDragon;
+        case MeshID::KaijuTitan:       return kFriendlyKaiju;
         case MeshID::SedanBody:
         default:                       return kSedan;
     }
@@ -223,6 +232,8 @@ struct WorldAuxState {
     std::string volcanoGemPrompt;
     std::string pyramidPrompt;
     std::string snowDiamondPrompt;
+    std::string rainforestPrompt;
+    std::string radioTowerPrompt;
     float camShake = 0.0f;
     std::vector<ExplosionLight> explosionLights;
 
@@ -249,6 +260,8 @@ struct WorldAuxState {
         volcanoGemPrompt.clear();
         pyramidPrompt.clear();
         snowDiamondPrompt.clear();
+        rainforestPrompt.clear();
+        radioTowerPrompt.clear();
         camShake = 0.0f;
         explosionLights.clear();
     }
@@ -748,13 +761,16 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
     m_magAmmo[3] = kWeapons[3].magSize;
     m_magAmmo[4] = kWeapons[4].magSize;
     m_magAmmo[5] = kWeapons[5].magSize;
+    m_magAmmo[6] = kWeapons[6].magSize;
     m_reserveAmmo[0] = 120;
     m_reserveAmmo[1] = 240;
     m_reserveAmmo[2] = 48;
     m_reserveAmmo[3] = 24;
     m_reserveAmmo[4] = 500;
     m_reserveAmmo[5] = 450;
+    m_reserveAmmo[6] = 900;
     m_hasFlamethrower = false;
+    m_hasPlasmaRifle = false;
     m_flamethrowerAudioCooldown = 0.0f;
     m_flamethrowerLightTimer = 0.0f;
     m_laserBeams.clear();
@@ -1000,6 +1016,49 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
         m_snowBoss.prevScale     = 4.2f;
         m_snowBoss.targetScale   = 4.2f;
     }
+
+    // Initialize Big Southern Rainforest Island: 4 Glowing Leaves, 14 Guarding Jungle Tigers & Giant Pink King Tiger!
+    m_rainforest = RainforestIslandState{};
+    if (m_city && m_city->rainforestIsland().valid) {
+        const auto& ri = m_city->rainforestIsland();
+        for (int li = 0; li < 4; ++li) {
+            m_rainforest.leafCollected[li] = false;
+            m_rainforest.leafPos[li]       = ri.leafPositions[li];
+            m_rainforest.leafName[li]      = ri.leafNames[li];
+        }
+        m_rainforest.guardianTigers.reserve(ri.guardianTigerSpawns.size());
+        for (size_t gi = 0; gi < ri.guardianTigerSpawns.size(); ++gi) {
+            JungleGuardianTiger gt{};
+            gt.id          = g_aux.nextEntityId++;
+            gt.pos         = ri.guardianTigerSpawns[gi];
+            gt.prevPos     = gt.pos;
+            gt.homePos     = gt.pos;
+            gt.targetXZ    = {gt.pos.x, gt.pos.z};
+            gt.yaw         = randRange(0.0f, TWO_PI);
+            gt.prevYaw     = gt.yaw;
+            gt.walkPhase   = randRange(0.0f, TWO_PI);
+            gt.prevWalkPhase = gt.walkPhase;
+            gt.scale       = randRange(1.08f, 1.24f);
+            gt.health      = 180.0f;
+            gt.stateTimer  = randRange(1.5f, 4.5f);
+            gt.alive       = true;
+            m_rainforest.guardianTigers.push_back(gt);
+        }
+        auto& kt = m_rainforest.kingTiger;
+        kt = TigerKingBossState{};
+        kt.restingInPalace = true;
+        kt.active          = false;
+        kt.defeated        = false;
+        kt.phase           = 0;
+        kt.pos             = ri.kingTigerPos;
+        kt.prevPos         = ri.kingTigerPos;
+        kt.yaw             = PI; // Facing North (-Z) straight toward the grand Jungle Palace doorway!
+        kt.prevYaw         = PI;
+        kt.scale           = 4.6f;
+    }
+
+    // Initialize Forest Radio Tower Satellite Dish & 4-UFO Alien Invasion state!
+    m_ufoInvasion = UfoInvasionState{};
 
     // Initialize camera facing skyline behind player
     m_camera = CameraState{};
@@ -3330,6 +3389,8 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
                 updateTankPhysics(veh, dt, throttle, steer, gfx.debugMenuOpen ? InputState{} : input);
             } else if (veh.isDragon) {
                 updateDragonPhysics(veh, dt, gfx.debugMenuOpen ? InputState{} : input);
+            } else if (veh.isKaiju) {
+                updateFriendlyKaijuPhysics(veh, dt, gfx.debugMenuOpen ? InputState{} : input);
             } else if (veh.isJet) {
                 updateJetPhysics(veh, dt, gfx.debugMenuOpen ? InputState{} : input);
             } else if (veh.isHeli) {
@@ -3343,15 +3404,22 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
             // Keep player anchored to vehicle seat (only if still inside — flooded auto-exit or jet ejection clears m_activeVehicleIdx!)
             if (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) {
                 const Vehicle& curVeh = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
-                float seatY = curVeh.isDragon ? 3.05f : (curVeh.isHeli ? 1.55f : (curVeh.isJet ? 1.85f : (curVeh.isTank ? 1.95f : (curVeh.isBoat ? 0.85f : (curVeh.bodyMesh == MeshID::SemiBoxTruckBody ? 1.55f : 0.78f)))));
-                m_playerPos = curVeh.pos + Vec3{0.0f, seatY, 0.0f};
-                m_playerVel = curVeh.vel;
-                m_playerYaw = curVeh.isTank ? curVeh.turretYaw : curVeh.yaw;
+                if (curVeh.isKaiju) {
+                    const float ks = curVeh.visualScale;
+                    m_playerPos = curVeh.pos + forwardFromYaw(curVeh.yaw) * (2.8f * ks) + Vec3{0.0f, 33.4f * ks, 0.0f};
+                    m_playerVel = curVeh.vel;
+                    m_playerYaw = curVeh.yaw;
+                } else {
+                    float seatY = curVeh.isDragon ? (3.05f * curVeh.visualScale) : (curVeh.isHeli ? 1.55f : (curVeh.isJet ? 1.85f : (curVeh.isTank ? 1.95f : (curVeh.isBoat ? 0.85f : (curVeh.bodyMesh == MeshID::SemiBoxTruckBody ? 1.55f : 0.78f)))));
+                    m_playerPos = curVeh.pos + Vec3{0.0f, seatY, 0.0f};
+                    m_playerVel = curVeh.vel;
+                    m_playerYaw = curVeh.isTank ? curVeh.turretYaw : curVeh.yaw;
+                }
                 m_playerStrideAmp = 0.0f;
                 g_aux.playerSwimming = false;
             }
         }
-    } else {
+    } else if (!m_ufoInvasion.onLadder) {
         updatePlayerOnFoot(dt, input);
     }
 
@@ -3409,6 +3477,8 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
     updateVolcanoGemAndLavaMonster(dt, (casinoSessionActive || m_debugFlyMode || gfx.debugMenuOpen) ? InputState{} : input);
     updateDesertPyramidAndMummy(dt, (casinoSessionActive || m_debugFlyMode || gfx.debugMenuOpen) ? InputState{} : input);
     updateSnowIslandAndYeti(dt, (casinoSessionActive || m_debugFlyMode || gfx.debugMenuOpen) ? InputState{} : input);
+    updateRainforestIslandAndTigerKing(dt, (casinoSessionActive || m_debugFlyMode || gfx.debugMenuOpen) ? InputState{} : input, gfx);
+    updateRadioTowerAndUfoInvasion(dt, (casinoSessionActive || m_debugFlyMode || gfx.debugMenuOpen) ? InputState{} : input);
     updatePoliceSystem(dt);
     rebuildDynamicSpatialGrids();
     if (!casinoSessionActive && m_casinoActiveGame == 0 && m_activeRideType < 0) {
@@ -3775,6 +3845,10 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
             m_hud.interactPrompt = g_aux.pyramidPrompt;
         } else if (!g_aux.snowDiamondPrompt.empty()) {
             m_hud.interactPrompt = g_aux.snowDiamondPrompt;
+        } else if (!g_aux.rainforestPrompt.empty()) {
+            m_hud.interactPrompt = g_aux.rainforestPrompt;
+        } else if (!g_aux.radioTowerPrompt.empty()) {
+            m_hud.interactPrompt = g_aux.radioTowerPrompt;
         } else if (m_activeVehicleIdx < 0 && !g_aux.storeInteractPrompt.empty()) {
             m_hud.interactPrompt = g_aux.storeInteractPrompt;
         } else if (!g_aux.miniGameInteractPrompt.empty()) {
@@ -3782,12 +3856,12 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
         } else if (m_activeVehicleIdx < 0 && !g_aux.rideInteractPrompt.empty()) {
             m_hud.interactPrompt = g_aux.rideInteractPrompt;
         } else if (m_activeVehicleIdx < 0) {
-            float bestDist = kInteractRadius + 4.5f;
+            float bestDist = kInteractRadius + 12.0f;
             int bestIdx = -1;
             for (int i = 0; i < static_cast<int>(m_vehicles.size()); ++i) {
                 const Vehicle& v = m_vehicles[static_cast<size_t>(i)];
                 if (v.wrecked) continue;
-                float maxR = kInteractRadius + ((v.isJet || v.isHeli || v.isDragon) ? 4.8f : (v.isTank ? 2.5f : (v.isTruck ? 1.5f : 0.0f)));
+                float maxR = kInteractRadius + (v.isKaiju ? 11.5f : ((v.isJet || v.isHeli || v.isDragon) ? 4.8f : (v.isTank ? 2.5f : (v.isTruck ? 1.5f : 0.0f))));
                 float d = distanceXZ(v.pos, m_playerPos);
                 if (d < maxR && d < bestDist) {
                     bestDist = d;
@@ -3796,10 +3870,14 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
             }
             if (bestIdx >= 0) {
                 const Vehicle& v = m_vehicles[static_cast<size_t>(bestIdx)];
-                if (v.isDragon) {
-                    m_hud.interactPrompt = v.isWaterDragon
-                        ? "Press [F] to Mount Sea Water Dragon (Land/Sea/Air + Lightning)"
-                        : "Press [F] to Mount Fire Dragon (Land/Sea/Air + Fireballs)";
+                if (v.isKaiju) {
+                    m_hud.interactPrompt = "Press [F] to Ride Friendly Kaiju Titan (Land/Sea + Big Atomic Lazer Beams!)";
+                } else if (v.isDragon) {
+                    m_hud.interactPrompt = v.isMagmaDragon
+                        ? "Press [F] to Mount Volcanic Magma Dragon (Land/Sea/Air + Magma Meteors!)"
+                        : (v.isWaterDragon
+                            ? "Press [F] to Mount Sea Water Dragon (Land/Sea/Air + Lightning)"
+                            : "Press [F] to Mount Fire Dragon (Land/Sea/Air + Fireballs)");
                 } else if (v.isHeli) {
                     m_hud.interactPrompt = "Press [F] to Pilot AH-64 Attack Chopper (Bombs)";
                 } else if (v.isJet) {
@@ -3848,6 +3926,10 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
                m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].dragonMoveMode == 1) {
         const Vehicle& dr = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
         m_boatWakeData = {dr.pos.x, dr.pos.z, dr.vel.x, dr.vel.z};
+    } else if (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isKaiju &&
+               m_city && m_city->isWater(m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].pos.x, m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].pos.z)) {
+        const Vehicle& fk = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
+        m_boatWakeData = {fk.pos.x, fk.pos.z, fk.vel.x, fk.vel.z};
     } else if (g_aux.playerSwimming) {
         m_boatWakeData = {m_playerPos.x, m_playerPos.z, m_playerVel.x, m_playerVel.z};
     } else {
@@ -6253,7 +6335,7 @@ void GameWorld::updateDragonPhysics(Vehicle& d, float dt, const InputState& inpu
     const Vec3 localMouth = d.isWaterDragon
         ? Vec3{0.85f, 4.28f - 0.35f * clampf(d.dragonModeBlend, 0.0f, 1.0f), 6.50f}
         : Vec3{-0.18f, 5.66f, 3.28f};
-    const Vec3 jawPos = d.pos + dRot.transformPoint(localMouth);
+    const Vec3 jawPos = d.pos + dRot.transformPoint(localMouth * d.visualScale);
 
     // Helper: spawn crackling jagged multi-segment 3D electric lightning arc from p0 -> p1!
     auto emitLightningArc = [&](const Vec3& p0, const Vec3& p1, int segs, float jitter, float dur) {
@@ -6292,22 +6374,26 @@ void GameWorld::updateDragonPhysics(Vehicle& d, float dt, const InputState& inpu
         }
     };
 
-    // Ambient elemental jaw sparks (fiery embers for Fire Dragon, crackling cyan arcs for Water Dragon!)
-    if (boostHeld || rand01() < dt * (d.dragonMoveMode == 2 ? 18.0f : 8.0f)) {
-        Vec4 sparkCol = d.isWaterDragon
-            ? (boostHeld ? Vec4{4.5f, 11.5f, 15.0f, 1.0f} : Vec4{2.4f, 8.8f, 13.5f, 0.95f})
-            : (boostHeld ? Vec4{12.0f, 6.4f, 1.4f, 1.0f}  : Vec4{10.0f, 4.2f, 0.8f, 0.95f});
-        spawnParticle(
-            jawPos,
-            d.vel * 0.45f + noseDir * randRange(2.5f, 7.5f) + Vec3{randRange(-0.8f, 0.8f), randRange(-0.4f, 0.9f), randRange(-0.8f, 0.8f)},
-            sparkCol,
-            boostHeld ? randRange(0.45f, 0.85f) : randRange(0.22f, 0.42f),
-            0.22f,
-            1.0f
-        );
+    // Ambient elemental jaw sparks (fiery embers for Fire Dragon, volcanic magma ash for Magma Dragon, crackling cyan arcs for Water Dragon!)
+    if (boostHeld || d.isMagmaDragon || rand01() < dt * (d.dragonMoveMode == 2 ? 18.0f : 8.0f)) {
+        if (!d.isMagmaDragon || boostHeld || rand01() < dt * 22.0f) {
+            Vec4 sparkCol = d.isWaterDragon
+                ? (boostHeld ? Vec4{4.5f, 11.5f, 15.0f, 1.0f} : Vec4{2.4f, 8.8f, 13.5f, 0.95f})
+                : (d.isMagmaDragon
+                    ? Vec4{15.0f, 4.8f, 0.6f, 1.0f}
+                    : (boostHeld ? Vec4{12.0f, 6.4f, 1.4f, 1.0f} : Vec4{10.0f, 4.2f, 0.8f, 0.95f}));
+            spawnParticle(
+                jawPos,
+                d.vel * 0.45f + noseDir * randRange(2.5f, 7.5f) + Vec3{randRange(-0.8f, 0.8f), randRange(-0.4f, 0.9f), randRange(-0.8f, 0.8f)},
+                sparkCol,
+                (boostHeld || d.isMagmaDragon) ? randRange(0.45f, 0.95f) : randRange(0.22f, 0.42f),
+                d.isMagmaDragon ? 0.34f : 0.22f,
+                1.0f
+            );
+        }
     }
 
-    // Left Click (LMB): Fire Dragon = Blazing Fireballs | Water Dragon = High-Voltage Crackling Lightning Bolts!
+    // Left Click (LMB): Fire Dragon = Blazing Fireballs | Magma Dragon = Giant Volcanic Magma Meteors | Water Dragon = Lightning Bolts!
     if (input.mouseDown(0) && d.cannonCooldown <= 0.0f) {
         Vec3 fireDir = noseDir;
         if (dot(m_camera.forward, noseDir) > 0.45f) {
@@ -6320,17 +6406,17 @@ void GameWorld::updateDragonPhysics(Vehicle& d, float dt, const InputState& inpu
         Projectile bolt{};
         bolt.pos         = jawPos;
         bolt.prevPos     = jawPos;
-        bolt.vel         = fireDir * (std::max(d.speed, 32.0f) + (d.isWaterDragon ? 195.0f : 148.0f));
+        bolt.vel         = fireDir * (std::max(d.speed, 32.0f) + (d.isWaterDragon ? 195.0f : (d.isMagmaDragon ? 168.0f : 148.0f)));
         bolt.life        = 5.2f;
-        bolt.damage      = d.isWaterDragon ? 310.0f : 285.0f;
-        bolt.blastRadius = d.isWaterDragon ? 22.0f : 20.5f;
+        bolt.damage      = d.isWaterDragon ? 310.0f : (d.isMagmaDragon ? 420.0f : 285.0f);
+        bolt.blastRadius = d.isWaterDragon ? 22.0f  : (d.isMagmaDragon ? 28.0f  : 20.5f);
         bolt.yaw         = fYaw;
         bolt.pitch       = fPitch;
-        bolt.kind        = d.isWaterDragon ? 6 : 5; // 6=Water Dragon Lightning Bolt, 5=Fire Dragon Fireball!
+        bolt.kind        = d.isWaterDragon ? 6 : 5; // 6=Water Dragon Lightning Bolt, 5=Fire/Magma Dragon Fireball!
         bolt.fromPlayer  = true;
         m_projectiles.push_back(bolt);
 
-        d.cannonCooldown = d.isWaterDragon ? 0.24f : 0.28f;
+        d.cannonCooldown = d.isWaterDragon ? 0.24f : (d.isMagmaDragon ? 0.24f : 0.28f);
         d.fireBreathTimer = 0.38f;
         if (d.isWaterDragon) {
             if (m_audio) m_audio->playThunder(1.05f);
@@ -6475,7 +6561,374 @@ void GameWorld::updateDragonPhysics(Vehicle& d, float dt, const InputState& inpu
     }
 
     if (d.dragonMoveMode == 0 && std::abs(d.speed) > 4.0f) {
-        smashPropsAlongMotion(d.pos, d.vel, 4.8f, true, true);
+        smashPropsAlongMotion(d.pos, d.vel, 4.8f * d.visualScale, true, true);
+    }
+}
+
+// ============================================================================
+// Friendly Ridable Half-Size Kaiju Titan (Hatched from Ancient Kaiju Egg!)
+// ============================================================================
+void GameWorld::spawnFriendlyKaiju(const Vec3& pos, float yaw, bool autoMount) {
+    if (m_kaiju.friendlyVehicleIdx >= 0 && m_kaiju.friendlyVehicleIdx < static_cast<int>(m_vehicles.size()) &&
+        m_vehicles[static_cast<size_t>(m_kaiju.friendlyVehicleIdx)].isKaiju) {
+        Vehicle& ex = m_vehicles[static_cast<size_t>(m_kaiju.friendlyVehicleIdx)];
+        ex.pos = pos;
+        ex.prevPos = pos;
+        ex.yaw = yaw;
+        ex.prevYaw = yaw;
+        ex.wrecked = false;
+        ex.health = 12000.0f;
+        if (autoMount) {
+            ex.playerControlled = true;
+            m_activeVehicleIdx = m_kaiju.friendlyVehicleIdx;
+        }
+        return;
+    }
+
+    Vehicle fk{};
+    fk.id = g_aux.nextEntityId++;
+    fk.pos = pos;
+    fk.prevPos = pos;
+    fk.yaw = yaw;
+    fk.prevYaw = yaw;
+    fk.bodyColor = {1.0f, 1.0f, 1.0f};
+    fk.bodyMesh = MeshID::KaijuTitan;
+    fk.health = 12000.0f;
+    fk.isKaiju = true;
+    fk.visualScale = 0.50f; // Half the size of the 48m Ocean Kaiju -> towering 24m friendly titan!
+    fk.occupiedByAI = false;
+    fk.playerControlled = autoMount;
+    fk.fireBreathTimer = 0.85f; // Friendly hatch roar!
+    m_vehicles.push_back(fk);
+    m_kaiju.friendlyVehicleIdx = static_cast<int>(m_vehicles.size()) - 1;
+    m_kaiju.friendlyHatched = true;
+    m_kaiju.hatchPending = false;
+    if (autoMount) {
+        m_activeVehicleIdx = m_kaiju.friendlyVehicleIdx;
+        m_activeAnimalIdx = -1;
+        m_activeRideType = -1;
+        g_aux.playerSwimming = false;
+        const float ks = fk.visualScale;
+        m_playerPos = fk.pos + forwardFromYaw(fk.yaw) * (2.8f * ks) + Vec3{0.0f, 33.4f * ks, 0.0f};
+        m_playerPrevPos = m_playerPos;
+        m_playerYaw = fk.yaw;
+    }
+
+    // Dazzling bioluminescent cyan-gold egg-hatch burst!
+    for (int k = 0; k < 42; ++k) {
+        const float a = (TWO_PI * float(k)) / 42.0f + randRange(-0.1f, 0.1f);
+        const float spd = randRange(6.0f, 22.0f);
+        spawnParticle(
+            pos + Vec3{std::cos(a) * randRange(0.5f, 4.5f), randRange(1.0f, 12.0f), std::sin(a) * randRange(0.5f, 4.5f)},
+            {std::cos(a) * spd, randRange(5.0f, 22.0f), std::sin(a) * spd},
+            (k % 3 == 0) ? Vec4{0.92f, 1.00f, 1.00f, 1.0f} : Vec4{0.12f, 0.94f, 1.00f, 1.0f},
+            randRange(1.2f, 3.2f), randRange(0.75f, 1.85f), 1.0f
+        );
+    }
+    if (m_audio) {
+        m_audio->playCasinoWin(pos + Vec3{0.0f, 4.0f, 0.0f});
+        m_audio->playAnimalCall(10, pos + Vec3{0.0f, 18.0f, 0.0f}, 1.25f);
+    }
+    g_aux.camShake = std::max(g_aux.camShake, 0.95f);
+    m_hud.statusBanner = "THE KAIJU EGG HATCHED!! A FRIENDLY RIDABLE KAIJU IS BORN!  PRESS [F] TO RIDE & SHOOT BIG LAZER BEAMS!!";
+    m_bannerTimer = 8.0f;
+}
+
+void GameWorld::updateFriendlyKaijuPhysics(Vehicle& k, float dt, const InputState& input) {
+    k.prevPos = k.pos;
+    k.prevYaw = k.yaw;
+    k.prevWingFlapPhase = k.wingFlapPhase;   // walkPhase for Mode 9 Kaiju skinning
+    k.prevDragonAnimAmp = k.dragonAnimAmp;   // strideAmp for Mode 9 Kaiju skinning
+    k.prevDragonModeBlend = k.dragonModeBlend; // roarAmp for Mode 9 Kaiju skinning
+    if (k.cannonCooldown > 0.0f) k.cannonCooldown = std::max(0.0f, k.cannonCooldown - dt);
+    if (k.fireCooldown > 0.0f) k.fireCooldown = std::max(0.0f, k.fireCooldown - dt);
+    k.health = std::min(12000.0f, k.health + dt * 65.0f);
+
+    const float ks = k.visualScale; // 0.50f -> 24m tall friendly Kaiju!
+    const bool boostHeld = input.isDown(VK_SHIFT);
+    float throttle = 0.0f;
+    if (input.isDown('W')) throttle += 1.0f;
+    if (input.isDown('S')) throttle -= 0.55f;
+    float steer = 0.0f;
+    if (input.isDown('A')) steer -= 1.0f;
+    if (input.isDown('D')) steer += 1.0f;
+
+    const bool inWater = (m_city && m_city->isWater(k.pos.x, k.pos.z) && m_city->getWaterDepth(k.pos.x, k.pos.z) > 0.8f);
+    const float maxSpd = inWater ? (boostHeld ? 24.0f : 16.0f) : (boostHeld ? 23.0f : 14.5f);
+    const float targetSpd = throttle * maxSpd;
+    k.speed = lerpf(k.speed, targetSpd, clampf(dt * 4.5f, 0.0f, 1.0f));
+    k.yaw = wrapAngle(k.yaw - steer * (boostHeld ? 1.35f : 1.15f) * dt);
+    k.pitch = lerpf(k.pitch, 0.0f, clampf(dt * 5.0f, 0.0f, 1.0f));
+    k.roll = lerpf(k.roll, -steer * 0.06f, clampf(dt * 5.0f, 0.0f, 1.0f));
+
+    const Vec3 fwd = forwardFromYaw(k.yaw);
+    k.vel = fwd * k.speed;
+    constexpr float kLimit = CityWorld::CITY_HALF_EXTENT + 290.0f;
+    k.pos.x = clampf(k.pos.x + k.vel.x * dt, -kLimit, kLimit);
+    k.pos.z = clampf(k.pos.z + k.vel.z * dt, -kLimit, kLimit);
+
+    float targetY = CityWorld::GROUND_LEVEL;
+    if (m_city) {
+        const float gh = m_city->getGroundHeight(k.pos.x, k.pos.z);
+        float supY = gh;
+        if (m_city->sampleSupportSurface(k.pos.x, k.pos.z, k.pos.y + 4.0f, supY)) {
+            targetY = inWater ? std::max(gh, -2.6f) : std::max(CityWorld::GROUND_LEVEL, supY);
+        } else {
+            targetY = inWater ? std::max(gh, -2.6f) : std::max(CityWorld::GROUND_LEVEL, gh);
+        }
+    }
+    k.pos.y = lerpf(k.pos.y, targetY, clampf(dt * 6.5f, 0.0f, 1.0f));
+
+    // Heavy bipedal stride & subtle seismic footplant impacts!
+    const float absSpd = std::abs(k.speed);
+    const float strideRate = (absSpd > 0.6f) ? (1.45f + absSpd * 0.14f) : 0.85f;
+    const float prevSin = std::sin(k.wingFlapPhase);
+    k.wingFlapPhase = std::fmod(k.wingFlapPhase + dt * strideRate, TWO_PI * 100.0f);
+    k.dragonAnimAmp = lerpf(k.dragonAnimAmp, (absSpd > 0.6f) ? clampf(0.45f + absSpd / 20.0f, 0.45f, 1.15f) : 0.10f, clampf(dt * 5.0f, 0.0f, 1.0f));
+    const float curSin = std::sin(k.wingFlapPhase);
+    if (absSpd > 2.2f && ((prevSin < 0.0f && curSin >= 0.0f) || (prevSin > 0.0f && curSin <= 0.0f))) {
+        g_aux.camShake = std::max(g_aux.camShake, 0.28f);
+        if (m_audio) {
+            if (inWater) m_audio->playSplash(k.pos, 0.95f);
+            else         m_audio->playImpact(0.85f, k.pos, true);
+        }
+        smashPropsAlongMotion(k.pos, k.vel, 8.5f, true, true);
+        for (int s = 0; s < 8; ++s) {
+            const float a = (TWO_PI * float(s)) / 8.0f;
+            spawnParticle(k.pos + Vec3{std::cos(a) * 4.5f, 0.9f, std::sin(a) * 4.5f},
+                          {std::cos(a) * 7.5f, randRange(2.2f, 6.5f), std::sin(a) * 7.5f},
+                          inWater ? Vec4{0.82f, 0.95f, 1.00f, 0.85f} : Vec4{0.48f, 0.44f, 0.38f, 0.72f},
+                          randRange(1.4f, 2.8f), randRange(0.75f, 1.35f), 0.0f);
+        }
+    }
+
+    // [SPACE]: Friendly Kaiju Seismic Titan Stomp & Roar!
+    if (input.wasPressed(VK_SPACE) && k.cannonCooldown <= 0.0f) {
+        k.cannonCooldown = 1.6f;
+        k.fireBreathTimer = 1.25f;
+        g_aux.camShake = std::max(g_aux.camShake, 1.15f);
+        if (m_audio) {
+            m_audio->playImpact(1.35f, k.pos, true);
+            m_audio->playAnimalCall(10, k.pos + Vec3{0.0f, 20.0f * ks * 2.0f, 0.0f}, 1.25f);
+        }
+        damageEnvironmentAt(k.pos + fwd * 8.0f, 18.0f, 340.0f, true);
+        smashPropsAlongMotion(k.pos, fwd * 18.0f, 14.0f, true, true);
+        for (int s = 0; s < 18; ++s) {
+            const float a = (TWO_PI * float(s)) / 18.0f;
+            spawnParticle(k.pos + Vec3{std::cos(a) * 6.0f, 1.2f, std::sin(a) * 6.0f},
+                          {std::cos(a) * 16.0f, randRange(4.0f, 14.0f), std::sin(a) * 16.0f},
+                          (s % 2 == 0) ? Vec4{0.18f, 0.94f, 1.00f, 0.95f} : Vec4{0.58f, 0.54f, 0.48f, 0.80f},
+                          randRange(2.0f, 4.2f), randRange(0.85f, 1.65f), (s % 2 == 0) ? 1.0f : 0.0f);
+        }
+    }
+
+    // Helper: Fire the Friendly Kaiju's Colossal Electric-Cyan Atomic Laser Beam (damages ALL enemies, bosses & buildings!)
+    const Vec3 mouthPos = k.pos + fwd * (11.5f * ks) + Vec3{0.0f, 40.5f * ks, 0.0f};
+    auto fireKaijuLaserBeam = [&](bool hyperBlast) {
+        Vec3 aimDir = m_camera.forward;
+        if (dot(aimDir, fwd) < 0.15f) {
+            aimDir = normalize(fwd * 0.85f + Vec3{0.0f, -0.08f, 0.0f});
+        }
+        // Smoothly turn Kaiju slightly toward crosshair when firing!
+        const float aimYaw = std::atan2(aimDir.x, aimDir.z);
+        const float dy = wrapAngle(aimYaw - k.yaw);
+        k.yaw = wrapAngle(k.yaw + clampf(dy, -1.8f * dt, 1.8f * dt));
+
+        constexpr float kMaxBeamRange = 230.0f;
+        float hitT = kMaxBeamRange;
+        Vec3 hitPos = mouthPos + aimDir * kMaxBeamRange;
+
+        // Raycast city buildings & terrain ground first
+        if (m_city) {
+            float bt = 0.0f;
+            Vec3 bn{};
+            if (m_city->raycastBuildings(mouthPos, aimDir, hitT, bt, bn)) {
+                hitT = bt;
+                hitPos = mouthPos + aimDir * bt;
+            }
+            for (float s = 6.0f; s < hitT; s += 4.5f) {
+                const Vec3 sp = mouthPos + aimDir * s;
+                const float gy = m_city->isWater(sp.x, sp.z) ? 0.0f : m_city->getGroundHeight(sp.x, sp.z);
+                if (sp.y <= gy + 0.35f) {
+                    hitT = s;
+                    hitPos = {sp.x, gy + 0.35f, sp.z};
+                    break;
+                }
+            }
+        }
+
+        // Check ray hits against EVERY Boss & Major Enemy in GTIP!
+        const float beamDmg = hyperBlast ? 860.0f : 340.0f;
+        float tBoss = 0.0f;
+        bool weak = false;
+        int idx = -1;
+        if (rayHitKaiju(mouthPos, aimDir, hitT, tBoss, weak)) {
+            hitT = tBoss; hitPos = mouthPos + aimDir * tBoss;
+            damageKaiju(beamDmg * (weak ? 1.5f : 1.0f), hitPos, true);
+        }
+        if (rayHitLavaMonster(mouthPos, aimDir, hitT, tBoss, weak)) {
+            hitT = tBoss; hitPos = mouthPos + aimDir * tBoss;
+            damageLavaMonster(beamDmg * (weak ? 1.5f : 1.0f), hitPos, true);
+        }
+        if (rayHitMummy(mouthPos, aimDir, hitT, tBoss, weak)) {
+            hitT = tBoss; hitPos = mouthPos + aimDir * tBoss;
+            damageMummy(beamDmg * (weak ? 1.5f : 1.0f), hitPos, true);
+        }
+        if (rayHitSnowMonster(mouthPos, aimDir, hitT, tBoss, weak)) {
+            hitT = tBoss; hitPos = mouthPos + aimDir * tBoss;
+            damageSnowMonster(beamDmg * (weak ? 1.5f : 1.0f), hitPos, true);
+        }
+        if (rayHitTigerKing(mouthPos, aimDir, hitT, tBoss, weak)) {
+            hitT = tBoss; hitPos = mouthPos + aimDir * tBoss;
+            damageTigerKing(beamDmg * (weak ? 1.5f : 1.0f), hitPos, true);
+        }
+        if (rayHitGhostShip(mouthPos, aimDir, hitT, tBoss)) {
+            hitT = tBoss; hitPos = mouthPos + aimDir * tBoss;
+            damageGhostShip(beamDmg, hitPos, true);
+        }
+        if (rayHitWildDragon(mouthPos, aimDir, hitT, tBoss, idx)) {
+            hitT = tBoss; hitPos = mouthPos + aimDir * tBoss;
+            damageWildDragon(idx, beamDmg, hitPos, true);
+        }
+        if (rayHitUfo(mouthPos, aimDir, hitT, tBoss, idx)) {
+            hitT = tBoss; hitPos = mouthPos + aimDir * tBoss;
+            damageUfo(idx, beamDmg, hitPos, true);
+        }
+
+        // Splash damage at beam impact point against minions, buildings, props & vehicles!
+        const float blastR = hyperBlast ? 26.0f : 16.0f;
+        damageEnvironmentAt(hitPos, blastR, hyperBlast ? 720.0f : 310.0f, true);
+        smashPropsAlongMotion(hitPos, aimDir * 12.0f, blastR * 0.75f, true, true);
+        spawnExplosion(hitPos, hyperBlast ? 2.15f : 1.25f, true);
+        for (int i = 0; i < static_cast<int>(m_ghostRaid.pirates.size()); ++i) {
+            if (m_ghostRaid.pirates[static_cast<size_t>(i)].alive && distance(m_ghostRaid.pirates[static_cast<size_t>(i)].pos, hitPos) < blastR)
+                damageGhostPirate(i, beamDmg, m_ghostRaid.pirates[static_cast<size_t>(i)].pos + Vec3{0.0f, 1.0f, 0.0f}, true);
+        }
+        for (int i = 0; i < static_cast<int>(m_lavaBoss.minis.size()); ++i) {
+            if (m_lavaBoss.minis[static_cast<size_t>(i)].alive && distance(m_lavaBoss.minis[static_cast<size_t>(i)].pos, hitPos) < blastR)
+                damageMiniLavaMonster(i, beamDmg, m_lavaBoss.minis[static_cast<size_t>(i)].pos + Vec3{0.0f, 1.2f, 0.0f}, true);
+        }
+        for (int i = 0; i < static_cast<int>(m_pyramid.skeletons.size()); ++i) {
+            if (m_pyramid.skeletons[static_cast<size_t>(i)].alive && distance(m_pyramid.skeletons[static_cast<size_t>(i)].pos, hitPos) < blastR)
+                damageSkeleton(i, beamDmg, m_pyramid.skeletons[static_cast<size_t>(i)].pos + Vec3{0.0f, 1.0f, 0.0f}, true);
+        }
+        for (int i = 0; i < static_cast<int>(m_snowBoss.snowmen.size()); ++i) {
+            if (m_snowBoss.snowmen[static_cast<size_t>(i)].alive && distance(m_snowBoss.snowmen[static_cast<size_t>(i)].pos, hitPos) < blastR)
+                damageEvilSnowman(i, beamDmg, m_snowBoss.snowmen[static_cast<size_t>(i)].pos + Vec3{0.0f, 1.0f, 0.0f}, true);
+        }
+        for (int i = 0; i < static_cast<int>(m_rainforest.guardianTigers.size()); ++i) {
+            if (m_rainforest.guardianTigers[static_cast<size_t>(i)].alive && distance(m_rainforest.guardianTigers[static_cast<size_t>(i)].pos, hitPos) < blastR)
+                damageGuardianTiger(i, beamDmg, m_rainforest.guardianTigers[static_cast<size_t>(i)].pos + Vec3{0.0f, 0.9f, 0.0f}, true);
+        }
+        for (int i = 0; i < static_cast<int>(m_ufoInvasion.aliens.size()); ++i) {
+            if (m_ufoInvasion.aliens[static_cast<size_t>(i)].alive && distance(m_ufoInvasion.aliens[static_cast<size_t>(i)].pos, hitPos) < blastR)
+                damageGrayAlien(i, beamDmg, m_ufoInvasion.aliens[static_cast<size_t>(i)].pos + Vec3{0.0f, 1.0f, 0.0f}, true);
+        }
+
+        // Giant dual-layered Electric-Cyan Atomic Laser Beam (outer plasma sheath + blinding core)!
+        const float outerR = hyperBlast ? 2.15f : 1.55f;
+        const float innerR = hyperBlast ? 0.88f : 0.62f;
+        const float dur    = hyperBlast ? 0.28f : 0.14f;
+        m_laserBeams.push_back(LaserBeamFx{mouthPos, hitPos, dur, dur, outerR});
+        m_laserBeams.push_back(LaserBeamFx{mouthPos, hitPos, dur * 0.85f, dur * 0.85f, innerR});
+
+        for (int p = 0; p < (hyperBlast ? 18 : 8); ++p) {
+            spawnParticle(hitPos + Vec3{randRange(-3.5f, 3.5f), randRange(-2.5f, 4.5f), randRange(-3.5f, 3.5f)},
+                          {randRange(-18.0f, 18.0f), randRange(6.0f, 22.0f), randRange(-18.0f, 18.0f)},
+                          (p % 2 == 0) ? Vec4{0.92f, 1.00f, 1.00f, 1.0f} : Vec4{0.14f, 0.96f, 1.00f, 1.0f},
+                          randRange(1.4f, 3.6f), randRange(0.32f, 0.78f), 1.0f);
+        }
+        g_aux.camShake = std::max(g_aux.camShake, hyperBlast ? 1.15f : 0.55f);
+        if (m_audio) {
+            m_audio->playThunder(hyperBlast ? 1.35f : 0.85f);
+        }
+    };
+
+    // [LMB]: Continuous Big Atomic Laser Beam!
+    // [RMB]: Overcharged Hyper-Beam Mega Blast!
+    bool firingBeam = false;
+    if (input.mouseDown(1) && k.cannonCooldown <= 0.0f) {
+        k.cannonCooldown = 1.15f;
+        k.fireBreathTimer = 1.40f;
+        firingBeam = true;
+        fireKaijuLaserBeam(true);
+    } else if (input.mouseDown(0)) {
+        k.fireBreathTimer = 1.35f;
+        firingBeam = true;
+        if (k.fireCooldown <= 0.0f) {
+            k.fireCooldown = 0.16f;
+            fireKaijuLaserBeam(false);
+        } else {
+            // Keep beam visually continuous between damage ticks!
+            Vec3 aimDir = (dot(m_camera.forward, fwd) > 0.15f) ? m_camera.forward : fwd;
+            Vec3 endP = mouthPos + aimDir * 195.0f;
+            if (m_city) {
+                float bt = 0.0f; Vec3 bn{};
+                if (m_city->raycastBuildings(mouthPos, aimDir, 195.0f, bt, bn)) endP = mouthPos + aimDir * bt;
+            }
+            m_laserBeams.push_back(LaserBeamFx{mouthPos, endP, 0.06f, 0.06f, 1.55f});
+            m_laserBeams.push_back(LaserBeamFx{mouthPos, endP, 0.05f, 0.05f, 0.62f});
+        }
+    }
+
+    // Smooth roar/dorsal charge intensity in dragonModeBlend (roarAmp)
+    const float tgtRoar = firingBeam ? 1.38f : 0.15f;
+    k.dragonModeBlend = lerpf(k.dragonModeBlend, tgtRoar, clampf(dt * 6.0f, 0.0f, 1.0f));
+    if (k.fireBreathTimer > 0.0f) k.fireBreathTimer = std::max(0.0f, k.fireBreathTimer - dt);
+}
+
+void GameWorld::spawnMagmaDragonAtVolcano() {
+    if (m_lavaBoss.magmaDragonSpawned) return;
+    m_lavaBoss.magmaDragonSpawned = true;
+
+    Vec3 spawnPos{45.0f, 113.5f, -868.5f};
+    if (m_city && m_city->volcano().valid) {
+        const auto& vol = m_city->volcano();
+        // Find the exact highest peak along the South caldera rim overlooking Whispering Pines & Downtown!
+        float bestY = -1e9f;
+        Vec3 bestP{vol.center.x, vol.rimHeight, vol.center.z + vol.craterRadius};
+        for (float r = vol.craterRadius - 2.0f; r <= vol.craterRadius + 9.0f; r += 1.0f) {
+            const float rx = vol.center.x;
+            const float rz = vol.center.z + r;
+            const float ry = m_city->getGroundHeight(rx, rz);
+            if (ry > bestY) {
+                bestY = ry;
+                bestP = {rx, ry, rz};
+            }
+        }
+        spawnPos = bestP;
+    }
+
+    Vehicle md{};
+    md.id = g_aux.nextEntityId++;
+    md.pos = spawnPos;
+    md.prevPos = spawnPos;
+    md.yaw = 0.0f; // Facing South (+Z) proudly over Whispering Pines Forest & Downtown!
+    md.prevYaw = 0.0f;
+    md.bodyColor = {1.0f, 0.36f, 0.08f};
+    md.bodyMesh = MeshID::DragonBody;
+    md.health = 2400.0f;
+    md.isDragon = true;
+    md.isWaterDragon = false;
+    md.isMagmaDragon = true;
+    md.visualScale = 1.22f; // Commanding volcanic apex dragon scale!
+    md.occupiedByAI = false;
+    md.playerControlled = false;
+    md.fireBreathTimer = 1.5f;
+    m_vehicles.push_back(md);
+
+    // Volcanic ember & flame eruption greeting the newly spawned Magma Dragon at the summit!
+    for (int k = 0; k < 32; ++k) {
+        const float a = (TWO_PI * float(k)) / 32.0f;
+        spawnParticle(
+            spawnPos + Vec3{std::cos(a) * randRange(1.0f, 5.5f), randRange(0.8f, 6.0f), std::sin(a) * randRange(1.0f, 5.5f)},
+            {std::cos(a) * randRange(4.0f, 14.0f), randRange(6.0f, 20.0f), std::sin(a) * randRange(4.0f, 14.0f)},
+            Vec4{14.5f, randRange(3.2f, 6.8f), 0.55f, 1.0f},
+            randRange(0.9f, 2.4f), randRange(0.8f, 2.0f), 1.0f
+        );
+    }
+    if (m_audio) {
+        m_audio->playAnimalCall(10, spawnPos + Vec3{0.0f, 6.0f, 0.0f}, 1.35f);
     }
 }
 
@@ -9312,6 +9765,30 @@ void GameWorld::updateTrafficAI(float dt) {
         }
 
         if (!v.occupiedByAI) {
+            if (v.isKaiju) {
+                v.prevPos = v.pos;
+                v.prevYaw = v.yaw;
+                v.prevWingFlapPhase = v.wingFlapPhase;
+                v.prevDragonAnimAmp = v.dragonAnimAmp;
+                v.prevDragonModeBlend = v.dragonModeBlend;
+                v.wingFlapPhase = std::fmod(v.wingFlapPhase + dt * 0.95f, TWO_PI * 100.0f);
+                v.dragonAnimAmp = lerpf(v.dragonAnimAmp, 0.08f, clampf(dt * 3.0f, 0.0f, 1.0f));
+                v.dragonModeBlend = lerpf(v.dragonModeBlend, 0.14f, clampf(dt * 3.0f, 0.0f, 1.0f));
+                if (v.fireBreathTimer > 0.0f) v.fireBreathTimer = std::max(0.0f, v.fireBreathTimer - dt);
+                v.speed = lerpf(v.speed, 0.0f, clampf(dt * 5.0f, 0.0f, 1.0f));
+                v.vel = {0.0f, 0.0f, 0.0f};
+                v.pitch = lerpf(v.pitch, 0.0f, clampf(dt * 4.0f, 0.0f, 1.0f));
+                v.roll = lerpf(v.roll, 0.0f, clampf(dt * 4.0f, 0.0f, 1.0f));
+                v.health = std::min(12000.0f, v.health + dt * 120.0f);
+                if (distanceSqXZ(v.pos, m_camera.position) < 160.0f * 160.0f && rand01() < dt * 3.2f) {
+                    const float ks = v.visualScale;
+                    spawnParticle(
+                        v.pos + Vec3{randRange(-3.0f, 3.0f), randRange(6.0f, 24.0f) * ks, randRange(-3.0f, 3.0f)},
+                        {randRange(-0.8f, 0.8f), randRange(1.5f, 3.5f), randRange(-0.8f, 0.8f)},
+                        {0.14f, 0.94f, 1.00f, 0.92f}, randRange(0.28f, 0.65f), 0.85f, 1.0f);
+                }
+                continue;
+            }
             if (v.isBoat) {
                 updateBoatPhysics(v, dt, 0.0f, 0.0f);
             } else {
@@ -9321,12 +9798,16 @@ void GameWorld::updateTrafficAI(float dt) {
                     v.prevWingFlapPhase = v.wingFlapPhase;
                     v.wingFlapPhase = std::fmod(v.wingFlapPhase + dt * 1.45f, TWO_PI * 100.0f);
                     if (v.fireBreathTimer > 0.0f) v.fireBreathTimer = std::max(0.0f, v.fireBreathTimer - dt);
-                    // Occasional glowing ember breath puff while resting inside its Forest Cave!
-                    if (distanceSqXZ(v.pos, m_camera.position) < 95.0f * 95.0f && rand01() < dt * 2.2f) {
+                    // Occasional glowing ember breath puff while resting inside its Cave or atop the Volcano!
+                    if (distanceSqXZ(v.pos, m_camera.position) < (v.isMagmaDragon ? 240.0f * 240.0f : 95.0f * 95.0f) &&
+                        rand01() < dt * (v.isMagmaDragon ? 9.5f : 2.2f)) {
                         const Mat4 dRot = Mat4::rotateY(v.yaw) * Mat4::rotateX(v.pitch) * Mat4::rotateZ(v.roll);
-                        Vec3 jawP = v.pos + dRot.transformPoint({0.0f, 3.08f, 5.65f});
-                        spawnParticle(jawP, forwardFromYaw(v.yaw) * randRange(1.2f, 3.2f) + Vec3{randRange(-0.4f, 0.4f), randRange(0.4f, 1.4f), randRange(-0.4f, 0.4f)},
-                                      {11.0f, 4.6f, 0.9f, 0.95f}, randRange(0.22f, 0.44f), 0.55f, 1.0f);
+                        Vec3 jawP = v.pos + dRot.transformPoint(Vec3{0.0f, 3.6f, 4.8f} * v.visualScale);
+                        spawnParticle(jawP + Vec3{randRange(-1.4f, 1.4f), randRange(-0.6f, 1.6f), randRange(-1.4f, 1.4f)},
+                                      forwardFromYaw(v.yaw) * randRange(1.2f, 3.6f) + Vec3{randRange(-0.8f, 0.8f), randRange(0.8f, 2.8f), randRange(-0.8f, 0.8f)},
+                                      v.isMagmaDragon ? Vec4{14.5f, 4.2f, 0.5f, 0.98f} : Vec4{11.0f, 4.6f, 0.9f, 0.95f},
+                                      v.isMagmaDragon ? randRange(0.35f, 0.80f) : randRange(0.22f, 0.44f),
+                                      v.isMagmaDragon ? 0.90f : 0.55f, 1.0f);
                     }
                 }
                 float surfY = sampleOceanWaveHeight(v.pos.x, v.pos.z, m_simTime);
@@ -11511,11 +11992,28 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
                 m_bannerTimer = 3.2f;
             }
         }
+        if (input.wasPressed('7')) {
+            if (m_hasPlasmaRifle) {
+                selectWeapon(WeaponType::PlasmaRifle);
+            } else {
+                m_hud.statusBanner = "PLASMA RIFLE LOCKED! CLIMB THE FOREST RADIO TOWER, USE THE DISH & DEFEAT THE ALIENS!";
+                m_bannerTimer = 3.6f;
+            }
+        }
         if (std::abs(input.mouseWheel()) > 0.1f) {
-            const int numSlots = m_hasFlamethrower ? 6 : 5;
-            int idx = static_cast<int>(m_weapon);
-            idx = (idx + (input.mouseWheel() > 0.0f ? (numSlots - 1) : 1)) % numSlots;
-            selectWeapon(static_cast<WeaponType>(idx));
+            std::vector<WeaponType> unlocked = {
+                WeaponType::Pistol, WeaponType::AssaultRifle, WeaponType::Shotgun,
+                WeaponType::RocketLauncher, WeaponType::LaserGun
+            };
+            if (m_hasFlamethrower) unlocked.push_back(WeaponType::Flamethrower);
+            if (m_hasPlasmaRifle)  unlocked.push_back(WeaponType::PlasmaRifle);
+            int curPos = 0;
+            for (int ui = 0; ui < static_cast<int>(unlocked.size()); ++ui) {
+                if (unlocked[static_cast<size_t>(ui)] == m_weapon) { curPos = ui; break; }
+            }
+            const int n = static_cast<int>(unlocked.size());
+            curPos = (curPos + (input.mouseWheel() > 0.0f ? (n - 1) : 1)) % n;
+            selectWeapon(unlocked[static_cast<size_t>(curPos)]);
         }
     }
 
@@ -11550,7 +12048,8 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
         (m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isTank ||
          m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isJet ||
          m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isHeli ||
-         m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isDragon);
+         m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isDragon ||
+         m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isKaiju);
     const bool aiming = !m_debugFlyMode && (m_activeVehicleIdx < 0) && !g_aux.playerSwimming && input.mouseDown(1);
     m_hud.aiming = aiming;
 
@@ -11902,6 +12401,101 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
                     hitIdx = smi;
                     hitNormal = -stepDir;
                 }
+            }
+            bool hitKingWeak = false;
+            {
+                float ktt = 0.0f;
+                bool kWeak = false;
+                if (rayHitTigerKing(proj.prevPos, stepDir, bestT, ktt, kWeak)) {
+                    bestT = ktt;
+                    hitKind = 17;
+                    hitKingWeak = kWeak;
+                    hitNormal = -stepDir;
+                }
+            }
+            for (int gti = 0; gti < static_cast<int>(m_rainforest.guardianTigers.size()); ++gti) {
+                const auto& gt = m_rainforest.guardianTigers[static_cast<size_t>(gti)];
+                if (!gt.alive) continue;
+                float gtt = 0.0f;
+                if (rayCylinderHit(proj.prevPos, stepDir, gt.pos, 1.05f * gt.scale, 1.65f * gt.scale, bestT, gtt)) {
+                    bestT = gtt;
+                    hitKind = 18;
+                    hitIdx = gti;
+                    hitNormal = -stepDir;
+                }
+            }
+
+            if (hitKind == 17) {
+                Vec3 hitPos = proj.prevPos + stepDir * bestT;
+                if (proj.fromPlayer) {
+                    const bool isExpl = (proj.kind >= 1 && proj.kind <= 6);
+                    const float critMul = hitKingWeak ? 1.50f : 1.0f;
+                    const float kDmg = (proj.kind == 7)
+                        ? (proj.damage * 1.45f)
+                        : ((isExpl ? std::max(proj.damage * 2.2f, 420.0f) : std::max(proj.damage * 2.0f, 48.0f)) * critMul);
+                    damageTigerKing(kDmg, hitPos, true);
+                    if (isExpl) spawnExplosion(hitPos, 1.15f, true);
+                }
+                m_projectiles[i] = m_projectiles.back();
+                m_projectiles.pop_back();
+                continue;
+            }
+            if (hitKind == 18 && hitIdx >= 0 && hitIdx < static_cast<int>(m_rainforest.guardianTigers.size())) {
+                Vec3 hitPos = proj.prevPos + stepDir * bestT;
+                if (proj.fromPlayer) {
+                    const bool isExpl = (proj.kind >= 1 && proj.kind <= 6);
+                    const float gDmg = isExpl ? std::max(proj.damage * 2.0f, 180.0f) : proj.damage * 1.25f;
+                    damageGuardianTiger(hitIdx, gDmg, hitPos, true);
+                    if (isExpl) spawnExplosion(hitPos, 0.90f, true);
+                }
+                m_projectiles[i] = m_projectiles.back();
+                m_projectiles.pop_back();
+                continue;
+            }
+            {
+                float ufoT = 0.0f;
+                int ufoIdx = -1;
+                if (rayHitUfo(proj.prevPos, stepDir, bestT, ufoT, ufoIdx)) {
+                    bestT = ufoT;
+                    hitKind = 19;
+                    hitIdx = ufoIdx;
+                    hitNormal = -stepDir;
+                }
+            }
+            for (int ai = 0; ai < static_cast<int>(m_ufoInvasion.aliens.size()); ++ai) {
+                const auto& al = m_ufoInvasion.aliens[static_cast<size_t>(ai)];
+                if (!al.alive) continue;
+                float alt = 0.0f;
+                if (rayCylinderHit(proj.prevPos, stepDir, al.pos, 0.65f, 1.95f, bestT, alt)) {
+                    bestT = alt;
+                    hitKind = 20;
+                    hitIdx = ai;
+                    hitNormal = -stepDir;
+                }
+            }
+            if (hitKind == 19 && hitIdx >= 0) {
+                Vec3 hitPos = proj.prevPos + stepDir * bestT;
+                if (proj.fromPlayer) {
+                    const bool isExpl = (proj.kind >= 1 && proj.kind <= 6);
+                    const float uDmg = isExpl ? std::max(proj.damage * 2.6f, 450.0f) : std::max(proj.damage * 1.8f, 45.0f);
+                    damageUfo(hitIdx, uDmg, hitPos, true);
+                    if (isExpl) spawnExplosion(hitPos, 1.25f, true);
+                }
+                m_projectiles[i] = m_projectiles.back();
+                m_projectiles.pop_back();
+                continue;
+            }
+            if (hitKind == 20 && hitIdx >= 0) {
+                Vec3 hitPos = proj.prevPos + stepDir * bestT;
+                if (proj.fromPlayer) {
+                    const bool isExpl = (proj.kind >= 1 && proj.kind <= 6);
+                    const float aDmg = isExpl ? std::max(proj.damage * 2.0f, 180.0f) : proj.damage * 1.3f;
+                    damageGrayAlien(hitIdx, aDmg, hitPos, true);
+                    if (isExpl) spawnExplosion(hitPos, 0.90f, true);
+                }
+                m_projectiles[i] = m_projectiles.back();
+                m_projectiles.pop_back();
+                continue;
             }
 
             if (hitKind == 15) {
@@ -12529,13 +13123,17 @@ void GameWorld::fireWeapon(bool fromPlayer, const Vec3& origin, const Vec3& dir,
 
     if (m_audio) {
         if (fromPlayer || distance(origin, m_playerPos) < 120.0f) {
-            m_audio->playGunshot(type == WeaponType::LaserGun ? 7 : wIdx);
+            m_audio->playGunshot((type == WeaponType::LaserGun || type == WeaponType::PlasmaRifle) ? 7 : wIdx);
+            if (type == WeaponType::PlasmaRifle && fromPlayer) {
+                m_audio->playThunder(0.65f);
+            }
         }
     }
 
-    if (type == WeaponType::LaserGun) {
-        // Instant speed-of-light blazing cyan-plasma laser beam raycast (320m range for sky targets)!
-        float bestT = std::max(spec.range, 320.0f);
+    if (type == WeaponType::LaserGun || type == WeaponType::PlasmaRifle) {
+        const bool isPlasmaRifle = (type == WeaponType::PlasmaRifle);
+        // Instant speed-of-light blazing laser beam raycast (380m range for superpowerful Plasma Rifle!)
+        float bestT = std::max(spec.range, isPlasmaRifle ? 380.0f : 320.0f);
         Vec3 hitNormal = -dir;
         int hitKind = 0; // 0=none, 1=world/building, 2=vehicle, 3=ped, 4=escapedAnimal, 5=kaiju
         int hitIdx = -1;
@@ -12711,10 +13309,67 @@ void GameWorld::fireWeapon(bool fromPlayer, const Vec3& origin, const Vec3& dir,
                     hitIdx = smi;
                 }
             }
+            {
+                float ktt = 0.0f;
+                bool kWeak = false;
+                if (rayHitTigerKing(origin, dir, bestT, ktt, kWeak)) {
+                    bestT = ktt;
+                    hitNormal = normalize(-dir);
+                    hitKind = 15;
+                }
+            }
+            for (int gti = 0; gti < static_cast<int>(m_rainforest.guardianTigers.size()); ++gti) {
+                const auto& gt = m_rainforest.guardianTigers[static_cast<size_t>(gti)];
+                if (!gt.alive) continue;
+                float gtt = 0.0f;
+                if (rayCylinderHit(origin, dir, gt.pos, 1.05f * gt.scale, 1.65f * gt.scale, bestT, gtt)) {
+                    bestT = gtt;
+                    hitNormal = normalize(-dir);
+                    hitKind = 16;
+                    hitIdx = gti;
+                }
+            }
+            {
+                float ufoT = 0.0f;
+                int ufoIdx = -1;
+                if (rayHitUfo(origin, dir, bestT, ufoT, ufoIdx)) {
+                    bestT = ufoT;
+                    hitNormal = normalize(-dir);
+                    hitKind = 17;
+                    hitIdx = ufoIdx;
+                }
+            }
+            for (int ai = 0; ai < static_cast<int>(m_ufoInvasion.aliens.size()); ++ai) {
+                const auto& al = m_ufoInvasion.aliens[static_cast<size_t>(ai)];
+                if (!al.alive) continue;
+                float alt = 0.0f;
+                if (rayCylinderHit(origin, dir, al.pos, 0.70f, 1.95f, bestT, alt)) {
+                    bestT = alt;
+                    hitNormal = normalize(-dir);
+                    hitKind = 18;
+                    hitIdx = ai;
+                }
+            }
         }
 
         const Vec3 hitPos = origin + dir * bestT;
-        m_laserBeams.push_back(LaserBeamFx{origin, hitPos, 0.14f, 0.14f, 0.065f});
+        if (isPlasmaRifle) {
+            // Superpowerful twin-layered blinding cyan-violet plasma beam + shockwave blast!
+            m_laserBeams.push_back(LaserBeamFx{origin, hitPos, 0.24f, 0.24f, 0.28f});
+            m_laserBeams.push_back(LaserBeamFx{origin, hitPos, 0.18f, 0.18f, 0.11f});
+            g_aux.camShake = std::max(g_aux.camShake, 0.55f);
+            if (bestT < 375.0f) {
+                spawnExplosion(hitPos, 1.65f, fromPlayer);
+                if (fromPlayer) damageEnvironmentAt(hitPos, 10.5f, 320.0f, true);
+                for (int k = 0; k < 16; ++k) {
+                    spawnParticle(hitPos, {randRange(-14.0f, 14.0f), randRange(2.0f, 14.0f), randRange(-14.0f, 14.0f)},
+                                  (k % 2 == 0) ? Vec4{0.16f, 0.98f, 1.00f, 1.0f} : Vec4{0.92f, 0.24f, 1.00f, 1.0f},
+                                  randRange(0.45f, 1.25f), randRange(0.35f, 0.80f), 1.0f);
+                }
+            }
+        } else {
+            m_laserBeams.push_back(LaserBeamFx{origin, hitPos, 0.14f, 0.14f, 0.065f});
+        }
 
         // Apply high-energy plasma impact effects!
         if (hitKind == 5) {
@@ -12737,6 +13392,14 @@ void GameWorld::fireWeapon(bool fromPlayer, const Vec3& origin, const Vec3& dir,
             damageSnowMonster(spec.damage * 3.4f, hitPos, true);
         } else if (hitKind == 14 && hitIdx >= 0 && hitIdx < static_cast<int>(m_snowBoss.snowmen.size())) {
             damageEvilSnowman(hitIdx, spec.damage * 1.6f, hitPos, true);
+        } else if (hitKind == 15) {
+            damageTigerKing(spec.damage * 3.0f, hitPos, true);
+        } else if (hitKind == 16 && hitIdx >= 0 && hitIdx < static_cast<int>(m_rainforest.guardianTigers.size())) {
+            damageGuardianTiger(hitIdx, spec.damage * 1.5f, hitPos, true);
+        } else if (hitKind == 17 && hitIdx >= 0) {
+            damageUfo(hitIdx, spec.damage * 3.0f, hitPos, true);
+        } else if (hitKind == 18 && hitIdx >= 0) {
+            damageGrayAlien(hitIdx, spec.damage * 1.8f, hitPos, true);
         } else if (hitKind == 2 && hitIdx >= 0 && hitIdx < static_cast<int>(m_vehicles.size())) {
             Vehicle& v = m_vehicles[static_cast<size_t>(hitIdx)];
             v.health -= spec.damage * 1.15f;
@@ -13470,6 +14133,27 @@ void GameWorld::tryEnterOrExitVehicle() {
                 m_playerPos.y = sampleOceanWaveHeight(m_playerPos.x, m_playerPos.z, m_simTime) - 0.35f;
                 g_aux.playerSwimming = true;
             }
+        } else if (v.isKaiju) {
+            // Safe dismount next to the Friendly Kaiju's flank on solid ground or water surface!
+            Vec3 exitPos = v.pos + leftFromYaw(v.yaw) * 8.5f;
+            if (m_city) {
+                const bool overW = m_city->isWater(exitPos.x, exitPos.z) && m_city->getWaterDepth(exitPos.x, exitPos.z) > 0.6f;
+                if (overW) {
+                    exitPos.y = sampleOceanWaveHeight(exitPos.x, exitPos.z, m_simTime) - 0.30f;
+                    g_aux.playerSwimming = true;
+                } else {
+                    float surfY = m_city->getGroundHeight(exitPos.x, exitPos.z);
+                    m_city->sampleSupportSurface(exitPos.x, exitPos.z, v.pos.y + 4.0f, surfY);
+                    exitPos.y = std::max(CityWorld::GROUND_LEVEL, surfY + 0.12f);
+                    g_aux.playerSwimming = false;
+                }
+            }
+            m_playerPos = exitPos;
+            m_playerPrevPos = exitPos;
+            m_playerVel = {0.0f, 0.0f, 0.0f};
+            m_hud.statusBanner = "DISMOUNTED FRIENDLY KAIJU TITAN!";
+            m_bannerTimer = 2.8f;
+            return;
         } else if (v.isJet || v.isHeli || v.isDragon) {
             // Safe pilot ejection / dragon dismount!
             Vec3 exitPos = v.pos + leftFromYaw(v.yaw) * 4.2f;
@@ -13485,7 +14169,7 @@ void GameWorld::tryEnterOrExitVehicle() {
             m_playerPrevPos = m_playerPos;
             v.throttleLevel = 0.0f;
             m_hud.statusBanner = v.isDragon
-                ? (v.isWaterDragon ? "DISMOUNTED SEA WATER DRAGON!" : "DISMOUNTED FIRE DRAGON!")
+                ? (v.isMagmaDragon ? "DISMOUNTED VOLCANIC MAGMA DRAGON!" : (v.isWaterDragon ? "DISMOUNTED SEA WATER DRAGON!" : "DISMOUNTED FIRE DRAGON!"))
                 : (v.isHeli ? "EXITED ATTACK CHOPPER!" : "EJECTED FROM STRIKE JET!");
             m_bannerTimer = 2.5f;
             return;
@@ -13512,14 +14196,15 @@ void GameWorld::tryEnterOrExitVehicle() {
         return;
     }
 
-    float bestDist = kInteractRadius + 4.5f;
+    float bestDist = kInteractRadius + 12.0f;
     int bestIdx = -1;
     for (int i = 0; i < static_cast<int>(m_vehicles.size()); ++i) {
         const Vehicle& v = m_vehicles[static_cast<size_t>(i)];
         if (v.wrecked) continue;
-        float maxR = kInteractRadius + ((v.isJet || v.isHeli || v.isDragon) ? 4.8f : (v.isTank ? 2.5f : (v.isTruck ? 1.5f : 0.0f)));
+        float maxR = kInteractRadius + (v.isKaiju ? 11.5f : ((v.isJet || v.isHeli || v.isDragon) ? 4.8f : (v.isTank ? 2.5f : (v.isTruck ? 1.5f : 0.0f))));
+        float maxDY = v.isKaiju ? 14.0f : 4.5f;
         float d = distanceXZ(v.pos, m_playerPos);
-        if (d < maxR && std::abs(v.pos.y - m_playerPos.y) < 4.5f && d < bestDist) {
+        if (d < maxR && std::abs(v.pos.y - m_playerPos.y) < maxDY && d < bestDist) {
             bestDist = d;
             bestIdx = i;
         }
@@ -13534,7 +14219,7 @@ void GameWorld::tryEnterOrExitVehicle() {
         g_aux.playerSwimming = false;
         m_reloadTimer = 0.0f;
         if (m_audio) {
-            if (v.isDragon) m_audio->playAnimalCall(10, v.pos, 1.05f);
+            if (v.isDragon || v.isKaiju) m_audio->playAnimalCall(10, v.pos, 1.15f);
             else if (!v.isBoat && !v.isJet && !v.isHeli) m_audio->playCarDoor(v.pos);
         }
 
@@ -13564,10 +14249,15 @@ void GameWorld::tryEnterOrExitVehicle() {
             addWantedHeat(0.25f, "GRAND THEFT AUTO");
         }
 
-        if (v.isDragon) {
-            m_hud.statusBanner = v.isWaterDragon
-                ? "SEA WATER DRAGON  |  [WASD] WALK/SWIM/FLY  [SPACE] LAUNCH/CLIMB  [LMB] LIGHTNING BOLT  [RMB] CHAIN LIGHTNING"
-                : "FIRE DRAGON  |  [WASD] WALK/SWIM/FLY  [SPACE] LAUNCH/CLIMB  [LMB] FIREBALLS  [RMB] FLAME BREATH";
+        if (v.isKaiju) {
+            m_hud.statusBanner = "FRIENDLY KAIJU TITAN  |  [WASD] STRIDE/SWIM  [SPACE] SEISMIC STOMP  [LMB] BIG ATOMIC LAZER  [RMB] HYPER-BEAM  [F] EXIT";
+            m_bannerTimer = 6.5f;
+        } else if (v.isDragon) {
+            m_hud.statusBanner = v.isMagmaDragon
+                ? "VOLCANIC MAGMA DRAGON  |  [WASD] WALK/SWIM/FLY  [SPACE] LAUNCH/CLIMB  [LMB] MAGMA METEORS  [RMB] LAVA TORRENT"
+                : (v.isWaterDragon
+                    ? "SEA WATER DRAGON  |  [WASD] WALK/SWIM/FLY  [SPACE] LAUNCH/CLIMB  [LMB] LIGHTNING BOLT  [RMB] CHAIN LIGHTNING"
+                    : "FIRE DRAGON  |  [WASD] WALK/SWIM/FLY  [SPACE] LAUNCH/CLIMB  [LMB] FIREBALLS  [RMB] FLAME BREATH");
             m_bannerTimer = 6.0f;
         } else if (v.isHeli) {
             m_hud.statusBanner = "AH-64 ATTACK CHOPPER  |  [SPACE/CTRL] ALT  [W/S] FLY  [A/D] TURN  [LMB] DROP BOMBS  [RMB] 20MM";
@@ -13853,6 +14543,49 @@ void GameWorld::spawnExplosion(const Vec3& pos, float scale, bool fromPlayer) {
             }
         }
     }
+    // Splash damage against the Giant Pink King Tiger & Rainforest Guardian Tigers!
+    if (fromPlayer && m_rainforest.kingTiger.active && !m_rainforest.kingTiger.defeated && m_rainforest.kingTiger.phase != 3) {
+        const auto& kt = m_rainforest.kingTiger;
+        const float dK = distanceXZ(pos, kt.pos);
+        if (dK < (8.5f + kt.scale * 1.8f) * clampf(scale, 0.8f, 1.8f) &&
+            pos.y >= kt.pos.y - 4.0f && pos.y <= kt.pos.y + kt.scale * 2.1f + 5.0f) {
+            damageTigerKing(360.0f * scale, pos, true);
+        }
+    }
+    if (fromPlayer && !m_rainforest.guardianTigers.empty()) {
+        for (int gti = 0; gti < static_cast<int>(m_rainforest.guardianTigers.size()); ++gti) {
+            const auto& gt = m_rainforest.guardianTigers[static_cast<size_t>(gti)];
+            if (!gt.alive) continue;
+            const float dG = distance(gt.pos, pos);
+            if (dG < 13.0f * scale) {
+                const float falloff = clampf(1.0f - dG / (13.0f * scale), 0.25f, 1.0f);
+                damageGuardianTiger(gti, 180.0f * scale * falloff, gt.pos + Vec3{0.0f, 0.9f, 0.0f}, true);
+            }
+        }
+    }
+    // Splash damage against Alien UFOs & Gray Aliens!
+    if (fromPlayer && !m_ufoInvasion.ufos.empty()) {
+        for (int ui = 0; ui < static_cast<int>(m_ufoInvasion.ufos.size()); ++ui) {
+            const auto& u = m_ufoInvasion.ufos[static_cast<size_t>(ui)];
+            if (u.phase != 1 && u.phase != 2) continue;
+            const float dU = distance(u.pos, pos);
+            if (dU < 22.0f * scale) {
+                const float falloff = clampf(1.0f - dU / (22.0f * scale), 0.25f, 1.0f);
+                damageUfo(ui, 380.0f * scale * falloff, u.pos, true);
+            }
+        }
+    }
+    if (fromPlayer && !m_ufoInvasion.aliens.empty()) {
+        for (int ai = 0; ai < static_cast<int>(m_ufoInvasion.aliens.size()); ++ai) {
+            const auto& al = m_ufoInvasion.aliens[static_cast<size_t>(ai)];
+            if (!al.alive) continue;
+            const float dA = distance(al.pos, pos);
+            if (dA < 13.0f * scale) {
+                const float falloff = clampf(1.0f - dA / (13.0f * scale), 0.25f, 1.0f);
+                damageGrayAlien(ai, 180.0f * scale * falloff, al.pos + Vec3{0.0f, 1.0f, 0.0f}, true);
+            }
+        }
+    }
 
     const int fireCnt = static_cast<int>(28.0f * clampf(scale, 0.8f, 1.6f));
     for (int i = 0; i < fireCnt; ++i) {
@@ -14046,8 +14779,11 @@ void GameWorld::updateCamera(float dt, const InputState& input) {
             m_camera.position = m_playerPos + Vec3{0.0f, 1.38f, 0.0f};
         } else if (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) {
             const Vehicle& v = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
-            if (v.isDragon) {
-                m_camera.position = v.pos + Vec3{0.0f, 3.85f, 0.0f} + forwardFromYaw(v.yaw) * 1.45f;
+            if (v.isKaiju) {
+                const float ks = v.visualScale;
+                m_camera.position = v.pos + Vec3{0.0f, 43.2f * ks, 0.0f} + forwardFromYaw(v.yaw) * (11.2f * ks);
+            } else if (v.isDragon) {
+                m_camera.position = v.pos + Vec3{0.0f, 3.85f * v.visualScale, 0.0f} + forwardFromYaw(v.yaw) * (1.45f * v.visualScale);
             } else if (v.isHeli) {
                 m_camera.position = v.pos + Vec3{0.0f, 2.20f, 0.0f} + forwardFromYaw(v.yaw) * 2.15f;
             } else if (v.isJet) {
@@ -14175,6 +14911,31 @@ void GameWorld::triggerKaijuDemo(const std::string& mode) {
         m_kaiju.prevPos = m_kaiju.pos;
         m_kaiju.roarAmp = 1.25f;
         m_kaiju.prevRoarAmp = 1.25f;
+    } else if (mode == "friendly" || mode == "baby") {
+        // Showcase the post-defeat hatched half-size Friendly Ridable Kaiju firing a giant Atomic Laser Beam!
+        m_kaiju.eggActive = false;
+        m_kaiju.eggTaken  = true;
+        m_kaiju.active    = false;
+        m_kaiju.defeated  = true;
+        // Stand cleanly in the wide open Downtown main avenue (x=0, z=36) with clear sightlines!
+        const float fx = 0.0f, fz = 36.0f;
+        const float fy = m_city ? std::max(CityWorld::GROUND_LEVEL, m_city->getGroundHeight(fx, fz)) : CityWorld::GROUND_LEVEL;
+        spawnFriendlyKaiju({fx, fy, fz}, PI, true);
+        if (m_kaiju.friendlyVehicleIdx >= 0 && m_kaiju.friendlyVehicleIdx < static_cast<int>(m_vehicles.size())) {
+            Vehicle& fk = m_vehicles[static_cast<size_t>(m_kaiju.friendlyVehicleIdx)];
+            fk.dragonModeBlend = 1.38f;
+            fk.prevDragonModeBlend = 1.38f;
+            fk.fireBreathTimer = 1.4f;
+            const Vec3 kFwd = forwardFromYaw(fk.yaw);
+            const Vec3 mouthP = fk.pos + kFwd * (11.5f * fk.visualScale) + Vec3{0.0f, 40.5f * fk.visualScale, 0.0f};
+            const Vec3 beamEnd = mouthP + normalize(Vec3{0.08f, 0.04f, -1.0f}) * 135.0f;
+            m_laserBeams.push_back(LaserBeamFx{mouthP, beamEnd, 2.5f, 2.5f, 1.85f});
+            m_laserBeams.push_back(LaserBeamFx{mouthP, beamEnd, 2.5f, 2.5f, 0.72f});
+            // Unobstructed avenue hero 3/4 view showing the 24m Friendly Kaiju, seated rider & colossal cyan laser beam!
+            const Vec3 camP{fx + 14.0f, fy + 16.0f, fz - 34.0f};
+            const Vec3 toFocus = normalize((fk.pos + Vec3{0.0f, 13.5f, -4.0f}) - camP);
+            setValidationCamera(camP, yawFromDirXZ(toFocus.x, toFocus.z), std::asin(clampf(toFocus.y, -0.8f, 0.8f)));
+        }
     }
 }
 
@@ -14317,13 +15078,28 @@ void GameWorld::damageKaiju(float dmg, const Vec3& hitPos, bool fromPlayer) {
         m_playerCash += 50000;
         m_hud.score  += 25000;
         g_aux.camShake = 2.0f;
-        m_hud.statusBanner = "OCEAN KAIJU TITAN DEFEATED!!  +$50,000 BOUNTY  +25,000 PTS!";
+        m_hud.statusBanner = "OCEAN KAIJU TITAN DEFEATED!! (+$50,000)  YOUR ANCIENT KAIJU EGG IS HATCHING!!";
         m_bannerTimer = 7.5f;
         if (m_audio) {
             m_audio->playBuildingCollapse(m_kaiju.pos, true);
             m_audio->playThunder(1.50f);
         }
         spawnExplosion(m_kaiju.pos + Vec3{0.0f, 24.0f, 0.0f}, 2.4f, false);
+
+        // Begin hatching the Ancient Kaiju Egg nearby into a Friendly Ridable Half-Size Kaiju!
+        if (!m_kaiju.friendlyHatched && !m_kaiju.hatchPending) {
+            m_kaiju.hatchPending = true;
+            m_kaiju.hatchTimer = 0.0f;
+            Vec3 hp = m_playerPos + forwardFromYaw(m_playerYaw) * 16.0f;
+            if (m_city) {
+                Vec2 hxz{hp.x, hp.z};
+                m_city->resolveCircleCollision(hxz, 5.5f, CityWorld::GROUND_LEVEL, 16.0f);
+                hp.x = hxz.x;
+                hp.z = hxz.y;
+                hp.y = m_city->isWater(hp.x, hp.z) ? 0.25f : std::max(CityWorld::GROUND_LEVEL, m_city->getGroundHeight(hp.x, hp.z));
+            }
+            m_kaiju.hatchPos = hp;
+        }
     }
 }
 
@@ -14349,8 +15125,25 @@ void GameWorld::updatePirateEggAndKaiju(float dt, const InputState& input) {
         }
     }
 
+    // 1b. Post-Defeat Ancient Kaiju Egg Hatching -> Friendly Ridable Half-Size Kaiju!
+    if (m_kaiju.hatchPending && !m_kaiju.friendlyHatched) {
+        m_kaiju.hatchTimer += dt;
+        m_kaiju.eggPulsePhase += dt * 10.5f;
+        if (rand01() < dt * 24.0f) {
+            spawnParticle(
+                m_kaiju.hatchPos + Vec3{randRange(-1.2f, 1.2f), randRange(0.3f, 2.4f), randRange(-1.2f, 1.2f)},
+                {randRange(-3.0f, 3.0f), randRange(3.0f, 9.0f), randRange(-3.0f, 3.0f)},
+                {0.18f, 0.96f, 1.00f, 1.0f}, randRange(0.28f, 0.65f), randRange(0.55f, 1.15f), 1.0f
+            );
+        }
+        if (m_kaiju.hatchTimer >= 1.85f) {
+            const float facePlayerYaw = yawFromDirXZ(m_playerPos.x - m_kaiju.hatchPos.x, m_playerPos.z - m_kaiju.hatchPos.z);
+            spawnFriendlyKaiju(m_kaiju.hatchPos, facePlayerYaw, false);
+        }
+    }
+
     // Sync HUD Boss State
-    m_hud.hasKaijuEgg = m_kaiju.eggTaken;
+    m_hud.hasKaijuEgg = m_kaiju.eggTaken && !m_kaiju.friendlyHatched;
     if (!m_kaiju.active || m_kaiju.defeated) {
         m_hud.kaijuActive = false;
         m_hud.kaijuHealth = 0.0f;
@@ -15849,6 +16642,19 @@ void GameWorld::triggerLavaBossDemo(const std::string& mode) {
         }
         // Trigger an immediate thrown exploding fireball volley right out of the Giant Titan's fists!
         m_lavaBoss.boulderCooldown = 0.05f;
+    } else if (mode == "dragon") {
+        // Showcase the post-defeat Ridable Magma Dragon perched atop the smoking Northern Volcano summit!
+        spawnMagmaDragonAtVolcano();
+        m_volcano.erupting = true;
+        m_volcano.eruptionTimer = 14.0f;
+        m_volcano.eruptionIntensity = 1.0f;
+        Vec3 dragonP{45.0f, 113.5f, -868.5f};
+        for (const auto& v : m_vehicles) {
+            if (v.isMagmaDragon) { dragonP = v.pos; break; }
+        }
+        const Vec3 camP = dragonP + Vec3{18.5f, 8.2f, 17.5f};
+        const Vec3 toD = normalize((dragonP + Vec3{0.0f, 4.4f, -1.5f}) - camP);
+        setValidationCamera(camP, yawFromDirXZ(toD.x, toD.z), std::asin(clampf(toD.y, -0.8f, 0.8f)));
     }
 }
 
@@ -16020,13 +16826,14 @@ void GameWorld::damageLavaMonster(float dmg, const Vec3& hitPos, bool fromPlayer
         m_playerCash += 40000;
         m_hud.score  += 20000;
         g_aux.camShake = 2.0f;
-        m_hud.statusBanner = "GIANT LAVA MONSTER SHATTERED!!  +$40,000 BOUNTY  +20,000 PTS!";
-        m_bannerTimer = 7.5f;
+        m_hud.statusBanner = "GIANT LAVA MONSTER SHATTERED!! (+$40,000)  A RIDABLE MAGMA DRAGON HAS SPAWNED AT THE TOP OF THE VOLCANO!!";
+        m_bannerTimer = 8.5f;
         if (m_audio) {
             m_audio->playBuildingCollapse(m_lavaBoss.pos, true);
             m_audio->playThunder(1.50f);
         }
         spawnExplosion(m_lavaBoss.pos + Vec3{0.0f, 36.0f, 0.0f}, 3.0f, false);
+        spawnMagmaDragonAtVolcano();
     }
 }
 
@@ -17473,6 +18280,975 @@ void GameWorld::updateSnowIslandAndYeti(float dt, const InputState& input) {
 }
 
 // ============================================================================
+// Big Southern Rainforest Island ("Emerald Monsoon Isle"):
+//   - Perpetual Tropical Monsoon Rain whenever you visit the island
+//   - 14 Fierce Patrolling Rainforest Guardian Tigers
+//   - 4 Glowing Leaves Compass Hunt to Unlock the Jungle Palace Door
+//   - Walk-In Golden-Jade Jungle Palace & Giant Pink King Tiger (with Royal Crown!)
+// ============================================================================
+void GameWorld::triggerRainforestDemo(const std::string& mode) {
+    if (!m_city || !m_city->rainforestIsland().valid) return;
+    const auto& ri = m_city->rainforestIsland();
+    if (mode == "palace") {
+        m_rainforest.questActive = true;
+        m_rainforest.doorUnlocked = false;
+        m_rainforest.doorOpenProgress = 0.0f;
+        m_rainforest.prevDoorOpenProgress = 0.0f;
+        m_playerPos = ri.doorPos + Vec3{0.0f, 0.0f, -20.0f};
+        m_playerPos.y = std::max(ri.floorY, m_city->getGroundHeight(m_playerPos.x, m_playerPos.z));
+        m_playerPrevPos = m_playerPos;
+        m_playerYaw = 0.0f; // Looking South (+Z) straight at the Jungle Palace & tigers!
+        m_playerPrevYaw = 0.0f;
+        m_hud.statusBanner = "EMERALD MONSOON ISLE! FOLLOW THE LEAF COMPASS TO FIND 4 GLOWING LEAVES!";
+        m_bannerTimer = 6.5f;
+        const Vec3 camP = ri.doorPos + Vec3{12.0f, 11.5f, -34.0f};
+        const Vec3 toP = normalize((ri.palaceCenter + Vec3{0.0f, 6.5f, -4.0f}) - camP);
+        setValidationCamera(camP, yawFromDirXZ(toP.x, toP.z), std::asin(clampf(toP.y, -0.8f, 0.8f)));
+    } else if (mode == "king") {
+        m_rainforest.questActive = true;
+        for (int li = 0; li < 4; ++li) m_rainforest.leafCollected[li] = true;
+        m_playerPos = ri.doorPos + Vec3{14.0f, 0.0f, -28.0f};
+        m_playerPos.y = std::max(ri.floorY, m_city->getGroundHeight(m_playerPos.x, m_playerPos.z));
+        m_playerPrevPos = m_playerPos;
+        m_playerYaw = -0.35f;
+        m_playerPrevYaw = -0.35f;
+        unlockJunglePalaceAndAwakenTigerKing(true);
+        const Vec3 kingP = m_rainforest.kingTiger.pos;
+        const Vec3 camP = kingP + Vec3{11.5f, 6.2f, -15.5f};
+        const Vec3 toK = normalize((kingP + Vec3{0.0f, 3.6f, 0.0f}) - camP);
+        setValidationCamera(camP, yawFromDirXZ(toK.x, toK.z), std::asin(clampf(toK.y, -0.8f, 0.8f)));
+    }
+}
+
+void GameWorld::unlockJunglePalaceAndAwakenTigerKing(bool demoOutside) {
+    if (!m_city || !m_city->rainforestIsland().valid) return;
+    const auto& ri = m_city->rainforestIsland();
+    if (!m_rainforest.doorUnlocked) {
+        m_rainforest.doorUnlocked = true;
+        if (ri.doorColliderIdx >= 0) {
+            m_city->disableCollider(ri.doorColliderIdx);
+        }
+    }
+    if (demoOutside) {
+        m_rainforest.doorOpenProgress = 1.0f;
+        m_rainforest.prevDoorOpenProgress = 1.0f;
+    }
+    auto& kt = m_rainforest.kingTiger;
+    if (kt.active && !kt.defeated) return;
+    kt.restingInPalace = false;
+    kt.active = true;
+    kt.defeated = false;
+    kt.phase = demoOutside ? 2 : 1;
+    kt.phaseTimer = 0.0f;
+    kt.health = kt.maxHealth;
+    kt.pos = demoOutside ? (ri.doorPos + Vec3{0.0f, 0.0f, -11.0f}) : ri.kingTigerPos;
+    kt.pos.y = std::max(ri.floorY, m_city->getGroundHeight(kt.pos.x, kt.pos.z));
+    kt.prevPos = kt.pos;
+    kt.yaw = PI; // Facing North (-Z) out of the grand Jungle Palace entrance!
+    kt.prevYaw = PI;
+    kt.roarCooldown = 2.8f;
+    kt.meleeCooldown = 1.2f;
+
+    g_aux.camShake = 1.65f;
+    m_hud.statusBanner = "THE JUNGLE PALACE DOOR OPENS!! BEHOLD THE GIANT PINK KING TIGER!!";
+    m_bannerTimer = 7.5f;
+    if (m_audio) {
+        m_audio->playThunder(1.45f);
+        m_audio->playAnimalCall(10, kt.pos + Vec3{0.0f, 4.0f, 0.0f}, 1.45f);
+    }
+    for (int k = 0; k < 32; ++k) {
+        const bool isPink = (k % 2 == 0);
+        spawnParticle(ri.doorPos + Vec3{randRange(-3.2f, 3.2f), randRange(0.4f, 5.5f), randRange(-1.5f, 1.5f)},
+                      {randRange(-7.0f, 7.0f), randRange(2.5f, 10.5f), randRange(-7.0f, 7.0f)},
+                      isPink ? Vec4{10.8f, 3.2f, 7.6f, 0.98f} : Vec4{2.6f, 10.5f, 4.4f, 0.96f},
+                      randRange(0.45f, 1.35f), randRange(0.70f, 1.55f), 1.0f);
+    }
+}
+
+bool GameWorld::rayHitTigerKing(const Vec3& orig, const Vec3& dir, float maxDist, float& outT, bool& outWeakspot) const {
+    const auto& kt = m_rainforest.kingTiger;
+    if (!kt.active || kt.defeated || kt.phase == 3) return false;
+    const float sc = kt.scale;
+    const Vec3 fwd = forwardFromYaw(kt.yaw);
+    const Vec3 headC = kt.pos + fwd * (1.25f * sc) + Vec3{0.0f, 1.15f * sc, 0.0f};
+    const Vec3 bodyC = kt.pos + Vec3{0.0f, 0.85f * sc, 0.0f};
+    const Vec3 rearC = kt.pos - fwd * (1.05f * sc) + Vec3{0.0f, 0.80f * sc, 0.0f};
+    float bestT = maxDist;
+    bool hit = false;
+    bool weak = false;
+    float t = 0.0f;
+    if (raySphereHit(orig, dir, headC, 0.68f * sc, bestT, t)) { bestT = t; hit = true; weak = true; }
+    if (raySphereHit(orig, dir, bodyC, 0.95f * sc, bestT, t)) { bestT = t; hit = true; weak = false; }
+    if (raySphereHit(orig, dir, rearC, 0.82f * sc, bestT, t)) { bestT = t; hit = true; weak = false; }
+    if (hit) {
+        outT = bestT;
+        outWeakspot = weak;
+        return true;
+    }
+    return false;
+}
+
+void GameWorld::damageTigerKing(float dmg, const Vec3& hitPos, bool fromPlayer) {
+    auto& kt = m_rainforest.kingTiger;
+    if (!kt.active || kt.defeated || kt.phase == 3) return;
+    kt.health = std::max(0.0f, kt.health - dmg);
+    kt.damageFlash = 1.0f;
+    if (fromPlayer) {
+        m_hud.hitMarkerTimer = 0.22f;
+        if (m_audio) m_audio->playImpact(0.95f, hitPos, true);
+    }
+    for (int k = 0; k < 8; ++k) {
+        spawnParticle(hitPos, {randRange(-6.0f, 6.0f), randRange(2.0f, 8.5f), randRange(-6.0f, 6.0f)},
+                      (k % 2 == 0) ? Vec4{11.0f, 3.4f, 8.0f, 1.0f} : Vec4{11.0f, 9.2f, 2.2f, 1.0f},
+                      randRange(0.32f, 0.78f), randRange(0.35f, 0.75f), 1.0f);
+    }
+    if (kt.health <= 0.0f) {
+        kt.phase = 3;
+        kt.collapseProgress = 0.0f;
+        m_playerCash += 25000;
+        m_hud.score  += 18000;
+        g_aux.camShake = 1.75f;
+        m_hud.statusBanner = "GIANT PINK KING TIGER DEFEATED!!  +$25,000 ROYAL JUNGLE CROWN BOUNTY!";
+        m_bannerTimer = 8.0f;
+        if (m_audio) {
+            m_audio->playThunder(1.45f);
+            m_audio->playCasinoWin(kt.pos);
+        }
+    }
+}
+
+void GameWorld::damageGuardianTiger(int idx, float dmg, const Vec3& hitPos, bool fromPlayer) {
+    if (idx < 0 || idx >= static_cast<int>(m_rainforest.guardianTigers.size())) return;
+    auto& gt = m_rainforest.guardianTigers[static_cast<size_t>(idx)];
+    if (!gt.alive) return;
+    gt.health -= dmg;
+    gt.damageFlash = 1.0f;
+    if (fromPlayer) m_hud.hitMarkerTimer = 0.16f;
+    for (int k = 0; k < 6; ++k) {
+        spawnParticle(hitPos, {randRange(-4.0f, 4.0f), randRange(1.5f, 5.5f), randRange(-4.0f, 4.0f)},
+                      {1.00f, 0.55f, 0.14f, 0.96f}, randRange(0.18f, 0.42f), 0.42f, 1.0f);
+    }
+    if (gt.health <= 0.0f) {
+        gt.alive = false;
+        if (fromPlayer) {
+            m_playerCash += 350;
+            m_hud.score  += 400;
+            if (m_audio) m_audio->playImpact(0.75f, hitPos, true);
+        }
+    }
+}
+
+void GameWorld::updateRainforestIslandAndTigerKing(float dt, const InputState& input, GraphicsSettings& gfx) {
+    g_aux.rainforestPrompt.clear();
+    if (!m_city || !m_city->rainforestIsland().valid) return;
+    const auto& ri = m_city->rainforestIsland();
+
+    // 1. Perpetual Tropical Monsoon Rain whenever you visit the Big Rainforest Island!
+    const Vec3 focusPos = m_debugFlyMode ? m_camera.position : m_playerPos;
+    const float distIsland = distanceXZ(focusPos, ri.islandCenter);
+    const bool onIsland = (distIsland < ri.islandRadius + 55.0f);
+    m_hud.onRainforestIsland = onIsland;
+
+    if (onIsland) {
+        if (!m_rainforest.inRainZone) {
+            m_rainforest.inRainZone    = true;
+            m_rainforest.savedWeather  = gfx.weather;
+            m_rainforest.savedRain     = gfx.rainIntensity;
+            m_rainforest.savedWetness  = gfx.wetness;
+            m_rainforest.savedFogBoost = gfx.fogWeatherBoost;
+            m_rainforest.savedCloudCov = gfx.cloudCoverage;
+        }
+        gfx.weather         = WeatherType::Rainy;
+        gfx.rainIntensity   = lerpf(gfx.rainIntensity,   0.94f, clampf(dt * 3.5f, 0.0f, 1.0f));
+        gfx.wetness         = lerpf(gfx.wetness,         0.96f, clampf(dt * 2.5f, 0.0f, 1.0f));
+        gfx.fogWeatherBoost = lerpf(gfx.fogWeatherBoost, 0.48f, clampf(dt * 2.5f, 0.0f, 1.0f));
+        gfx.cloudCoverage   = lerpf(gfx.cloudCoverage,   0.86f, clampf(dt * 2.5f, 0.0f, 1.0f));
+        m_rainforest.thunderTimer -= dt;
+        if (m_rainforest.thunderTimer <= 0.0f) {
+            m_rainforest.thunderTimer = randRange(12.0f, 22.0f);
+            if (m_audio) m_audio->playThunder(0.75f);
+        }
+        // Automatically activate the 4 Glowing Leaves Compass when you arrive on the island if palace is still sealed!
+        if (!m_rainforest.doorUnlocked && !m_rainforest.questActive && distIsland < ri.islandRadius + 12.0f) {
+            m_rainforest.questActive = true;
+            m_hud.statusBanner = "EMERALD MONSOON ISLE! FOLLOW THE LEAF COMPASS TO COLLECT 4 GLOWING LEAVES FOR THE JUNGLE PALACE!";
+            m_bannerTimer = 6.5f;
+        }
+    } else if (m_rainforest.inRainZone && distIsland > ri.islandRadius + 78.0f) {
+        m_rainforest.inRainZone = false;
+        gfx.weather         = m_rainforest.savedWeather;
+        gfx.rainIntensity   = m_rainforest.savedRain;
+        gfx.wetness         = m_rainforest.savedWetness;
+        gfx.fogWeatherBoost = m_rainforest.savedFogBoost;
+        gfx.cloudCoverage   = m_rainforest.savedCloudCov;
+    }
+
+    // 2. Animate Jungle Palace Door & 4 Glowing Leaves Collection!
+    m_rainforest.prevLeafSpinPhase = m_rainforest.leafSpinPhase;
+    m_rainforest.leafSpinPhase = wrapAngle(m_rainforest.leafSpinPhase + dt * 2.1f);
+    m_rainforest.prevDoorOpenProgress = m_rainforest.doorOpenProgress;
+    if (m_rainforest.doorUnlocked) {
+        m_rainforest.doorOpenProgress = std::min(1.0f, m_rainforest.doorOpenProgress + dt * 0.72f);
+    }
+
+    int leavesFound = 0;
+    for (int li = 0; li < 4; ++li) {
+        if (m_rainforest.leafCollected[li]) { ++leavesFound; continue; }
+        const Vec3 lp = m_rainforest.leafPos[li];
+        const float dCam = distanceXZ(lp, m_camera.position);
+        if (dCam < 95.0f && rand01() < dt * 10.0f) {
+            spawnParticle(lp + Vec3{randRange(-0.8f, 0.8f), randRange(-0.2f, 1.4f), randRange(-0.8f, 0.8f)},
+                          {randRange(-0.5f, 0.5f), randRange(0.9f, 2.6f), randRange(-0.5f, 0.5f)},
+                          (rand01() < 0.65f) ? Vec4{2.2f, 11.0f, 4.4f, 0.98f} : Vec4{10.5f, 9.6f, 2.4f, 0.96f},
+                          randRange(0.14f, 0.34f), randRange(0.65f, 1.35f), 1.0f);
+        }
+        const float dPlayer = distance(m_playerPos, lp);
+        if (!m_debugFlyMode && dPlayer < 5.2f) {
+            m_rainforest.questActive = true;
+            m_rainforest.leafCollected[li] = true;
+            ++leavesFound;
+            m_playerCash += 2500;
+            m_hud.score  += 1500;
+            if (m_audio) m_audio->playCasinoWin(lp);
+            for (int k = 0; k < 22; ++k) {
+                spawnParticle(lp, {randRange(-4.5f, 4.5f), randRange(1.5f, 7.5f), randRange(-4.5f, 4.5f)},
+                              (k % 2 == 0) ? Vec4{2.2f, 11.5f, 4.6f, 1.0f} : Vec4{11.0f, 9.5f, 2.4f, 1.0f},
+                              randRange(0.22f, 0.55f), randRange(0.60f, 1.25f), 1.0f);
+            }
+            if (leavesFound >= 4) {
+                m_hud.statusBanner = "ALL 4 GLOWING LEAVES COLLECTED!! RETURN TO THE JUNGLE PALACE DOOR & PRESS [E] TO OPEN IT!";
+                m_bannerTimer = 7.5f;
+            } else {
+                m_hud.statusBanner = "COLLECTED " + m_rainforest.leafName[li] + " (" + std::to_string(leavesFound) + "/4)  +$2,500!";
+                m_bannerTimer = 4.5f;
+            }
+        }
+    }
+
+    // 3. Sealed Jungle Palace Door Interaction ([E] to Start Leaf Hunt OR Unlock & Awaken Giant Pink King Tiger!)
+    if (!m_rainforest.doorUnlocked) {
+        const float dDoor = distance(m_playerPos, ri.doorPos);
+        if (dDoor < 8.5f) {
+            if (leavesFound >= 4) {
+                g_aux.rainforestPrompt = "PRESS [E] TO UNLOCK THE JUNGLE PALACE OF THE TIGER KING (4/4 LEAVES)";
+                if (input.wasPressed('E')) {
+                    unlockJunglePalaceAndAwakenTigerKing(false);
+                }
+            } else {
+                g_aux.rainforestPrompt = "SEALED JUNGLE PALACE DOOR (" + std::to_string(leavesFound) + "/4 GLOWING LEAVES)  -  [E] ACTIVATE LEAF COMPASS";
+                if (input.wasPressed('E')) {
+                    m_rainforest.questActive = true;
+                    m_hud.statusBanner = "FOLLOW THE GLOWING LEAF COMPASS TO COLLECT ALL 4 GLOWING LEAVES ON THE RAINFOREST ISLAND!";
+                    m_bannerTimer = 6.0f;
+                }
+            }
+        }
+    }
+
+    // 4. Drive On-Screen Rotating Leaf Compass whenever Leaf Quest is active & door still sealed (prioritized on island!)
+    m_hud.rainforestQuestActive = m_rainforest.questActive && !m_rainforest.doorUnlocked;
+    m_hud.rainforestLeavesFound = leavesFound;
+    if (m_rainforest.questActive && !m_rainforest.doorUnlocked && (onIsland || !m_hud.compassActive)) {
+        Vec3 targetPos = ri.doorPos;
+        std::string targetLabel;
+        Vec4 compassCol{0.22f, 1.00f, 0.44f, 1.0f};
+        if (leavesFound < 4) {
+            float bestD = 1e30f;
+            int bestIdx = 0;
+            for (int li = 0; li < 4; ++li) {
+                if (m_rainforest.leafCollected[li]) continue;
+                const float d = distanceXZ(focusPos, m_rainforest.leafPos[li]);
+                if (d < bestD) { bestD = d; bestIdx = li; }
+            }
+            targetPos = m_rainforest.leafPos[bestIdx];
+            char lbuf[112];
+            std::snprintf(lbuf, sizeof(lbuf), "GLOWING LEAVES %d/4  |  %s (%dM)",
+                          leavesFound, m_rainforest.leafName[bestIdx].c_str(), static_cast<int>(std::round(bestD)));
+            targetLabel = lbuf;
+            compassCol = {0.22f, 1.00f, 0.44f, 1.0f};
+        } else {
+            const float dDoorXZ = distanceXZ(focusPos, ri.doorPos);
+            char dbuf[112];
+            std::snprintf(dbuf, sizeof(dbuf), "4/4 LEAVES!  UNLOCK JUNGLE PALACE DOOR (%dM)",
+                          static_cast<int>(std::round(dDoorXZ)));
+            targetLabel = dbuf;
+            compassCol = {1.00f, 0.36f, 0.76f, 1.0f};
+        }
+
+        const Vec2 toT{targetPos.x - focusPos.x, targetPos.z - focusPos.z};
+        const float targetBearing = std::atan2(toT.x, -toT.y); // 0 = North (-Z), +PI/2 = East (+X)
+        const float camHeading = std::atan2(m_camera.forward.x, -m_camera.forward.z);
+        m_hud.compassActive       = true;
+        m_hud.compassWorldBearing = camHeading;
+        m_hud.compassRelAngle     = wrapAngle(targetBearing - camHeading);
+        m_hud.compassTargetDistM  = toT.length();
+        m_hud.compassColor        = compassCol;
+        m_hud.compassLabel        = targetLabel;
+    }
+
+    // 5. Update 14 Fierce Patrolling Rainforest Guardian Tigers!
+    int aliveGuardians = 0;
+    for (auto& gt : m_rainforest.guardianTigers) {
+        if (!gt.alive) continue;
+        ++aliveGuardians;
+        gt.prevPos = gt.pos;
+        gt.prevYaw = gt.yaw;
+        gt.prevWalkPhase = gt.walkPhase;
+        gt.prevStrideAmp = gt.strideAmp;
+        if (gt.damageFlash > 0.0f) gt.damageFlash = std::max(0.0f, gt.damageFlash - dt * 4.0f);
+        if (gt.attackCooldown > 0.0f) gt.attackCooldown -= dt;
+        if (gt.roarCooldown > 0.0f) gt.roarCooldown -= dt;
+
+        const float distP = distanceXZ(gt.pos, m_playerPos);
+        const bool aggro = (!m_debugFlyMode && distP < 36.0f && distanceXZ(m_playerPos, ri.islandCenter) < ri.islandRadius + 16.0f);
+        Vec2 goalXZ = aggro ? Vec2{m_playerPos.x, m_playerPos.z} : gt.targetXZ;
+        if (!aggro) {
+            gt.stateTimer -= dt;
+            if (gt.stateTimer <= 0.0f || distanceXZ(gt.pos, {gt.targetXZ.x, gt.pos.y, gt.targetXZ.y}) < 3.5f) {
+                gt.stateTimer = randRange(3.5f, 7.5f);
+                const float a = randRange(0.0f, TWO_PI);
+                const float r = randRange(6.0f, 22.0f);
+                gt.targetXZ = {gt.homePos.x + std::cos(a) * r, gt.homePos.z + std::sin(a) * r};
+            }
+        } else if (gt.roarCooldown <= 0.0f && distP < 24.0f) {
+            gt.roarCooldown = randRange(5.0f, 8.5f);
+            if (m_audio) m_audio->playAnimalCall(10, gt.pos + Vec3{0.0f, 1.2f, 0.0f}, 0.72f);
+        }
+
+        const Vec2 toG{goalXZ.x - gt.pos.x, goalXZ.y - gt.pos.z};
+        const float dG = toG.length();
+        if (dG > (aggro ? 2.5f : 1.5f)) {
+            const float spd = aggro ? 6.8f : 3.2f;
+            gt.yaw = approachAngle(gt.yaw, yawFromDirXZ(toG.x, toG.y), (aggro ? 5.8f : 3.2f) * dt);
+            Vec2 nextXZ{gt.pos.x + std::sin(gt.yaw) * spd * dt, gt.pos.z + std::cos(gt.yaw) * spd * dt};
+            if (!m_city->isWater(nextXZ.x, nextXZ.y)) {
+                const float gy = std::max(0.4f, m_city->getGroundHeight(nextXZ.x, nextXZ.y));
+                m_city->resolveCircleCollision(nextXZ, 0.78f * gt.scale, gy, 1.6f * gt.scale);
+                gt.pos.x = nextXZ.x;
+                gt.pos.z = nextXZ.y;
+                gt.pos.y = std::max(0.4f, m_city->getGroundHeight(nextXZ.x, nextXZ.y));
+                gt.strideAmp = lerpf(gt.strideAmp, aggro ? 1.15f : 0.75f, clampf(dt * 6.0f, 0.0f, 1.0f));
+                gt.walkPhase += dt * (aggro ? 7.8f : 4.2f);
+                if (gt.walkPhase > TWO_PI * 100.0f) gt.walkPhase -= TWO_PI * 100.0f;
+            }
+        } else {
+            gt.strideAmp = lerpf(gt.strideAmp, 0.10f, clampf(dt * 6.0f, 0.0f, 1.0f));
+        }
+
+        if (aggro && distP < 3.4f && gt.attackCooldown <= 0.0f) {
+            gt.attackCooldown = 1.45f;
+            m_hud.health = std::max(0.0f, m_hud.health - 12.0f);
+            m_hud.damageFlashTimer = 0.28f;
+            g_aux.camShake = std::max(g_aux.camShake, 0.45f);
+            if (m_audio) m_audio->playImpact(0.75f, m_playerPos, true);
+        }
+    }
+
+    // 6. Giant Pink King Tiger Boss AI (Ruler of the Jungle Palace!)
+    auto& kt = m_rainforest.kingTiger;
+    if (kt.active && !kt.defeated) {
+        kt.prevPos       = kt.pos;
+        kt.prevYaw       = kt.yaw;
+        kt.prevPitch     = kt.pitch;
+        kt.prevWalkPhase = kt.walkPhase;
+        kt.prevStrideAmp = kt.strideAmp;
+        if (kt.damageFlash > 0.0f) kt.damageFlash = std::max(0.0f, kt.damageFlash - dt * 3.0f);
+        if (kt.roarCooldown > 0.0f) kt.roarCooldown -= dt;
+        if (kt.meleeCooldown > 0.0f) kt.meleeCooldown -= dt;
+
+        if (kt.phase == 3) {
+            kt.collapseProgress = std::min(1.0f, kt.collapseProgress + dt / 4.2f);
+            kt.pitch = kt.collapseProgress * 0.85f;
+            kt.pos.y -= dt * 0.75f;
+            if (rand01() < dt * 16.0f) {
+                spawnParticle(kt.pos + Vec3{randRange(-5.0f, 5.0f), randRange(1.0f, 6.0f), randRange(-5.0f, 5.0f)},
+                              {randRange(-5.0f, 5.0f), randRange(3.0f, 9.0f), randRange(-5.0f, 5.0f)},
+                              (rand01() < 0.55f) ? Vec4{11.0f, 3.4f, 8.0f, 0.96f} : Vec4{11.0f, 9.2f, 2.2f, 0.96f},
+                              randRange(0.55f, 1.45f), 0.95f, 1.0f);
+            }
+            if (kt.collapseProgress >= 1.0f) {
+                kt.defeated = true;
+                kt.active = false;
+            }
+        } else if (kt.phase == 1) {
+            // Regally strides North (-Z) out through the newly opened Jungle Palace doorway!
+            kt.phaseTimer += dt;
+            kt.pos.z -= dt * 6.5f;
+            kt.pos.y = std::max(ri.floorY, m_city->getGroundHeight(kt.pos.x, kt.pos.z));
+            kt.yaw = PI;
+            kt.strideAmp = 0.95f;
+            kt.walkPhase += dt * 3.0f;
+            if (kt.pos.z <= ri.doorPos.z - 10.0f || kt.phaseTimer >= 4.2f) {
+                kt.phase = 2;
+            }
+        } else {
+            // Phase 2: Heavy colossal Royal Tiger stalk & pounce battle across the Jungle Palace courtyard & island!
+            const float distP = distanceXZ(kt.pos, m_playerPos);
+            Vec2 goalXZ = (!m_debugFlyMode && distanceXZ(m_playerPos, ri.islandCenter) < ri.islandRadius + 40.0f)
+                ? Vec2{m_playerPos.x, m_playerPos.z}
+                : Vec2{ri.doorPos.x + std::sin(m_simTime * 0.25f) * 28.0f, ri.doorPos.z - 22.0f + std::cos(m_simTime * 0.25f) * 18.0f};
+            const Vec2 toG{goalXZ.x - kt.pos.x, goalXZ.y - kt.pos.z};
+            const float dG = toG.length();
+            if (dG > 6.5f) {
+                kt.yaw = approachAngle(kt.yaw, yawFromDirXZ(toG.x, toG.y), dt * 1.45f);
+                const float spd = 8.2f; // Heavy, regal giant monster stride!
+                Vec2 nextXZ{kt.pos.x + std::sin(kt.yaw) * spd * dt, kt.pos.z + std::cos(kt.yaw) * spd * dt};
+                if (!m_city->isWater(nextXZ.x, nextXZ.y)) {
+                    kt.pos.x = nextXZ.x;
+                    kt.pos.z = nextXZ.y;
+                    kt.pos.y = std::max(0.8f, m_city->getGroundHeight(kt.pos.x, kt.pos.z));
+                }
+                kt.strideAmp = lerpf(kt.strideAmp, 1.05f, clampf(dt * 4.5f, 0.0f, 1.0f));
+                kt.walkPhase += dt * 3.1f;
+                if (kt.walkPhase > TWO_PI * 100.0f) kt.walkPhase -= TWO_PI * 100.0f;
+            } else {
+                kt.strideAmp = lerpf(kt.strideAmp, 0.15f, clampf(dt * 5.0f, 0.0f, 1.0f));
+            }
+
+            // Royal Pink-Gold Sonic Roar Energy Wave at mid-range!
+            if (!m_debugFlyMode && distP > 10.0f && distP < 120.0f && kt.roarCooldown <= 0.0f) {
+                kt.roarCooldown = randRange(3.4f, 4.8f);
+                const Vec3 fwd = forwardFromYaw(kt.yaw);
+                const Vec3 mouthPos = kt.pos + fwd * (1.35f * kt.scale) + Vec3{0.0f, 1.08f * kt.scale, 0.0f};
+                const Vec3 aimDir = normalize((m_playerPos + Vec3{0.0f, 1.1f, 0.0f}) - mouthPos);
+                Projectile roarOrb{};
+                roarOrb.pos         = mouthPos;
+                roarOrb.prevPos     = mouthPos;
+                roarOrb.vel         = aimDir * 48.0f;
+                roarOrb.life        = 3.8f;
+                roarOrb.damage      = 16.0f;
+                roarOrb.blastRadius = 0.0f;
+                roarOrb.kind        = 8; // Royal sonic energy orb
+                roarOrb.fromPlayer  = false;
+                m_projectiles.push_back(roarOrb);
+                if (m_audio && distP < 240.0f) m_audio->playAnimalCall(10, mouthPos, 1.35f);
+                for (int k = 0; k < 10; ++k) {
+                    spawnParticle(mouthPos, aimDir * randRange(5.0f, 12.0f) + Vec3{randRange(-3,3), randRange(-2,3), randRange(-3,3)},
+                                  {11.0f, 3.2f, 8.2f, 1.0f}, randRange(0.45f, 1.10f), 0.42f, 1.0f);
+                }
+            }
+
+            // Colossal Royal Claw Swipe up close!
+            if (!m_debugFlyMode && distP < 8.5f && kt.meleeCooldown <= 0.0f) {
+                kt.meleeCooldown = 1.65f;
+                m_hud.health = std::max(0.0f, m_hud.health - 18.0f);
+                m_hud.damageFlashTimer = 0.36f;
+                g_aux.camShake = std::max(g_aux.camShake, 0.95f);
+                if (m_audio) m_audio->playImpact(1.1f, m_playerPos, true);
+            }
+        }
+    }
+
+    // Sync Giant Pink King Tiger Boss Bar HUD!
+    m_hud.tigerKingActive       = kt.active && !kt.defeated;
+    m_hud.tigerKingHealth       = kt.health;
+    m_hud.tigerKingMaxHealth    = kt.maxHealth;
+    m_hud.jungleTigersRemaining = aliveGuardians;
+    if (kt.phase == 1) {
+        m_hud.tigerKingStatusText = "GIANT PINK KING TIGER  -  EMERGING FROM THE JUNGLE PALACE!!";
+    } else if (kt.phase == 3) {
+        m_hud.tigerKingStatusText = "GIANT PINK KING TIGER  -  DEFEATED!";
+    } else {
+        m_hud.tigerKingStatusText = "GIANT PINK KING TIGER  -  RULER OF EMERALD MONSOON ISLE!";
+    }
+}
+
+// ============================================================================
+// Forest Radio Tower, Climbable Ladder, Satellite Dish -> 4-UFO Swarm Invasion
+// (Lasers + Animal Tractor Beams!), Gray Aliens & Unlockable Superpowerful Plasma Rifle!
+// ============================================================================
+void GameWorld::triggerUfoDemo(const std::string& mode) {
+    if (!m_city || !m_city->radioTower().valid) return;
+    const auto& rt = m_city->radioTower();
+    if (mode == "tower") {
+        m_playerPos = rt.deckPos + Vec3{0.0f, 0.0f, 2.2f};
+        m_playerPrevPos = m_playerPos;
+        m_playerYaw = PI; // Facing North (-Z) straight at the Satellite Dish on the observation deck!
+        m_playerPrevYaw = PI;
+    } else if (mode == "invasion") {
+        m_playerPos = rt.deckPos + Vec3{0.0f, 0.0f, 2.2f};
+        m_playerPrevPos = m_playerPos;
+        m_playerYaw = 0.2f;
+        m_playerPrevYaw = 0.2f;
+        triggerUfoSwarmInvasion(true);
+        // Aim validation camera from the radio tower deck straight out at the 4 hovering UFOs & tractor beams!
+        const Vec3 camP = rt.deckPos + Vec3{-10.0f, 6.5f, -24.0f};
+        const Vec3 focus = {rt.basePos.x + 12.0f, rt.basePos.y + 30.0f, rt.basePos.z + 36.0f};
+        const Vec3 toU = normalize(focus - camP);
+        setValidationCamera(camP, yawFromDirXZ(toU.x, toU.z), std::asin(clampf(toU.y, -0.8f, 0.8f)));
+    } else if (mode == "aliens") {
+        triggerUfoSwarmInvasion(true);
+        const Vec3 base = {-180.0f, m_city->getGroundHeight(-180.0f, -380.0f), -380.0f};
+        m_playerPos = base + Vec3{0.0f, 0.0f, 16.0f};
+        m_playerPrevPos = m_playerPos;
+        m_playerYaw = PI;
+        m_playerPrevYaw = PI;
+        for (auto& u : m_ufoInvasion.ufos) u.phase = 4;
+        m_ufoInvasion.ufosDestroyed = 4;
+        spawnGrayAliensFromWreck(base, 6);
+        m_hasPlasmaRifle = true;
+        m_weapon = WeaponType::PlasmaRifle;
+        m_magAmmo[6] = kWeapons[6].magSize;
+        m_reserveAmmo[6] = 900;
+    }
+}
+
+void GameWorld::triggerUfoSwarmInvasion(bool instantLowOrbit) {
+    if (!m_city || !m_city->radioTower().valid) return;
+    const auto& rt = m_city->radioTower();
+    m_ufoInvasion.active = true;
+    m_ufoInvasion.completed = false;
+    m_ufoInvasion.uplinkBeamTimer = 7.0f;
+    m_ufoInvasion.ufosDestroyed = 0;
+    m_ufoInvasion.ufos.clear();
+    m_ufoInvasion.aliens.clear();
+
+    const Vec2 targets[4] = {
+        {rt.basePos.x + 28.0f, rt.basePos.z + 45.0f}, // 0: Whispering Pines Forest right above tower!
+        {-72.0f, -72.0f},                             // 1: Emerald Central Park
+        { 225.0f, -180.0f},                           // 2: City Zoo (prime animal tractor-beam zone!)
+        { -20.0f,   40.0f}                            // 3: Downtown core
+    };
+    m_ufoInvasion.ufos.reserve(4);
+    for (int i = 0; i < 4; ++i) {
+        AlienUfo u{};
+        u.id = g_aux.nextEntityId++;
+        const float ang = (TWO_PI * float(i)) / 4.0f;
+        const Vec2 spawnXZ = instantLowOrbit
+            ? Vec2{rt.basePos.x + std::cos(ang) * 42.0f, rt.basePos.z + 32.0f + std::sin(ang) * 32.0f}
+            : Vec2{targets[i].x + std::cos(ang) * 45.0f, targets[i].y + std::sin(ang) * 45.0f};
+        const float gH = m_city->getGroundHeight(spawnXZ.x, spawnXZ.y);
+        u.pos = {spawnXZ.x, instantLowOrbit ? (gH + 26.0f + float(i) * 4.5f) : (155.0f + float(i) * 14.0f), spawnXZ.y};
+        u.prevPos = u.pos;
+        u.patrolCenter = instantLowOrbit ? Vec2{rt.basePos.x + 12.0f, rt.basePos.z + 35.0f} : targets[i];
+        u.orbitAng = ang;
+        u.health = u.maxHealth;
+        u.phase = instantLowOrbit ? 2 : 1;
+        u.laserCooldown = 1.6f + float(i) * 0.55f;
+        u.tractorCooldown = instantLowOrbit ? 0.1f : (2.5f + float(i) * 1.4f);
+        m_ufoInvasion.ufos.push_back(u);
+    }
+
+    g_aux.camShake = 1.45f;
+    m_hud.statusBanner = "DEEP-SPACE SIGNAL SENT!! A SWARM OF 4 UFOS IS DESCENDING — SHOOT THEM DOWN!";
+    m_bannerTimer = 7.5f;
+    if (m_audio) {
+        m_audio->playThunder(1.40f);
+        m_audio->playGunshot(7);
+    }
+}
+
+bool GameWorld::rayHitUfo(const Vec3& orig, const Vec3& dir, float maxDist, float& outT, int& outIdx) const {
+    float bestT = maxDist;
+    int bestI = -1;
+    for (int i = 0; i < static_cast<int>(m_ufoInvasion.ufos.size()); ++i) {
+        const auto& u = m_ufoInvasion.ufos[static_cast<size_t>(i)];
+        if (u.phase != 1 && u.phase != 2) continue;
+        float t = 0.0f;
+        if (raySphereHit(orig, dir, u.pos, 7.2f, bestT, t)) {
+            bestT = t;
+            bestI = i;
+        }
+    }
+    if (bestI >= 0) {
+        outT = bestT;
+        outIdx = bestI;
+        return true;
+    }
+    return false;
+}
+
+void GameWorld::spawnGrayAliensFromWreck(const Vec3& crashPos, int count) {
+    for (int k = 0; k < count; ++k) {
+        const float a = (TWO_PI * float(k)) / float(std::max(1, count)) + randRange(-0.3f, 0.3f);
+        const float r = randRange(3.5f, 7.5f);
+        Vec3 sp{crashPos.x + std::cos(a) * r, crashPos.y, crashPos.z + std::sin(a) * r};
+        if (m_city) {
+            sp.y = std::max(0.4f, m_city->getGroundHeight(sp.x, sp.z));
+        }
+        GrayAlienEntity al{};
+        al.id = g_aux.nextEntityId++;
+        al.pos = sp;
+        al.prevPos = sp;
+        al.yaw = randRange(0.0f, TWO_PI);
+        al.prevYaw = al.yaw;
+        al.health = 145.0f;
+        al.shotCooldown = randRange(0.8f, 2.0f);
+        al.alive = true;
+        m_ufoInvasion.aliens.push_back(al);
+        for (int p = 0; p < 10; ++p) {
+            spawnParticle(sp + Vec3{0.0f, 1.0f, 0.0f},
+                          {randRange(-4.0f, 4.0f), randRange(1.5f, 6.5f), randRange(-4.0f, 4.0f)},
+                          {0.18f, 1.00f, 0.44f, 0.98f}, randRange(0.24f, 0.65f), 0.70f, 1.0f);
+        }
+    }
+}
+
+void GameWorld::damageUfo(int idx, float dmg, const Vec3& hitPos, bool fromPlayer) {
+    if (idx < 0 || idx >= static_cast<int>(m_ufoInvasion.ufos.size())) return;
+    auto& u = m_ufoInvasion.ufos[static_cast<size_t>(idx)];
+    if (u.phase != 1 && u.phase != 2) return;
+    u.health = std::max(0.0f, u.health - dmg);
+    u.damageFlash = 1.0f;
+    if (fromPlayer) {
+        m_hud.hitMarkerTimer = 0.20f;
+        if (m_audio) m_audio->playImpact(0.90f, hitPos, true);
+    }
+    for (int k = 0; k < 8; ++k) {
+        spawnParticle(hitPos, {randRange(-9.0f, 9.0f), randRange(1.0f, 8.0f), randRange(-9.0f, 9.0f)},
+                      (k % 2 == 0) ? Vec4{0.18f, 1.00f, 0.48f, 1.0f} : Vec4{1.00f, 0.65f, 0.14f, 1.0f},
+                      randRange(0.45f, 1.20f), 0.55f, 1.0f);
+    }
+    if (u.health <= 0.0f) {
+        u.phase = 3; // Crashing downward in alien plasma fire!
+        u.tractorActive = false;
+        u.abductAnimalIdx = -1;
+        u.vel = {randRange(-8.0f, 8.0f), -6.0f, randRange(-8.0f, 8.0f)};
+        ++m_ufoInvasion.ufosDestroyed;
+        if (fromPlayer) {
+            m_playerCash += 3000;
+            m_hud.score  += 2500;
+        }
+        spawnExplosion(u.pos, 1.85f, false);
+        m_hud.statusBanner = "UFO SHOT DOWN (" + std::to_string(m_ufoInvasion.ufosDestroyed) + "/4)!! WATCH OUT — GRAY ALIENS ARE EMERGING FROM THE WRECK!!";
+        m_bannerTimer = 5.5f;
+    }
+}
+
+void GameWorld::damageGrayAlien(int idx, float dmg, const Vec3& hitPos, bool fromPlayer) {
+    if (idx < 0 || idx >= static_cast<int>(m_ufoInvasion.aliens.size())) return;
+    auto& al = m_ufoInvasion.aliens[static_cast<size_t>(idx)];
+    if (!al.alive) return;
+    al.health -= dmg;
+    al.damageFlash = 1.0f;
+    if (fromPlayer) m_hud.hitMarkerTimer = 0.16f;
+    for (int k = 0; k < 7; ++k) {
+        spawnParticle(hitPos, {randRange(-3.5f, 3.5f), randRange(1.5f, 5.5f), randRange(-3.5f, 3.5f)},
+                      {0.18f, 1.00f, 0.44f, 0.98f}, randRange(0.16f, 0.38f), 0.45f, 1.0f);
+    }
+    if (al.health <= 0.0f) {
+        al.alive = false;
+        if (fromPlayer) {
+            m_playerCash += 500;
+            m_hud.score  += 600;
+            if (m_audio) m_audio->playImpact(0.75f, hitPos, true);
+        }
+    }
+}
+
+void GameWorld::updateRadioTowerAndUfoInvasion(float dt, const InputState& input) {
+    g_aux.radioTowerPrompt.clear();
+    if (!m_city || !m_city->radioTower().valid) return;
+    const auto& rt = m_city->radioTower();
+
+    m_ufoInvasion.prevDishYaw = m_ufoInvasion.dishYaw;
+    m_ufoInvasion.dishYaw = wrapAngle(m_ufoInvasion.dishYaw + dt * (m_ufoInvasion.uplinkBeamTimer > 0.0f ? 2.4f : 0.38f));
+    if (m_ufoInvasion.uplinkBeamTimer > 0.0f) {
+        m_ufoInvasion.uplinkBeamTimer = std::max(0.0f, m_ufoInvasion.uplinkBeamTimer - dt);
+        const Vec3 dishTip = rt.dishPos + Vec3{0.0f, 4.25f, -0.15f};
+        m_laserBeams.push_back(LaserBeamFx{dishTip, dishTip + Vec3{0.0f, 360.0f, 0.0f}, 0.08f, 0.08f, 0.85f});
+    }
+
+    // 1. Climbable Radio Tower Steel Ladder Interaction!
+    if (m_activeVehicleIdx < 0 && m_activeAnimalIdx < 0 && !m_debugFlyMode) {
+        if (m_ufoInvasion.onLadder) {
+            m_playerPrevPos = m_playerPos;
+            m_playerPrevYaw = m_playerYaw;
+            float climbDir = 0.0f;
+            if (input.isDown('W')) climbDir += 1.0f;
+            if (input.isDown('S')) climbDir -= 1.0f;
+            const float climbSpd = input.isDown(VK_SHIFT) ? 12.5f : 7.5f;
+            m_playerPos.x = rt.ladderPos.x;
+            m_playerPos.z = rt.ladderPos.z + 0.38f;
+            m_playerPos.y += climbDir * climbSpd * dt;
+            m_playerYaw = PI;
+            m_playerVel = {0.0f, climbDir * climbSpd, 0.0f};
+            m_playerStrideAmp = std::abs(climbDir) * 0.9f;
+            m_playerWalkPhase += dt * std::abs(climbDir) * 7.5f;
+            g_aux.radioTowerPrompt = "CLIMBING RADIO TOWER  |  [W/S] CLIMB UP/DOWN  |  [SHIFT] FAST  |  [SPACE/E] RELEASE";
+
+            if (m_playerPos.y >= rt.deckY - 0.10f) {
+                // Step smoothly onto the top railed observation deck beside the Satellite Dish!
+                m_playerPos = {rt.deckPos.x, rt.deckY, rt.deckPos.z + 2.35f};
+                m_playerVel = {0.0f, 0.0f, 0.0f};
+                m_ufoInvasion.onLadder = false;
+            } else if (m_playerPos.y <= rt.basePos.y + 0.12f && climbDir < 0.0f) {
+                m_playerPos.y = rt.basePos.y;
+                m_playerPos.z = rt.ladderPos.z + 1.15f;
+                m_ufoInvasion.onLadder = false;
+            } else if (input.wasPressed(VK_SPACE) || input.wasPressed('E')) {
+                m_ufoInvasion.onLadder = false;
+            }
+        } else {
+            // Check ladder entry at base OR top deck edge
+            const float dBaseLad = distanceXZ(m_playerPos, rt.ladderPos);
+            const bool nearBottom = (dBaseLad < 3.6f && std::abs(m_playerPos.y - rt.basePos.y) < 3.5f);
+            const bool nearTop    = (dBaseLad < 2.8f && std::abs(m_playerPos.y - rt.deckY) < 2.5f);
+            const float dDish     = distance(m_playerPos, rt.dishPos);
+
+            if (dDish < 5.5f && std::abs(m_playerPos.y - rt.deckY) < 3.0f) {
+                if (!m_ufoInvasion.active && !m_ufoInvasion.completed) {
+                    g_aux.radioTowerPrompt = "PRESS [E] TO TRANSMIT DEEP-SPACE SIGNAL ON SATELLITE DISH";
+                    if (input.wasPressed('E')) {
+                        triggerUfoSwarmInvasion(false);
+                    }
+                } else if (m_ufoInvasion.active) {
+                    g_aux.radioTowerPrompt = "SATELLITE DISH ACTIVE  -  SHOOT DOWN THE 4 UFOS & DEFEAT THE GRAY ALIENS!";
+                } else {
+                    g_aux.radioTowerPrompt = "ALIEN INVASION DEFEATED! PRESS [E] TO SUMMON ANOTHER UFO SWARM";
+                    if (input.wasPressed('E')) {
+                        triggerUfoSwarmInvasion(false);
+                    }
+                }
+            } else if (nearBottom) {
+                g_aux.radioTowerPrompt = "PRESS [E] TO CLIMB RADIO TOWER LADDER TO SATELLITE DISH";
+                if (input.wasPressed('E')) {
+                    m_ufoInvasion.onLadder = true;
+                    m_playerPos = {rt.ladderPos.x, rt.basePos.y + 0.5f, rt.ladderPos.z + 0.38f};
+                }
+            } else if (nearTop) {
+                g_aux.radioTowerPrompt = "PRESS [E] TO CLIMB DOWN RADIO TOWER LADDER";
+                if (input.wasPressed('E')) {
+                    m_ufoInvasion.onLadder = true;
+                    m_playerPos = {rt.ladderPos.x, rt.deckY - 0.8f, rt.ladderPos.z + 0.38f};
+                }
+            }
+        }
+    } else {
+        m_ufoInvasion.onLadder = false;
+    }
+
+    // 2. Update Swarm of 4 Alien UFOs (Lasers + Animal Tractor Beams + Crashing -> Gray Aliens!)
+    int ufosAlive = 0;
+    for (int ui = 0; ui < static_cast<int>(m_ufoInvasion.ufos.size()); ++ui) {
+        auto& u = m_ufoInvasion.ufos[static_cast<size_t>(ui)];
+        if (u.phase == 4) continue;
+        ++ufosAlive;
+        u.prevPos = u.pos;
+        u.prevSpinYaw = u.spinYaw;
+        u.spinYaw = wrapAngle(u.spinYaw + dt * (u.phase == 3 ? 6.5f : 1.85f));
+        if (u.damageFlash > 0.0f) u.damageFlash = std::max(0.0f, u.damageFlash - dt * 3.5f);
+
+        if (u.phase == 3) {
+            // Crashing down in smoking green alien fire!
+            u.vel.y -= 18.0f * dt;
+            u.pos += u.vel * dt;
+            u.tiltPitch += dt * 1.4f;
+            u.tiltRoll  += dt * 1.9f;
+            if (rand01() < dt * 28.0f) {
+                spawnParticle(u.pos + Vec3{randRange(-3.0f, 3.0f), randRange(-1.0f, 2.0f), randRange(-3.0f, 3.0f)},
+                              {randRange(-4.0f, 4.0f), randRange(2.0f, 8.0f), randRange(-4.0f, 4.0f)},
+                              (rand01() < 0.5f) ? Vec4{0.18f, 1.00f, 0.44f, 0.96f} : Vec4{0.22f, 0.22f, 0.24f, 0.85f},
+                              randRange(1.2f, 3.2f), 0.95f, 1.0f);
+            }
+            const float gH = std::max(0.5f, m_city->getGroundHeight(u.pos.x, u.pos.z));
+            if (u.pos.y <= gH + 1.2f) {
+                u.pos.y = gH + 0.5f;
+                u.phase = 4;
+                --ufosAlive;
+                spawnExplosion(u.pos, 2.35f, false);
+                g_aux.camShake = std::max(g_aux.camShake, 1.25f);
+                if (!u.aliensSpawned) {
+                    u.aliensSpawned = true;
+                    spawnGrayAliensFromWreck(u.pos, 3);
+                }
+            }
+            continue;
+        }
+
+        const float groundH = std::max(CityWorld::GROUND_LEVEL, m_city->getGroundHeight(u.pos.x, u.pos.z));
+        if (u.phase == 1) {
+            // Descending from high orbit!
+            const float targetY = groundH + 30.0f + float(ui) * 4.0f;
+            u.pos.y = std::max(targetY, u.pos.y - 32.0f * dt);
+            if (u.pos.y <= targetY + 0.5f) u.phase = 2;
+        } else {
+            // Phase 2: Hunt animals with glowing Tractor Beams & fire alien lasers!
+            u.tractorCooldown -= dt;
+            if (!u.tractorActive && u.tractorCooldown <= 0.0f && !m_animals.empty()) {
+                // Find nearest unmounted live animal within 220m!
+                int bestAnim = -1;
+                float bestD = 220.0f;
+                for (int ai = 0; ai < static_cast<int>(m_animals.size()); ++ai) {
+                    if (ai == m_activeAnimalIdx) continue;
+                    bool alreadyClaimed = false;
+                    for (const auto& ou : m_ufoInvasion.ufos) {
+                        if (ou.tractorActive && ou.abductAnimalIdx == ai) { alreadyClaimed = true; break; }
+                    }
+                    if (alreadyClaimed) continue;
+                    const float d = distanceXZ(u.pos, m_animals[static_cast<size_t>(ai)].pos);
+                    if (d < bestD) { bestD = d; bestAnim = ai; }
+                }
+                if (bestAnim >= 0) {
+                    u.abductAnimalIdx = bestAnim;
+                    u.tractorActive = true;
+                    u.tractorTimer = 0.0f;
+                } else {
+                    u.tractorCooldown = 3.0f;
+                }
+            }
+
+            Vec3 goalPos{};
+            if (u.tractorActive && u.abductAnimalIdx >= 0 && u.abductAnimalIdx < static_cast<int>(m_animals.size()) &&
+                u.abductAnimalIdx != m_activeAnimalIdx) {
+                auto& an = m_animals[static_cast<size_t>(u.abductAnimalIdx)];
+                const float anGround = std::max(CityWorld::GROUND_LEVEL, m_city->getGroundHeight(an.pos.x, an.pos.z));
+                goalPos = {an.pos.x, anGround + 22.0f, an.pos.z};
+                const float horizD = distanceXZ(u.pos, an.pos);
+                if (horizD < 8.5f) {
+                    // Actively tractor-beaming the animal straight up into the saucer!!
+                    u.tractorTimer += dt;
+                    an.prevPos = an.pos;
+                    an.pos.x = lerpf(an.pos.x, u.pos.x, clampf(dt * 2.5f, 0.0f, 1.0f));
+                    an.pos.z = lerpf(an.pos.z, u.pos.z, clampf(dt * 2.5f, 0.0f, 1.0f));
+                    an.pos.y = std::min(u.pos.y - 2.4f, an.pos.y + dt * 3.8f);
+                    an.yaw   = wrapAngle(an.yaw + dt * 2.2f);
+                    an.strideAmp = 1.55f;
+                    an.walkPhase += dt * 11.0f;
+                    if (rand01() < dt * 18.0f) {
+                        const float ra = randRange(0.0f, TWO_PI);
+                        const float rr = randRange(0.8f, 3.2f);
+                        spawnParticle(an.pos + Vec3{std::cos(ra) * rr, randRange(-0.5f, 2.0f), std::sin(ra) * rr},
+                                      {-std::sin(ra) * 2.0f, randRange(4.0f, 10.0f), std::cos(ra) * 2.0f},
+                                      {0.18f, 1.00f, 0.54f, 0.94f}, randRange(0.28f, 0.65f), 0.75f, 1.0f);
+                    }
+                    if (u.tractorTimer >= 5.5f || an.pos.y >= u.pos.y - 3.2f) {
+                        // Animal abducted in flash of green alien light -> respawn on ground elsewhere!
+                        for (int k = 0; k < 14; ++k) {
+                            spawnParticle(an.pos, {randRange(-5.0f, 5.0f), randRange(-2.0f, 6.0f), randRange(-5.0f, 5.0f)},
+                                          {0.20f, 1.00f, 0.62f, 1.0f}, randRange(0.45f, 1.15f), 0.65f, 1.0f);
+                        }
+                        an.pos = an.homePos;
+                        an.prevPos = an.homePos;
+                        u.tractorActive = false;
+                        u.abductAnimalIdx = -1;
+                        u.tractorCooldown = randRange(4.0f, 7.5f);
+                    }
+                }
+            } else {
+                u.tractorActive = false;
+                u.abductAnimalIdx = -1;
+                u.orbitAng = wrapAngle(u.orbitAng + dt * 0.28f);
+                // Slowly gravitate patrol orbits toward the player so the UFO invasion stays dramatic!
+                u.patrolCenter.x = lerpf(u.patrolCenter.x, m_playerPos.x, clampf(dt * 0.08f, 0.0f, 1.0f));
+                u.patrolCenter.y = lerpf(u.patrolCenter.y, m_playerPos.z, clampf(dt * 0.08f, 0.0f, 1.0f));
+                const float r = 46.0f + float(ui) * 14.0f;
+                const float gx = u.patrolCenter.x + std::cos(u.orbitAng) * r;
+                const float gz = u.patrolCenter.y + std::sin(u.orbitAng) * r;
+                const float gy = std::max(CityWorld::GROUND_LEVEL, m_city->getGroundHeight(gx, gz)) + 28.0f + float(ui) * 4.0f;
+                goalPos = {gx, gy, gz};
+            }
+
+            const Vec3 toG = goalPos - u.pos;
+            const float dG = toG.length();
+            if (dG > 0.5f) {
+                const float spd = std::min(19.0f, dG * 1.4f);
+                u.pos += (toG / dG) * spd * dt;
+            }
+            u.tiltPitch = 0.08f * std::sin(m_simTime * 1.7f + float(ui));
+            u.tiltRoll  = 0.10f * std::cos(m_simTime * 1.4f + float(ui));
+
+            // Fire rapid glowing emerald-green alien laser beams down at the player & city!
+            u.laserCooldown -= dt;
+            if (u.laserCooldown <= 0.0f) {
+                u.laserCooldown = randRange(2.4f, 4.0f);
+                const Vec3 gunPos = u.pos + Vec3{0.0f, -1.35f, 0.0f};
+                const float dP = distanceXZ(u.pos, m_playerPos);
+                Vec3 tgt = (!m_debugFlyMode && dP < 185.0f)
+                    ? (m_playerPos + Vec3{randRange(-4.5f, 4.5f), 0.6f, randRange(-4.5f, 4.5f)})
+                    : Vec3{u.pos.x + randRange(-38.0f, 38.0f), groundH, u.pos.z + randRange(-38.0f, 38.0f)};
+                m_laserBeams.push_back(LaserBeamFx{gunPos, tgt, 0.24f, 0.24f, 0.22f});
+                spawnExplosion(tgt, 0.72f, false);
+                if (!m_debugFlyMode && distance(tgt, m_playerPos) < 4.8f) {
+                    m_hud.health = std::max(0.0f, m_hud.health - 12.0f);
+                    m_hud.damageFlashTimer = 0.26f;
+                }
+                if (m_audio && dP < 240.0f) m_audio->playGunshot(7);
+            }
+        }
+    }
+
+    // 3. Update Gray Aliens attacking the player!
+    int aliensAlive = 0;
+    for (auto& al : m_ufoInvasion.aliens) {
+        if (!al.alive) continue;
+        ++aliensAlive;
+        al.prevPos = al.pos;
+        al.prevYaw = al.yaw;
+        al.prevWalkPhase = al.walkPhase;
+        al.prevStrideAmp = al.strideAmp;
+        if (al.damageFlash > 0.0f) al.damageFlash = std::max(0.0f, al.damageFlash - dt * 4.0f);
+        if (al.shotCooldown > 0.0f) al.shotCooldown -= dt;
+        if (al.meleeCooldown > 0.0f) al.meleeCooldown -= dt;
+
+        const float dP = distanceXZ(al.pos, m_playerPos);
+        const Vec2 toP{m_playerPos.x - al.pos.x, m_playerPos.z - al.pos.z};
+        if (dP > 0.8f) al.yaw = approachAngle(al.yaw, yawFromDirXZ(toP.x, toP.y), dt * 6.5f);
+        if (dP > 8.0f) {
+            const float spd = (dP > 55.0f) ? 8.5f : 5.4f;
+            Vec2 nextXZ{al.pos.x + std::sin(al.yaw) * spd * dt, al.pos.z + std::cos(al.yaw) * spd * dt};
+            if (dP < 48.0f) {
+                m_city->resolveCircleCollision(nextXZ, 0.45f, al.pos.y, 1.9f);
+            }
+            al.pos.x = nextXZ.x;
+            al.pos.z = nextXZ.y;
+            const bool inW = m_city->isWater(nextXZ.x, nextXZ.y);
+            al.pos.y = inW ? (sampleOceanWaveHeight(nextXZ.x, nextXZ.y, m_simTime) + 0.55f)
+                           : std::max(0.3f, m_city->getGroundHeight(nextXZ.x, nextXZ.y));
+            al.strideAmp = lerpf(al.strideAmp, 1.05f, clampf(dt * 8.0f, 0.0f, 1.0f));
+            al.walkPhase += dt * 7.8f;
+            if (al.walkPhase > TWO_PI * 100.0f) al.walkPhase -= TWO_PI * 100.0f;
+        } else {
+            al.strideAmp = lerpf(al.strideAmp, 0.15f, clampf(dt * 8.0f, 0.0f, 1.0f));
+        }
+
+        // Gray Alien fires emerald ray-blaster laser bolts at the player!
+        if (!m_debugFlyMode && dP < 75.0f && al.shotCooldown <= 0.0f) {
+            al.shotCooldown = randRange(1.5f, 2.6f);
+            const Vec3 gun = al.pos + Vec3{0.0f, 1.25f, 0.0f} + forwardFromYaw(al.yaw) * 0.65f;
+            const Vec3 aim = normalize((m_playerPos + Vec3{randRange(-0.8f, 0.8f), 1.1f, randRange(-0.8f, 0.8f)}) - gun);
+            Projectile bolt{};
+            bolt.pos = gun;
+            bolt.prevPos = gun;
+            bolt.vel = aim * 58.0f;
+            bolt.life = 2.2f;
+            bolt.damage = 9.0f;
+            bolt.kind = 8;
+            bolt.fromPlayer = false;
+            m_projectiles.push_back(bolt);
+            if (m_audio && dP < 120.0f) m_audio->playGunshot(7);
+        }
+    }
+
+    // 4. Victory Check: All 4 UFOs Shot Down & All Gray Aliens Defeated -> Unlock Superpowerful PLASMA RIFLE [7]!
+    if (m_ufoInvasion.active && ufosAlive == 0 && aliensAlive == 0 && !m_ufoInvasion.completed) {
+        m_ufoInvasion.active = false;
+        m_ufoInvasion.completed = true;
+        m_hasPlasmaRifle = true;
+        m_weapon = WeaponType::PlasmaRifle;
+        m_magAmmo[6] = kWeapons[6].magSize;
+        m_reserveAmmo[6] = 900;
+        m_playerCash += 30000;
+        m_hud.score  += 25000;
+        g_aux.camShake = 1.25f;
+        m_hud.statusBanner = "ALIEN INVASION DEFEATED!!  PLASMA RIFLE UNLOCKED [7] — SUPERPOWERFUL LASER BEAMS!  +$30,000!";
+        m_bannerTimer = 8.5f;
+        if (m_audio) m_audio->playCasinoWin(m_playerPos);
+    }
+
+    // Sync Alien Invasion HUD
+    m_hud.hasPlasmaRifle    = m_hasPlasmaRifle;
+    m_hud.ufoInvasionActive = m_ufoInvasion.active && (ufosAlive > 0 || aliensAlive > 0);
+    m_hud.ufosRemaining     = ufosAlive;
+    m_hud.aliensRemaining   = aliensAlive;
+    if (ufosAlive > 0) {
+        m_hud.ufoStatusText = "ALIEN UFO INVASION!  SHOOT DOWN THE 4 UFOS (LASERS & ANIMAL TRACTOR BEAMS)!";
+    } else if (aliensAlive > 0) {
+        m_hud.ufoStatusText = "ALL UFOS DOWN!  DEFEAT THE GRAY ALIENS TO UNLOCK THE PLASMA RIFLE!";
+    }
+}
+
+// ============================================================================
 // GameWorld::appendCharacterInstances (Modular 4-part GPU-Skinned Humanoid + Ragdoll!)
 // ============================================================================
 void GameWorld::appendCharacterInstances(
@@ -17624,15 +19400,17 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
     }
 
     // ---- 1. Player Modular GPU-Skinned Character & Equipped Weapon ----
-    if (m_activeVehicleIdx < 0 && !m_debugFlyMode) {
+    const bool ridingFriendlyKaiju = (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size()) &&
+                                      m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isKaiju);
+    if ((m_activeVehicleIdx < 0 || ridingFriendlyKaiju) && !m_debugFlyMode) {
         const bool ridingAttraction = (m_activeRideType >= 0);
-        const bool ridingAnimal = (m_activeAnimalIdx >= 0);
+        const bool ridingAnimal = (m_activeAnimalIdx >= 0) || ridingFriendlyKaiju;
         const bool seatedPose = ridingAttraction || ridingAnimal;
-        const float playerAimPitch = (!ridingAttraction && (m_hud.aiming || m_muzzleFlashTimer > 0.0f))
+        const float playerAimPitch = (!ridingAttraction && !ridingFriendlyKaiju && (m_hud.aiming || m_muzzleFlashTimer > 0.0f))
             ? clampf(m_camera.pitch, -0.75f, 0.75f)
             : (ridingAttraction ? 0.15f : 0.0f);
         if (!m_camera.firstPerson) {
-            const bool useDefaultRifle = (!ridingAttraction && !g_aux.playerSwimming && m_weapon == WeaponType::AssaultRifle);
+            const bool useDefaultRifle = (!ridingAttraction && !ridingFriendlyKaiju && !g_aux.playerSwimming && m_weapon == WeaponType::AssaultRifle);
             const Vec3 renderPos = seatedPose ? (m_playerPos + Vec3{0.0f, -0.42f, 0.0f}) : m_playerPos;
             const Vec3 renderPrevPos = seatedPose ? (m_playerPrevPos + Vec3{0.0f, -0.42f, 0.0f}) : m_playerPrevPos;
             const float rideAmp = (m_activeRideType == 2 || (m_activeRideType == 3 && m_dropTowerPhase == 3)) ? 0.48f : 0.16f;
@@ -17656,23 +19434,25 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         }
         m_playerPrevAimPitch = playerAimPitch;
 
-        // First-person weapon OR Pistol/Shotgun/RocketLauncher/LaserGun in 3rd-person (stowed while riding fairground attractions!)
-        if (!ridingAttraction && !g_aux.playerSwimming && (m_camera.firstPerson || m_weapon != WeaponType::AssaultRifle)) {
+        // First-person weapon OR Pistol/Shotgun/RocketLauncher/LaserGun in 3rd-person (stowed while riding fairground attractions or Friendly Kaiju!)
+        if (!ridingAttraction && !ridingFriendlyKaiju && !g_aux.playerSwimming && (m_camera.firstPerson || m_weapon != WeaponType::AssaultRifle)) {
             Vec3 wScale{1.0f, 1.0f, 1.0f};
             if (m_weapon == WeaponType::Pistol) wScale = {0.72f, 0.72f, 0.52f};
             else if (m_weapon == WeaponType::Shotgun) wScale = {1.12f, 1.05f, 1.18f};
             else if (m_weapon == WeaponType::RocketLauncher) wScale = {1.08f, 1.08f, 1.08f};
             else if (m_weapon == WeaponType::LaserGun) wScale = {1.02f, 1.02f, 1.02f};
             else if (m_weapon == WeaponType::Flamethrower) wScale = {1.06f, 1.06f, 1.06f};
+            else if (m_weapon == WeaponType::PlasmaRifle) wScale = {1.12f, 1.12f, 1.12f};
 
             Vec3 wPos{};
             Vec3 wPrevPos{};
             float wYaw = m_playerYaw;
             float wPrevYaw = m_playerPrevYaw;
             float wPitch = 0.0f;
-            const bool isRpg   = (m_weapon == WeaponType::RocketLauncher);
-            const bool isLaser = (m_weapon == WeaponType::LaserGun);
-            const bool isFlame = (m_weapon == WeaponType::Flamethrower);
+            const bool isRpg    = (m_weapon == WeaponType::RocketLauncher);
+            const bool isLaser  = (m_weapon == WeaponType::LaserGun);
+            const bool isFlame  = (m_weapon == WeaponType::Flamethrower);
+            const bool isPlasma = (m_weapon == WeaponType::PlasmaRifle);
             if (m_camera.firstPerson) {
                 wPos = m_camera.position + m_camera.forward * (isRpg ? 0.38f : 0.48f) + m_camera.right * (isRpg ? 0.26f : 0.18f) - m_camera.up * (isRpg ? 0.14f : 0.18f);
                 wPrevPos = wPos;
@@ -17688,22 +19468,26 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                 float fOff = isRpg ? 0.18f : 0.36f;
                 wPos = m_playerPos + Vec3{0.0f, hOff, 0.0f} + right * (isRpg ? 0.30f : 0.26f) + fwd * fOff;
                 wPrevPos = m_playerPrevPos + Vec3{0.0f, hOff, 0.0f} + prevRight * (isRpg ? 0.30f : 0.26f) + prevFwd * fOff;
-                wPitch = (m_hud.aiming || isRpg || isLaser || isFlame) ? -m_camera.pitch * 0.72f : 0.0f;
+                wPitch = (m_hud.aiming || isRpg || isLaser || isFlame || isPlasma) ? -m_camera.pitch * 0.72f : 0.0f;
             }
             RenderInstance wInst{};
             wInst.mesh = isRpg ? MeshID::WeaponRocketLauncher
+                       : (isPlasma ? MeshID::WeaponPlasmaRifle
                        : (isLaser ? MeshID::WeaponLaserGun
-                                  : (isFlame ? MeshID::WeaponFlamethrower : MeshID::WeaponRifle));
+                                  : (isFlame ? MeshID::WeaponFlamethrower : MeshID::WeaponRifle)));
             wInst.model = Mat4::trs(wPos, wYaw, wPitch, 0.0f, wScale);
             wInst.prevModel = Mat4::trs(wPrevPos, wPrevYaw, wPitch, 0.0f, wScale);
-            wInst.albedoTint = isFlame ? Vec4{0.98f, 0.96f, 0.92f, -1.0f}
-                                       : (isLaser ? Vec4{0.96f, 0.99f, 1.00f, -1.0f}
-                                                  : (isRpg ? Vec4{0.92f, 0.94f, 0.90f, -1.0f} : Vec4{0.18f, 0.19f, 0.21f, -1.0f}));
-            wInst.pbrParams = isFlame
+            wInst.albedoTint = isPlasma ? Vec4{0.96f, 0.98f, 1.00f, -1.0f}
+                                        : (isFlame ? Vec4{0.98f, 0.96f, 0.92f, -1.0f}
+                                        : (isLaser ? Vec4{0.96f, 0.99f, 1.00f, -1.0f}
+                                                   : (isRpg ? Vec4{0.92f, 0.94f, 0.90f, -1.0f} : Vec4{0.18f, 0.19f, 0.21f, -1.0f})));
+            wInst.pbrParams = isPlasma
+                ? Vec4{0.18f, 0.75f, 3.20f, static_cast<float>(MaterialType::ChromeMetal)}
+                : (isFlame
                 ? Vec4{0.34f, 0.52f, 0.65f, static_cast<float>(MaterialType::WoodMetal)}
                 : (isLaser ? Vec4{0.24f, 0.62f, 1.45f, static_cast<float>(MaterialType::WoodMetal)}
                            : (isRpg ? Vec4{0.54f, 0.45f, 0.0f, static_cast<float>(MaterialType::WoodMetal)}
-                                    : Vec4{0.32f, 0.85f, 0.0f, static_cast<float>(MaterialType::ChromeMetal)}));
+                                    : Vec4{0.32f, 0.85f, 0.0f, static_cast<float>(MaterialType::ChromeMetal)})));
             wInst.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
             wInst.prevAnimParams = wInst.animParams;
             wInst.castShadow = !m_camera.firstPerson;
@@ -18052,13 +19836,25 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         }
 
         const float distToCam = distanceXZ(v.pos, m_camera.position);
-        if (distToCam < 480.0f) {
+        const float maxVisDist = (v.isKaiju || v.isMagmaDragon) ? 750.0f : 480.0f;
+        if (distToCam < maxVisDist) {
             const GlbVehicleOverrideInfo& glbInfo = GlbLoader::getVehicleOverride(v.bodyMesh);
+            const float vs = v.visualScale;
             RenderInstance body{};
             body.mesh = v.bodyMesh;
-            body.model = Mat4::trs(v.pos, v.yaw, v.pitch, v.roll, {1.0f, 1.0f, 1.0f});
-            body.prevModel = Mat4::trs(v.prevPos, v.prevYaw, v.pitch, v.roll, {1.0f, 1.0f, 1.0f});
-            if (v.wrecked) {
+            body.model = Mat4::trs(v.pos, v.yaw, v.pitch, v.roll, {vs, vs, vs});
+            body.prevModel = Mat4::trs(v.prevPos, v.prevYaw, v.pitch, v.roll, {vs, vs, vs});
+            if (v.isKaiju) {
+                // Friendly Hatched Half-Size Kaiju Titan: rich Ocean Kaiju scales with radiant cyan dorsal spines!
+                body.albedoTint = {0.96f, 1.04f, 1.06f, -1.0f};
+                const float dorsalGlow = 0.42f + 0.65f * clampf(v.dragonModeBlend, 0.0f, 1.4f) + 0.85f * clampf(v.fireBreathTimer, 0.0f, 1.4f);
+                body.pbrParams = {
+                    0.40f, 0.14f, dorsalGlow,
+                    (glbInfo.loaded && glbInfo.albedoTextureLayer >= 0)
+                        ? static_cast<float>(16 + glbInfo.albedoTextureLayer)
+                        : static_cast<float>(MaterialType::FabricSkin)
+                };
+            } else if (v.wrecked) {
                 body.albedoTint = {0.12f, 0.11f, 0.11f, 0.92f};
                 body.pbrParams = {
                     0.92f, 0.15f, 0.0f,
@@ -18068,23 +19864,28 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                 };
             } else if (glbInfo.loaded && glbInfo.albedoTextureLayer >= 0) {
                 // Imported textured .glb vehicle: preserve full embedded PBR textures,
-                // and apply per-vehicle fleet paint tinting only on tintable neutral-white paint templates (not full-color AI-painted integrated models!).
+                // and apply per-vehicle fleet paint tinting only on tintable neutral-white paint templates (or Magma Dragon obsidian-lava remap!).
                 const bool useFleetTint = (!v.isPolice && !v.isAmbulance &&
                                            !glbInfo.hasIntegratedWheels &&
                                            v.bodyMesh != MeshID::SemiBoxTruckBody &&
                                            v.bodyMesh != MeshID::PatrolBoatHull);
-                body.albedoTint = useFleetTint
-                    ? Vec4{v.bodyColor.x, v.bodyColor.y, v.bodyColor.z, 1.0f}
-                    : Vec4{1.0f, 1.0f, 1.0f, 0.0f};
-                body.pbrParams = {
-                    v.isBoat ? 0.24f : 0.16f,
-                    v.isBoat ? 0.20f : 0.45f,
-                    (v.playerControlled && g_aux.playerBraking) ? 0.35f : 0.0f,
-                    static_cast<float>(16 + glbInfo.albedoTextureLayer)
-                };
+                if (v.isMagmaDragon) {
+                    body.albedoTint = {1.00f, 0.38f, 0.08f, 1.0f}; // Triggers obsidian + molten magma vein shader mode!
+                    body.pbrParams = {0.36f, 0.18f, (v.fireBreathTimer > 0.0f) ? 1.45f : 0.65f, static_cast<float>(16 + glbInfo.albedoTextureLayer)};
+                } else {
+                    body.albedoTint = useFleetTint
+                        ? Vec4{v.bodyColor.x, v.bodyColor.y, v.bodyColor.z, 1.0f}
+                        : Vec4{1.0f, 1.0f, 1.0f, 0.0f};
+                    body.pbrParams = {
+                        v.isBoat ? 0.24f : 0.16f,
+                        v.isBoat ? 0.20f : 0.45f,
+                        (v.playerControlled && g_aux.playerBraking) ? 0.35f : 0.0f,
+                        static_cast<float>(16 + glbInfo.albedoTextureLayer)
+                    };
+                }
             } else if (v.isDragon) {
-                body.albedoTint = {1.0f, 1.0f, 1.0f, -1.0f};
-                body.pbrParams = {0.42f, 0.22f, (v.fireBreathTimer > 0.0f) ? 0.55f : 0.14f, static_cast<float>(MaterialType::FabricSkin)};
+                body.albedoTint = v.isMagmaDragon ? Vec4{0.92f, 0.26f, 0.06f, -1.0f} : Vec4{1.0f, 1.0f, 1.0f, -1.0f};
+                body.pbrParams = {0.42f, 0.22f, v.isMagmaDragon ? 1.25f : ((v.fireBreathTimer > 0.0f) ? 0.55f : 0.14f), static_cast<float>(MaterialType::FabricSkin)};
             } else {
                 const bool matteFinish = (v.bodyMesh == MeshID::SemiBoxTruckBody || v.isTank || v.isJet || v.isHeli);
                 body.albedoTint = {v.bodyColor.x, v.bodyColor.y, v.bodyColor.z, -1.0f};
@@ -18095,8 +19896,11 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                     (v.isTank || v.isJet || v.isHeli) ? static_cast<float>(MaterialType::WoodMetal) : static_cast<float>(MaterialType::CarPaint)
                 };
             }
-            if (v.isDragon) {
-                // Mode 7 = Winged Fire Dragon (Land/Sea/Air flaps), Mode 8 = East Asian Serpentine Sea Lung (undulating sky/sea serpent!)
+            if (v.isKaiju) {
+                body.animParams     = {v.wingFlapPhase,     v.dragonAnimAmp,     v.dragonModeBlend,     9.0f};
+                body.prevAnimParams = {v.prevWingFlapPhase, v.prevDragonAnimAmp, v.prevDragonModeBlend, 9.0f};
+            } else if (v.isDragon) {
+                // Mode 7 = Winged Fire/Magma Dragon (Land/Sea/Air flaps), Mode 8 = East Asian Serpentine Sea Lung!
                 const float skinMode = v.isWaterDragon ? 8.0f : 7.0f;
                 body.animParams     = {v.wingFlapPhase, v.dragonAnimAmp, v.dragonModeBlend, skinMode};
                 body.prevAnimParams = {v.prevWingFlapPhase, v.prevDragonAnimAmp, v.prevDragonModeBlend, skinMode};
@@ -18104,7 +19908,7 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                 body.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
                 body.prevAnimParams = body.animParams;
             }
-            body.castShadow = (distToCam < 260.0f);
+            body.castShadow = (distToCam < (v.isKaiju ? 420.0f : 260.0f));
             m_dynamicInstances.push_back(body);
 
             // Render independent mouse-aimed Tank Turret + 120mm Cannon atop TankHull!
@@ -18133,14 +19937,16 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                     mem.mesh = memMesh;
                     mem.model = body.model;
                     mem.prevModel = body.prevModel;
-                    // Tint subtly encodes Fire Dragon (warm amber) vs Water Dragon (aquamarine-cyan) for dragon_wing.frag SSS!
-                    mem.albedoTint = v.isWaterDragon
-                        ? Vec4{0.86f, 0.98f, 1.08f, 0.0f}
-                        : Vec4{1.06f, 0.92f, 0.80f, 0.0f};
+                    // Tint subtly encodes Fire Dragon (warm amber), Water Dragon (cyan), OR Magma Dragon (molten lava glow w=1.0)!
+                    mem.albedoTint = v.isMagmaDragon
+                        ? Vec4{1.28f, 0.44f, 0.10f, 1.0f}
+                        : (v.isWaterDragon
+                            ? Vec4{0.86f, 0.98f, 1.08f, 0.0f}
+                            : Vec4{1.06f, 0.92f, 0.80f, 0.0f});
                     mem.pbrParams = {
                         v.isWaterDragon ? 0.38f : 0.48f,
                         0.04f,
-                        (v.fireBreathTimer > 0.0f) ? 0.45f : 0.0f,
+                        v.isMagmaDragon ? ((v.fireBreathTimer > 0.0f) ? 1.45f : 0.78f) : ((v.fireBreathTimer > 0.0f) ? 0.45f : 0.0f),
                         static_cast<float>(16 + memGlb.albedoTextureLayer)
                     };
                     mem.animParams = body.animParams;
@@ -18276,10 +20082,12 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         }
 
         if (!v.wrecked && !v.playerControlled) {
-            float maxBlipD = (v.isTank || v.isJet || v.isHeli || v.isAmbulance || v.isDragon) ? 1400.0f : 260.0f;
+            float maxBlipD = (v.isTank || v.isJet || v.isHeli || v.isAmbulance || v.isDragon || v.isKaiju) ? 2600.0f : 260.0f;
             if (distanceXZ(v.pos, m_playerPos) < maxBlipD) {
                 uint32_t kind = 0;
-                if (v.isDragon)        kind = 29u;
+                if (v.isKaiju)          kind = 57u;
+                else if (v.isMagmaDragon) kind = 58u;
+                else if (v.isDragon)    kind = 29u;
                 else if (v.isAmbulance) kind = 20u;
                 else if (v.isHeli)     kind = v.isPolice ? 16u : 10u;
                 else if (v.isJet)      kind = 9u;
@@ -18349,16 +20157,21 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         m_dynamicInstances.push_back(bi);
     }
 
-    // ---- 3b3. Pirate Sea Cave Ancient Kaiju Egg & Colossal 48m Ocean Kaiju Titan! ----
-    if (m_kaiju.eggActive) {
+    // ---- 3b3. Pirate Sea Cave Ancient Kaiju Egg, Post-Defeat Hatching Egg & Colossal 48m Ocean Kaiju Titan! ----
+    if (m_kaiju.eggActive || (m_kaiju.hatchPending && !m_kaiju.friendlyHatched)) {
+        const bool hatching = (m_kaiju.hatchPending && !m_kaiju.friendlyHatched);
         const float ePulse = 0.55f + 0.45f * std::sin(m_kaiju.eggPulsePhase);
+        const Vec3 ePos = hatching
+            ? (m_kaiju.hatchPos + Vec3{std::sin(m_kaiju.hatchTimer * 38.0f) * 0.22f, 0.25f, std::cos(m_kaiju.hatchTimer * 34.0f) * 0.22f})
+            : m_kaiju.eggPos;
+        const float eScale = hatching ? (1.15f + 0.45f * clampf(m_kaiju.hatchTimer / 1.85f, 0.0f, 1.0f)) : 1.0f;
         RenderInstance ei{};
         ei.mesh = MeshID::KaijuEgg;
-        ei.model = Mat4::trs(m_kaiju.eggPos, m_kaiju.eggYaw, 0.0f, 0.0f, {1.0f, 1.0f, 1.0f});
+        ei.model = Mat4::trs(ePos, m_kaiju.eggYaw, hatching ? std::sin(m_kaiju.hatchTimer * 28.0f) * 0.24f : 0.0f, 0.0f, {eScale, eScale, eScale});
         ei.prevModel = ei.model;
         ei.albedoTint = {1.0f, 1.0f, 1.0f, -1.0f};
         const int32_t eggLayer = GlbLoader::getVehicleOverride(MeshID::KaijuEgg).albedoTextureLayer;
-        ei.pbrParams = {0.26f, 0.16f, 0.55f + 0.45f * ePulse,
+        ei.pbrParams = {0.26f, 0.16f, hatching ? (2.2f + 2.0f * ePulse) : (0.55f + 0.45f * ePulse),
                         (eggLayer >= 0) ? (16.0f + static_cast<float>(eggLayer)) : static_cast<float>(MaterialType::EmissiveNeon)};
         ei.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
         ei.prevAnimParams = ei.animParams;
@@ -18366,7 +20179,7 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         m_dynamicInstances.push_back(ei);
 
         // Pulsing cyan-gold Pirate Egg minimap beacon!
-        m_hud.blips.push_back({m_kaiju.eggPos.x, m_kaiju.eggPos.z, 31u});
+        m_hud.blips.push_back({ePos.x, ePos.z, 31u});
     }
 
     if (m_kaiju.active && !m_kaiju.defeated) {
@@ -18864,6 +20677,175 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         si.prevAnimParams = {sm.prevWalkPhase, sm.prevStrideAmp, 0.18f, 1.0f};
         si.castShadow = (distanceSqXZ(sm.pos, m_camera.position) < 110.0f * 110.0f);
         m_dynamicInstances.push_back(si);
+    }
+
+    // ---- 3b10. Big Southern Rainforest Island: Jungle Palace Twin Doors, 4 Glowing Leaves, 14 Guardian Tigers & Giant Pink King Tiger w/ Royal Crown! ----
+    if (m_city && m_city->rainforestIsland().valid) {
+        const auto& ri = m_city->rainforestIsland();
+        m_hud.blips.push_back({ri.palaceCenter.x, ri.palaceCenter.z, 50u});
+
+        // Twin Ornate Emerald-Gold Sliding Jungle Palace Doors at North Entrance!
+        if (distanceSqXZ(ri.doorPos, m_camera.position) < 340.0f * 340.0f) {
+            const float slide     = m_rainforest.doorOpenProgress * 2.55f;
+            const float prevSlide = m_rainforest.prevDoorOpenProgress * 2.55f;
+            for (int side = 0; side < 2; ++side) {
+                const float sgn = (side == 0) ? -1.0f : 1.0f;
+                const float baseOff = sgn * (ri.doorHalfW * 0.5f);
+                RenderInstance di{};
+                di.mesh = MeshID::JunglePalaceDoor;
+                di.model     = Mat4::trs({ri.doorPos.x + baseOff + sgn * slide,     ri.floorY, ri.doorPos.z}, 0.0f, 0.0f, 0.0f, {ri.doorHalfW, ri.doorHeight, 0.72f});
+                di.prevModel = Mat4::trs({ri.doorPos.x + baseOff + sgn * prevSlide, ri.floorY, ri.doorPos.z}, 0.0f, 0.0f, 0.0f, {ri.doorHalfW, ri.doorHeight, 0.72f});
+                di.albedoTint = {1.0f, 1.0f, 1.0f, -1.0f};
+                di.pbrParams  = {0.38f, 0.35f, m_rainforest.doorUnlocked ? 0.65f : 0.25f, static_cast<float>(MaterialType::FabricSkin)};
+                di.castShadow = true;
+                m_dynamicInstances.push_back(di);
+            }
+        }
+
+        // 4 Floating Glowing Emerald Jungle Leaves (+ subtle glowing beacon beam!)
+        for (int li = 0; li < 4; ++li) {
+            if (m_rainforest.leafCollected[li]) continue;
+            const Vec3 lp = m_rainforest.leafPos[li];
+            m_hud.blips.push_back({lp.x, lp.z, 51u});
+            if (distanceSqXZ(lp, m_camera.position) > 360.0f * 360.0f) continue;
+            const float hoverY     = 0.28f * std::sin(m_rainforest.leafSpinPhase * 1.4f + float(li));
+            const float prevHoverY = 0.28f * std::sin(m_rainforest.prevLeafSpinPhase * 1.4f + float(li));
+            const float pulse      = 0.85f + 0.15f * std::sin(m_rainforest.leafSpinPhase * 2.6f + float(li));
+
+            RenderInstance leaf{};
+            leaf.mesh = MeshID::GlowingLeaf;
+            leaf.model     = Mat4::trs(lp + Vec3{0.0f, hoverY, 0.0f},     m_rainforest.leafSpinPhase + float(li),     0.18f, 0.0f, {1.65f, 1.65f, 1.65f});
+            leaf.prevModel = Mat4::trs(lp + Vec3{0.0f, prevHoverY, 0.0f}, m_rainforest.prevLeafSpinPhase + float(li), 0.18f, 0.0f, {1.65f, 1.65f, 1.65f});
+            leaf.albedoTint = {0.26f, 1.00f, 0.44f, -1.0f};
+            leaf.pbrParams  = {0.14f, 0.10f, 7.2f * pulse, static_cast<float>(MaterialType::EmissiveNeon)};
+            leaf.castShadow = false;
+            m_dynamicInstances.push_back(leaf);
+
+            // Subtle glowing emerald shimmer column so leaves shine through the heavy rainforest monsoon rain!
+            RenderInstance beam{};
+            beam.mesh = MeshID::CoasterPillar;
+            beam.model     = Mat4::trs({lp.x, lp.y - 0.8f, lp.z}, 0.0f, 0.0f, 0.0f, {0.16f, 18.0f, 0.16f});
+            beam.prevModel = beam.model;
+            beam.albedoTint = {0.24f, 1.00f, 0.48f, -1.0f};
+            beam.pbrParams  = {0.15f, 0.0f, 3.6f * pulse, static_cast<float>(MaterialType::EmissiveNeon)};
+            beam.castShadow = false;
+            m_dynamicInstances.push_back(beam);
+        }
+
+        // 14 Guarding Rainforest Tigers (real Blender GPU-skinned furry AnimalTiger!)
+        for (const auto& gt : m_rainforest.guardianTigers) {
+            if (!gt.alive) continue;
+            m_hud.blips.push_back({gt.pos.x, gt.pos.z, 53u});
+            if (distanceSqXZ(gt.pos, m_camera.position) > 260.0f * 260.0f) continue;
+            RenderInstance ti{};
+            ti.mesh = MeshID::AnimalTiger;
+            ti.model     = Mat4::trs(gt.pos,     gt.yaw,     0.0f, 0.0f, {gt.scale, gt.scale, gt.scale});
+            ti.prevModel = Mat4::trs(gt.prevPos, gt.prevYaw, 0.0f, 0.0f, {gt.scale, gt.scale, gt.scale});
+            ti.albedoTint = {1.0f + 0.45f * gt.damageFlash, 1.0f, 1.0f, -1.0f};
+            ti.pbrParams  = {0.72f, 0.02f, gt.damageFlash * 2.0f, static_cast<float>(MaterialType::FabricSkin)};
+            ti.animParams     = {gt.walkPhase,     gt.strideAmp,     0.0f, 4.0f};
+            ti.prevAnimParams = {gt.prevWalkPhase, gt.prevStrideAmp, 0.0f, 4.0f};
+            ti.castShadow = (distanceSqXZ(gt.pos, m_camera.position) < 140.0f * 140.0f);
+            m_dynamicInstances.push_back(ti);
+        }
+
+        // GIANT PINK KING TIGER (vibrant Royal Pink volumetric fur remap w/ albedoTint.w = 4.0f + Golden Royal Crown!)
+        const auto& kt = m_rainforest.kingTiger;
+        if (kt.restingInPalace || (kt.active && !kt.defeated)) {
+            if (kt.active && !kt.defeated) {
+                m_hud.blips.push_back({kt.pos.x, kt.pos.z, 52u});
+            }
+            if (kt.active || distanceSqXZ(kt.pos, m_camera.position) < 380.0f * 380.0f) {
+                const float bob     = std::abs(std::sin(kt.walkPhase))     * kt.strideAmp * 0.22f;
+                const float prevBob = std::abs(std::sin(kt.prevWalkPhase)) * kt.prevStrideAmp * 0.22f;
+                RenderInstance king{};
+                king.mesh = MeshID::AnimalTiger;
+                king.model     = Mat4::trs(kt.pos     + Vec3{0.0f, bob,     0.0f}, kt.yaw,     kt.pitch,     0.0f, {kt.scale, kt.scale, kt.scale});
+                king.prevModel = Mat4::trs(kt.prevPos + Vec3{0.0f, prevBob, 0.0f}, kt.prevYaw, kt.prevPitch, 0.0f, {kt.scale, kt.scale, kt.scale});
+                // albedoTint.w = 4.0f activates Royal Pink King Tiger vibrant coat remap in gbuffer.frag & fur_shell.frag!
+                king.albedoTint = {1.00f + 0.35f * kt.damageFlash, 0.28f + 0.25f * kt.damageFlash, 0.72f + 0.20f * kt.damageFlash, 4.0f};
+                king.pbrParams  = {0.72f, 0.02f, 0.35f + kt.damageFlash * 2.4f, static_cast<float>(MaterialType::FabricSkin)};
+                king.animParams     = {kt.walkPhase,     kt.strideAmp,     0.0f, 4.0f};
+                king.prevAnimParams = {kt.prevWalkPhase, kt.prevStrideAmp, 0.0f, 4.0f};
+                king.castShadow = true;
+                m_dynamicInstances.push_back(king);
+
+                // Shimmering Golden Royal Crown perched regally atop the Giant Pink King Tiger's head!
+                const Vec3 fwd     = forwardFromYaw(kt.yaw);
+                const Vec3 prevFwd = forwardFromYaw(kt.prevYaw);
+                const Vec3 crownP     = kt.pos     + fwd     * (0.86f * kt.scale) + Vec3{0.0f, 1.56f * kt.scale + bob,     0.0f};
+                const Vec3 prevCrownP = kt.prevPos + prevFwd * (0.86f * kt.scale) + Vec3{0.0f, 1.56f * kt.scale + prevBob, 0.0f};
+                const float cSc = kt.scale * 0.34f;
+                RenderInstance crown{};
+                crown.mesh = MeshID::RoyalCrown;
+                crown.model     = Mat4::trs(crownP,     kt.yaw,     kt.pitch,     0.0f, {cSc, cSc, cSc});
+                crown.prevModel = Mat4::trs(prevCrownP, kt.prevYaw, kt.prevPitch, 0.0f, {cSc, cSc, cSc});
+                crown.albedoTint = {1.00f, 0.92f, 0.55f, -1.0f};
+                crown.pbrParams  = {0.18f, 0.92f, 1.65f, static_cast<float>(MaterialType::ChromeMetal)};
+                crown.castShadow = true;
+                m_dynamicInstances.push_back(crown);
+            }
+        }
+    }
+
+    // ---- 3b11. Forest Radio Tower Rotating Satellite Dish, 4 Alien UFOs (+ Animal Tractor Beams!) & Gray Aliens! ----
+    if (m_city && m_city->radioTower().valid) {
+        const auto& rt = m_city->radioTower();
+        m_hud.blips.push_back({rt.basePos.x, rt.basePos.z, 54u});
+        if (distanceSqXZ(rt.dishPos, m_camera.position) < 420.0f * 420.0f) {
+            RenderInstance dish{};
+            dish.mesh = MeshID::SatelliteDish;
+            dish.model     = Mat4::trs(rt.dishPos, m_ufoInvasion.dishYaw,     0.0f, 0.0f, {1.0f, 1.0f, 1.0f});
+            dish.prevModel = Mat4::trs(rt.dishPos, m_ufoInvasion.prevDishYaw, 0.0f, 0.0f, {1.0f, 1.0f, 1.0f});
+            dish.albedoTint = {0.96f, 0.98f, 1.00f, -1.0f};
+            dish.pbrParams  = {0.26f, 0.68f, m_ufoInvasion.uplinkBeamTimer > 0.0f ? 2.8f : 0.45f, static_cast<float>(MaterialType::ChromeMetal)};
+            dish.castShadow = true;
+            m_dynamicInstances.push_back(dish);
+        }
+    }
+
+    for (const auto& u : m_ufoInvasion.ufos) {
+        if (u.phase == 4) continue;
+        m_hud.blips.push_back({u.pos.x, u.pos.z, 55u});
+        RenderInstance ui{};
+        ui.mesh = MeshID::UfoSaucer;
+        ui.model     = Mat4::trs(u.pos,     u.spinYaw,     u.tiltPitch, u.tiltRoll, {1.0f, 1.0f, 1.0f});
+        ui.prevModel = Mat4::trs(u.prevPos, u.prevSpinYaw, u.tiltPitch, u.tiltRoll, {1.0f, 1.0f, 1.0f});
+        ui.albedoTint = {0.94f + 0.5f * u.damageFlash, 0.98f, 1.00f, -1.0f};
+        ui.pbrParams  = {0.16f, 0.88f, 1.45f + 3.5f * u.damageFlash, static_cast<float>(MaterialType::ChromeMetal)};
+        ui.castShadow = true;
+        m_dynamicInstances.push_back(ui);
+
+        // Glowing Alien Tractor Beam Cylinder lifting an animal from the ground up to the UFO!
+        if (u.tractorActive && u.abductAnimalIdx >= 0 && u.abductAnimalIdx < static_cast<int>(m_animals.size())) {
+            const float gH = m_city ? std::max(0.0f, m_city->getGroundHeight(u.pos.x, u.pos.z)) : 0.0f;
+            const float beamH = std::max(2.0f, (u.pos.y - 1.2f) - gH);
+            const float pulse = 0.82f + 0.18f * std::sin(m_simTime * 11.0f);
+            RenderInstance tb{};
+            tb.mesh = MeshID::CoasterPillar;
+            tb.model     = Mat4::trs({u.pos.x, gH, u.pos.z}, m_simTime * 3.0f, 0.0f, 0.0f, {2.8f, beamH, 2.8f});
+            tb.prevModel = tb.model;
+            tb.albedoTint = {0.18f, 1.00f, 0.54f, -1.0f};
+            tb.pbrParams  = {0.12f, 0.0f, 6.4f * pulse, static_cast<float>(MaterialType::EmissiveNeon)};
+            tb.castShadow = false;
+            m_dynamicInstances.push_back(tb);
+        }
+    }
+
+    for (const auto& al : m_ufoInvasion.aliens) {
+        if (!al.alive) continue;
+        m_hud.blips.push_back({al.pos.x, al.pos.z, 56u});
+        if (distanceSqXZ(al.pos, m_camera.position) > 260.0f * 260.0f) continue;
+        RenderInstance ai{};
+        ai.mesh = MeshID::GrayAlien;
+        ai.model     = Mat4::trs(al.pos,     al.yaw,     0.0f, 0.0f, {1.05f, 1.05f, 1.05f});
+        ai.prevModel = Mat4::trs(al.prevPos, al.prevYaw, 0.0f, 0.0f, {1.05f, 1.05f, 1.05f});
+        ai.albedoTint = {0.95f + 0.4f * al.damageFlash, 0.98f, 1.00f, -1.0f};
+        ai.pbrParams  = {0.42f, 0.12f, al.damageFlash * 2.5f, static_cast<float>(MaterialType::FabricSkin)};
+        ai.animParams     = {al.walkPhase,     al.strideAmp,     0.22f, 1.0f};
+        ai.prevAnimParams = {al.prevWalkPhase, al.prevStrideAmp, 0.22f, 1.0f};
+        ai.castShadow = (distanceSqXZ(al.pos, m_camera.position) < 120.0f * 120.0f);
+        m_dynamicInstances.push_back(ai);
     }
 
     // ---- 3c. Live Tumbling Knocked-Over Street Props & Demolished Building Rubble ----
@@ -20058,9 +22040,11 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
     m_hud.inVehicle = (m_activeVehicleIdx >= 0);
     m_hud.inBoat = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isBoat);
     m_hud.inTank = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isTank);
-    m_hud.inJet    = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isJet);
-    m_hud.inHeli   = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isHeli);
-    m_hud.inDragon = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isDragon);
+    m_hud.inJet         = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isJet);
+    m_hud.inHeli        = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isHeli);
+    m_hud.inDragon      = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isDragon);
+    m_hud.inMagmaDragon = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isMagmaDragon);
+    m_hud.inKaiju       = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isKaiju);
     m_hud.debugFlyMode  = m_debugFlyMode;
     m_hud.debugFlySpeed = m_debugFlySpeed;
     m_hud.speedKmh = (m_activeVehicleIdx >= 0)
@@ -20075,6 +22059,9 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
     if (m_hud.inTank) {
         const Vehicle& tv = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
         m_hud.vehicleWeaponReady = clampf(1.0f - tv.cannonCooldown / 1.65f, 0.0f, 1.0f);
+    } else if (m_hud.inKaiju) {
+        const Vehicle& kv = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
+        m_hud.vehicleWeaponReady = clampf(1.0f - kv.cannonCooldown / 1.15f, 0.0f, 1.0f);
     } else if (m_hud.inDragon) {
         const Vehicle& dv = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
         m_hud.vehicleWeaponReady = clampf(1.0f - dv.cannonCooldown / 0.28f, 0.0f, 1.0f);

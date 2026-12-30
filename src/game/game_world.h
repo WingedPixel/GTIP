@@ -37,6 +37,9 @@ struct Vehicle {
     bool isHeli = false;
     bool isDragon = false;
     bool isWaterDragon = false;
+    bool isMagmaDragon = false;
+    bool isKaiju = false;
+    float visualScale = 1.0f;
     bool sirenOn = false;
     bool playerControlled = false;
     bool occupiedByAI = true;
@@ -487,6 +490,13 @@ struct KaijuState {
     float beamActive = 0.0f;
     float collapseProgress = 0.0f;
     int   buildingsSmashed = 0;
+
+    // Post-Defeat Hatching Egg -> Friendly Ridable Half-Size Kaiju!
+    bool  hatchPending = false;
+    bool  friendlyHatched = false;
+    float hatchTimer = 0.0f;
+    Vec3  hatchPos{};
+    int   friendlyVehicleIdx = -1;
 };
 
 struct GhostPirate {
@@ -663,6 +673,7 @@ struct LavaBossState {
     Vec3  targetPos{};
     int   buildingsSmashed = 0;
     bool  miniAlertShown = false;
+    bool  magmaDragonSpawned = false;
     std::vector<MiniLavaMonster> minis;
 };
 
@@ -787,6 +798,128 @@ struct SnowBossState {
     std::vector<EvilSnowman> snowmen;
 };
 
+struct JungleGuardianTiger {
+    uint32_t id = 0;
+    Vec3  pos{};
+    Vec3  prevPos{};
+    Vec3  homePos{};
+    Vec2  targetXZ{};
+    float yaw = 0.0f;
+    float prevYaw = 0.0f;
+    float walkPhase = 0.0f;
+    float prevWalkPhase = 0.0f;
+    float strideAmp = 0.0f;
+    float prevStrideAmp = 0.0f;
+    float scale = 1.15f;
+    float health = 180.0f;
+    float damageFlash = 0.0f;
+    float attackCooldown = 0.6f;
+    float stateTimer = 2.0f;
+    float roarCooldown = 2.0f;
+    bool  alive = true;
+};
+
+struct TigerKingBossState {
+    bool  active = false;
+    bool  defeated = false;
+    bool  restingInPalace = true; // Sits regally inside the sealed Jungle Palace until 4 leaves unlock the door!
+    int   phase = 0;              // 0=ThroneDormant, 1=EmergingPalace, 2=BattleHunt, 3=DefeatedCollapse
+    Vec3  pos{};
+    Vec3  prevPos{};
+    float yaw = 0.0f;
+    float prevYaw = 0.0f;
+    float pitch = 0.0f;
+    float prevPitch = 0.0f;
+    float walkPhase = 0.0f;
+    float prevWalkPhase = 0.0f;
+    float strideAmp = 0.0f;
+    float prevStrideAmp = 0.0f;
+    float scale = 4.6f;           // Colossal ~10.5m long x ~5.4m tall Giant Pink King Tiger!
+    float health = 9500.0f;
+    float maxHealth = 9500.0f;
+    float damageFlash = 0.0f;
+    float phaseTimer = 0.0f;
+    float roarCooldown = 3.2f;
+    float meleeCooldown = 1.0f;
+    float collapseProgress = 0.0f;
+};
+
+struct RainforestIslandState {
+    bool  questActive = false;
+    bool  doorUnlocked = false;
+    bool  leafCollected[4] = {false, false, false, false};
+    Vec3  leafPos[4]{};
+    std::string leafName[4];
+    float leafSpinPhase = 0.0f;
+    float prevLeafSpinPhase = 0.0f;
+    float doorOpenProgress = 0.0f;
+    float prevDoorOpenProgress = 0.0f;
+
+    // Perpetual tropical monsoon rain override while on the Rainforest Island!
+    bool  inRainZone = false;
+    WeatherType savedWeather = WeatherType::PartlyCloudy;
+    float savedRain = 0.0f;
+    float savedWetness = 0.0f;
+    float savedFogBoost = 0.0f;
+    float savedCloudCov = 0.54f;
+    float thunderTimer = 4.5f;
+
+    std::vector<JungleGuardianTiger> guardianTigers;
+    TigerKingBossState kingTiger{};
+};
+
+struct AlienUfo {
+    uint32_t id = 0;
+    Vec3  pos{};
+    Vec3  prevPos{};
+    Vec3  vel{};
+    Vec2  patrolCenter{};
+    float orbitAng = 0.0f;
+    float spinYaw = 0.0f;
+    float prevSpinYaw = 0.0f;
+    float tiltPitch = 0.0f;
+    float tiltRoll = 0.0f;
+    float health = 1150.0f;
+    float maxHealth = 1150.0f;
+    float damageFlash = 0.0f;
+    float laserCooldown = 2.0f;
+    float tractorCooldown = 4.5f;
+    float tractorTimer = 0.0f;
+    bool  tractorActive = false;
+    int   abductAnimalIdx = -1; // Index into m_animals currently being lifted by tractor beam!
+    int   phase = 1;            // 1=Descending, 2=ActiveCombat/Abducting, 3=Crashing, 4=Destroyed
+    bool  aliensSpawned = false;
+};
+
+struct GrayAlienEntity {
+    uint32_t id = 0;
+    Vec3  pos{};
+    Vec3  prevPos{};
+    float yaw = 0.0f;
+    float prevYaw = 0.0f;
+    float walkPhase = 0.0f;
+    float prevWalkPhase = 0.0f;
+    float strideAmp = 0.0f;
+    float prevStrideAmp = 0.0f;
+    float health = 145.0f;
+    float damageFlash = 0.0f;
+    float shotCooldown = 1.4f;
+    float meleeCooldown = 0.8f;
+    bool  alive = true;
+};
+
+struct UfoInvasionState {
+    bool  onLadder = false;
+    float dishYaw = 0.0f;
+    float prevDishYaw = 0.0f;
+    float uplinkBeamTimer = 0.0f;
+    bool  active = false;
+    bool  completed = false;
+    int   ufosDestroyed = 0;
+    std::vector<AlienUfo> ufos;
+    std::vector<GrayAlienEntity> aliens;
+};
+
 struct Particle {
     Vec3 pos;
     Vec3 vel;
@@ -810,6 +943,8 @@ public:
     void triggerLavaBossDemo(const std::string& mode); // "cave" or "city" for automated visual verification
     void triggerPyramidDemo(const std::string& mode); // "island" or "mummy" for automated visual verification
     void triggerSnowDemo(const std::string& mode);    // "cave" or "city" for automated visual verification
+    void triggerRainforestDemo(const std::string& mode); // "palace" or "king" for automated visual verification
+    void triggerUfoDemo(const std::string& mode);        // "tower", "invasion", or "aliens" for automated visual verification
     Vec3 volcanoGemPos() const { return m_lavaBoss.gemPos; }
     Vec3 pirateEggPos() const { return m_kaiju.eggPos; }
     Vec3 fairgroundsChestPos() const { return m_ghostRaid.chestPos; }
@@ -896,11 +1031,12 @@ private:
     std::vector<float> m_storeCooldowns;
     std::vector<float> m_storeAlarmTimers;
 
-    // Weapons (0=Pistol, 1=Rifle, 2=Shotgun, 3=RPG, 4=Pulse Laser Gun, 5=Ancient Flamethrower)
+    // Weapons (0=Pistol, 1=Rifle, 2=Shotgun, 3=RPG, 4=Pulse Laser Gun, 5=Ancient Flamethrower, 6=Alien Plasma Rifle)
     WeaponType m_weapon = WeaponType::AssaultRifle;
-    int m_magAmmo[6] = {15, 30, 8, 1, 50, 150};
-    int m_reserveAmmo[6] = {120, 240, 48, 24, 500, 450};
+    int m_magAmmo[7] = {15, 30, 8, 1, 50, 150, 100};
+    int m_reserveAmmo[7] = {120, 240, 48, 24, 500, 450, 900};
     bool m_hasFlamethrower = false;
+    bool m_hasPlasmaRifle = false;
     float m_flamethrowerAudioCooldown = 0.0f;
     float m_flamethrowerLightTimer = 0.0f;
     float m_fireTimer = 0.0f;
@@ -1086,6 +1222,8 @@ private:
     LavaBossState m_lavaBoss{};
     DesertPyramidState m_pyramid{};
     SnowBossState m_snowBoss{};
+    RainforestIslandState m_rainforest{};
+    UfoInvasionState m_ufoInvasion{};
 
     void rebuildDynamicSpatialGrids();
 
@@ -1101,6 +1239,9 @@ private:
     void updateTankPhysics(Vehicle& t, float dt, float throttle, float steer, const InputState& input);
     void updateJetPhysics(Vehicle& j, float dt, const InputState& input);
     void updateDragonPhysics(Vehicle& d, float dt, const InputState& input);
+    void updateFriendlyKaijuPhysics(Vehicle& k, float dt, const InputState& input);
+    void spawnFriendlyKaiju(const Vec3& pos, float yaw, bool autoMount = false);
+    void spawnMagmaDragonAtVolcano();
     void updateHeliPhysics(Vehicle& h, float dt, const InputState& input);
     void updateAnimals(float dt);
     void updateBirds(float dt);
@@ -1144,6 +1285,17 @@ private:
     void damageSnowMonster(float dmg, const Vec3& hitPos, bool fromPlayer);
     void damageEvilSnowman(int idx, float dmg, const Vec3& hitPos, bool fromPlayer);
     void spawnEvilSnowmen(const Vec3& spawnOrigin, int count);
+    void updateRainforestIslandAndTigerKing(float dt, const InputState& input, GraphicsSettings& gfx);
+    void unlockJunglePalaceAndAwakenTigerKing(bool demoOutside = false);
+    bool rayHitTigerKing(const Vec3& orig, const Vec3& dir, float maxDist, float& outT, bool& outWeakspot) const;
+    void damageTigerKing(float dmg, const Vec3& hitPos, bool fromPlayer);
+    void damageGuardianTiger(int idx, float dmg, const Vec3& hitPos, bool fromPlayer);
+    void updateRadioTowerAndUfoInvasion(float dt, const InputState& input);
+    void triggerUfoSwarmInvasion(bool instantLowOrbit = false);
+    bool rayHitUfo(const Vec3& orig, const Vec3& dir, float maxDist, float& outT, int& outIdx) const;
+    void damageUfo(int idx, float dmg, const Vec3& hitPos, bool fromPlayer);
+    void damageGrayAlien(int idx, float dmg, const Vec3& hitPos, bool fromPlayer);
+    void spawnGrayAliensFromWreck(const Vec3& crashPos, int count);
     int  findNearestFairgroundRide(Vec3& outBoardPos, float& outDist) const;
     bool tryBoardOrExitFairgroundRide();
     void exitFairgroundRide(bool showBanner);

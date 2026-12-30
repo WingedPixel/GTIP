@@ -1964,13 +1964,15 @@ struct VulkanRenderer::Impl {
                     entry.gpu.pbrParams.w = 16.0f + static_cast<float>(glbOv.albedoTextureLayer);
                     if (glbOv.isFurry) {
                         entry.gpu.pbrParams.x = glbOv.furStrength;
-                        if (!glbOv.useFleetTint) entry.gpu.albedoTint = {1.0f, 1.0f, 1.0f, 2.0f};
-                        else                     entry.gpu.albedoTint.w = 3.0f;
+                        if (inst.albedoTint.w > 3.5f)  entry.gpu.albedoTint = inst.albedoTint;
+                        else if (!glbOv.useFleetTint)  entry.gpu.albedoTint = {1.0f, 1.0f, 1.0f, 2.0f};
+                        else                           entry.gpu.albedoTint.w = 3.0f;
                     } else if (inst.mesh == MeshID::CliffBoulder || inst.mesh == MeshID::CliffDebrisCluster) {
                         entry.gpu.albedoTint = {1.0f, 1.0f, 1.0f, 4.0f}; // World-Space Triplanar Seamless Rock PBR!
                     } else {
-                        if (!glbOv.useFleetTint) entry.gpu.albedoTint = {1.0f, 1.0f, 1.0f, 0.0f};
-                        else                     entry.gpu.albedoTint.w = 1.0f;
+                        if (inst.albedoTint.w > 3.5f)  entry.gpu.albedoTint = inst.albedoTint;
+                        else if (!glbOv.useFleetTint)  entry.gpu.albedoTint = {1.0f, 1.0f, 1.0f, 0.0f};
+                        else                           entry.gpu.albedoTint.w = 1.0f;
                     }
                 }
             }
@@ -5068,13 +5070,15 @@ struct VulkanRenderer::Impl {
                             dst.gpu.pbrParams.w = 16.0f + static_cast<float>(glbOv.albedoTextureLayer);
                             if (glbOv.isFurry) {
                                 dst.gpu.pbrParams.x = glbOv.furStrength;
-                                if (!glbOv.useFleetTint) dst.gpu.albedoTint = {1.0f, 1.0f, 1.0f, 2.0f};
-                                else                     dst.gpu.albedoTint.w = 3.0f;
+                                if (inst.albedoTint.w > 3.5f)  dst.gpu.albedoTint = inst.albedoTint;
+                                else if (!glbOv.useFleetTint)  dst.gpu.albedoTint = {1.0f, 1.0f, 1.0f, 2.0f};
+                                else                           dst.gpu.albedoTint.w = 3.0f;
                             } else if (inst.mesh == MeshID::CliffBoulder || inst.mesh == MeshID::CliffDebrisCluster) {
                                 dst.gpu.albedoTint = {1.0f, 1.0f, 1.0f, 4.0f};
                             } else {
-                                if (!glbOv.useFleetTint) dst.gpu.albedoTint = {1.0f, 1.0f, 1.0f, 0.0f};
-                                else                     dst.gpu.albedoTint.w = 1.0f;
+                                if (inst.albedoTint.w > 3.5f)  dst.gpu.albedoTint = inst.albedoTint;
+                                else if (!glbOv.useFleetTint)  dst.gpu.albedoTint = {1.0f, 1.0f, 1.0f, 0.0f};
+                                else                           dst.gpu.albedoTint.w = 1.0f;
                             }
                         }
                     }
@@ -5182,13 +5186,15 @@ struct VulkanRenderer::Impl {
                             gpu.pbrParams.w = 16.0f + static_cast<float>(glbOv.albedoTextureLayer);
                             if (glbOv.isFurry) {
                                 gpu.pbrParams.x = glbOv.furStrength;
-                                if (!glbOv.useFleetTint) gpu.albedoTint = {1.0f, 1.0f, 1.0f, 2.0f};
-                                else                     gpu.albedoTint.w = 3.0f;
+                                if (inst->albedoTint.w > 3.5f)  gpu.albedoTint = inst->albedoTint;
+                                else if (!glbOv.useFleetTint)   gpu.albedoTint = {1.0f, 1.0f, 1.0f, 2.0f};
+                                else                            gpu.albedoTint.w = 3.0f;
                             } else if (inst->mesh == MeshID::CliffBoulder || inst->mesh == MeshID::CliffDebrisCluster) {
                                 gpu.albedoTint = {1.0f, 1.0f, 1.0f, 4.0f};
                             } else {
-                                if (!glbOv.useFleetTint) gpu.albedoTint = {1.0f, 1.0f, 1.0f, 0.0f};
-                                else                     gpu.albedoTint.w = 1.0f;
+                                if (inst->albedoTint.w > 3.5f) gpu.albedoTint = inst->albedoTint;
+                                else if (!glbOv.useFleetTint)  gpu.albedoTint = {1.0f, 1.0f, 1.0f, 0.0f};
+                                else                           gpu.albedoTint.w = 1.0f;
                             }
                         }
                     }
@@ -5344,6 +5350,8 @@ struct VulkanRenderer::Impl {
             // Weapon & Ammo readout (adapts for Tank 120mm Cannon, Fighter Jet AGM Missiles, Heli Bombs & Dragon Fireballs!)
             const char* wName = "PISTOL";
             if (hud.inTank) wName = "120MM TANK CANNON";
+            else if (hud.inKaiju) wName = "KAIJU ATOMIC LAZER BEAM";
+            else if (hud.inMagmaDragon) wName = "MAGMA METEORS + LAVA BREATH";
             else if (hud.inDragon) wName = "DRAGON FIREBALLS + BREATH";
             else if (hud.inJet) wName = "AGM MISSILES + 20MM";
             else if (hud.inHeli) wName = "AERIAL BOMBS + 20MM";
@@ -5352,17 +5360,19 @@ struct VulkanRenderer::Impl {
             else if (hud.weapon == WeaponType::RocketLauncher) wName = "ROCKET LAUNCHER";
             else if (hud.weapon == WeaponType::LaserGun) wName = "PULSE LASER GUN";
             else if (hud.weapon == WeaponType::Flamethrower) wName = "FLAMETHROWER";
+            else if (hud.weapon == WeaponType::PlasmaRifle) wName = "ALIEN PLASMA RIFLE [7]";
             hb.addText(px + 14.0f, py + 92.0f, 1.55f, wName,
-                       (hud.inDragon || hud.weapon == WeaponType::Flamethrower) ? Vec4{1.00f, 0.48f, 0.10f, 1.0f} :
-                       ((hud.inTank || hud.inJet || hud.inHeli || hud.weapon == WeaponType::LaserGun) ? colCyan : colMuted));
+                       (hud.weapon == WeaponType::PlasmaRifle) ? Vec4{0.92f, 0.34f, 1.00f, 1.0f} :
+                       ((hud.inDragon || hud.weapon == WeaponType::Flamethrower) ? Vec4{1.00f, 0.48f, 0.10f, 1.0f} :
+                       ((hud.inKaiju || hud.inTank || hud.inJet || hud.inHeli || hud.weapon == WeaponType::LaserGun) ? colCyan : colMuted)));
 
             char ammoBuf[64];
-            if (hud.inTank || hud.inJet || hud.inHeli || hud.inDragon) {
+            if (hud.inTank || hud.inJet || hud.inHeli || hud.inDragon || hud.inKaiju) {
                 const bool ready = (hud.vehicleWeaponReady >= 0.99f);
-                const char* readyLabel = hud.inDragon ? "FIRE READY [LMB/RMB]" : (hud.inHeli ? "BOMBS READY [LMB]" : "WEAPON READY [LMB]");
+                const char* readyLabel = hud.inKaiju ? "LAZER READY [LMB/RMB]" : (hud.inDragon ? "FIRE READY [LMB/RMB]" : (hud.inHeli ? "BOMBS READY [LMB]" : "WEAPON READY [LMB]"));
                 std::snprintf(ammoBuf, sizeof(ammoBuf), ready ? readyLabel : "CHARGING %d%%",
                               static_cast<int>(hud.vehicleWeaponReady * 100.0f));
-                hb.addText(px + 14.0f, py + 111.0f, 1.65f, ammoBuf, ready ? (hud.inDragon ? Vec4{1.00f, 0.62f, 0.16f, 1.0f} : colGreen) : colGold);
+                hb.addText(px + 14.0f, py + 111.0f, 1.65f, ammoBuf, ready ? (hud.inKaiju ? colCyan : (hud.inDragon ? Vec4{1.00f, 0.62f, 0.16f, 1.0f} : colGreen)) : colGold);
             } else if (hud.reloading) {
                 std::snprintf(ammoBuf, sizeof(ammoBuf), "RELOADING...");
                 hb.addText(px + 14.0f, py + 111.0f, 1.8f, ammoBuf, colGold);
@@ -5491,8 +5501,13 @@ struct VulkanRenderer::Impl {
                 const float dist = rp.length();
                 const float maxR = radarR - 7.0f;
                 if (dist > maxR) {
-                    if (b.kind == 5 || b.kind == 6 || (b.kind >= 8 && b.kind <= 34) || b.kind == 37 || b.kind == 38 || b.kind == 39 || b.kind == 40) {
-                        // Clamp Landmarks, Heavy Military Vehicles, Emergency Services, Hotel & Casino, Mini-Game Depots, Sea Caves, Underground Base, School, Pirate Egg, Kaiju Boss, Treasure Chest, Ghost Ship, Provoked Wild Dragons, Volcano Island, Magic Gem & Lava Boss to radar rim!
+                    if (b.kind == 5 || b.kind == 6 || (b.kind >= 8 && b.kind <= 34) ||
+                        b.kind == 37 || b.kind == 38 || b.kind == 39 || b.kind == 40 ||
+                        b.kind == 42 || b.kind == 43 || b.kind == 44 ||
+                        b.kind == 46 || b.kind == 47 || b.kind == 48 ||
+                        b.kind == 50 || b.kind == 51 || b.kind == 52 ||
+                        b.kind == 54 || b.kind == 55 || b.kind == 57 || b.kind == 58) {
+                        // Clamp Landmarks, Heavy Military Vehicles, Bosses, Quests, Friendly Kaiju & Magma Dragon to radar rim!
                         rp = rp * (maxR / dist);
                     } else {
                         continue;
@@ -5757,6 +5772,54 @@ struct VulkanRenderer::Impl {
                     // Evil Snowman spawned from Snow Monster: bright white dot w/ crimson outline!
                     hb.addCircle(bx, by, 4.3f, 8, Vec4{0.88f, 0.14f, 0.16f, 0.95f});
                     hb.addCircle(bx, by, 2.8f, 8, Vec4{0.96f, 0.98f, 1.00f, 0.99f});
+                } else if (b.kind == 50) {
+                    // Southern Rainforest Island Jungle Palace: emerald-gold temple diamond w/ royal pink crown dot!
+                    hb.addDiamond(bx, by, 8.2f, Vec4{0.06f, 0.24f, 0.12f, 0.96f});
+                    hb.addDiamond(bx, by, 6.4f, Vec4{0.16f, 0.78f, 0.40f, 0.99f});
+                    hb.addCircle(bx, by, 2.6f, 8, Vec4{1.00f, 0.36f, 0.76f, 1.00f});
+                } else if (b.kind == 51) {
+                    // Glowing Rainforest Leaf: pulsing neon-emerald & gold leaf diamond!
+                    const float p01 = 0.5f + 0.5f * std::sin(simTime * 6.2f);
+                    hb.addDiamond(bx, by, 7.2f + 1.5f * p01, Vec4{0.06f, 0.28f, 0.10f, 0.96f});
+                    hb.addDiamond(bx, by, 5.4f, Vec4{0.24f, 1.00f, 0.44f, 0.99f});
+                    hb.addDiamond(bx, by, 2.4f, Vec4{1.00f, 0.92f, 0.32f, 1.00f});
+                } else if (b.kind == 52) {
+                    // GIANT PINK KING TIGER: pulsing royal hot-pink & gold crown diamond + 'K'!
+                    const float p01 = 0.5f + 0.5f * std::sin(simTime * 7.2f);
+                    hb.addDiamond(bx, by, 10.6f + 2.2f * p01, Vec4{1.00f, 0.84f, 0.20f, 0.98f});
+                    hb.addDiamond(bx, by, 8.4f, Vec4{1.00f, 0.28f, 0.72f, 0.99f});
+                    hb.addText(bx - 2.8f, by - 3.6f, 1.12f, "K", Vec4{1.00f, 0.98f, 0.86f, 1.0f}, false);
+                } else if (b.kind == 53) {
+                    // Rainforest Guardian Tiger: fierce amber-orange dot w/ dark stripe ring!
+                    hb.addCircle(bx, by, 4.4f, 8, Vec4{0.12f, 0.08f, 0.04f, 0.95f});
+                    hb.addCircle(bx, by, 3.0f, 8, Vec4{1.00f, 0.56f, 0.12f, 0.99f});
+                } else if (b.kind == 54) {
+                    // Forest Radio Tower & Satellite Dish: bright cyan-white dish badge 'S'!
+                    hb.addCircle(bx, by, 7.2f, 12, Vec4{0.06f, 0.16f, 0.24f, 0.96f});
+                    hb.addRing(bx, by, 5.4f, 7.2f, 12, Vec4{0.18f, 0.96f, 1.00f, 0.98f});
+                    hb.addText(bx - 2.6f, by - 3.6f, 1.08f, "S", Vec4{0.92f, 1.00f, 1.00f, 1.0f}, false);
+                } else if (b.kind == 55) {
+                    // Alien UFO Flying Saucer: pulsing neon-green saucer diamond 'U'!
+                    const float p01 = 0.5f + 0.5f * std::sin(simTime * 8.0f);
+                    hb.addDiamond(bx, by, 9.2f + 1.8f * p01, Vec4{0.16f, 1.00f, 0.46f, 0.98f});
+                    hb.addDiamond(bx, by, 7.2f, Vec4{0.06f, 0.26f, 0.14f, 0.99f});
+                    hb.addText(bx - 2.6f, by - 3.6f, 1.08f, "U", Vec4{0.24f, 1.00f, 0.54f, 1.0f}, false);
+                } else if (b.kind == 56) {
+                    // Gray Alien: vivid alien-green ring w/ silver-gray center!
+                    hb.addCircle(bx, by, 4.5f, 8, Vec4{0.18f, 1.00f, 0.44f, 0.96f});
+                    hb.addCircle(bx, by, 2.8f, 8, Vec4{0.74f, 0.78f, 0.80f, 0.99f});
+                } else if (b.kind == 57) {
+                    // FRIENDLY RIDABLE KAIJU TITAN: glowing electric-cyan & emerald diamond + 'K'!
+                    const float p01 = 0.5f + 0.5f * std::sin(simTime * 5.2f);
+                    hb.addDiamond(bx, by, 9.6f + 1.6f * p01, Vec4{0.12f, 0.96f, 0.72f, 0.98f});
+                    hb.addDiamond(bx, by, 7.6f, Vec4{0.08f, 0.78f, 0.98f, 0.99f});
+                    hb.addText(bx - 2.6f, by - 3.6f, 1.08f, "K", Vec4{0.02f, 0.12f, 0.18f, 1.0f}, false);
+                } else if (b.kind == 58) {
+                    // VOLCANO SUMMIT RIDABLE MAGMA DRAGON: glowing molten lava-orange & obsidian diamond + 'M'!
+                    const float p01 = 0.5f + 0.5f * std::sin(simTime * 6.0f);
+                    hb.addDiamond(bx, by, 9.6f + 1.8f * p01, Vec4{1.00f, 0.84f, 0.16f, 0.98f});
+                    hb.addDiamond(bx, by, 7.6f, Vec4{0.96f, 0.26f, 0.04f, 0.99f});
+                    hb.addText(bx - 3.0f, by - 3.6f, 1.05f, "M", Vec4{1.00f, 0.96f, 0.82f, 1.0f}, false);
                 }
             }
 
@@ -6058,7 +6121,81 @@ struct VulkanRenderer::Impl {
             hb.addText(W * 0.5f - sw * 0.5f, gy + 3.0f, 1.26f, snowBuf, Vec4{0.98f, 0.99f, 1.00f, 0.99f});
         }
 
-        // 5f. Top-Center On-Screen Ancient Gem Compass (Points Directly to Closest Uncollected Pyramid Gem!)
+        // 5e3. Top-Center: Giant Pink King Tiger Boss Health Bar (Ruler of the Jungle Palace!)
+        if (hud.tigerKingActive && hud.tigerKingMaxHealth > 1.0f) {
+            const float bw = std::min(580.0f, W * 0.48f);
+            const float bh = 48.0f;
+            const float bx = W * 0.5f - bw * 0.5f;
+            int stackIdx = 0;
+            if (hud.kaijuActive && hud.kaijuMaxHealth > 1.0f) ++stackIdx;
+            if (hud.ghostRaidActive) ++stackIdx;
+            if (hud.lavaBossActive && hud.lavaBossMaxHealth > 1.0f) ++stackIdx;
+            if (hud.mummyActive && hud.mummyMaxHealth > 1.0f) ++stackIdx;
+            if (hud.snowBossActive && hud.snowBossMaxHealth > 1.0f) ++stackIdx;
+            const float by = 92.0f + float(stackIdx) * 56.0f;
+            const float hpR = clampf(hud.tigerKingHealth / hud.tigerKingMaxHealth, 0.0f, 1.0f);
+            const float pulse = 0.65f + 0.35f * std::sin(simTime * 5.8f);
+
+            hb.addRect(bx, by, bw, bh, Vec4{0.12f, 0.03f, 0.09f, 0.90f});
+            hb.addRect(bx, by, bw, 2.5f, Vec4{1.00f, 0.32f + 0.25f * pulse, 0.76f, 0.98f});
+            hb.addRectOutline(bx, by, bw, bh, 1.2f, Vec4{1.00f, 0.82f, 0.22f, 0.78f});
+
+            const std::string title = hud.tigerKingStatusText.empty()
+                ? "GIANT PINK KING TIGER  -  RULER OF THE JUNGLE PALACE!"
+                : hud.tigerKingStatusText;
+            const float tw = hb.measureText(title, 1.38f);
+            hb.addText(W * 0.5f - tw * 0.5f, by + 6.0f, 1.38f, title, Vec4{1.00f, 0.80f, 0.94f, 1.0f});
+
+            const float gx = bx + 14.0f;
+            const float gy = by + 24.0f;
+            const float gw = bw - 28.0f;
+            const float gh = 16.0f;
+            hb.addRect(gx, gy, gw, gh, Vec4{0.20f, 0.05f, 0.14f, 0.92f});
+            hb.addRect(gx, gy, gw * hpR, gh, Vec4{1.00f, 0.26f, 0.68f, 0.98f});
+            hb.addRect(gx, gy, gw * hpR, 3.5f, Vec4{1.00f, 0.88f, 0.38f, 0.92f});
+
+            char kingBuf[112];
+            std::snprintf(kingBuf, sizeof(kingBuf), "HP %d / %d  |  GUARDIAN TIGERS: %d",
+                          static_cast<int>(std::ceil(hud.tigerKingHealth)),
+                          static_cast<int>(hud.tigerKingMaxHealth),
+                          hud.jungleTigersRemaining);
+            const float kw = hb.measureText(kingBuf, 1.26f);
+            hb.addText(W * 0.5f - kw * 0.5f, gy + 3.0f, 1.26f, kingBuf, Vec4{1.00f, 0.98f, 0.99f, 0.99f});
+        }
+
+        // 5e4. Top-Center: Alien UFO Invasion & Gray Aliens Boss Bar (Reward: Superpowerful Plasma Rifle [7]!)
+        if (hud.ufoInvasionActive) {
+            const float bw = std::min(580.0f, W * 0.48f);
+            const float bh = 48.0f;
+            const float bx = W * 0.5f - bw * 0.5f;
+            int stackIdx = 0;
+            if (hud.kaijuActive && hud.kaijuMaxHealth > 1.0f) ++stackIdx;
+            if (hud.ghostRaidActive) ++stackIdx;
+            if (hud.lavaBossActive && hud.lavaBossMaxHealth > 1.0f) ++stackIdx;
+            if (hud.mummyActive && hud.mummyMaxHealth > 1.0f) ++stackIdx;
+            if (hud.snowBossActive && hud.snowBossMaxHealth > 1.0f) ++stackIdx;
+            if (hud.tigerKingActive && hud.tigerKingMaxHealth > 1.0f) ++stackIdx;
+            const float by = 92.0f + float(stackIdx) * 56.0f;
+            const float pulse = 0.65f + 0.35f * std::sin(simTime * 6.4f);
+
+            hb.addRect(bx, by, bw, bh, Vec4{0.03f, 0.11f, 0.07f, 0.90f});
+            hb.addRect(bx, by, bw, 2.5f, Vec4{0.18f, 1.00f * pulse + 0.08f, 0.48f, 0.98f});
+            hb.addRectOutline(bx, by, bw, bh, 1.2f, Vec4{0.20f, 0.96f, 0.88f, 0.72f});
+
+            const std::string title = hud.ufoStatusText.empty()
+                ? "ALIEN UFO INVASION!"
+                : hud.ufoStatusText;
+            const float tw = hb.measureText(title, 1.32f);
+            hb.addText(W * 0.5f - tw * 0.5f, by + 6.0f, 1.32f, title, Vec4{0.76f, 1.00f, 0.84f, 1.0f});
+
+            char ufoBuf[112];
+            std::snprintf(ufoBuf, sizeof(ufoBuf), "UFOS REMAINING: %d / 4  |  GRAY ALIENS: %d  |  REWARD: PLASMA RIFLE [7]",
+                          hud.ufosRemaining, hud.aliensRemaining);
+            const float uw = hb.measureText(ufoBuf, 1.26f);
+            hb.addText(W * 0.5f - uw * 0.5f, by + 27.0f, 1.26f, ufoBuf, Vec4{0.88f, 1.00f, 0.96f, 0.99f});
+        }
+
+        // 5f. Top-Center On-Screen Ancient Gem / Glowing Leaf Compass!
         if (hud.compassActive && hud.casinoGameType == 0) {
             int bossRows = 0;
             if (hud.kaijuActive && hud.kaijuMaxHealth > 1.0f) ++bossRows;
@@ -6066,6 +6203,8 @@ struct VulkanRenderer::Impl {
             if (hud.lavaBossActive && hud.lavaBossMaxHealth > 1.0f) ++bossRows;
             if (hud.mummyActive && hud.mummyMaxHealth > 1.0f) ++bossRows;
             if (hud.snowBossActive && hud.snowBossMaxHealth > 1.0f) ++bossRows;
+            if (hud.tigerKingActive && hud.tigerKingMaxHealth > 1.0f) ++bossRows;
+            if (hud.ufoInvasionActive) ++bossRows;
 
             const float dialR = 34.0f;
             const float dialCx = W * 0.5f;
@@ -6162,6 +6301,17 @@ struct VulkanRenderer::Impl {
                     hb.addRect(cx - 1.2f, cy - 30.0f, 2.4f, 10.0f, tCol);
                     hb.addRect(cx - 1.2f, cy + 20.0f, 2.4f, 10.0f, tCol);
                     hb.addRect(cx - 2.0f, cy - 2.0f, 4.0f, 4.0f, colRed);
+                } else if (hud.inKaiju) {
+                    // Electric-Cyan Friendly Kaiju Atomic Laser Beam targeting reticle!
+                    const Vec4 kCol{0.14f, 0.96f, 1.00f, 0.96f};
+                    const Vec4 kCore{0.92f, 1.00f, 1.00f, 1.00f};
+                    hb.addRing(cx, cy, 20.0f, 22.8f, 28, kCol);
+                    hb.addDiamond(cx, cy, 10.0f, Vec4{0.10f, 0.88f, 1.00f, 0.22f});
+                    hb.addRect(cx - 38.0f, cy - 1.5f, 15.0f, 3.0f, kCol);
+                    hb.addRect(cx + 23.0f, cy - 1.5f, 15.0f, 3.0f, kCol);
+                    hb.addRect(cx - 1.5f, cy - 34.0f, 3.0f, 12.0f, kCol);
+                    hb.addRect(cx - 1.5f, cy + 22.0f, 3.0f, 12.0f, kCol);
+                    hb.addCircle(cx, cy, 3.2f, 10, kCore);
                 } else if (hud.inDragon) {
                     // Fiery crimson-gold draconic fireball targeting reticle!
                     const Vec4 dCol{1.00f, 0.48f, 0.12f, 0.94f};

@@ -443,6 +443,8 @@ struct CliOptions {
     std::string lavaBossDemo;  // "", "cave", or "city"
     std::string pyramidDemo;   // "", "island", or "mummy"
     std::string snowDemo;      // "", "cave", or "city"
+    std::string rainforestDemo; // "", "palace", or "king"
+    std::string ufoDemo;        // "", "tower", "invasion", or "aliens"
     bool bakeAssets = false;
     bool forceBake = false;
     bool noAssetPack = false;
@@ -1148,6 +1150,10 @@ CliOptions parseCli(const wchar_t* fullCmdLine) {
             opt.pyramidDemo = nextVal();
         } else if (a == "--snow-demo") {
             opt.snowDemo = nextVal();
+        } else if (a == "--rainforest-demo") {
+            opt.rainforestDemo = nextVal();
+        } else if (a == "--ufo-demo") {
+            opt.ufoDemo = nextVal();
         } else if (a == "--bake-assets") {
             opt.bakeAssets = true;
         } else if (a == "--force-bake") {
@@ -1368,6 +1374,12 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR /*lp
     }
     if (!cli.snowDemo.empty()) {
         game.triggerSnowDemo(cli.snowDemo);
+    }
+    if (!cli.rainforestDemo.empty()) {
+        game.triggerRainforestDemo(cli.rainforestDemo);
+    }
+    if (!cli.ufoDemo.empty()) {
+        game.triggerUfoDemo(cli.ufoDemo);
     }
     if (cli.hasCustomCamPos) {
         game.setValidationCamera(cli.customCamPos,

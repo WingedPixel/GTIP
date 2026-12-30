@@ -9028,6 +9028,328 @@ MeshData buildEvilSnowman() {
     return std::move(mb.data);
 }
 
+// Monumental Walk-In Golden-Jade & Mossy-Sandstone Jungle Palace (normalized 1x1x1 -> scaled 38x22x38m!)
+// Local +Z front wall has an open arched temple doorway (x in [-0.072..+0.072], y in [0..0.29])!
+MeshData buildJunglePalace() {
+    MeshBuilder mb;
+    auto box = [&](Vec3 c, Vec3 sz, Vec4 col) {
+        Vec3 hs = sz * 0.5f;
+        mb.addBox(c - hs, c + hs, {col.x, col.y, col.z});
+    };
+    const Vec4 stoneBase{0.54f, 0.50f, 0.38f, 1.0f};
+    const Vec4 mossyWall{0.34f, 0.46f, 0.30f, 1.0f};
+    const Vec4 jadeTrim {0.14f, 0.66f, 0.44f, 1.0f};
+    const Vec4 goldTrim {0.95f, 0.76f, 0.22f, 1.0f};
+    const Vec4 royalPink{0.92f, 0.36f, 0.68f, 1.0f};
+    const Vec4 floorCol {0.26f, 0.42f, 0.30f, 1.0f};
+    const Vec4 innerWall{0.38f, 0.34f, 0.26f, 1.0f};
+
+    // 1. Stepped Mossy-Sandstone Plinth Floor & Royal Emerald-Pink Throne Carpet Runner
+    box({0.0f, 0.008f, 0.0f}, {0.98f, 0.016f, 0.98f}, floorCol);
+    box({0.0f, 0.018f, 0.02f}, {0.15f, 0.006f, 0.78f}, royalPink);
+    box({0.0f, 0.019f, 0.02f}, {0.17f, 0.004f, 0.80f}, goldTrim);
+
+    // Raised Royal Tiger King Throne Dais & Ornate Golden Throne Backrest at back (-Z)!
+    box({0.0f, 0.025f, -0.26f}, {0.34f, 0.032f, 0.24f}, stoneBase);
+    box({0.0f, 0.044f, -0.28f}, {0.26f, 0.022f, 0.18f}, goldTrim);
+    box({0.0f, 0.18f,  -0.36f}, {0.22f, 0.26f,  0.035f}, goldTrim);
+    box({0.0f, 0.20f,  -0.345f},{0.17f, 0.20f,  0.018f}, royalPink);
+
+    // 2. Solid Walk-In Outer & Inner Palace Walls (open front doorway x in [-0.075..+0.075], y < 0.29!)
+    box({0.0f,   0.29f, -0.45f}, {0.96f, 0.56f, 0.09f}, mossyWall);
+    box({0.0f,   0.29f, -0.402f},{0.82f, 0.54f, 0.018f}, innerWall);
+    box({-0.45f, 0.29f,  0.0f},  {0.09f, 0.56f, 0.96f}, mossyWall);
+    box({ 0.45f, 0.29f,  0.0f},  {0.09f, 0.56f, 0.96f}, mossyWall);
+    // Front wall (+Z): Left pier, Right pier, and Lintel above doorway!
+    box({-0.288f, 0.29f, 0.45f}, {0.42f, 0.56f, 0.09f}, mossyWall);
+    box({ 0.288f, 0.29f, 0.45f}, {0.42f, 0.56f, 0.09f}, mossyWall);
+    box({ 0.0f,   0.43f, 0.45f}, {0.18f, 0.28f, 0.09f}, mossyWall);
+    // Ornate Golden-Jade Doorway Arch Frame & Carved Royal Pink Tiger Crest Pediment!
+    box({-0.088f, 0.15f,  0.495f}, {0.026f, 0.30f,  0.045f}, goldTrim);
+    box({ 0.088f, 0.15f,  0.495f}, {0.026f, 0.30f,  0.045f}, goldTrim);
+    box({ 0.0f,   0.305f, 0.500f}, {0.23f,  0.042f, 0.065f}, goldTrim);
+    box({ 0.0f,   0.355f, 0.500f}, {0.16f,  0.055f, 0.055f}, jadeTrim);
+    box({ 0.0f,   0.358f, 0.525f}, {0.07f,  0.045f, 0.025f}, royalPink);
+
+    // 3. Carved Outer Colonnade & Interior Throne Hall Golden-Jade Columns!
+    for (float sx : {-0.38f, -0.22f, 0.22f, 0.38f}) {
+        box({sx, 0.28f,  0.515f}, {0.042f, 0.54f,  0.042f}, stoneBase);
+        box({sx, 0.545f, 0.515f}, {0.060f, 0.032f, 0.060f}, goldTrim);
+    }
+    for (float sx : {-0.26f, 0.26f}) {
+        for (float sz : {-0.22f, 0.04f, 0.28f}) {
+            box({sx, 0.27f, sz}, {0.040f, 0.52f,  0.040f}, stoneBase);
+            box({sx, 0.52f, sz}, {0.056f, 0.030f, 0.056f}, jadeTrim);
+        }
+    }
+
+    // 4. Stepped Angkor / Mesoamerican Golden-Jade Tiered Temple Roof & Crown Spire (y = 0.55..1.00)!
+    box({0.0f, 0.575f, 0.0f}, {1.04f, 0.055f, 1.04f}, jadeTrim);
+    box({0.0f, 0.615f, 0.0f}, {1.00f, 0.030f, 1.00f}, goldTrim);
+    box({0.0f, 0.685f, 0.0f}, {0.78f, 0.115f, 0.78f}, stoneBase);
+    box({0.0f, 0.750f, 0.0f}, {0.82f, 0.032f, 0.82f}, jadeTrim);
+    box({0.0f, 0.820f, 0.0f}, {0.52f, 0.110f, 0.52f}, mossyWall);
+    box({0.0f, 0.880f, 0.0f}, {0.56f, 0.030f, 0.56f}, goldTrim);
+    box({0.0f, 0.935f, 0.0f}, {0.26f, 0.095f, 0.26f}, jadeTrim);
+    box({0.0f, 0.985f, 0.0f}, {0.10f, 0.055f, 0.10f}, goldTrim);
+    for (float cx : {-0.43f, 0.43f}) {
+        for (float cz : {-0.43f, 0.43f}) {
+            box({cx, 0.66f, cz}, {0.11f, 0.13f,  0.11f}, stoneBase);
+            box({cx, 0.74f, cz}, {0.14f, 0.035f, 0.14f}, goldTrim);
+            box({cx, 0.78f, cz}, {0.06f, 0.06f,  0.06f}, jadeTrim);
+        }
+    }
+    return std::move(mb.data);
+}
+
+// Ornate Emerald-Jade & Gold Jungle Palace Door Panel (scaled to doorway width x height x thickness!)
+MeshData buildJunglePalaceDoor() {
+    MeshBuilder mb;
+    auto box = [&](Vec3 c, Vec3 sz, Vec4 col) {
+        Vec3 hs = sz * 0.5f;
+        mb.addBox(c - hs, c + hs, {col.x, col.y, col.z});
+    };
+    const Vec4 jadeDoor{0.12f, 0.52f, 0.34f, 1.0f};
+    const Vec4 goldTrim{0.96f, 0.78f, 0.20f, 1.0f};
+    const Vec4 pinkGem {1.00f, 0.36f, 0.72f, 1.0f};
+    box({0.0f,  0.50f, 0.0f}, {1.00f, 1.00f, 1.00f}, jadeDoor);
+    box({0.0f,  0.96f, 0.0f}, {1.04f, 0.08f, 1.18f}, goldTrim);
+    box({0.0f,  0.04f, 0.0f}, {1.04f, 0.08f, 1.18f}, goldTrim);
+    box({-0.46f,0.50f, 0.0f}, {0.08f, 0.96f, 1.18f}, goldTrim);
+    box({ 0.46f,0.50f, 0.0f}, {0.08f, 0.96f, 1.18f}, goldTrim);
+    box({0.0f,  0.50f, 0.0f}, {0.96f, 0.06f, 1.20f}, goldTrim);
+    box({0.0f,  0.58f, 0.0f}, {0.34f, 0.24f, 1.32f}, pinkGem);
+    box({0.0f,  0.58f, 0.0f}, {0.22f, 0.14f, 1.40f}, goldTrim);
+    return std::move(mb.data);
+}
+
+// Sculptural Glowing Tropical Jungle Leaf (monstera/lotus blade + glowing golden midrib & veins!)
+MeshData buildGlowingLeaf() {
+    MeshBuilder mb;
+    auto box = [&](Vec3 c, Vec3 sz, Vec4 col) {
+        Vec3 hs = sz * 0.5f;
+        mb.addBox(c - hs, c + hs, {col.x, col.y, col.z});
+    };
+    const Vec4 leafBlade{0.22f, 1.00f, 0.44f, 1.0f};
+    const Vec4 leafTip  {0.62f, 1.00f, 0.30f, 1.0f};
+    const Vec4 goldVein {1.00f, 0.94f, 0.36f, 1.0f};
+    box({0.0f, 0.10f, 0.00f}, {0.06f, 0.34f, 0.06f}, goldVein);
+    box({0.0f, 0.56f, 0.02f}, {0.07f, 0.72f, 0.06f}, goldVein);
+    box({0.0f, 0.34f, 0.00f}, {0.56f, 0.22f, 0.055f}, leafBlade);
+    box({0.0f, 0.54f, 0.01f}, {0.72f, 0.24f, 0.055f}, leafBlade);
+    box({0.0f, 0.74f, 0.02f}, {0.54f, 0.20f, 0.050f}, leafTip);
+    box({0.0f, 0.91f, 0.04f}, {0.28f, 0.16f, 0.045f}, leafTip);
+    box({0.0f, 1.03f, 0.06f}, {0.10f, 0.10f, 0.040f}, goldVein);
+    for (float sy : {0.38f, 0.56f, 0.74f}) {
+        box({0.0f, sy, 0.015f}, {0.48f, 0.032f, 0.072f}, goldVein);
+    }
+    return std::move(mb.data);
+}
+
+// Royal 8-Spire Golden Crown studded with Magenta-Ruby & Emerald Jewels (worn by the Giant Pink King Tiger!)
+MeshData buildRoyalCrown() {
+    MeshBuilder mb;
+    auto box = [&](Vec3 c, Vec3 sz, Vec4 col) {
+        Vec3 hs = sz * 0.5f;
+        mb.addBox(c - hs, c + hs, {col.x, col.y, col.z});
+    };
+    const Vec4 goldCol {1.00f, 0.84f, 0.20f, 1.0f};
+    const Vec4 rubyCol {1.00f, 0.22f, 0.62f, 1.0f};
+    const Vec4 emerCol {0.18f, 0.98f, 0.50f, 1.0f};
+    for (int i = 0; i < 8; ++i) {
+        const float a = (TWO_PI * float(i)) / 8.0f;
+        const float cx = std::cos(a) * 0.46f;
+        const float cz = std::sin(a) * 0.46f;
+        box({cx,         0.14f, cz},         {0.28f, 0.26f, 0.28f}, goldCol);
+        box({cx * 1.04f, 0.42f, cz * 1.04f}, {0.14f, 0.34f, 0.14f}, goldCol);
+        box({cx * 1.06f, 0.62f, cz * 1.06f}, {0.11f, 0.11f, 0.11f}, (i % 2 == 0) ? rubyCol : emerCol);
+    }
+    box({0.0f, 0.24f, 0.0f}, {0.66f, 0.22f, 0.66f}, rubyCol);
+    return std::move(mb.data);
+}
+
+// Tall 32m Red-and-White Aviation Lattice Radio Tower w/ Climbable South Ladder & Top Railed Observation Deck!
+MeshData buildRadioTower() {
+    MeshBuilder mb;
+    auto box = [&](Vec3 c, Vec3 sz, Vec3 col) {
+        Vec3 hs = sz * 0.5f;
+        mb.addBox(c - hs, c + hs, col);
+    };
+    const Vec3 redSteel {0.88f, 0.16f, 0.14f};
+    const Vec3 whiteStl {0.92f, 0.94f, 0.96f};
+    const Vec3 darkSteel{0.24f, 0.27f, 0.31f};
+    const Vec3 deckGray {0.38f, 0.42f, 0.46f};
+    const Vec3 ladderYel{0.96f, 0.78f, 0.18f};
+
+    const int tiers = 7;
+    const float deckY = 29.0f;
+    for (int t = 0; t < tiers; ++t) {
+        const float y0 = (deckY * float(t)) / float(tiers);
+        const float y1 = (deckY * float(t + 1)) / float(tiers);
+        const float ym = (y0 + y1) * 0.5f;
+        const float h  = (y1 - y0) + 0.08f;
+        const float r  = lerpf(2.85f, 1.55f, (float(t) + 0.5f) / float(tiers));
+        const Vec3 col = (t % 2 == 0) ? redSteel : whiteStl;
+
+        for (float sx : {-1.0f, 1.0f}) {
+            for (float sz : {-1.0f, 1.0f}) {
+                box({sx * r, ym, sz * r}, {0.34f, h, 0.34f}, col);
+            }
+        }
+        box({0.0f, y1, -r}, {r * 2.0f, 0.22f, 0.22f}, col);
+        box({0.0f, y1,  r}, {r * 2.0f, 0.22f, 0.22f}, col);
+        box({-r, y1, 0.0f}, {0.22f, 0.22f, r * 2.0f}, col);
+        box({ r, y1, 0.0f}, {0.22f, 0.22f, r * 2.0f}, col);
+        box({0.0f, ym, -r}, {r * 1.6f, 0.18f, 0.16f}, darkSteel);
+        box({-r, ym, 0.0f}, {0.16f, 0.18f, r * 1.6f}, darkSteel);
+        box({ r, ym, 0.0f}, {0.16f, 0.18f, r * 1.6f}, darkSteel);
+    }
+
+    // Climbable Safety-Yellow Steel Vertical Ladder running up the South (+Z) face (y = 0..29.2m)!
+    const float ladZ = 3.05f;
+    box({-0.42f, deckY * 0.5f, ladZ}, {0.10f, deckY + 0.4f, 0.10f}, ladderYel);
+    box({ 0.42f, deckY * 0.5f, ladZ}, {0.10f, deckY + 0.4f, 0.10f}, ladderYel);
+    for (float ry = 0.45f; ry <= deckY; ry += 0.55f) {
+        box({0.0f, ry, ladZ}, {0.86f, 0.07f, 0.07f}, ladderYel);
+    }
+
+    // Top Walkable Railed Steel Observation Deck Platform at y = 29.0m (7.6m x 7.6m)!
+    box({0.0f, deckY - 0.18f, 0.0f}, {7.8f, 0.36f, 7.8f}, deckGray);
+    const float railH = 1.15f;
+    box({0.0f, deckY + railH, -3.75f}, {7.6f, 0.10f, 0.10f}, whiteStl);
+    box({-3.75f, deckY + railH, 0.0f}, {0.10f, 0.10f, 7.6f}, whiteStl);
+    box({ 3.75f, deckY + railH, 0.0f}, {0.10f, 0.10f, 7.6f}, whiteStl);
+    box({-2.35f, deckY + railH, 3.75f}, {2.8f, 0.10f, 0.10f}, whiteStl);
+    box({ 2.35f, deckY + railH, 3.75f}, {2.8f, 0.10f, 0.10f}, whiteStl);
+    for (float px : {-3.75f, -1.0f, 1.0f, 3.75f}) {
+        box({px, deckY + railH * 0.5f, -3.75f}, {0.12f, railH, 0.12f}, redSteel);
+        if (std::abs(px) > 0.5f) box({px, deckY + railH * 0.5f, 3.75f}, {0.12f, railH, 0.12f}, redSteel);
+    }
+    for (float pz : {-2.0f, 0.0f, 2.0f}) {
+        box({-3.75f, deckY + railH * 0.5f, pz}, {0.12f, railH, 0.12f}, redSteel);
+        box({ 3.75f, deckY + railH * 0.5f, pz}, {0.12f, railH, 0.12f}, redSteel);
+    }
+    box({0.0f, deckY + 0.60f, 1.2f}, {1.25f, 1.20f, 0.72f}, darkSteel);
+    box({0.0f, deckY + 1.90f, 0.0f}, {0.26f, 3.80f, 0.26f}, redSteel);
+    return std::move(mb.data);
+}
+
+// Parabolic Deep-Space Satellite Dish (mounted on top of Forest Radio Tower!)
+MeshData buildSatelliteDish() {
+    MeshBuilder mb;
+    auto box = [&](Vec3 c, Vec3 sz, Vec3 col) {
+        Vec3 hs = sz * 0.5f;
+        mb.addBox(c - hs, c + hs, col);
+    };
+    const Vec3 dishWhite{0.92f, 0.94f, 0.97f};
+    const Vec3 dishSteel{0.34f, 0.38f, 0.44f};
+    const Vec3 cyanCore {0.14f, 0.98f, 0.92f};
+
+    box({0.0f, 0.55f, 0.0f}, {1.35f, 1.10f, 1.35f}, dishSteel);
+    box({0.0f, 1.45f, 0.0f}, {0.72f, 0.90f, 0.72f}, dishSteel);
+    box({0.0f, 2.25f, -0.15f}, {2.60f, 0.28f, 2.60f}, dishWhite);
+    const int rimSegs = 12;
+    for (int i = 0; i < rimSegs; ++i) {
+        const float a = (TWO_PI * float(i)) / float(rimSegs);
+        const float r1 = 1.65f;
+        const float r2 = 2.45f;
+        box({std::cos(a) * r1, 2.60f, std::sin(a) * r1 - 0.15f}, {0.95f, 0.24f, 0.95f}, dishWhite);
+        box({std::cos(a) * r2, 3.10f, std::sin(a) * r2 - 0.15f}, {0.92f, 0.26f, 0.92f}, dishWhite);
+    }
+    for (int i = 0; i < 3; ++i) {
+        const float a = (TWO_PI * float(i)) / 3.0f;
+        box({std::cos(a) * 0.95f, 3.35f, std::sin(a) * 0.95f - 0.15f}, {0.12f, 1.85f, 0.12f}, dishSteel);
+    }
+    box({0.0f, 4.25f, -0.15f}, {0.58f, 0.58f, 0.58f}, cyanCore);
+    return std::move(mb.data);
+}
+
+// Iconic Chrome Alien UFO Flying Saucer (~14m diameter x 4.5m tall!)
+MeshData buildUfoSaucer() {
+    MeshBuilder mb;
+    auto box = [&](Vec3 c, Vec3 sz, Vec3 col) {
+        Vec3 hs = sz * 0.5f;
+        mb.addBox(c - hs, c + hs, col);
+    };
+    const Vec3 hullChrome{0.78f, 0.84f, 0.90f};
+    const Vec3 hullDark  {0.26f, 0.30f, 0.36f};
+    const Vec3 domeGlass {0.16f, 0.96f, 0.78f};
+    const Vec3 rimGlow   {0.22f, 1.00f, 0.44f};
+
+    const int segs = 16;
+    for (int i = 0; i < segs; ++i) {
+        const float a = (TWO_PI * float(i)) / float(segs);
+        const float c = std::cos(a), s = std::sin(a);
+        box({c * 5.6f, 0.0f, s * 5.6f}, {2.65f, 0.85f, 2.65f}, hullChrome);
+        box({c * 3.4f,  0.65f, s * 3.4f}, {2.40f, 1.05f, 2.40f}, hullChrome);
+        box({c * 3.4f, -0.60f, s * 3.4f}, {2.20f, 0.95f, 2.20f}, hullDark);
+        if ((i % 2) == 0) {
+            box({c * 6.55f, 0.02f, s * 6.55f}, {0.95f, 0.48f, 0.95f}, rimGlow);
+        }
+    }
+    box({0.0f,  0.20f, 0.0f}, {6.4f, 1.75f, 6.4f}, hullChrome);
+    box({0.0f, -1.15f, 0.0f}, {3.6f, 0.55f, 3.6f}, rimGlow);
+    box({0.0f,  1.65f, 0.0f}, {4.4f, 1.25f, 4.4f}, domeGlass);
+    box({0.0f,  2.35f, 0.0f}, {2.8f, 0.78f, 2.8f}, domeGlass);
+    return std::move(mb.data);
+}
+
+// 10-Bone GPU-Skinned Classic Gray Alien (bulbous gray cranium, huge glossy almond black eyes & ray blaster!)
+MeshData buildGrayAlien() {
+    MeshBuilder mb;
+    const Vec3 graySkin {0.66f, 0.70f, 0.72f};
+    const Vec3 grayDark {0.48f, 0.52f, 0.55f};
+    const Vec3 blackEye {0.03f, 0.03f, 0.05f};
+    const Vec3 gunMetal {0.22f, 0.26f, 0.30f};
+    const Vec3 alienGlow{0.18f, 1.00f, 0.44f};
+
+    const Vec4 bPelvis{0.0f, 1.0f, 0.0f, 0.0f};
+    const Vec4 bChest {1.0f, 1.0f, 0.0f, 0.0f};
+    const Vec4 bHead  {2.0f, 1.0f, 0.0f, 0.0f};
+    const Vec4 bArmL  {3.0f, 1.0f, 0.0f, 0.0f};
+    const Vec4 bArmR  {5.0f, 1.0f, 0.0f, 0.0f};
+    const Vec4 bLegL  {7.0f, 1.0f, 0.0f, 0.0f};
+    const Vec4 bLegR  {9.0f, 1.0f, 0.0f, 0.0f};
+
+    mb.addBox({-0.17f, 0.00f, -0.07f}, {-0.05f, 0.86f, 0.07f}, graySkin, 0.4f, 0.4f, 0.65f, 0.90f, false, bLegL);
+    mb.addBox({ 0.05f, 0.00f, -0.07f}, { 0.17f, 0.86f, 0.07f}, graySkin, 0.4f, 0.4f, 0.65f, 0.90f, false, bLegR);
+    mb.addBox({-0.16f, 0.84f, -0.09f}, { 0.16f, 1.04f, 0.09f}, grayDark, 0.4f, 0.4f, 0.68f, 0.92f, false, bPelvis);
+    mb.addBox({-0.20f, 1.02f, -0.10f}, { 0.20f, 1.44f, 0.10f}, graySkin, 0.4f, 0.4f, 0.65f, 0.92f, false, bChest);
+    mb.addBox({-0.06f, 1.44f, -0.06f}, { 0.06f, 1.56f, 0.06f}, grayDark, 0.4f, 0.4f, 0.65f, 0.92f, false, bHead);
+    mb.addBox({-0.15f, 1.54f, -0.15f}, { 0.15f, 1.72f, 0.16f}, graySkin, 0.4f, 0.4f, 0.55f, 0.95f, false, bHead);
+    mb.addBox({-0.22f, 1.66f, -0.20f}, { 0.22f, 1.92f, 0.18f}, graySkin, 0.4f, 0.4f, 0.55f, 0.95f, false, bHead);
+    mb.addBox({-0.17f, 1.64f,  0.14f}, {-0.04f, 1.77f, 0.21f}, blackEye, 0.4f, 0.4f, 0.08f, 0.98f, false, bHead);
+    mb.addBox({ 0.04f, 1.64f,  0.14f}, { 0.17f, 1.77f, 0.21f}, blackEye, 0.4f, 0.4f, 0.08f, 0.98f, false, bHead);
+    mb.addBox({-0.31f, 0.86f, -0.06f}, {-0.20f, 1.42f, 0.06f}, graySkin, 0.4f, 0.4f, 0.65f, 0.92f, false, bArmL);
+    mb.addBox({ 0.20f, 1.12f, -0.06f}, { 0.31f, 1.42f, 0.34f}, graySkin, 0.4f, 0.4f, 0.65f, 0.92f, false, bArmR);
+    mb.addBox({ 0.21f, 1.14f,  0.28f}, { 0.32f, 1.28f, 0.72f}, gunMetal, 0.4f, 0.4f, 0.35f, 0.95f, false, bArmR);
+    mb.addBox({ 0.23f, 1.17f,  0.64f}, { 0.30f, 1.25f, 0.82f}, alienGlow,0.4f, 0.4f, 0.15f, 1.00f, false, bArmR);
+    return std::move(mb.data);
+}
+
+// Superpowerful Futuristic Alien-Tech Plasma Rifle (Facing +Z, Twin Magnetic Accelerator Rails & Glowing Core!)
+MeshData buildWeaponPlasmaRifle() {
+    MeshBuilder mb;
+    auto box = [&](Vec3 c, Vec3 sz, Vec3 col) {
+        Vec3 hs = sz * 0.5f;
+        mb.addBox(c - hs, c + hs, col);
+    };
+    const Vec3 obsidian {0.14f, 0.16f, 0.22f};
+    const Vec3 chrome   {0.76f, 0.82f, 0.90f};
+    const Vec3 plasmaCya{0.14f, 0.96f, 1.00f};
+    const Vec3 plasmaMag{0.92f, 0.24f, 1.00f};
+
+    box({0.0f,  0.00f, -0.18f}, {0.11f, 0.14f, 0.34f}, obsidian);
+    box({0.0f,  0.02f,  0.08f}, {0.13f, 0.16f, 0.42f}, chrome);
+    box({0.0f, -0.12f, -0.06f}, {0.06f, 0.16f, 0.08f}, obsidian);
+    box({-0.048f, 0.04f, 0.46f}, {0.032f, 0.065f, 0.56f}, chrome);
+    box({ 0.048f, 0.04f, 0.46f}, {0.032f, 0.065f, 0.56f}, chrome);
+    box({0.0f,  0.04f, 0.44f}, {0.045f, 0.045f, 0.54f}, plasmaCya);
+    box({0.0f,  0.09f, 0.14f}, {0.085f, 0.085f, 0.22f}, plasmaMag);
+    box({0.0f,  0.04f, 0.74f}, {0.095f, 0.095f, 0.06f}, plasmaCya);
+    return std::move(mb.data);
+}
+
 std::vector<MeshData> MeshGenerator::generateAllMeshes() {
     std::vector<MeshData> meshes(static_cast<size_t>(MeshID::Count));
 
@@ -9186,6 +9508,15 @@ std::vector<MeshData> MeshGenerator::generateAllMeshes() {
     meshes[size_t(MeshID::YetiBody)]             = buildYetiBody();
     meshes[size_t(MeshID::YetiCore)]             = buildYetiCore();
     meshes[size_t(MeshID::EvilSnowman)]          = buildEvilSnowman();
+    meshes[size_t(MeshID::JunglePalace)]         = buildJunglePalace();
+    meshes[size_t(MeshID::JunglePalaceDoor)]     = buildJunglePalaceDoor();
+    meshes[size_t(MeshID::GlowingLeaf)]          = buildGlowingLeaf();
+    meshes[size_t(MeshID::RoyalCrown)]           = buildRoyalCrown();
+    meshes[size_t(MeshID::RadioTower)]           = buildRadioTower();
+    meshes[size_t(MeshID::SatelliteDish)]        = buildSatelliteDish();
+    meshes[size_t(MeshID::UfoSaucer)]            = buildUfoSaucer();
+    meshes[size_t(MeshID::GrayAlien)]            = buildGrayAlien();
+    meshes[size_t(MeshID::WeaponPlasmaRifle)]    = buildWeaponPlasmaRifle();
     meshes[size_t(MeshID::WaterGrid)]            = buildWaterGrid();
     meshes[size_t(MeshID::TerrainPatch)]      = buildTerrainPatch();
     meshes[size_t(MeshID::DecalCube)]         = buildDecalCube();

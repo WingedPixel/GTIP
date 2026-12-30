@@ -323,7 +323,20 @@ inline float evaluateSolidLandSignedDist(float x, float z) {
                         + std::sin(sAng * 8.0f + 1.25f) * 4.2f;
     const float snowIslandSD = sCoastR - sDist;
 
-    return std::max(std::max(std::max(mainIslandSD, volcanoIslandSD), desertIslandSD), snowIslandSD);
+    // 7. Big Offshore Southern Rainforest Island ("Emerald Monsoon Isle") at (+120, +985)!
+    //    Lush 304m-wide tropical jungle island (r ~ 152m) directly South across Harbor Bay,
+    //    crowned by the Jungle Palace of the Giant Pink King Tiger and perpetually drenched in monsoon rain!
+    const float rdx = x - 120.0f;
+    const float rdz = z - 985.0f;
+    const float rDist = std::sqrt(rdx * rdx + rdz * rdz);
+    const float rAng = std::atan2(rdz, rdx);
+    const float rCoastR = 152.0f
+                        + std::sin(rAng * 3.0f - 0.85f) * 14.0f
+                        + std::cos(rAng * 5.0f + 0.62f) * 9.0f
+                        + std::sin(rAng * 8.0f - 1.10f) * 4.8f;
+    const float rainforestIslandSD = rCoastR - rDist;
+
+    return std::max(std::max(std::max(std::max(mainIslandSD, volcanoIslandSD), desertIslandSD), snowIslandSD), rainforestIslandSD);
 }
 
 struct Rng {
@@ -639,6 +652,17 @@ bool CityWorld::sampleSupportSurface(float x, float z, float currentY, float& ou
         }
     }
 
+    // Tall Whispering Pines Forest Radio Tower Observation Deck Platform!
+    if (m_radioTower.valid && currentY >= m_radioTower.deckY - 1.8f) {
+        const float rtx = x - m_radioTower.deckPos.x;
+        const float rtz = z - m_radioTower.deckPos.z;
+        if (std::abs(rtx) <= m_radioTower.deckHalfW + 0.25f && std::abs(rtz) <= m_radioTower.deckHalfW + 0.25f) {
+            outY = m_radioTower.deckY;
+            if (outNormal) *outNormal = Vec3{0.0f, 1.0f, 0.0f};
+            return true;
+        }
+    }
+
     // Overhanging Coastal Sea Caves: support players & cameras cleanly on the dry sandy cavern floor
     // beneath the cliff bluff without snapping them up onto the 20m hillside overhead!
     const SeaCaveInfo* seaCave = nullptr;
@@ -932,6 +956,41 @@ void CityWorld::buildBaseHeightmap(uint32_t seed) {
                         }
                         coarseH[idx] = clampf(sh, -14.0f, 38.0f);
                         coarseBiome[idx] = kBiomeSand;
+                        continue;
+                    }
+                }
+
+                // Big Offshore Southern Rainforest Island ("Emerald Monsoon Isle" at +120, +985):
+                // Lush tropical jungle hills ringing a flat elevated Jungle Palace terrace (y = 8.4m) + North landing trail!
+                {
+                    const float rdx = wx - 120.0f;
+                    const float rdz = wz - 985.0f;
+                    const float rDist = std::sqrt(rdx * rdx + rdz * rdz);
+                    if (rDist < 184.0f) {
+                        const float rAng = std::atan2(rdz, rdx);
+                        const float rCoastR = 152.0f
+                                            + std::sin(rAng * 3.0f - 0.85f) * 14.0f
+                                            + std::cos(rAng * 5.0f + 0.62f) * 9.0f
+                                            + std::sin(rAng * 8.0f - 1.10f) * 4.8f;
+                        const float shoreT = smoothstep(0.0f, 28.0f, rCoastR - rDist);
+                        const float hillRing = smoothstep(42.0f, 84.0f, rDist) * (1.0f - smoothstep(116.0f, rCoastR - 10.0f, rDist));
+                        const float jungleRidge = terrainRidgedFbm(wx * 0.017f, wz * 0.017f, seed + 2213u, 4);
+                        const float canopyRoll  = terrainFbm(wx * 0.026f, wz * 0.026f, seed + 2357u, 3);
+                        float rh = lerpf(0.22f, 8.4f + hillRing * (6.8f + jungleRidge * 15.0f + canopyRoll * 5.8f), shoreT);
+                        // Flatten central Jungle Palace courtyard (r < 42m around palace at (120, 992)) to y = 8.4m!
+                        const float pdx = wx - 120.0f;
+                        const float pdz = wz - 992.0f;
+                        const float pDist = std::sqrt(pdx * pdx + pdz * pdz);
+                        const float palaceFlat = 1.0f - smoothstep(34.0f, 52.0f, pDist);
+                        rh = lerpf(rh, 8.4f, palaceFlat);
+                        // Gentle walkable North approach trail from the northern sandy harbor beach up to the Jungle Palace!
+                        if (rdz < -16.0f && rdz > -(rCoastR - 2.0f)) {
+                            const float pathSide = 1.0f - smoothstep(10.0f, 24.0f, std::abs(rdx));
+                            const float pathRamp = lerpf(8.4f, 0.38f, smoothstep(36.0f, rCoastR - 6.0f, -rdz));
+                            rh = lerpf(rh, pathRamp, pathSide * 0.92f);
+                        }
+                        coarseH[idx] = clampf(rh, -14.0f, 40.0f);
+                        coarseBiome[idx] = (rDist > rCoastR - 14.0f) ? kBiomeSand : kBiomeGrass;
                         continue;
                     }
                 }
@@ -2788,6 +2847,31 @@ void CityWorld::generate(uint32_t seed) {
     m_snowIsland.halfD         = 22.0f;
     m_snowIsland.height        = 24.0f;
     m_snowIsland.islandRadius  = 138.0f;
+    m_rainforestIsland = RainforestIslandInfo{};
+    m_rainforestIsland.valid          = true;
+    m_rainforestIsland.islandCenter   = {120.0f, 0.0f, 985.0f};
+    m_rainforestIsland.palaceCenter   = {120.0f, 8.4f, 992.0f};
+    m_rainforestIsland.floorY         = 8.54f;
+    m_rainforestIsland.doorPos        = {120.0f, 8.54f, 973.0f};
+    m_rainforestIsland.interiorCenter = {120.0f, 8.54f, 992.0f};
+    m_rainforestIsland.kingTigerPos   = {120.0f, 8.54f, 1002.0f};
+    m_rainforestIsland.palaceYaw      = PI; // North-facing grand temple doorway (-Z toward city!)
+    m_rainforestIsland.halfW          = 19.0f;
+    m_rainforestIsland.halfD          = 19.0f;
+    m_rainforestIsland.height         = 22.0f;
+    m_rainforestIsland.islandRadius   = 152.0f;
+    m_rainforestIsland.doorHalfW      = 2.7f;
+    m_rainforestIsland.doorHeight     = 6.2f;
+    m_rainforestIsland.doorColliderIdx = -1;
+    m_rainforestIsland.leafNames[0]   = "SUNBURST CANOPY LEAF";
+    m_rainforestIsland.leafNames[1]   = "MONSOON CLIFF LEAF";
+    m_rainforestIsland.leafNames[2]   = "EMERALD LAGOON LEAF";
+    m_rainforestIsland.leafNames[3]   = "ANCIENT BANYAN LEAF";
+    m_radioTower = RadioTowerInfo{};
+    m_radioTower.valid       = true;
+    m_radioTower.basePos     = {-228.0f, GROUND_LEVEL, -445.0f};
+    m_radioTower.towerHeight = 32.0f;
+    m_radioTower.deckHalfW   = 3.8f;
     m_coralReefZones.clear();
     m_undergroundBase = UndergroundBaseInfo{};
     m_school = SchoolInfo{};
@@ -6749,6 +6833,245 @@ void CityWorld::generate(uint32_t seed) {
                 Mat4::trs({bergs[bi].x, 0.45f, bergs[bi].y}, float(bi) * 1.1f, 0.0f, 0.0f, {bs * 1.75f, bs * 0.85f, bs * 1.45f}),
                 {0.84f, 0.95f, 1.00f}, MaterialType::FabricSkin, 0.20f, 0.08f, 0.0f, true
             ));
+        }
+    }
+
+    // Emit the Big Southern Rainforest Island ("Emerald Monsoon Isle"), Monumental Walk-In Jungle Palace,
+    // 4 Mossy Glowing Leaf Shrines, Dense Tropical Rainforest Canopy & 14 Guarding Tiger Patrol Spawns!
+    if (m_rainforestIsland.valid) {
+        auto& ri = m_rainforestIsland;
+        const float px = ri.palaceCenter.x;
+        const float pz = ri.palaceCenter.z;
+        const float baseY = std::max(8.2f, getGroundHeight(px, pz));
+        ri.palaceCenter.y   = baseY;
+        ri.floorY           = baseY + 0.14f;
+        ri.doorPos          = {px, ri.floorY, pz - ri.halfD}; // North-facing grand palace doorway (-Z)!
+        ri.interiorCenter   = {px, ri.floorY, pz};
+        ri.kingTigerPos     = {px, ri.floorY + 0.65f, pz + 9.5f};
+
+        // 1. Monumental Walk-In Golden-Jade & Mossy-Sandstone Jungle Palace (38m x 22m x 38m, facing North!)
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::JunglePalace,
+            Mat4::trs(ri.palaceCenter, ri.palaceYaw, 0.0f, 0.0f, {ri.halfW * 2.0f, ri.height, ri.halfD * 2.0f}),
+            {1.0f, 1.0f, 1.0f}, MaterialType::FabricSkin, 0.56f, 0.14f, 0.0f, true
+        ));
+
+        // Exact visual-matched walk-in Jungle Palace Colliders!
+        // Inner grand throne hall spans X in [px - 15.2 .. px + 15.2], Z in [pz - 16.0 .. pz + 15.2],
+        // North doorway open for X in [px - 2.7 .. px + 2.7], Y < floorY + 6.2 once unlocked!
+        const float y0 = baseY - 2.0f;
+        const float yTop = baseY + ri.height;
+        // South back throne wall
+        addCollider({{px - ri.halfW, y0, pz + 15.2f}, {px + ri.halfW, yTop, pz + ri.halfD}}, DistrictType::BeachCoast);
+        // West palace wall
+        addCollider({{px - ri.halfW, y0, pz - ri.halfD}, {px - 15.2f, yTop, pz + ri.halfD}}, DistrictType::BeachCoast);
+        // East palace wall
+        addCollider({{px + 15.2f, y0, pz - ri.halfD}, {px + ri.halfW, yTop, pz + ri.halfD}}, DistrictType::BeachCoast);
+        // North front wall West & East of the 5.4m doorway
+        addCollider({{px - ri.halfW, y0, pz - ri.halfD}, {px - ri.doorHalfW, yTop, pz - 15.4f}}, DistrictType::BeachCoast);
+        addCollider({{px + ri.doorHalfW, y0, pz - ri.halfD}, {px + ri.halfW, yTop, pz - 15.4f}}, DistrictType::BeachCoast);
+        // North lintel above the doorway (Y >= floorY + 6.2)
+        addCollider({{px - ri.doorHalfW, ri.floorY + ri.doorHeight, pz - ri.halfD}, {px + ri.doorHalfW, yTop, pz - 15.4f}}, DistrictType::BeachCoast);
+        // Vaulted Palace Ceiling above 11.5m interior clearance
+        addCollider({{px - 15.2f, ri.floorY + 11.5f, pz - 15.4f}, {px + 15.2f, yTop, pz + 15.2f}}, DistrictType::BeachCoast);
+        // Sealed Palace Door Collider (disabled dynamically when player unlocks with 4 Glowing Leaves!)
+        ri.doorColliderIdx = addCollider(
+            {{px - ri.doorHalfW, y0, pz - ri.halfD - 0.35f}, {px + ri.doorHalfW, ri.floorY + ri.doorHeight, pz - 15.8f}},
+            DistrictType::BeachCoast
+        );
+
+        BuildingInteriorBox palInt{};
+        palInt.center    = ri.palaceCenter;
+        palInt.floorY    = baseY;
+        palInt.floorTopY = ri.floorY;
+        palInt.roofY     = ri.floorY + 12.2f;
+        palInt.halfW     = 16.0f;
+        palInt.halfD     = 16.0f;
+        palInt.maxRadius = 24.0f;
+        palInt.cosYaw    = 1.0f;
+        palInt.sinYaw    = 0.0f;
+        m_allBuildingInteriors.push_back(palInt);
+
+        // Glowing Emerald-Gold Jungle Temple Braziers flanking the grand North entrance & throne room columns!
+        for (float side : {-1.0f, 1.0f}) {
+            // Outer stone lotus torches flanking grand steps
+            const float bx = px + side * 6.8f;
+            const float bz = pz - ri.halfD - 5.2f;
+            const float bgy = getGroundHeight(bx, bz);
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::CoasterPillar,
+                Mat4::trs({bx, bgy, bz}, 0.0f, 0.0f, 0.0f, {1.15f, 3.6f, 1.15f}),
+                {0.34f, 0.44f, 0.30f}, MaterialType::Concrete, 0.72f, 0.08f, 0.0f, true
+            ));
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::TrafficSignalBulb,
+                Mat4::trs({bx, bgy + 3.95f, bz}, 0.0f, 0.0f, 0.0f, Vec3(2.8f)),
+                {0.22f, 1.00f, 0.56f}, MaterialType::EmissiveNeon, 0.14f, 0.0f, 7.2f, false
+            ));
+            // Inner golden-pink throne hall braziers lighting the Giant Pink King Tiger!
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::TrafficSignalBulb,
+                Mat4::trs({px + side * 8.5f, ri.floorY + 5.2f, pz + 4.5f}, 0.0f, 0.0f, 0.0f, Vec3(2.6f)),
+                {1.00f, 0.42f, 0.76f}, MaterialType::EmissiveNeon, 0.14f, 0.0f, 6.8f, false
+            ));
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::TrafficSignalBulb,
+                Mat4::trs({px + side * 8.5f, ri.floorY + 5.2f, pz - 7.5f}, 0.0f, 0.0f, 0.0f, Vec3(2.4f)),
+                {1.00f, 0.78f, 0.22f}, MaterialType::EmissiveNeon, 0.14f, 0.0f, 6.4f, false
+            ));
+        }
+
+        // 2. Place the 4 Scenic Mossy Leaf Shrines across the 4 quadrants of the Big Rainforest Island!
+        const Vec2 leafOffsets[4] = {
+            {-88.0f,  -22.0f}, // 0: Sunburst Canopy Leaf (West jungle ridge)
+            { 92.0f,  -16.0f}, // 1: Monsoon Cliff Leaf (East emerald cliff overlook)
+            { 18.0f,  106.0f}, // 2: Emerald Lagoon Leaf (South tropical beach promontory)
+            {-66.0f,  -84.0f}  // 3: Ancient Banyan Leaf (Northwest misty rainforest grove)
+        };
+        for (int li = 0; li < 4; ++li) {
+            const float lx = ri.islandCenter.x + leafOffsets[li].x;
+            const float lz = ri.islandCenter.z + leafOffsets[li].y;
+            const float lgy = std::max(1.4f, getGroundHeight(lx, lz));
+            ri.leafPositions[li] = {lx, lgy + 1.35f, lz};
+            // Mossy carved stone pedestal shrine under each Glowing Leaf
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::CoasterPillar,
+                Mat4::trs({lx, lgy - 0.15f, lz}, float(li) * 0.8f, 0.0f, 0.0f, {1.45f, 1.05f, 1.45f}),
+                {0.26f, 0.42f, 0.24f}, MaterialType::Concrete, 0.65f, 0.08f, 0.0f, true
+            ));
+        }
+
+        // 3. Dense Lush Tropical Rainforest Canopy (~105 Trees, Tall Palms, Drooping Willows, Ferns & Mossy Boulders!)
+        for (int ti = 0; ti < 108; ++ti) {
+            const float ang = (TWO_PI * float(ti)) / 108.0f + float(ti % 7) * 0.041f;
+            const float rad = 46.0f + float((ti * 29) % 94); // Dense rings from r=46m all the way to r=140m!
+            const float tx = ri.islandCenter.x + std::cos(ang) * rad;
+            const float tz = ri.islandCenter.z + std::sin(ang) * rad;
+            // Keep Jungle Palace courtyard (r < 40m around palace), North landing trail, and Leaf Shrines clear!
+            if (distanceXZ({tx, 0.0f, tz}, ri.palaceCenter) < 40.0f) continue;
+            if (tz < ri.palaceCenter.z - 16.0f && std::abs(tx - ri.islandCenter.x) < 16.0f) continue;
+            bool nearLeaf = false;
+            for (int li = 0; li < 4; ++li) {
+                if (distanceXZ({tx, 0.0f, tz}, ri.leafPositions[li]) < 9.5f) { nearLeaf = true; break; }
+            }
+            if (nearLeaf) continue;
+
+            const float gy = getGroundHeight(tx, tz);
+            if (gy < 1.1f) continue;
+            const float sc = 1.05f + 0.42f * float(ti % 5);
+            const int kind = ti % 5;
+            if (kind == 0 || kind == 1) {
+                // Towering Tropical Rainforest Palm
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::PalmTrunk,
+                    Mat4::trs({tx, gy - 0.25f, tz}, ang * 2.3f, 0.0f, 0.0f, Vec3(sc * 1.12f)),
+                    {0.44f, 0.34f, 0.24f}, MaterialType::WoodMetal, 0.65f, 0.0f, 0.0f, true
+                ));
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::PalmFronds,
+                    Mat4::trs({tx, gy - 0.25f, tz}, ang * 2.3f, 0.0f, 0.0f, Vec3(sc * 1.12f)),
+                    {0.14f, 0.56f, 0.20f}, MaterialType::Foliage, 0.52f, 0.0f, 0.0f, true
+                ));
+            } else if (kind == 2) {
+                // Lush Drooping Rainforest Banyan / Willow
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::WillowTrunk,
+                    Mat4::trs({tx, gy - 0.30f, tz}, ang * 1.7f, 0.0f, 0.0f, Vec3(sc * 1.15f)),
+                    {0.30f, 0.24f, 0.18f}, MaterialType::WoodMetal, 0.70f, 0.0f, 0.0f, true
+                ));
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::WillowCanopy,
+                    Mat4::trs({tx, gy - 0.30f, tz}, ang * 1.7f, 0.0f, 0.0f, Vec3(sc * 1.15f)),
+                    {0.10f, 0.48f, 0.18f}, MaterialType::Foliage, 0.50f, 0.0f, 0.0f, true
+                ));
+            } else if (kind == 3) {
+                // Giant Broad-Leaf Jungle Canopy Tree
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::TreeTrunk,
+                    Mat4::trs({tx, gy - 0.30f, tz}, ang * 3.1f, 0.0f, 0.0f, Vec3(sc * 1.25f)),
+                    {0.32f, 0.24f, 0.18f}, MaterialType::WoodMetal, 0.68f, 0.0f, 0.0f, true
+                ));
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::TreeCanopy,
+                    Mat4::trs({tx, gy - 0.30f, tz}, ang * 3.1f, 0.0f, 0.0f, Vec3(sc * 1.25f)),
+                    {0.12f, 0.52f, 0.16f}, MaterialType::Foliage, 0.48f, 0.0f, 0.0f, true
+                ));
+            } else {
+                // Dense Rainforest Fern Bush + Mossy Wet Jungle Boulder
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::BushCluster,
+                    Mat4::trs({tx, gy - 0.10f, tz}, ang, 0.0f, 0.0f, Vec3(sc * 1.35f)),
+                    {0.14f, 0.54f, 0.20f}, MaterialType::Foliage, 0.46f, 0.0f, 0.0f, true
+                ));
+                const float bs = 1.6f + float(ti % 3) * 0.85f;
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::CliffBoulder,
+                    Mat4::trs({tx + 2.8f, gy - bs * 0.38f, tz - 2.2f}, ang * 2.1f, 0.0f, 0.0f, {bs * 1.2f, bs * 0.78f, bs}),
+                    {0.24f, 0.36f, 0.22f}, MaterialType::Concrete, 0.52f, 0.04f, 0.0f, true
+                ));
+            }
+        }
+
+        // 4. Register 14 Guarding Rainforest Tiger patrol spawns across landing trail, palace steps & all 4 leaf shrines!
+        ri.guardianTigerSpawns.clear();
+        const Vec2 guardOffsets[14] = {
+            {-14.0f, -34.0f}, { 14.0f, -34.0f}, // Flanking Jungle Palace grand entrance steps!
+            {-28.0f, -20.0f}, { 28.0f, -20.0f}, // Palace courtyard flanks
+            {-12.0f, -72.0f}, { 15.0f, -86.0f}, // Northern jungle beach approach trail
+            {-76.0f, -18.0f}, {-96.0f, -30.0f}, // Guarding Sunburst Canopy Leaf
+            { 82.0f, -12.0f}, {102.0f, -24.0f}, // Guarding Monsoon Cliff Leaf
+            {  8.0f,  96.0f}, { 30.0f, 108.0f}, // Guarding Emerald Lagoon Leaf
+            {-58.0f, -76.0f}, {-74.0f, -92.0f}  // Guarding Ancient Banyan Leaf
+        };
+        for (int gi = 0; gi < 14; ++gi) {
+            const float gx = ri.islandCenter.x + guardOffsets[gi].x;
+            const float gz = ri.islandCenter.z + guardOffsets[gi].y;
+            const float ggy = std::max(1.2f, getGroundHeight(gx, gz));
+            ri.guardianTigerSpawns.push_back({gx, ggy, gz});
+        }
+    }
+
+    // Emit Tall Climbable Whispering Pines Forest Radio Tower & Top-Deck Satellite Dish at (-228, -445)!
+    if (m_radioTower.valid) {
+        auto& rt = m_radioTower;
+        const float rtx = rt.basePos.x;
+        const float rtz = rt.basePos.z;
+        const float baseY = std::max(GROUND_LEVEL + 2.0f, getGroundHeight(rtx, rtz));
+        rt.basePos   = {rtx, baseY, rtz};
+        rt.deckY     = baseY + 29.0f;
+        rt.deckPos   = {rtx, rt.deckY, rtz};
+        rt.ladderPos = {rtx, baseY, rtz + 3.45f};
+        rt.dishPos   = {rtx, rt.deckY + 0.35f, rtz - 1.45f};
+
+        // Concrete foundation pad beneath the tower base
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::SidewalkBlock,
+            Mat4::trs({rtx, baseY + 0.12f, rtz}, 0.0f, 0.0f, 0.0f, {9.2f, 0.35f, 9.2f}),
+            {0.62f, 0.64f, 0.66f}, MaterialType::Concrete, 0.85f, 0.04f, 0.0f, true
+        ));
+        // Tall 32m Red-and-White Steel Lattice Radio Tower with climbable South ladder & top railed observation deck!
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::RadioTower,
+            Mat4::trs({rtx, baseY, rtz}, 0.0f, 0.0f, 0.0f, {1.0f, 1.0f, 1.0f}),
+            {1.0f, 1.0f, 1.0f}, MaterialType::WoodMetal, 0.42f, 0.72f, 0.0f, true
+        ));
+        // Glowing red aviation warning beacon atop the tower spire + glowing cyan deck control console beacon!
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::TrafficSignalBulb,
+            Mat4::trs({rtx, baseY + 32.8f, rtz}, 0.0f, 0.0f, 0.0f, Vec3(2.8f)),
+            {1.00f, 0.12f, 0.10f}, MaterialType::EmissiveNeon, 0.14f, 0.0f, 8.2f, false
+        ));
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::TrafficSignalBulb,
+            Mat4::trs({rtx, rt.deckY + 1.35f, rtz + 1.2f}, 0.0f, 0.0f, 0.0f, Vec3(1.2f)),
+            {0.16f, 0.96f, 1.00f}, MaterialType::EmissiveNeon, 0.14f, 0.0f, 5.5f, false
+        ));
+        // Tower corner steel leg colliders (keeps South ladder clear to climb & deck walkable!)
+        for (float sx : {-2.6f, 2.6f}) {
+            for (float sz : {-2.6f, 2.6f}) {
+                addCollider({{rtx + sx - 0.55f, baseY - 1.0f, rtz + sz - 0.55f},
+                             {rtx + sx + 0.55f, rt.deckY - 0.4f, rtz + sz + 0.55f}}, DistrictType::PineForest);
+            }
         }
     }
 

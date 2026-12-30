@@ -195,9 +195,15 @@ void main() {
     float fresnel = 0.03 + 0.97 * pow(1.0 - NdotV, 5.0);
     vec3 specCol = sunRad * spec * NdotL + giIrr * fresnel * (isWaterDragon ? 0.18 : 0.08);
 
-    // Strictly ZERO self-glow at rest (only gentle scatter pulse while actively breathing fire/lightning!)
+    // Strictly ZERO self-glow at rest (only gentle scatter pulse while actively breathing fire/lightning,
+    // OR molten volcanic magma veins for the Boss-Reward Magma Dragon where vAlbedoTint.a > 0.5!)
     float breathPulse = max(vPbrParams.z, 0.0);
     vec3 breathScatter = sssAlbedo * breathPulse * 0.25;
+    if (vAlbedoTint.a > 0.5) {
+        float vein = clamp(smoothstep(0.10, 0.34, luma) * 0.85 + (1.0 - ao) * 0.65, 0.0, 1.0);
+        vec3 magmaGlow = mix(vec3(1.15, 0.18, 0.02), vec3(2.40, 0.85, 0.12), vein) * (0.42 + 0.58 * vein);
+        breathScatter += magmaGlow * (0.85 + 0.55 * breathPulse);
+    }
 
     vec3 finalCol = frontSunDiff + wrapSunSSS + sunBackSSS + indirectDiff + indirectSSS + dynContrib + specCol + breathScatter;
     finalCol = mix(finalCol, fogCol, fogFactor);

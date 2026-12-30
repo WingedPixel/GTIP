@@ -291,6 +291,38 @@ struct SnowIslandInfo {
     float islandRadius = 138.0f;               // Larger than the 86m Western Desert Island!
 };
 
+struct RainforestIslandInfo {
+    bool valid = false;
+    Vec3 islandCenter{120.0f, 0.0f, 985.0f};   // Big Southern Rainforest Island ("Emerald Monsoon Isle", 304m diameter!)
+    Vec3 palaceCenter{120.0f, 8.4f, 992.0f};   // Monumental Walk-In Jungle Palace center
+    Vec3 doorPos{120.0f, 8.54f, 973.0f};       // North-facing ornate sealed Jungle Palace doorway (-Z toward city!)
+    Vec3 interiorCenter{120.0f, 8.54f, 992.0f};// Grand vaulted emerald-gold throne hall
+    Vec3 kingTigerPos{120.0f, 8.54f, 1002.0f}; // Giant Pink King Tiger resting on the royal throne dais inside
+    float floorY = 8.54f;
+    float palaceYaw = 3.14159265f;             // PI: local +Z doorway faces North (-Z) toward city & landing beach!
+    float halfW = 19.0f;                       // 38m wide Jungle Palace
+    float halfD = 19.0f;                       // 38m deep Jungle Palace
+    float height = 22.0f;                      // 22m tall tiered jungle temple roof
+    float islandRadius = 152.0f;               // Biggest offshore island (304m wide!)
+    float doorHalfW = 2.7f;
+    float doorHeight = 6.2f;
+    int32_t doorColliderIdx = -1;              // Disabled cleanly once 4 Glowing Leaves unlock the palace door!
+    Vec3 leafPositions[4]{};
+    std::string leafNames[4];
+    std::vector<Vec3> guardianTigerSpawns;
+};
+
+struct RadioTowerInfo {
+    bool valid = false;
+    Vec3 basePos{-228.0f, 18.0f, -445.0f};   // Tall Radio Tower in Whispering Pines Forest
+    Vec3 ladderPos{-228.0f, 18.0f, -441.8f}; // Climbable steel ladder on South (+Z) face
+    Vec3 deckPos{-228.0f, 47.0f, -445.0f};   // Walkable railed observation deck at top of tower
+    Vec3 dishPos{-228.0f, 47.4f, -446.6f};   // Interactive Satellite Dish on top deck
+    float deckY = 47.0f;
+    float deckHalfW = 3.8f;
+    float towerHeight = 32.0f;
+};
+
 struct EnterableBuildingInfo {
     uint32_t id = 0;
     std::string name;
@@ -552,6 +584,8 @@ public:
     const VolcanoInfo& volcano() const { return m_volcano; }
     const DesertPyramidInfo& desertPyramid() const { return m_desertPyramid; }
     const SnowIslandInfo& snowIsland() const { return m_snowIsland; }
+    const RainforestIslandInfo& rainforestIsland() const { return m_rainforestIsland; }
+    const RadioTowerInfo& radioTower() const { return m_radioTower; }
     const std::vector<CoralReefZone>& coralReefZones() const { return m_coralReefZones; }
     const UndergroundBaseInfo& undergroundBase() const { return m_undergroundBase; }
     const SchoolInfo& school() const { return m_school; }
@@ -597,6 +631,8 @@ private:
     VolcanoInfo m_volcano;
     DesertPyramidInfo m_desertPyramid;
     SnowIslandInfo m_snowIsland;
+    RainforestIslandInfo m_rainforestIsland;
+    RadioTowerInfo m_radioTower;
     std::vector<CoralReefZone> m_coralReefZones;
     UndergroundBaseInfo m_undergroundBase;
     SchoolInfo m_school;

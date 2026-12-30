@@ -23,7 +23,7 @@
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
 > **Token Measurement Note**: Exact per-turn API token counts (`input_tokens` uncached, `cache_read_tokens` prompt-cached, and `output_tokens` including reasoning & tool calls) are parsed directly from Antigravity's `transcript.jsonl` logs for the main coordinator and all spawned subagents via `tools/prompt_tokens.py`.
-> **Cumulative Exact API Usage (127 logged turns + 55 subagents, 3,874 API turns)**: **`1,025,807,429`** input (`34,025,449` uncached + `991,781,980` cached) / **`6,638,478`** output / **`1,032,445,907`** total tokens (Main coordinator: `942,230,664` in / `4,855,336` out; Subagents: `83,576,765` in / `1,783,142` out).
+> **Cumulative Exact API Usage (131 logged turns + 55 subagents, 3,976 API turns)**: **`1,052,719,463`** input (`34,520,717` uncached + `1,018,198,746` cached) / **`6,815,924`** output / **`1,059,535,387`** total tokens (Main coordinator: `969,142,698` in / `5,032,782` out; Subagents: `83,576,765` in / `1,783,142` out).
 
 ---
 
@@ -4202,7 +4202,7 @@ Updated the Pirate Ghost Ship raid in `src/game/game_world.h` and `src/game/game
 - **Duration**: `~16m 15s` (Designed and implemented the zero-parse, fixed-offset `.gtippack` (`GTIPPAK1`) binary asset pack format, offline multithreaded mipmap + BC5/BC7 texture encoder + parallel-chunked LZ4 codec (`src/world/bc_codec.h`, `src/world/asset_pack.h`, `src/world/asset_pack.cpp`), BC5 tangent-normal Z reconstruction in `shaders/gbuffer.frag` & `shaders/rvt_bake_tile.comp`, dedicated Vulkan Transfer (DMA) Queue family discovery + 1-shot single-staging DMA copy + Synchronization2 Queue-Family Ownership Release->Semaphore->Acquire overlapping CPU `rebuildStaticBuckets` in `src/renderer/vulkan_renderer.h/.cpp`, `GlbLoader::setOverrideFromPack` in `src/world/glb_loader.h/.cpp`, `--bake-assets` / `--force-bake` / `--pack-compress=auto|lz4|none` / `--no-asset-pack` CLI in `src/main.cpp`, and automatic incremental bake step in `build.ps1` + `.gitignore` entry for `*.gtippack`; empirically benchmarked Uncompressed `274.3 MB` (`54.9 ms` median, `47.8 ms` warm Vulkan read) vs Parallel-LZ4 `154.0 MB` (`68.5 ms` median, `23.1 ms` read + `34.5 ms` parallel L2-cached decode), auto-selecting Uncompressed on this NVMe SSD; slashed static asset load+upload from **`3,534 ms` -> `90.4 ms` (`39.1×` faster!)**, cut warm total startup-to-first-frame from **`4,232.0 ms` -> `728.9 ms` (`5.81×` faster!)**, reduced static texture VRAM `~4×` (`~880 MB` -> `~207 MB`, `avgBC7_RMSE=2.70/255`), verified visuals + `validate_headless.ps1` (`ValErrors=0, ValWarnings=0`, `111.5–224.3 FPS`), logged exact API tokens, committed & pushed)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `334 chars` / `54 words` (`~78 est. input tokens`)
-- **Exact API Tokens**: `9,845,270` input (`162,619` uncached + `9,682,651` cached) / `89,998` output (`9,935,268` total across `34` API turns)
+- **Exact API Tokens**: `11,530,717` input (`174,614` uncached + `11,356,103` cached) / `92,596` output (`11,623,313` total across `39` API turns)
 
 #### Exact Prompt
 ```text
@@ -4240,6 +4240,86 @@ Implemented an offline **Zero-Parse Binary Asset Pack (`GTIPPAK1`, `assets/gtip_
 - **`VulkanRenderer::init`**: `3,793.0 ms` → **`337.2 ms`** (`11.2×` faster!)
 - **Total Warm Startup-to-First-Frame**: `4,232.0 ms` → **`728.9 ms`** (`5.81×` faster!)
 - **Validation**: Built Release x64 (`0` warnings, `0` errors), visually confirmed crisp BC5/BC7 textures in `build/validation/assetpack_city.png`, and passed `validate_headless.ps1` (`city_clear` `111.5 FPS`, `ocean_waves` `224.3 FPS`, `ValErrors=0`, `ValWarnings=0`).
+```
+
+---
+
+### Prompt #121 — Big Southern Rainforest Island ("Emerald Monsoon Isle"), Always-On Monsoon Rain, 4 Glowing Leaves Compass Hunt, Guardian Tigers, Jungle Palace & Giant Pink King Tiger
+- **Timestamp (Start)**: `2026-12-29T19:41:35-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-29T20:11:15-05:00`
+- **Duration**: `~29m 40s` (Built big 304m-diameter Southern Rainforest Island at `(+120, +985)` in `src/world/city.h/.cpp` & `shaders/rvt_bake_tile.comp` with lush wet emerald terrain, 108 tropical trees/palms/willows/boulders, walk-in golden-jade `JunglePalace`, removable `doorColliderIdx`, 4 mossy Leaf Shrines, and 14 patrolling Guardian Tigers; added `MeshID::JunglePalace`, `JunglePalaceDoor`, `GlowingLeaf`, and `RoyalCrown` in `src/core/types.h` & `src/world/mesh_generator.cpp`; added perpetual monsoon rain weather override while on the island, 4 Glowing Leaves collection + rotating on-screen Emerald Leaf Compass, `[E]` palace door unlock, and the colossal `scale=4.6f` (`9,500 HP`) Royal Pink King Tiger wearing its shimmering Golden Royal Crown in `src/game/game_world.h/.cpp`; added vibrant Royal Pink tiger coat + volumetric fur shader remap preserving crisp dark tiger stripes in `shaders/gbuffer.frag`, `shaders/fur_shell.frag`, and `src/renderer/vulkan_renderer.cpp` plus Boss Bar & minimap blips `50..53`; visually verified both `rainforest_palace.png` and `rainforest_king.png` with `ValErrors=0, ValWarnings=0`)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `232 chars` / `48 words` (`~55 est. input tokens`)
+- **Exact API Tokens**: `11,687,146` input (`134,740` uncached + `11,552,406` cached) / `57,126` output (`11,744,272` total across `29` API turns)
+
+#### Exact Prompt
+```text
+add a new rainforest island guarded by tigers and a jungle palace with a giant pink king tiger. the island should be quite big, and always rain when you get to the island.  collect 4 glowing leafs with a compass to guide you to open the door to the jungle palace of the tiger king.
+```
+
+#### Assistant Response
+```text
+Built the big Southern **Rainforest Island ("Emerald Monsoon Isle")** at `(+120, +985)` (`304 m` diameter) with perpetual tropical monsoon rain, **14 patrolling Guardian Tigers**, a 4-Leaf Compass Hunt, the walk-in **Jungle Palace**, and the **Giant Pink King Tiger** boss wearing a shimmering Golden Royal Crown — verified visually in `build/validation/rainforest_palace.png` and `build/validation/rainforest_king.png` (`ValErrors=0, ValWarnings=0`).
+```
+
+---
+
+### Prompt #122 — Forest Radio Tower, Climbable Ladder, Satellite Dish, 4-UFO Invasion (Lasers + Animal Tractor Beams), Gray Aliens & Superpowerful Plasma Rifle `[7]`
+- **Timestamp (Start)**: `2026-12-29T19:43:18-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-29T20:11:15-05:00`
+- **Duration**: `~27m 57s` (Placed a 32m red-and-white aviation lattice Forest Radio Tower at `(-228, baseY, -445)` in Whispering Pines Forest with climbable ladder & walkable railed observation deck in `src/world/city.h/.cpp`; added `MeshID::RadioTower`, `SatelliteDish`, `UfoSaucer`, `GrayAlien` (10-bone GPU-skinned), `WeaponPlasmaRifle`, and `WeaponType::PlasmaRifle` (`[7]`) in `src/core/types.h` & `src/world/mesh_generator.cpp`; implemented `[E]` ladder climbing + Satellite Dish deep-space uplink summoning 4 descending UFOs shooting green lasers & using glowing green Tractor Beams to physically abduct animals, crashing into 3 attacking Gray Aliens each, and unlocking + auto-equipping the superpowerful Plasma Rifle (`480` base dmg + twin superlaser beam + shockwave explosion, `+$30,000`) in `src/game/game_world.h/.cpp` & `src/renderer/vulkan_renderer.cpp`; visually verified `ufo_tower.png`, `ufo_invasion.png`, and `ufo_aliens_plasma.png` with `ValErrors=0, ValWarnings=0`)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `299 chars` / `59 words` (`~70 est. input tokens`)
+- **Exact API Tokens**: `3,922,958` input (`102,082` uncached + `3,820,876` cached) / `51,070` output (`3,974,028` total across `11` API turns)
+
+#### Exact Prompt
+```text
+add a satellite dish in the forest on top of a tall radio tower. if the player climbs the tower and uses the dish a swarm (4) ufos will decend on the world and start shooting lazers and using tractor beams on animals. if you shoot the ufos down then gray aliens will come out and attack you.  if you defeat the aliens you get the plazma rifle that shoots superpowerful lazer beams.
+```
+
+#### Assistant Response
+```text
+Added the climbable 32 m **Forest Radio Tower & Satellite Dish** in Whispering Pines Forest (`(-228, -445)`), the **4-UFO Alien Invasion** (emerald lasers + animal-lifting glowing Tractor Beams), crashing **Gray Aliens**, and the unlockable superpowerful **`Plasma Rifle [7]`** — verified visually in `build/validation/ufo_tower.png`, `build/validation/ufo_invasion.png`, and `build/validation/ufo_aliens_plasma.png` (`ValErrors=0, ValWarnings=0`).
+```
+
+---
+
+### Prompt #123 — Post-Defeat Kaiju Egg Hatch -> Friendly Ridable Half-Size Kaiju Shooting Big Atomic Laser Beams
+- **Timestamp (Start)**: `2026-12-29T19:58:19-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-29T20:11:15-05:00`
+- **Duration**: `~12m 56s` (Implemented post-defeat Ancient Kaiju Egg hatching right after defeating the Colossal Ocean Kaiju Titan: egg pulses & shakes near the player for 1.85s then hatches in a dazzling cyan burst into a half-size `0.50×` (~24m tall) Friendly Ridable Kaiju (`Vehicle::isKaiju = true`, `12,000 HP`, Mode-9 GPU skinning) with `[F]` mount/dismount, seated rider perched on its shoulders, land/ocean striding & swimming, `[SPACE]` Seismic Titan Stomp, `[LMB]` continuous gigantic dual-layered Electric-Cyan Atomic Laser Beam & `[RMB]` Overcharged Hyper-Beam damaging buildings and all bosses/enemies, custom 1st/3rd POV camera, HUD weapon readout + cyan targeting reticle, and friendly cyan `'K'` minimap blip `57` in `src/core/types.h`, `src/game/game_world.h/.cpp`, and `src/renderer/vulkan_renderer.cpp`; visually verified `kaiju_friendly.png` with `ValErrors=0, ValWarnings=0`)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `132 chars` / `23 words` (`~32 est. input tokens`)
+- **Exact API Tokens**: `253,095` input (`36,443` uncached + `216,652` cached) / `1,501` output (`254,596` total across `5` API turns)
+
+#### Exact Prompt
+```text
+after defeating the kaiju the egg hatches into a friendly ridable kaiju about half the size of the original, but still shoots big lazer beams
+```
+
+#### Assistant Response
+```text
+After defeating the Ocean Kaiju Titan, your Ancient Kaiju Egg now shakes and hatches in a cyan burst into a **half-size (`0.50×`, ~24 m) Friendly Ridable Kaiju** (`[F]` to ride) with land/ocean locomotion, `[SPACE]` Seismic Stomp, `[LMB]` continuous gigantic **Atomic Laser Beam**, and `[RMB]` **Overcharged Hyper-Beam** — verified visually in `build/validation/kaiju_friendly.png` (`ValErrors=0, ValWarnings=0`).
+```
+
+---
+
+### Prompt #124 — Post-Defeat Ridable Volcanic Magma Dragon Spawning at the Top of the Volcano
+- **Timestamp (Start)**: `2026-12-29T19:59:38-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-29T20:11:15-05:00`
+- **Duration**: `~11m 37s` (Implemented `spawnMagmaDragonAtVolcano()` triggered right when the Giant Lava Monster is defeated, spawning a larger `1.22×` obsidian-and-molten-lava **Ridable Magma Dragon** (`Vehicle::isMagmaDragon = true`, `2,400 HP`) perched atop the highest South rim of the Northern Volcano caldera overlooking the city; added dedicated volcanic obsidian + glowing molten magma vein PBR & emissive wing shaders in `shaders/gbuffer.frag` & `shaders/dragon_wing.frag`, volcanic ember aura, supercharged Giant Magma Meteors `[LMB]` & Superheated Lava Breath `[RMB]`, HUD readout, and molten-orange `'M'` minimap blip `58` clamped to the radar rim; rebuilt Release x64, re-baked `.gtippack` (`275.0 MB`), visually verified `magma_dragon.png`, and passed `validate_headless.ps1` with `ValErrors=0, ValWarnings=0`)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `101 chars` / `19 words` (`~24 est. input tokens`)
+- **Exact API Tokens**: `9,363,388` input (`210,008` uncached + `9,153,380` cached) / `65,151` output (`9,428,539` total across `52` API turns)
+
+#### Exact Prompt
+```text
+after defeating the magma monster a magma dragon that you can ride spawns at the top of the volcano
+```
+
+#### Assistant Response
+```text
+After defeating the Giant Lava Monster, a **`1.22×` Ridable Volcanic Magma Dragon** with charred obsidian armor plates, incandescent glowing magma veins, molten-glowing wings, rising volcanic embers, supercharged Magma Meteors (`[LMB]`), and Lava Breath (`[RMB]`) now spawns perched atop the smoking Northern Volcano summit (`'M'` minimap marker) — verified visually in `build/validation/magma_dragon.png` and `validate_headless.ps1` (`ValErrors=0, ValWarnings=0`).
 ```
 
 ---

@@ -126,11 +126,19 @@ void main() {
         discard;
     }
 
-    // Real photographic coat color from Hunyuan3D-Paint + optional tint
+    // Real photographic coat color from Hunyuan3D-Paint + optional tint / Royal Pink King Tiger remap!
     vec3 assetLin = pow(max(rawAsset.rgb, vec3(0.0)), vec3(2.2));
-    bool applyCoatTint = (vAlbedoTint.a > 2.5);
-    vec3 coatTint = applyCoatTint ? vAlbedoTint.rgb : vec3(1.0);
-    vec3 baseAlbedo = assetLin * vVertColor.rgb * coatTint;
+    vec3 baseAlbedo;
+    if (vAlbedoTint.a > 3.5) {
+        float coatLuma = dot(assetLin, vec3(0.42, 0.44, 0.14));
+        float stripeKeep = smoothstep(0.03, 0.24, coatLuma);
+        vec3 pinkFur = mix(assetLin * vec3(0.55, 0.16, 0.36), vAlbedoTint.rgb * clamp(coatLuma * 1.95, 0.08, 1.45), stripeKeep);
+        baseAlbedo = pinkFur * vVertColor.rgb;
+    } else {
+        bool applyCoatTint = (vAlbedoTint.a > 2.5);
+        vec3 coatTint = applyCoatTint ? vAlbedoTint.rgb : vec3(1.0);
+        baseAlbedo = assetLin * vVertColor.rgb * coatTint;
+    }
 
     // Dramatic physically-based root-to-tip self-shadowing & sunlit feathery guard-hair tip lift!
     float rootToTip = pow(vShellFrac, 0.65);

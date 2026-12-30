@@ -314,6 +314,28 @@ void main() {
         baseRough = mix(baseRough, mix(0.76, 0.22, iceExposure), snowMask);
     }
 
+    // 4e. Big Offshore Southern Rainforest Island ("Emerald Monsoon Isle" at +120, +985):
+    //     Deep wet emerald rainforest moss/ferns, dark jungle loam trails, mossy cliffs & rain-slicked shine!
+    float rfDist = length(worldXZ - vec2(120.0, 985.0));
+    float rfMask = 1.0 - smoothstep(154.0, 184.0, rfDist);
+    if (rfMask > 0.001) {
+        float mossVar = rvtFbm(worldXZ * 0.036 + vec2(-9.5, 13.4));
+        vec3 deepJungle = vec3(0.065, 0.245, 0.085) * (0.85 + 0.30 * mossVar);
+        vec3 vibrantFern = vec3(0.115, 0.365, 0.120) * (0.88 + 0.24 * midVar);
+        vec3 wetLoam = vec3(0.16, 0.12, 0.075) * (0.85 + 0.30 * fineVar);
+        vec3 mossyRock = vec3(0.14, 0.20, 0.13) * (0.82 + 0.35 * mossVar);
+        vec3 rfAlb = mix(deepJungle, vibrantFern, smoothstep(0.28, 0.76, mossVar));
+        float wetBeach = 1.0 - smoothstep(0.15, 2.2, height);
+        rfAlb = mix(rfAlb, vec3(0.32, 0.27, 0.18), wetBeach * 0.85);
+        float cliffM = smoothstep(0.14, 0.36, slope);
+        rfAlb = mix(rfAlb, mossyRock, cliffM * 0.78);
+        // Subtle dark wet stone/loam trail along the North palace approach
+        float trailM = (1.0 - smoothstep(7.0, 14.0, abs(worldXZ.x - 120.0))) * smoothstep(980.0, 945.0, worldXZ.y) * smoothstep(835.0, 865.0, worldXZ.y);
+        rfAlb = mix(rfAlb, wetLoam, trailM * 0.65);
+        baseAlb = mix(baseAlb, rfAlb, rfMask);
+        baseRough = mix(baseRough, clamp(mix(0.34, 0.22, wetBeach + trailM * 0.4), 0.18, 0.48), rfMask);
+    }
+
     float urbanAO = mix(1.0, urbanConcAO, wUrban * (1.0 - rockWeight));
     float ao = clamp((0.86 + 0.14 * N.y - 0.14 * rockWeight * (1.0 - midVar)) * urbanAO, 0.42, 1.0);
     float grassMask = ((wGrass + wDirt * 0.7) > 0.5 && rockWeight < 0.5 && volcMask < 0.25 && desertMask < 0.25 && snowMask < 0.25) ? 1.0 : 0.0;

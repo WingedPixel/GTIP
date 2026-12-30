@@ -663,10 +663,31 @@ void main() {
                           : 0.0;
 
             vec3 coatTint = vec3(1.0);
-            if (applyCoatTint && !isHumanNoTintPart) {
-                coatTint = isFurryAnimal ? mix(vec3(1.0), vAlbedoTint.rgb, furMask) : vAlbedoTint.rgb;
+            bool isMagmaDragonBody = (vAnimParams.w >= 6.5 && vAnimParams.w < 7.5 && vAlbedoTint.a > 0.5 && vAlbedoTint.a < 1.5);
+            if (isMagmaDragonBody) {
+                // Volcanic Magma Dragon: charred obsidian basalt armor plates with glowing incandescent molten magma veins!
+                float scaleLuma = dot(assetLin, vec3(0.38, 0.36, 0.26));
+                float crevice   = clamp((1.0 - rawNorm.a) * 1.45, 0.0, 1.0);
+                float magmaMask = clamp(smoothstep(0.16, 0.42, scaleLuma) * 0.65 + smoothstep(0.38, 0.86, crevice) * 0.95, 0.0, 1.0);
+                vec3 obsidianCol = mix(vec3(0.05, 0.04, 0.045), vec3(0.16, 0.07, 0.05), smoothstep(0.04, 0.26, scaleLuma));
+                vec3 lavaGlowCol = mix(vec3(0.95, 0.16, 0.02), vec3(1.40, 0.58, 0.08), magmaMask);
+                albedo   = mix(obsidianCol, lavaGlowCol, magmaMask * 0.78) * vVertColor.rgb;
+                roughness = mix(clamp(roughness * 0.88, 0.18, 0.72), 0.18, magmaMask * 0.65);
+                emissive = max(emissive, magmaMask * (1.85 + 0.65 * clamp(vPbrParams.z, 0.0, 1.5)));
+            } else if (vAlbedoTint.a > 3.5) {
+                // Royal Pink King Tiger vibrant coat remap: turns orange tiger coat dazzling Royal Pink while preserving crisp black stripes & glossy eyes/claws!
+                float coatLuma = dot(assetLin, vec3(0.42, 0.44, 0.14));
+                float pinkMask = smoothstep(0.20, 0.44, roughness) * (1.0 - smoothstep(0.15, 0.35, metallic));
+                // Preserve crisp dark tiger stripes (dark texels stay dark) & transform bright orange/white fur to Royal Pink!
+                float stripeKeep = smoothstep(0.03, 0.24, coatLuma);
+                vec3 pinkFur = mix(assetLin * vec3(0.55, 0.16, 0.36), vAlbedoTint.rgb * clamp(coatLuma * 1.95, 0.08, 1.45), stripeKeep);
+                albedo = mix(assetLin * vVertColor.rgb, pinkFur * vVertColor.rgb, max(furMask, pinkMask));
+            } else {
+                if (applyCoatTint && !isHumanNoTintPart) {
+                    coatTint = isFurryAnimal ? mix(vec3(1.0), vAlbedoTint.rgb, furMask) : vAlbedoTint.rgb;
+                }
+                albedo = assetLin * vVertColor.rgb * coatTint;
             }
-            albedo = assetLin * vVertColor.rgb * coatTint;
 
             if (furMask > 0.02) {
                 // Base opaque undercoat beneath the LOD-friendly multi-shell volumetric fur pass!

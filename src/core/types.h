@@ -174,6 +174,15 @@ enum class MeshID : uint32_t {
     YetiBody,
     YetiCore,
     EvilSnowman,
+    JunglePalace,
+    JunglePalaceDoor,
+    GlowingLeaf,
+    RoyalCrown,
+    RadioTower,
+    SatelliteDish,
+    UfoSaucer,
+    GrayAlien,
+    WeaponPlasmaRifle,
     WaterGrid,
     TerrainPatch,
     DecalCube,
@@ -401,7 +410,8 @@ enum class WeaponType : uint32_t {
     Shotgun = 2,
     RocketLauncher = 3,
     LaserGun = 4,
-    Flamethrower = 5
+    Flamethrower = 5,
+    PlasmaRifle = 6
 };
 
 struct MinimapBlip {
@@ -423,6 +433,8 @@ struct HUDState {
     bool inJet = false;
     bool inHeli = false;
     bool inDragon = false;
+    bool inMagmaDragon = false;
+    bool inKaiju = false;
     bool debugFlyMode = false;
     float debugFlySpeed = 36.0f;
     float speedKmh = 0.0f;
@@ -532,6 +544,23 @@ struct HUDState {
     float snowBossHeightM = 85.0f;
     int evilSnowmanCount = 0;
     std::string snowBossStatusText;
+
+    // Big Southern Rainforest Island -> Always-Raining Jungle, 4 Glowing Leaves Compass Hunt, Jungle Palace & Giant Pink King Tiger!
+    bool onRainforestIsland = false;
+    bool rainforestQuestActive = false;
+    int rainforestLeavesFound = 0;
+    bool tigerKingActive = false;
+    float tigerKingHealth = 0.0f;
+    float tigerKingMaxHealth = 9500.0f;
+    int jungleTigersRemaining = 0;
+    std::string tigerKingStatusText;
+
+    // Forest Radio Tower Satellite Dish -> 4-UFO Invasion (Lasers + Animal Tractor Beams), Gray Aliens & Superpowerful Plasma Rifle!
+    bool hasPlasmaRifle = false;
+    bool ufoInvasionActive = false;
+    int ufosRemaining = 0;
+    int aliensRemaining = 0;
+    std::string ufoStatusText;
 
     std::vector<MinimapBlip> blips;
 };
