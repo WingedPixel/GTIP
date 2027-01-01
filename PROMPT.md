@@ -23,7 +23,7 @@
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
 > **Token Measurement Note**: Exact per-turn API token counts (`input_tokens` uncached, `cache_read_tokens` prompt-cached, and `output_tokens` including reasoning & tool calls) are parsed directly from Antigravity's `transcript.jsonl` logs for the main coordinator and all spawned subagents via `tools/prompt_tokens.py`.
-> **Cumulative Exact API Usage (142 logged turns + 55 subagents, 4,203 API turns)**: **`1,123,502,021`** input (`35,974,639` uncached + `1,087,527,382` cached) / **`7,133,234`** output / **`1,130,635,255`** total tokens (Main coordinator: `1,039,925,256` in / `5,350,092` out; Subagents: `83,576,765` in / `1,783,142` out).
+> **Cumulative Exact API Usage (144 logged turns + 55 subagents, 4,238 API turns)**: **`1,138,991,501`** input (`37,002,620` uncached + `1,101,988,881` cached) / **`7,177,563`** output / **`1,146,169,064`** total tokens (Main coordinator: `1,055,414,736` in / `5,394,421` out; Subagents: `83,576,765` in / `1,783,142` out).
 
 ---
 
@@ -4530,7 +4530,7 @@ Delivered a full diagnostic audit of `AudioEngine` and all 61 WAV assets: identi
 - **Duration**: `~5m 17s` (Rebalanced the **Giant Pink King Tiger** boss in `src/game/game_world.h/.cpp`: cut HP from `9500 -> 4200`, halved Royal Sonic Roar Orb damage `16 -> 7` with slower `36 m/s` speed & longer `4.6..6.2s` cooldown, cut close melee swipe damage `18 -> 8` with `2.25s` cooldown & tighter `7.2 m` reach, and halved Guardian Tiger melee damage `12 -> 6`; updated `damageTigerKing()` so defeating the boss tames it into a **Rideable Crowned Giant Pink King Tiger** [`Animal::isRoyalPinkKing = true`, `scale = 3.8f`, vibrant Royal Pink volumetric shell fur remap `albedoTint.w = 4.0f` + Golden Royal Crown + minimap marker `52u`, `[F]` mount/dismount, `[Shift]` `29.5 m/s` Royal Sprint, `[SPACE]` `12.8 m/s` Mega-Pounce with pink-gold shockwave, and ocean swimming back to the mainland city!]; dialed back **Volcano Island** eruptions in `updateVolcanoAndEruptions()` [initial timer `22 -> 45s`, inter-eruption cooldown `36..54s -> 75..110s`, burst duration `10.5..13.5s -> 6..8s`, fireball interval `0.75..1.25s -> 2.2..3.4s`, max active fireballs `16 -> 4`]; rebuilt Release x64 with 0 warnings/0 errors, visually verified `--rainforest-demo tame`, and passed `validate_headless.ps1` with `ValErrors=0, ValWarnings=0`)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `145 chars` / `28 words` (`~36 est. input tokens`)
-- **Exact API Tokens**: `8,453,265` input (`462,194` uncached + `7,991,071` cached) / `20,840` output (`8,474,105` total across `20` API turns)
+- **Exact API Tokens**: `9,774,705` input (`469,021` uncached + `9,305,684` cached) / `21,831` output (`9,796,536` total across `23` API turns)
 
 #### Exact Prompt
 ```text
@@ -4540,6 +4540,46 @@ the pink tiger boss is too strong, do less damage. after defeating the tiger it 
 #### Assistant Response
 ```text
 Nerfed the **Giant Pink King Tiger** boss (`4,200 HP` vs `9,500`, melee `18 -> 8`, sonic roar `16 -> 7`, guardian tigers `12 -> 6`), made it **tame & rideable upon defeat** (`[F]` to mount, vibrant Royal Pink fur & Golden Crown, `[Shift]` Royal Sprint, `[SPACE]` Mega-Pounce, and ocean swimming back to the mainland), and reduced **Volcano** fireball frequency & count (`75–110 s` between eruptions, `2–3` fireballs per burst, max `4` active) — rebuilt Release x64, visually verified `pink_tiger_tame.png`, and passed headless Vulkan validation (`ValErrors=0, ValWarnings=0`).
+```
+
+---
+
+### Prompt #136 — Flying Pegasus / Unicorn Descent Controls Q&A
+- **Timestamp (Start)**: `2026-12-31T11:03:27-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-31T11:03:45-05:00`
+- **Duration**: `~18s` (Checked `updatePegasus()` in `src/game/game_world.cpp` and answered the user's question: hold `Left Ctrl` or `C` to descend, `Space` to climb, `W`/`S` + `A`/`D` to fly/steer, `Shift` to sprint/dash, `LMB`/`RMB` for Rainbow Lasers, and `F` to dismount)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `47 chars` / `10 words` (`~12 est. input tokens`)
+- **Exact API Tokens**: `885,502` input (`444,046` uncached + `441,456` cached) / `327` output (`885,829` total across `2` API turns)
+
+#### Exact Prompt
+```text
+when flying on a unicorn, how do you go down?
+```
+
+#### Assistant Response
+```text
+Hold **`Left Ctrl`** (or **`C`**) to descend while flying on a Pegasus/Unicorn (`Space` to climb, `W`/`S` and `A`/`D` to steer, `Shift` to boost, `LMB`/`RMB` for Rainbow Lasers, `F` to dismount).
+```
+
+---
+
+### Prompt #137 — Renovate Underground Base Into a 12-Case Boss & Mission Trophy Hall
+- **Timestamp (Start)**: `2026-12-31T20:39:27-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-31T20:49:00-05:00`
+- **Duration**: `~9m 33s` (Renovated `buildUndergroundBase()` in `src/world/mesh_generator.cpp` from a cluttered tactical bunker into a dark-obsidian & gold **Museum Trophy Hall** — removed the central holographic command table, surveillance desks, 6 server racks, and 8 armory crates, added a grand crimson-and-gold promenade carpet, West Hall of Legends crest panel, and **12 Illuminated Museum Glass-Frame Trophy Cases** arranged in two 6-case wings [North Bosses & South Missions/Realms]; replaced old bunker furniture colliders in `src/world/city.cpp` with 12 exact plinth colliders; wired all 12 rotating 3D trophies, gold/standby ring lighting, rising gold dust motes, museum spotlights, `X/12 TROPHIES` arrival banner, walk-up interactive museum plaques [showing earned titles or unlock hints], and tucked-aside East Elevator Prototype Laser Gun pedestal in `src/game/game_world.h/.cpp`, plus `--trophy-demo all|empty|north|south` in `src/main.cpp`; rebuilt Release x64 with 0 warnings/0 errors, force-baked `assets/gtip_assets.gtippack`, visually verified `trophy_all.png`, `trophy_north.png`, and `trophy_south.png`, and passed `validate_headless.ps1` with `ValErrors=0, ValWarnings=0`)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `189 chars` / `32 words` (`~47 est. input tokens`)
+- **Exact API Tokens**: `13,282,538` input (`577,108` uncached + `12,705,430` cached) / `43,011` output (`13,325,549` total across `30` API turns)
+
+#### Exact Prompt
+```text
+the underground base should act like a trophy room, each boss, kaiju, or special mission your finish should result in an appropriate trophy.  remove most of the existing furniture and have trophy cases underground.
+```
+
+#### Assistant Response
+```text
+Renovated the **Underground Base** beneath Emerald Central Park into a **12-Case Museum Trophy Hall**: removed the old command table, surveillance desks, server racks, and armory crates (keeping the clean vault, East Elevator, and tucked-aside Prototype Laser Gun pedestal), installed 12 illuminated glass-frame trophy cases (6 North Boss/Kaiju cases + 6 South Mission/Secret Realm cases) with custom-scaled rotating 3D trophies, walk-up museum plaques showing earned titles or unlock hints, and a live `X/12 TROPHIES` banner — rebuilt Release x64, force-baked `assets/gtip_assets.gtippack`, visually verified all 12 cases, and passed headless Vulkan validation (`ValErrors=0, ValWarnings=0`).
 ```
 
 ---

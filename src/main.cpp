@@ -447,7 +447,8 @@ struct CliOptions {
     std::string rainforestDemo; // "", "palace", or "king"
     std::string ufoDemo;        // "", "tower", "invasion", or "aliens"
     std::string cloudDemo;      // "", "temple", "city", or "pegasus"
-    std::string catDemo;        // "", "temple", or "chamber"
+    std::string catDemo;        // "", "temple", "chamber", or "ride"
+    std::string trophyDemo;     // "", "all", or "empty"
     bool bakeAssets = false;
     bool forceBake = false;
     bool noAssetPack = false;
@@ -1180,6 +1181,8 @@ CliOptions parseCli(const wchar_t* fullCmdLine) {
             opt.cloudDemo = nextVal();
         } else if (a == "--cat-demo") {
             opt.catDemo = nextVal();
+        } else if (a == "--trophy-demo") {
+            opt.trophyDemo = nextVal();
         } else if (a == "--bake-assets") {
             opt.bakeAssets = true;
         } else if (a == "--force-bake") {
@@ -1483,6 +1486,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR /*lp
     }
     if (!cli.catDemo.empty()) {
         game.triggerCatTempleDemo(cli.catDemo);
+    }
+    if (!cli.trophyDemo.empty()) {
+        game.triggerTrophyRoomDemo(cli.trophyDemo);
     }
     if (cli.hasCustomCamPos) {
         game.setValidationCamera(cli.customCamPos,

@@ -7224,84 +7224,95 @@ MeshData buildParkElevatorCabin() {
     return std::move(mb.data);
 }
 
-// Huge Secret Subterranean Command Bunker (scaled to {54m, 10.2m, 44m}, ALL indoorBone!)
+// Huge Secret Subterranean Trophy Hall & Vault (scaled to {54m, 10.2m, 44m}, ALL indoorBone!)
+// Renovated from tactical bunker into a grand 12-case Museum Hall of Legends!
 MeshData buildUndergroundBase() {
     MeshBuilder mb;
-    const Vec3 concFloor{0.24f, 0.26f, 0.29f};
-    const Vec3 concWall{0.32f, 0.35f, 0.39f};
-    const Vec3 steelRib{0.18f, 0.20f, 0.24f};
+    const Vec3 marbleFloor{0.17f, 0.19f, 0.23f};
+    const Vec3 wallSlate{0.26f, 0.28f, 0.33f};
+    const Vec3 steelRib{0.15f, 0.17f, 0.21f};
+    const Vec3 goldTrim{0.92f, 0.76f, 0.26f};
+    const Vec3 crimsonCarpet{0.48f, 0.08f, 0.12f};
+    const Vec3 plinthObs{0.12f, 0.13f, 0.17f};
+    const Vec3 cyanGlow{0.18f, 0.92f, 1.00f};
+    const Vec3 warmLed{1.00f, 0.95f, 0.84f};
     const Vec3 hazardYel{0.94f, 0.74f, 0.12f};
-    const Vec3 cyanGlow{0.16f, 0.94f, 1.00f};
-    const Vec3 emeraldGlow{0.16f, 0.96f, 0.56f};
-    const Vec3 amberGlow{1.00f, 0.66f, 0.16f};
-    const Vec3 whiteLed{0.94f, 0.98f, 1.00f};
-    const Vec3 crateOliv{0.28f, 0.34f, 0.26f};
     const Vec4 inB = indoorBone();
 
-    // 1. Sealed Bunker Floor, Ceiling & 4 Thick Reinforced Concrete Perimeter Walls
-    mb.addBox({-0.50f, -0.05f, -0.50f}, { 0.50f, 0.015f,  0.50f}, concFloor, 8.0f, 8.0f, 0.78f, 0.94f, false, inB);
-    mb.addBox({-0.50f,  0.96f, -0.50f}, { 0.50f, 1.05f,   0.50f}, concWall * 0.85f, 8.0f, 8.0f, 0.80f, 0.96f, true, inB);
-    mb.addBox({-0.52f,  0.00f, -0.52f}, { 0.52f, 1.00f,  -0.48f}, concWall,  6.0f, 2.0f, 0.74f, 0.94f, false, inB);
-    mb.addBox({-0.52f,  0.00f,  0.48f}, { 0.52f, 1.00f,   0.52f}, concWall,  6.0f, 2.0f, 0.74f, 0.94f, false, inB);
-    mb.addBox({-0.52f,  0.00f, -0.48f}, {-0.48f, 1.00f,   0.48f}, concWall * 0.95f, 6.0f, 2.0f, 0.74f, 0.94f, false, inB);
-    mb.addBox({ 0.48f,  0.00f, -0.48f}, { 0.52f, 1.00f,   0.48f}, concWall * 0.95f, 6.0f, 2.0f, 0.74f, 0.94f, false, inB);
+    // 1. Sealed Subterranean Vault Floor, Ceiling & 4 Thick Reinforced Perimeter Walls
+    mb.addBox({-0.50f, -0.05f, -0.50f}, { 0.50f, 0.015f,  0.50f}, marbleFloor, 8.0f, 8.0f, 0.74f, 0.94f, false, inB);
+    mb.addBox({-0.50f,  0.96f, -0.50f}, { 0.50f, 1.05f,   0.50f}, wallSlate * 0.82f, 8.0f, 8.0f, 0.80f, 0.96f, true, inB);
+    mb.addBox({-0.52f,  0.00f, -0.52f}, { 0.52f, 1.00f,  -0.48f}, wallSlate,  6.0f, 2.0f, 0.74f, 0.94f, false, inB);
+    mb.addBox({-0.52f,  0.00f,  0.48f}, { 0.52f, 1.00f,   0.52f}, wallSlate,  6.0f, 2.0f, 0.74f, 0.94f, false, inB);
+    mb.addBox({-0.52f,  0.00f, -0.48f}, {-0.48f, 1.00f,   0.48f}, wallSlate * 0.95f, 6.0f, 2.0f, 0.74f, 0.94f, false, inB);
+    mb.addBox({ 0.48f,  0.00f, -0.48f}, { 0.52f, 1.00f,   0.48f}, wallSlate * 0.95f, 6.0f, 2.0f, 0.74f, 0.94f, false, inB);
 
-    // 2. Heavy Steel Structural Blast Ribs & 9 Bright Recessed Ceiling LED Light Panels
-    for (float rx : {-0.36f, -0.18f, 0.0f, 0.18f, 0.36f}) {
-        mb.addBox({rx - 0.016f, 0.88f, -0.48f}, {rx + 0.016f, 0.96f,  0.48f}, steelRib, 0.4f, 6.0f, 0.72f, 0.90f, true, inB);
-        mb.addBox({rx - 0.018f, 0.015f, -0.48f}, {rx + 0.018f, 0.92f, -0.44f}, steelRib, 0.4f, 2.0f, 0.72f, 0.90f, false, inB);
-        mb.addBox({rx - 0.018f, 0.015f,  0.44f}, {rx + 0.018f, 0.92f,  0.48f}, steelRib, 0.4f, 2.0f, 0.72f, 0.90f, false, inB);
+    // 2. Architectural Steel Vault Ribs & Warm Museum Gallery Ceiling Light Panels
+    for (float rx : {-0.38f, -0.19f, 0.0f, 0.19f, 0.38f}) {
+        mb.addBox({rx - 0.014f, 0.89f, -0.48f}, {rx + 0.014f, 0.96f,  0.48f}, steelRib, 0.4f, 6.0f, 0.72f, 0.90f, true, inB);
+        mb.addBox({rx - 0.016f, 0.015f, -0.48f}, {rx + 0.016f, 0.92f, -0.45f}, steelRib, 0.4f, 2.0f, 0.72f, 0.90f, false, inB);
+        mb.addBox({rx - 0.016f, 0.015f,  0.45f}, {rx + 0.016f, 0.92f,  0.48f}, steelRib, 0.4f, 2.0f, 0.72f, 0.90f, false, inB);
     }
-    for (float lx : {-0.27f, 0.0f, 0.27f}) {
-        for (float lz : {-0.28f, 0.0f, 0.28f}) {
-            mb.addBox({lx - 0.06f, 0.942f, lz - 0.05f}, {lx + 0.06f, 0.962f, lz + 0.05f}, whiteLed, 1.0f, 1.0f, 1.00f, 1.00f, true, inB);
+    for (float lx : {-0.28f, 0.0f, 0.28f}) {
+        for (float lz : {-0.30f, 0.0f, 0.30f}) {
+            mb.addBox({lx - 0.055f, 0.942f, lz - 0.042f}, {lx + 0.055f, 0.962f, lz + 0.042f}, warmLed, 1.0f, 1.0f, 1.00f, 1.00f, true, inB);
         }
     }
 
-    // 3. Yellow Hazard Floor Walkway Strips & Glowing Cyan Data Conduits leading from East Elevator Bay to Command Center!
-    mb.addBox({-0.38f, 0.016f, -0.065f}, {0.42f, 0.019f, -0.052f}, hazardYel, 6.0f, 0.15f, 0.88f, 0.98f, false, inB);
-    mb.addBox({-0.38f, 0.016f,  0.052f}, {0.42f, 0.019f,  0.065f}, hazardYel, 6.0f, 0.15f, 0.88f, 0.98f, false, inB);
-    mb.addBox({-0.38f, 0.016f, -0.008f}, {0.32f, 0.018f,  0.008f}, cyanGlow,  6.0f, 0.10f, 1.00f, 1.00f, false, inB);
+    // 3. Grand Red-Carpeted & Gold-Trimmed Central Trophy Hall Promenade (West Wall <-> East Elevator!)
+    mb.addBox({-0.44f, 0.016f, -0.095f}, {0.27f, 0.020f,  0.095f}, crimsonCarpet, 6.0f, 1.5f, 0.86f, 0.98f, false, inB);
+    mb.addBox({-0.44f, 0.017f, -0.104f}, {0.27f, 0.021f, -0.095f}, goldTrim,      6.0f, 0.12f, 0.65f, 0.98f, false, inB);
+    mb.addBox({-0.44f, 0.017f,  0.095f}, {0.27f, 0.021f,  0.104f}, goldTrim,      6.0f, 0.12f, 0.65f, 0.98f, false, inB);
 
-    // 4. Centerpiece Holographic 3D City Tactical Command Table!
-    mb.addCylinder({-0.04f, 0.015f, 0.0f}, {-0.04f, 0.115f, 0.0f}, 0.088f, 0.095f, 16, steelRib, false, true, 0.78f, 0.96f, 1.0f, inB, inB);
-    mb.addCylinder({-0.04f, 0.115f, 0.0f}, {-0.04f, 0.128f, 0.0f}, 0.096f, 0.096f, 16, cyanGlow, true, true, 1.00f, 1.00f, 1.0f, inB, inB);
-    // Glowing miniature emerald/cyan holographic skyline towers hovering over the tactical map!
-    const float holoOffs[5][3] = {
-        {-0.04f, 0.00f, 0.085f}, {-0.07f, -0.03f, 0.065f}, {-0.01f, -0.02f, 0.072f},
-        {-0.06f, 0.03f, 0.052f}, {-0.02f,  0.03f, 0.060f}
-    };
-    for (int h = 0; h < 5; ++h) {
-        mb.addBox({holoOffs[h][0] - 0.008f, 0.130f, holoOffs[h][1] - 0.008f},
-                  {holoOffs[h][0] + 0.008f, 0.130f + holoOffs[h][2], holoOffs[h][1] + 0.008f},
-                  (h & 1) ? emeraldGlow : cyanGlow, 0.5f, 1.0f, 1.00f, 1.00f, false, inB);
-    }
+    // 4. 12 Illuminated Museum Glass-Frame Trophy Cases (6 North Bosses + 6 South Special Missions/Realms!)
+    const float kCaseX[6] = {-0.38f, -0.25f, -0.12f, 0.01f, 0.14f, 0.27f};
+    const float kCaseZ[2] = {-0.30f,  0.30f};
+    constexpr float kHalfW = 0.033f; // ~3.56m wide museum display case
+    constexpr float kHalfD = 0.040f; // ~3.52m deep museum display case
+    for (int row = 0; row < 2; ++row) {
+        const float cz = kCaseZ[row];
+        const float frontSign = (row == 0) ? 1.0f : -1.0f; // Front brass plaque faces central promenade!
+        for (int col = 0; col < 6; ++col) {
+            const float cx = kCaseX[col];
+            // Stepped obsidian & gold museum plinth (y_norm 0.015 .. 0.118 -> ~1.20m tall)
+            mb.addBox({cx - kHalfW * 1.12f, 0.015f, cz - kHalfD * 1.12f},
+                      {cx + kHalfW * 1.12f, 0.045f, cz + kHalfD * 1.12f}, plinthObs * 0.9f, 1.0f, 1.0f, 0.70f, 0.96f, false, inB);
+            mb.addBox({cx - kHalfW, 0.045f, cz - kHalfD},
+                      {cx + kHalfW, 0.112f, cz + kHalfD}, plinthObs, 1.0f, 1.0f, 0.66f, 0.96f, false, inB);
+            // Gilded top rim & front brass nameplate plaque
+            mb.addBox({cx - kHalfW * 1.04f, 0.112f, cz - kHalfD * 1.04f},
+                      {cx + kHalfW * 1.04f, 0.124f, cz + kHalfD * 1.04f}, goldTrim, 1.0f, 1.0f, 0.52f, 0.98f, false, inB);
+            const float plaqueZ = cz + frontSign * (kHalfD + 0.003f);
+            mb.addBox({cx - kHalfW * 0.55f, 0.068f, plaqueZ - 0.004f},
+                      {cx + kHalfW * 0.55f, 0.098f, plaqueZ + 0.004f}, goldTrim * 1.04f, 0.6f, 0.4f, 0.48f, 0.98f, false, inB);
 
-    // 5. Flanking Multi-Monitor Surveillance Console Desks (North & South of Command Table)
-    for (float sz : {-0.26f, 0.26f}) {
-        mb.addBox({-0.18f, 0.015f, sz - 0.026f}, {0.12f, 0.105f, sz + 0.026f}, steelRib, 2.0f, 0.5f, 0.74f, 0.92f, false, inB);
-        for (int m = 0; m < 4; ++m) {
-            float mx = lerpf(-0.14f, 0.08f, float(m) / 3.0f);
-            mb.addBox({mx - 0.026f, 0.115f, sz - 0.006f}, {mx + 0.026f, 0.210f, sz + 0.006f}, (m % 2 == 0) ? cyanGlow : emeraldGlow, 0.8f, 0.8f, 1.00f, 1.00f, false, inB);
+            // 4 Sleek Brushed-Gold Vitrine Showcase Corner Struts (y_norm 0.124 .. 0.495 -> ~5.05m tall showcase!)
+            for (float sx : {-1.0f, 1.0f}) {
+                for (float sz : {-1.0f, 1.0f}) {
+                    const float px = cx + sx * (kHalfW * 0.95f);
+                    const float pz = cz + sz * (kHalfD * 0.95f);
+                    mb.addBox({px - 0.0028f, 0.124f, pz - 0.0034f},
+                              {px + 0.0028f, 0.495f, pz + 0.0034f}, goldTrim * 0.92f, 0.2f, 2.0f, 0.50f, 0.96f, false, inB);
+                }
+            }
+            // Top Vitrine Canopy Frame & Glowing Warm-White Museum Spotlight Panel!
+            mb.addBox({cx - kHalfW * 1.05f, 0.495f, cz - kHalfD * 1.05f},
+                      {cx + kHalfW * 1.05f, 0.525f, cz + kHalfD * 1.05f}, plinthObs, 1.0f, 1.0f, 0.64f, 0.96f, true, inB);
+            mb.addBox({cx - kHalfW * 0.98f, 0.492f, cz - kHalfD * 0.98f},
+                      {cx + kHalfW * 0.98f, 0.498f, cz + kHalfD * 0.98f}, goldTrim, 1.0f, 1.0f, 0.52f, 0.98f, true, inB);
+            mb.addBox({cx - kHalfW * 0.68f, 0.486f, cz - kHalfD * 0.68f},
+                      {cx + kHalfW * 0.68f, 0.494f, cz + kHalfD * 0.68f}, warmLed, 1.0f, 1.0f, 1.00f, 1.00f, true, inB);
         }
     }
 
-    // 6. Bank of 6 Glowing Mainframe Server Racks along the West Wall (x = -0.43)
-    for (int s = 0; s < 6; ++s) {
-        float sz = lerpf(-0.36f, 0.36f, float(s) / 5.0f);
-        mb.addBox({-0.46f, 0.015f, sz - 0.042f}, {-0.39f, 0.34f, sz + 0.042f}, steelRib, 0.6f, 1.5f, 0.70f, 0.90f, false, inB);
-        mb.addBox({-0.392f, 0.05f, sz - 0.032f}, {-0.386f, 0.31f, sz + 0.032f}, (s % 3 == 0) ? amberGlow : cyanGlow, 0.4f, 2.0f, 1.00f, 1.00f, false, inB);
-    }
+    // 5. Sleek Gold & Cyan Museum Accent Trim along Perimeter Walls + West Hall of Legends Crest Panel!
+    mb.addBox({-0.46f, 0.62f, -0.478f}, {0.46f, 0.645f, -0.470f}, goldTrim, 6.0f, 0.1f, 0.65f, 1.0f, false, inB);
+    mb.addBox({-0.46f, 0.62f,  0.470f}, {0.46f, 0.645f,  0.478f}, goldTrim, 6.0f, 0.1f, 0.65f, 1.0f, false, inB);
+    mb.addBox({-0.478f, 0.24f, -0.18f}, {-0.468f, 0.68f,  0.18f}, plinthObs, 1.0f, 2.0f, 0.68f, 0.96f, false, inB);
+    mb.addBox({-0.470f, 0.26f, -0.16f}, {-0.464f, 0.66f,  0.16f}, goldTrim,  1.0f, 2.0f, 0.52f, 0.98f, false, inB);
+    mb.addBox({-0.466f, 0.30f, -0.13f}, {-0.461f, 0.62f,  0.13f}, cyanGlow,  1.0f, 2.0f, 1.00f, 1.00f, false, inB);
 
-    // 7. Armory Tactical Crates & Illuminated Bunker Wall Sign Strips along North/South Walls
-    for (float cx : {-0.30f, -0.22f, 0.20f, 0.28f}) {
-        mb.addBox({cx - 0.030f, 0.015f, -0.45f}, {cx + 0.030f, 0.145f, -0.37f}, crateOliv, 1.0f, 1.0f, 0.72f, 0.90f, false, inB);
-        mb.addBox({cx - 0.026f, 0.015f,  0.37f}, {cx + 0.026f, 0.135f,  0.45f}, crateOliv * 0.92f, 1.0f, 1.0f, 0.72f, 0.90f, false, inB);
-    }
-    mb.addBox({-0.46f, 0.56f, -0.478f}, {0.46f, 0.59f, -0.470f}, cyanGlow, 6.0f, 0.1f, 1.0f, 1.0f, false, inB);
-    mb.addBox({-0.46f, 0.56f,  0.470f}, {0.46f, 0.59f,  0.478f}, cyanGlow, 6.0f, 0.1f, 1.0f, 1.0f, false, inB);
-
-    // 8. East Elevator Arrival Pad Frame (x_norm = +0.333 -> matches Surface Elevator at x = -126.0!)
+    // 6. East Elevator Arrival Pad Frame (x_norm = +0.333 -> matches Surface Elevator at x = -126.0!)
     mb.addBox({0.285f, 0.016f, -0.095f}, {0.385f, 0.024f,  0.095f}, hazardYel, 1.0f, 1.0f, 0.88f, 0.98f, false, inB);
     mb.addBox({0.295f, 0.024f, -0.085f}, {0.375f, 0.028f,  0.085f}, steelRib,  1.0f, 1.0f, 0.80f, 0.94f, false, inB);
     return std::move(mb.data);

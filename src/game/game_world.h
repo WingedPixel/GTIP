@@ -995,7 +995,8 @@ public:
     void triggerRainforestDemo(const std::string& mode); // "palace" or "king" for automated visual verification
     void triggerUfoDemo(const std::string& mode);        // "tower", "invasion", or "aliens" for automated visual verification
     void triggerCloudCityDemo(const std::string& mode);  // "temple", "city", or "pegasus" for automated visual verification
-    void triggerCatTempleDemo(const std::string& mode);  // "temple" or "chamber" for automated visual verification
+    void triggerCatTempleDemo(const std::string& mode);  // "temple", "chamber", or "ride" for automated visual verification
+    void triggerTrophyRoomDemo(const std::string& mode); // "all" or "empty" Underground Trophy Hall showcase
     Vec3 volcanoGemPos() const { return m_lavaBoss.gemPos; }
     Vec3 pirateEggPos() const { return m_kaiju.eggPos; }
     Vec3 fairgroundsChestPos() const { return m_ghostRaid.chestPos; }
@@ -1055,6 +1056,11 @@ private:
     float m_prevAnimalJumpOffset = 0.0f;
     float m_animalStompCooldown = 0.0f;
     float m_baseLaserCooldown = 0.0f; // Recharge timer for Secret Underground Base Prototype Laser Gun pickup
+    bool  m_trophyCloudCity   = false; // Unlocked upon visiting Floating Cloud City / riding Pegasus
+    bool  m_trophyCatTemple   = false; // Unlocked upon entering Evil Kitten Chamber / riding Giant Fluffy Cat
+    bool  m_trophyZooRescue   = false; // Unlocked upon completing Zoo Animal Rescue mini-game
+    bool  m_trophyDelivery    = false; // Unlocked upon completing Express Delivery mini-game
+    bool  m_trophyHeist       = false; // Unlocked upon completing a Store/Bank Heist or big Casino win
     bool m_debugFlyMode = false;
     float m_debugFlySpeed = 36.0f;
 

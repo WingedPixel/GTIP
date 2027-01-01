@@ -823,6 +823,13 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
     m_casinoActiveGame = 0;
     m_casinoBet = 100;
     m_casinoLastPayout = 0;
+
+    // Underground Base Trophy Hall progression flags
+    m_trophyCloudCity = false;
+    m_trophyCatTemple = false;
+    m_trophyZooRescue = false;
+    m_trophyDelivery  = false;
+    m_trophyHeist     = false;
     m_casinoPhase = 0;
     m_casinoStatus.clear();
 
@@ -4246,7 +4253,8 @@ void GameWorld::updateStoreRobberies(float dt, const InputState& input) {
             if (m_audio) {
                 m_audio->playImpact(1.1f);
             }
-            m_hud.statusBanner = "HEIST COMPLETE! +$" + std::to_string(st.maxLoot) + " — ESCAPE THE COPS!";
+            m_trophyHeist = true;
+            m_hud.statusBanner = "HEIST COMPLETE! +$" + std::to_string(st.maxLoot) + " — TROPHY ADDED TO UNDERGROUND HALL!";
             m_bannerTimer = 5.0f;
         }
         return;
@@ -4931,7 +4939,8 @@ void GameWorld::updateMiniGames(float dt, const InputState& input) {
                 m_hud.score += 2500;
                 m_deliveryActive = false;
                 m_deliveryRoute.clear();
-                m_hud.statusBanner = "EXPRESS DELIVERY COMPLETE! TOTAL EARNED: $" + std::to_string(m_deliveryEarnings) + "!";
+                m_trophyDelivery = true;
+                m_hud.statusBanner = "EXPRESS DELIVERY COMPLETE! $" + std::to_string(m_deliveryEarnings) + " — TROPHY ADDED TO UNDERGROUND HALL!";
                 m_bannerTimer = 5.5f;
             } else {
                 const auto& nextDrop = drops[static_cast<size_t>(m_deliveryRoute[static_cast<size_t>(m_deliveryDropIdx)])];
@@ -5087,7 +5096,8 @@ void GameWorld::updateMiniGames(float dt, const InputState& input) {
                     m_hud.score += 3000;
                     m_escapedAnimals.clear();
                     m_zooRescueActive = false;
-                    m_hud.statusBanner = "ALL 6 ZOO ANIMALS SAFELY RETURNED! +$15,000 TOTAL!";
+                    m_trophyZooRescue = true;
+                    m_hud.statusBanner = "ALL 6 ZOO ANIMALS RETURNED! +$15,000 — TROPHY ADDED TO UNDERGROUND HALL!";
                     m_bannerTimer = 5.5f;
                 } else {
                     m_hud.statusBanner = "CAPTURED " + ea.label + "! +$2,000  +45s  (" +
@@ -8734,16 +8744,22 @@ void GameWorld::updateParkElevator(float dt, const InputState& input) {
             m_parkElevY = arrivedDown ? baseY : surfY;
             if (m_playerInParkElevator) {
                 m_playerInParkElevator = false;
-                // Step cleanly out onto the arrival platform (west into ops hall underground, south onto park path at surface!)
+                // Step cleanly out onto the arrival platform (west into Trophy Hall underground, south onto park path at surface!)
                 m_playerPos = arrivedDown
                     ? Vec3{ub.elevatorPos.x - 3.2f, ub.baseFloorY + 0.16f, ub.elevatorPos.z}
                     : Vec3{ub.elevatorPos.x, ub.surfaceY + 0.10f, ub.elevatorPos.z + 3.6f};
                 m_playerPrevPos = m_playerPos;
                 m_playerVel = {0.0f, 0.0f, 0.0f};
+                int earnedTrophies = (m_kaiju.defeated ? 1 : 0) + (m_ghostRaid.raidCompleted ? 1 : 0) +
+                                     (m_lavaBoss.defeated ? 1 : 0) + (m_pyramid.mummy.defeated ? 1 : 0) +
+                                     (m_snowBoss.defeated ? 1 : 0) + (m_rainforest.kingTiger.defeated ? 1 : 0) +
+                                     (m_ufoInvasion.completed ? 1 : 0) + (m_trophyCloudCity ? 1 : 0) +
+                                     (m_trophyCatTemple ? 1 : 0) + (m_trophyZooRescue ? 1 : 0) +
+                                     (m_trophyDelivery ? 1 : 0) + (m_trophyHeist ? 1 : 0);
                 m_hud.statusBanner = arrivedDown
-                    ? "ARRIVED AT SECRET UNDERGROUND COMMAND BASE!  |  [E] AT ELEVATOR TO RETURN"
+                    ? ("UNDERGROUND TROPHY HALL (" + std::to_string(earnedTrophies) + "/12 TROPHIES)  |  WALK TO CASES TO INSPECT  |  [E] ELEVATOR")
                     : "ARRIVED AT EMERALD CENTRAL PARK!";
-                m_bannerTimer = 4.2f;
+                m_bannerTimer = 5.0f;
                 if (m_audio) m_audio->playElevatorDing(m_playerPos);
             }
         }
@@ -8754,17 +8770,68 @@ void GameWorld::updateParkElevator(float dt, const InputState& input) {
         m_baseLaserCooldown = std::max(0.0f, m_baseLaserCooldown - dt);
     }
 
-    // Check if on-foot player is standing at the surface elevator, underground arrival bay, OR Underground Base Prototype Laser Gun Pedestal!
+    // Check if on-foot player is standing at the surface elevator, underground arrival bay, Prototype Laser Gun Pedestal, OR inspecting any of the 12 Trophy Cases!
     if (m_activeVehicleIdx < 0 && m_activeAnimalIdx < 0 && m_activeRideType < 0 && m_casinoActiveGame == 0 && !m_debugFlyMode &&
         g_aux.storeInteractPrompt.empty() && g_aux.miniGameInteractPrompt.empty() && g_aux.rideInteractPrompt.empty()) {
         const float distXZ = distanceXZ(m_playerPos, ub.elevatorPos);
         const bool atSurface = (distXZ < 4.8f && std::abs(m_playerPos.y - surfY) < 3.5f);
         const bool atBase    = (distXZ < 5.6f && std::abs(m_playerPos.y - baseY) < 3.5f);
 
-        const Vec3 laserPadPos{ub.baseCenter.x + 5.5f, ub.baseFloorY + 0.16f, ub.baseCenter.z};
+        const Vec3 laserPadPos{ub.baseCenter.x + 18.0f, ub.baseFloorY + 0.16f, ub.baseCenter.z - 6.5f};
         const bool atLaserPedestal = (m_baseLaserCooldown <= 0.0f) &&
-                                     (distanceXZ(m_playerPos, laserPadPos) < 3.8f) &&
+                                     (distanceXZ(m_playerPos, laserPadPos) < 3.6f) &&
                                      (std::abs(m_playerPos.y - laserPadPos.y) < 3.5f);
+
+        // Check proximity to any of the 12 illuminated Museum Trophy Cases inside the Underground Hall!
+        if (!atSurface && !atBase && !atLaserPedestal && m_city->isInsideUndergroundBase(m_playerPos)) {
+            static constexpr float kCaseNormX[6] = {-0.38f, -0.25f, -0.12f, 0.01f, 0.14f, 0.27f};
+            static constexpr float kCaseNormZ[2] = {-0.30f,  0.30f};
+            static const char* kTrophyNames[12] = {
+                "OCEAN KAIJU TITAN",       "PIRATE GHOST ARMADA",   "VOLCANO MAGMA MONSTER",
+                "HAUNTED PYRAMID MUMMY",   "ABOMINABLE SNOW YETI",  "ROYAL PINK KING TIGER",
+                "ALIEN UFO INVASION",      "FLOATING CLOUD CITY",   "EVIL KITTEN CHAMBER",
+                "ZOO ANIMAL RESCUE",       "EXPRESS DELIVERY RUN",  "GRAND HEIST MASTER"
+            };
+            static const char* kTrophyEarnedSub[12] = {
+                "VANQUISHER OF THE DEEP",       "SCOURGE OF THE GHOST FLEET",  "CONQUEROR OF MOUNT GTIP",
+                "BREAKER OF THE DESERT CURSE",  "FROSTPEAK GLACIER CHAMPION",  "TAMER OF THE JUNGLE KING",
+                "DEFENDER OF PLANET EARTH",     "SKY RIDER OF THE PEGASUS",    "MASTER OF THE FLUFFY CAT",
+                "HERO OF GRAND THEFT ZOO",      "GTIP EXPRESS LEGEND",         "CRIMINAL MASTERMIND"
+            };
+            static const char* kTrophyHints[12] = {
+                "DEFEAT THE KAIJU (PIRATE CAVE EGG)",           "DEFEAT THE GHOST PIRATE RAID (FAIRGROUND CHEST)",
+                "DEFEAT THE VOLCANO MAGMA MONSTER",             "UNLOCK PYRAMID & DEFEAT THE MUMMY",
+                "DEFEAT THE ABOMINABLE SNOW MONSTER",           "DEFEAT & TAME THE PINK KING TIGER",
+                "ACTIVATE RADIO DISH & DEFEAT UFO INVASION",    "TELEPORT TO CLOUD CITY VIA RAINBOW BRIDGE (-560, 400)",
+                "ENTER CAT TEMPLE (-532, 386) & RIDE FLUFFY CAT", "COMPLETE THE ZOO ANIMAL RESCUE MISSION",
+                "COMPLETE ALL 5 EXPRESS DELIVERY DROPS",        "COMPLETE ANY BANK OR STORE HEIST"
+            };
+            const bool unlocked[12] = {
+                m_kaiju.defeated, m_ghostRaid.raidCompleted, m_lavaBoss.defeated,
+                m_pyramid.mummy.defeated, m_snowBoss.defeated, m_rainforest.kingTiger.defeated,
+                m_ufoInvasion.completed, m_trophyCloudCity, m_trophyCatTemple,
+                m_trophyZooRescue, m_trophyDelivery, m_trophyHeist
+            };
+            float bestCaseD = 4.2f;
+            int bestCaseIdx = -1;
+            for (int row = 0; row < 2; ++row) {
+                for (int col = 0; col < 6; ++col) {
+                    const int tid = row * 6 + col;
+                    const Vec3 cp{ub.baseCenter.x + kCaseNormX[col] * 54.0f, ub.baseFloorY + 0.16f, ub.baseCenter.z + kCaseNormZ[row] * 44.0f};
+                    const float d = distanceXZ(m_playerPos, cp);
+                    if (d < bestCaseD) { bestCaseD = d; bestCaseIdx = tid; }
+                }
+            }
+            if (bestCaseIdx >= 0) {
+                if (unlocked[bestCaseIdx]) {
+                    g_aux.miniGameInteractPrompt = "TROPHY UNLOCKED [" + std::to_string(bestCaseIdx + 1) + "/12]: " +
+                                                   std::string(kTrophyNames[bestCaseIdx]) + "  -  " + kTrophyEarnedSub[bestCaseIdx];
+                } else {
+                    g_aux.miniGameInteractPrompt = "EMPTY CASE [" + std::to_string(bestCaseIdx + 1) + "/12]: " +
+                                                   std::string(kTrophyNames[bestCaseIdx]) + "  -  " + kTrophyHints[bestCaseIdx];
+                }
+            }
+        }
 
         if (atLaserPedestal) {
             g_aux.miniGameInteractPrompt = "[E] EQUIP PROTOTYPE LASER GUN (+OVERCHARGED PLASMA CELLS)";
@@ -13397,7 +13464,8 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
                             m_hud.score += 3000;
                             m_escapedAnimals.clear();
                             m_zooRescueActive = false;
-                            m_hud.statusBanner = "ALL 6 ZOO ANIMALS SAFELY RETURNED! +$15,000 TOTAL!";
+                            m_trophyZooRescue = true;
+                            m_hud.statusBanner = "ALL 6 ZOO ANIMALS RETURNED! +$15,000 — TROPHY ADDED TO UNDERGROUND HALL!";
                             m_bannerTimer = 5.5f;
                         } else {
                             m_hud.statusBanner = "CAPTURED " + ea.label + "! +$2,000  +45s  (" +
@@ -20310,6 +20378,7 @@ void GameWorld::updateRainbowTempleAndCloudCity(float dt, const InputState& inpu
                 if (input.wasPressed('E') && m_cloudCity.teleportCooldown <= 0.0f) {
                     emitRainbowTeleportBurst(m_playerPos);
                     m_cloudCity.inCloudRealm = true;
+                    m_trophyCloudCity = true;
                     m_playerPos = cc.cloudReturnPadPos + Vec3{0.0f, 0.25f, 5.5f};
                     m_playerPrevPos = m_playerPos;
                     m_playerVel = {0.0f, 0.0f, 0.0f};
@@ -20325,6 +20394,7 @@ void GameWorld::updateRainbowTempleAndCloudCity(float dt, const InputState& inpu
             if ((dTele < 2.2f || input.wasPressed('E')) && m_cloudCity.teleportCooldown <= 0.0f) {
                 emitRainbowTeleportBurst(m_playerPos);
                 m_cloudCity.inCloudRealm = true;
+                m_trophyCloudCity = true;
                 m_playerPos = cc.cloudReturnPadPos + Vec3{0.0f, 0.25f, 5.5f};
                 m_playerPrevPos = m_playerPos;
                 m_playerVel = {0.0f, 0.0f, 0.0f};
@@ -20498,6 +20568,43 @@ void GameWorld::triggerCatTempleDemo(const std::string& mode) {
     }
 }
 
+void GameWorld::triggerTrophyRoomDemo(const std::string& mode) {
+    if (!m_city || !m_city->undergroundBase().valid) return;
+    const auto& ub = m_city->undergroundBase();
+    if (mode != "empty") {
+        m_kaiju.defeated                 = true;
+        m_ghostRaid.raidCompleted        = true;
+        m_lavaBoss.defeated              = true;
+        m_pyramid.mummy.defeated         = true;
+        m_snowBoss.defeated              = true;
+        m_rainforest.kingTiger.defeated  = true;
+        m_ufoInvasion.completed          = true;
+        m_trophyCloudCity                = true;
+        m_trophyCatTemple                = true;
+        m_trophyZooRescue                = true;
+        m_trophyDelivery                 = true;
+        m_trophyHeist                    = true;
+    }
+    m_playerPos = {ub.baseCenter.x + 12.5f, ub.baseFloorY + 0.16f, ub.baseCenter.z};
+    m_playerPrevPos = m_playerPos;
+    m_playerYaw = -HALF_PI;
+    m_hud.statusBanner = (mode == "empty")
+        ? "UNDERGROUND TROPHY HALL (0/12 TROPHIES)  |  DEFEAT BOSSES & FINISH MISSIONS TO FILL THE CASES!"
+        : "UNDERGROUND TROPHY HALL (12/12 TROPHIES UNLOCKED!!)  |  HALL OF LEGENDS";
+    m_bannerTimer = 6.5f;
+    Vec3 camP = {ub.baseCenter.x + 12.5f, ub.baseFloorY + 4.4f, ub.baseCenter.z};
+    Vec3 look = {ub.baseCenter.x - 14.0f, ub.baseFloorY + 2.4f, ub.baseCenter.z};
+    if (mode == "north") {
+        camP = {ub.baseCenter.x + 10.0f, ub.baseFloorY + 3.6f, ub.baseCenter.z - 2.5f};
+        look = {ub.baseCenter.x - 12.0f, ub.baseFloorY + 2.4f, ub.baseCenter.z - 13.2f};
+    } else if (mode == "south") {
+        camP = {ub.baseCenter.x + 10.0f, ub.baseFloorY + 3.6f, ub.baseCenter.z + 2.5f};
+        look = {ub.baseCenter.x - 12.0f, ub.baseFloorY + 2.4f, ub.baseCenter.z + 13.2f};
+    }
+    const Vec3 toH = normalize(look - camP);
+    setValidationCamera(camP, yawFromDirXZ(toH.x, toH.z), std::asin(clampf(toH.y, -0.8f, 0.8f)));
+}
+
 void GameWorld::damageEvilKitten(int idx, float dmg, const Vec3& hitPos, bool fromPlayer) {
     if (idx < 0 || idx >= static_cast<int>(m_catTemple.kittens.size())) return;
     EvilKitten& ek = m_catTemple.kittens[static_cast<size_t>(idx)];
@@ -20588,6 +20695,7 @@ void GameWorld::updateCatTempleAndEvilKittens(float dt, const InputState& input)
                 if (aliveCount == 0) spawnEvilKittens();
 
                 emitCatPortalBurst(m_playerPos);
+                m_trophyCatTemple = true;
                 m_playerPos = ct.returnPortalPos + Vec3{0.0f, 0.25f, -3.6f};
                 m_playerPrevPos = m_playerPos;
                 m_playerVel = {0.0f, 0.0f, 0.0f};
@@ -21225,9 +21333,9 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         }
         if (m_city->undergroundBase().valid) {
             const auto& ub = m_city->undergroundBase();
-            // Render Glowing Prototype Laser Gun Armory Pedestal inside the Secret Underground Base!
+            // Render Prototype Laser Gun Pedestal & 12 Illuminated Boss/Mission Museum Trophy Cases inside the Underground Trophy Hall!
             if (m_city->isInsideUndergroundBase(m_camera.position) || m_playerInParkElevator) {
-                const Vec3 laserPadPos{ub.baseCenter.x + 5.5f, ub.baseFloorY + 0.16f, ub.baseCenter.z};
+                const Vec3 laserPadPos{ub.baseCenter.x + 18.0f, ub.baseFloorY + 0.16f, ub.baseCenter.z - 6.5f};
                 // Titanium containment pedestal base
                 RenderInstance ped{};
                 ped.mesh = MeshID::CrateProp;
@@ -21275,6 +21383,143 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                         pv.color = {0.25f, 4.5f, 6.0f, 0.65f};
                         pv.type = 2.0f;
                         m_particleVertices.push_back(pv);
+                    }
+                }
+
+                // ---- 12 Illuminated Museum Trophy Cases (6 North Bosses + 6 South Special Missions/Realms!) ----
+                static constexpr float kCaseNormX[6] = {-0.38f, -0.25f, -0.12f, 0.01f, 0.14f, 0.27f};
+                static constexpr float kCaseNormZ[2] = {-0.30f,  0.30f};
+                const bool unlocked[12] = {
+                    m_kaiju.defeated, m_ghostRaid.raidCompleted, m_lavaBoss.defeated,
+                    m_pyramid.mummy.defeated, m_snowBoss.defeated, m_rainforest.kingTiger.defeated,
+                    m_ufoInvasion.completed, m_trophyCloudCity, m_trophyCatTemple,
+                    m_trophyZooRescue, m_trophyDelivery, m_trophyHeist
+                };
+                const float plinthTopY = ub.baseFloorY + 1.26f;
+                const float spinT     = m_simTime * 0.65f;
+                const float prevSpinT = (m_simTime - 0.016f) * 0.65f;
+                const Vec4  goldTint{1.00f, 0.84f, 0.28f, -1.0f};
+                const Vec4  goldPbr{0.18f, 0.92f, 0.55f, static_cast<float>(MaterialType::ChromeMetal)};
+
+                auto pushTrophy = [&](MeshID mesh, const Vec3& pos, float yaw, float prevYaw, const Vec3& sc,
+                                      const Vec4& tint, const Vec4& pbr) {
+                    RenderInstance ti{};
+                    ti.mesh = mesh;
+                    ti.model     = Mat4::trsYaw(pos, yaw, sc);
+                    ti.prevModel = Mat4::trsYaw(pos, prevYaw, sc);
+                    ti.albedoTint = tint;
+                    ti.pbrParams  = pbr;
+                    ti.castShadow = true;
+                    m_dynamicInstances.push_back(ti);
+                };
+
+                for (int row = 0; row < 2; ++row) {
+                    for (int col = 0; col < 6; ++col) {
+                        const int tid = row * 6 + col;
+                        const Vec3 casePos{ub.baseCenter.x + kCaseNormX[col] * 54.0f, plinthTopY, ub.baseCenter.z + kCaseNormZ[row] * 44.0f};
+                        const float yaw     = spinT     + float(tid) * 0.55f;
+                        const float prevYaw = prevSpinT + float(tid) * 0.55f;
+                        const float bob     = 0.08f * std::sin(m_simTime * 2.0f + float(tid));
+
+                        // Illuminated Museum Plinth Status Pad (radiant gold = unlocked, subtle cool blue = locked!)
+                        RenderInstance pad{};
+                        pad.mesh = MeshID::CoasterPillar;
+                        pad.model     = Mat4::trsYaw(casePos + Vec3{0.0f, 0.02f, 0.0f}, 0.0f, {1.55f, 0.06f, 1.55f});
+                        pad.prevModel = pad.model;
+                        pad.albedoTint = unlocked[tid] ? Vec4{1.00f, 0.82f, 0.24f, -1.0f} : Vec4{0.18f, 0.34f, 0.52f, -1.0f};
+                        pad.pbrParams  = {0.15f, 0.0f, unlocked[tid] ? 3.8f : 0.75f, static_cast<float>(MaterialType::EmissiveNeon)};
+                        pad.castShadow = false;
+                        m_dynamicInstances.push_back(pad);
+
+                        if (!unlocked[tid]) continue;
+
+                        // Golden rising dust mote inside every unlocked Trophy Case!
+                        if (m_particleVertices.size() + 1 < kMaxParticles) {
+                            const float ang = m_simTime * 1.6f + float(tid) * 1.1f;
+                            const float hh = std::fmod(m_simTime * 0.75f + float(tid) * 0.37f, 2.8f);
+                            ParticleVertex pv{};
+                            pv.pos = casePos + Vec3{std::cos(ang) * 0.95f, 0.3f + hh, std::sin(ang) * 0.95f};
+                            pv.size = 0.12f;
+                            pv.color = {5.5f, 4.4f, 1.2f, 0.55f};
+                            pv.type = 2.0f;
+                            m_particleVertices.push_back(pv);
+                        }
+
+                        switch (tid) {
+                            case 0: // OCEAN KAIJU TITAN
+                                pushTrophy(MeshID::KaijuTitan, casePos + Vec3{0.0f, 0.12f, 0.0f}, yaw, prevYaw, Vec3(0.052f),
+                                           {0.85f, 1.00f, 1.00f, -1.0f}, {0.34f, 0.22f, 0.85f, static_cast<float>(MaterialType::FabricSkin)});
+                                break;
+                            case 1: // PIRATE GHOST ARMADA
+                                pushTrophy(MeshID::GhostShipHull,  casePos + Vec3{0.0f, 0.45f + bob, 0.0f}, yaw, prevYaw, Vec3(0.068f),
+                                           {0.34f, 1.00f, 0.72f, -1.0f}, {0.30f, 0.18f, 1.80f, static_cast<float>(MaterialType::EmissiveNeon)});
+                                pushTrophy(MeshID::GhostShipSails, casePos + Vec3{0.0f, 0.45f + bob, 0.0f}, yaw, prevYaw, Vec3(0.068f),
+                                           {0.44f, 1.00f, 0.82f, -1.0f}, {0.40f, 0.00f, 1.50f, static_cast<float>(MaterialType::EmissiveNeon)});
+                                break;
+                            case 2: // VOLCANO MAGMA MONSTER
+                                pushTrophy(MeshID::LavaMonsterRock, casePos + Vec3{0.0f, 0.12f, 0.0f}, yaw, prevYaw, Vec3(1.15f),
+                                           {0.34f, 0.22f, 0.20f, -1.0f}, {0.82f, 0.15f, 0.45f, static_cast<float>(MaterialType::WoodMetal)});
+                                pushTrophy(MeshID::LavaMonsterCore, casePos + Vec3{0.0f, 0.12f, 0.0f}, yaw, prevYaw, Vec3(1.15f),
+                                           {1.00f, 0.38f, 0.06f, -1.0f}, {0.12f, 0.00f, 6.20f, static_cast<float>(MaterialType::EmissiveNeon)});
+                                break;
+                            case 3: // HAUNTED PYRAMID MUMMY
+                                pushTrophy(MeshID::MummyBody, casePos + Vec3{0.0f, 0.18f + bob, 0.0f}, yaw, prevYaw, Vec3(1.35f),
+                                           {0.96f, 0.90f, 0.72f, -1.0f}, {0.78f, 0.08f, 0.28f, static_cast<float>(MaterialType::FabricSkin)});
+                                pushTrophy(MeshID::MummyCore, casePos + Vec3{0.0f, 0.18f + bob, 0.0f}, yaw, prevYaw, Vec3(1.35f),
+                                           {0.24f, 1.00f, 0.42f, -1.0f}, {0.12f, 0.00f, 5.50f, static_cast<float>(MaterialType::EmissiveNeon)});
+                                break;
+                            case 4: // ABOMINABLE SNOW MONSTER
+                                pushTrophy(MeshID::YetiBody, casePos + Vec3{0.0f, 0.12f, 0.0f}, yaw, prevYaw, Vec3(1.15f),
+                                           {0.90f, 0.96f, 1.00f, -1.0f}, {0.65f, 0.12f, 0.35f, static_cast<float>(MaterialType::FabricSkin)});
+                                pushTrophy(MeshID::YetiCore, casePos + Vec3{0.0f, 0.12f, 0.0f}, yaw, prevYaw, Vec3(1.15f),
+                                           {0.22f, 0.92f, 1.00f, -1.0f}, {0.10f, 0.00f, 5.80f, static_cast<float>(MaterialType::EmissiveNeon)});
+                                break;
+                            case 5: // ROYAL PINK KING TIGER + GOLDEN CROWN
+                                pushTrophy(MeshID::AnimalTiger, casePos + Vec3{0.0f, 0.12f, 0.0f}, yaw, prevYaw, Vec3(1.38f),
+                                           {1.00f, 0.28f, 0.72f, 4.0f}, {0.70f, 0.04f, 0.45f, static_cast<float>(MaterialType::FabricSkin)});
+                                pushTrophy(MeshID::RoyalCrown, casePos + forwardFromYaw(yaw) * 1.18f + Vec3{0.0f, 2.28f, 0.0f}, yaw, prevYaw, Vec3(0.46f),
+                                           goldTint, goldPbr);
+                                break;
+                            case 6: // ALIEN UFO INVASION
+                                pushTrophy(MeshID::UfoSaucer, casePos + Vec3{0.0f, 1.85f + bob, 0.0f}, yaw * 1.8f, prevYaw * 1.8f, Vec3(0.20f),
+                                           {0.76f, 0.88f, 1.00f, -1.0f}, {0.18f, 0.88f, 1.60f, static_cast<float>(MaterialType::ChromeMetal)});
+                                pushTrophy(MeshID::WeaponPlasmaRifle, casePos + Vec3{0.0f, 0.82f - bob * 0.5f, 0.0f}, -yaw, -prevYaw, Vec3(1.55f),
+                                           {0.86f, 0.28f, 1.00f, -1.0f}, {0.18f, 0.72f, 2.80f, static_cast<float>(MaterialType::EmissiveNeon)});
+                                break;
+                            case 7: // FLOATING CLOUD CITY (WINGED PEGASUS)
+                                pushTrophy(MeshID::PegasusBody,  casePos + Vec3{0.0f, 0.32f + bob, 0.0f}, yaw, prevYaw, Vec3(0.56f),
+                                           {1.00f, 0.98f, 1.00f, -1.0f}, {0.28f, 0.18f, 0.42f, static_cast<float>(MaterialType::FabricSkin)});
+                                pushTrophy(MeshID::PegasusWingL, casePos + Mat4::rotateY(yaw).transformPoint(Vec3{-0.42f, 1.88f, 0.34f} * 0.56f) + Vec3{0.0f, 0.32f + bob, 0.0f},
+                                           yaw, prevYaw, Vec3(0.56f), {1.00f, 0.96f, 0.98f, -1.0f}, {0.28f, 0.14f, 0.55f, static_cast<float>(MaterialType::FabricSkin)});
+                                pushTrophy(MeshID::PegasusWingR, casePos + Mat4::rotateY(yaw).transformPoint(Vec3{ 0.42f, 1.88f, 0.34f} * 0.56f) + Vec3{0.0f, 0.32f + bob, 0.0f},
+                                           yaw, prevYaw, Vec3(0.56f), {1.00f, 0.96f, 0.98f, -1.0f}, {0.28f, 0.14f, 0.55f, static_cast<float>(MaterialType::FabricSkin)});
+                                break;
+                            case 8: // EVIL KITTEN CHAMBER (GOLDEN FLUFFY CAT STATUETTE + RED EYES!)
+                                pushTrophy(MeshID::AnimalCat, casePos + Vec3{0.0f, 0.12f, 0.0f}, yaw, prevYaw, Vec3(3.4f),
+                                           goldTint, goldPbr);
+                                for (float sx : {-0.036f, 0.036f}) {
+                                    pushTrophy(MeshID::TrafficSignalBulb,
+                                               casePos + Vec3{0.0f, 0.12f, 0.0f} + Mat4::rotateY(yaw).transformPoint(Vec3{sx * 3.4f, 0.352f * 3.4f, 0.292f * 3.4f}),
+                                               0.0f, 0.0f, Vec3(0.42f), {1.00f, 0.04f, 0.06f, -1.0f}, {0.06f, 0.0f, 10.5f, static_cast<float>(MaterialType::EmissiveNeon)});
+                                }
+                                break;
+                            case 9: // ZOO ANIMAL RESCUE (GOLDEN ELEPHANT STATUETTE)
+                                pushTrophy(MeshID::AnimalElephant, casePos + Vec3{0.0f, 0.12f, 0.0f}, yaw, prevYaw, Vec3(0.52f),
+                                           goldTint, goldPbr);
+                                break;
+                            case 10: // EXPRESS DELIVERY RUN (GOLDEN PACKAGE + SPORTS CAR)
+                                pushTrophy(MeshID::SportsCarBody, casePos + Vec3{0.0f, 0.32f, 0.0f}, yaw, prevYaw, Vec3(0.44f),
+                                           goldTint, goldPbr);
+                                pushTrophy(MeshID::DeliveryPackage, casePos + Vec3{0.0f, 1.55f + bob, 0.0f}, -yaw, -prevYaw, Vec3(1.15f),
+                                           {1.00f, 0.88f, 0.44f, -1.0f}, {0.26f, 0.75f, 0.85f, static_cast<float>(MaterialType::ChromeMetal)});
+                                break;
+                            case 11: // GRAND HEIST & CASINO MASTER (ROYAL CROWN + RADIANT GEM)
+                                pushTrophy(MeshID::PyramidGem, casePos + Vec3{0.0f, 1.05f + bob, 0.0f}, yaw * 1.4f, prevYaw * 1.4f, Vec3(1.15f),
+                                           {0.20f, 1.00f, 0.56f, -1.0f}, {0.08f, 0.12f, 7.5f, static_cast<float>(MaterialType::EmissiveNeon)});
+                                pushTrophy(MeshID::RoyalCrown, casePos + Vec3{0.0f, 2.25f + bob, 0.0f}, -yaw, -prevYaw, Vec3(0.95f),
+                                           goldTint, goldPbr);
+                                break;
+                        }
                     }
                 }
             }
@@ -23449,34 +23694,39 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                 });
             }
         }
-        // Crisp Sci-Fi Cyan & White Overhead Lighting inside the Large Underground Command Base!
+        // Warm Museum Gallery Spotlights & Overhead Lighting inside the Underground Trophy Hall!
         if (m_city->undergroundBase().valid &&
             (m_city->isInsideUndergroundBase(m_camera.position) || m_playerInParkElevator || distanceXZ(m_city->undergroundBase().elevatorPos, m_camera.position) < 65.0f)) {
             const auto& ub = m_city->undergroundBase();
             pushLight({
-                {ub.baseCenter.x - 2.0f, ub.baseFloorY + 8.4f, ub.baseCenter.z, 46.0f},
-                {0.68f, 0.94f, 1.00f, 34.0f},
+                {ub.baseCenter.x - 4.0f, ub.baseFloorY + 8.4f, ub.baseCenter.z, 48.0f},
+                {1.00f, 0.94f, 0.82f, 34.0f},
                 {0.0f, 0.0f, 0.0f, -2.0f}
             });
             pushLight({
-                {ub.baseCenter.x - 16.0f, ub.baseFloorY + 7.8f, ub.baseCenter.z - 10.0f, 36.0f},
-                {0.42f, 0.88f, 1.00f, 26.0f},
+                {ub.baseCenter.x - 14.0f, ub.baseFloorY + 7.6f, ub.baseCenter.z - 12.0f, 38.0f},
+                {1.00f, 0.88f, 0.64f, 28.0f},
                 {0.0f, 0.0f, 0.0f, -2.0f}
             });
             pushLight({
-                {ub.baseCenter.x + 15.0f, ub.baseFloorY + 7.8f, ub.baseCenter.z, 36.0f},
-                {0.58f, 0.94f, 1.00f, 26.0f},
+                {ub.baseCenter.x + 12.0f, ub.baseFloorY + 7.6f, ub.baseCenter.z - 12.0f, 38.0f},
+                {1.00f, 0.88f, 0.64f, 28.0f},
                 {0.0f, 0.0f, 0.0f, -2.0f}
             });
             pushLight({
-                {ub.baseCenter.x - 14.0f, ub.baseFloorY + 7.8f, ub.baseCenter.z + 11.0f, 34.0f},
-                {0.92f, 0.96f, 1.00f, 24.0f},
+                {ub.baseCenter.x - 14.0f, ub.baseFloorY + 7.6f, ub.baseCenter.z + 12.0f, 38.0f},
+                {1.00f, 0.88f, 0.64f, 28.0f},
                 {0.0f, 0.0f, 0.0f, -2.0f}
             });
-            // Pulsing electric-cyan glow above the Prototype Laser Gun Armory Pedestal!
+            pushLight({
+                {ub.baseCenter.x + 12.0f, ub.baseFloorY + 7.6f, ub.baseCenter.z + 12.0f, 38.0f},
+                {1.00f, 0.88f, 0.64f, 28.0f},
+                {0.0f, 0.0f, 0.0f, -2.0f}
+            });
+            // Pulsing electric-cyan glow above the Prototype Laser Gun Pedestal beside the East Elevator!
             const float lgPulse = 0.85f + 0.15f * std::sin(m_simTime * 4.5f);
             pushLight({
-                {ub.baseCenter.x + 5.5f, ub.baseFloorY + 1.85f, ub.baseCenter.z, 18.0f},
+                {ub.baseCenter.x + 18.0f, ub.baseFloorY + 1.85f, ub.baseCenter.z - 6.5f, 18.0f},
                 {0.12f, 0.92f, 1.00f, ((m_baseLaserCooldown <= 0.0f) ? 20.0f : 6.0f) * lgPulse},
                 {0.0f, 0.0f, 0.0f, -2.0f}
             });

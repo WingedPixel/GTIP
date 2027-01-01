@@ -7785,27 +7785,16 @@ void CityWorld::generate(uint32_t seed) {
         addCollider(AABB{{bx0 - 1.4f, ub.baseFloorY - 1.0f, bz0}, {bx0, ub.baseFloorY + bh, bz1}}, DistrictType::CentralPark, false);
         addCollider(AABB{{bx1, ub.baseFloorY - 1.0f, bz0}, {bx1 + 1.4f, ub.baseFloorY + bh, bz1}}, DistrictType::CentralPark, false);
 
-        // Exact Underground Base Interior Fixture Colliders (strictly below ground so Central Park above is unaffected!):
-        //   a) Central Holographic 3D City Tactical Command Table (center x_norm = -0.04, radius 0.096)
-        addCollider(AABB{{ub.baseCenter.x + (-0.04f - 0.096f) * bw, ub.baseFloorY, ub.baseCenter.z - 0.096f * bd},
-                         {ub.baseCenter.x + (-0.04f + 0.096f) * bw, ub.baseFloorY + 2.35f, ub.baseCenter.z + 0.096f * bd}}, DistrictType::CentralPark, false);
-        //   b) 2 Flanking Multi-Monitor Surveillance Console Desks (z_norm = +/-0.26)
-        for (float sz : {-0.26f, 0.26f}) {
-            addCollider(AABB{{ub.baseCenter.x - 0.18f * bw, ub.baseFloorY, ub.baseCenter.z + (sz - 0.028f) * bd},
-                             {ub.baseCenter.x + 0.12f * bw, ub.baseFloorY + 2.20f, ub.baseCenter.z + (sz + 0.028f) * bd}}, DistrictType::CentralPark, false);
-        }
-        //   c) Bank of 6 Glowing Mainframe Server Racks along West Wall (x_norm in [-0.46..-0.39])
-        for (int s = 0; s < 6; ++s) {
-            float sz = lerpf(-0.36f, 0.36f, float(s) / 5.0f);
-            addCollider(AABB{{ub.baseCenter.x - 0.46f * bw, ub.baseFloorY, ub.baseCenter.z + (sz - 0.042f) * bd},
-                             {ub.baseCenter.x - 0.386f * bw, ub.baseFloorY + 3.55f, ub.baseCenter.z + (sz + 0.042f) * bd}}, DistrictType::CentralPark, false);
-        }
-        //   d) 8 Armory Tactical Crates along North & South Bunker Walls
-        for (float cxCrate : {-0.30f, -0.22f, 0.20f, 0.28f}) {
-            addCollider(AABB{{ub.baseCenter.x + (cxCrate - 0.030f) * bw, ub.baseFloorY, ub.baseCenter.z - 0.45f * bd},
-                             {ub.baseCenter.x + (cxCrate + 0.030f) * bw, ub.baseFloorY + 1.55f, ub.baseCenter.z - 0.37f * bd}}, DistrictType::CentralPark, false);
-            addCollider(AABB{{ub.baseCenter.x + (cxCrate - 0.026f) * bw, ub.baseFloorY, ub.baseCenter.z + 0.37f * bd},
-                             {ub.baseCenter.x + (cxCrate + 0.026f) * bw, ub.baseFloorY + 1.45f, ub.baseCenter.z + 0.45f * bd}}, DistrictType::CentralPark, false);
+        // Exact Underground Trophy Hall Showcase Colliders (12 museum trophy cases matching buildUndergroundBase()!)
+        const float kCaseNormX[6] = {-0.38f, -0.25f, -0.12f, 0.01f, 0.14f, 0.27f};
+        const float kCaseNormZ[2] = {-0.30f,  0.30f};
+        for (float czNorm : kCaseNormZ) {
+            for (float cxNorm : kCaseNormX) {
+                const float wx = ub.baseCenter.x + cxNorm * bw;
+                const float wz = ub.baseCenter.z + czNorm * bd;
+                addCollider(AABB{{wx - 1.92f, ub.baseFloorY, wz - 1.88f},
+                                 {wx + 1.92f, ub.baseFloorY + 5.35f, wz + 1.88f}}, DistrictType::CentralPark, false);
+            }
         }
 
         // Keep Underground Base 100% dry during rainstorms!
