@@ -41,6 +41,7 @@ struct Vehicle {
     bool isSkeletalDragon = false;
     bool isPegasus = false;
     bool isFluffyCat = false;
+    bool isSkeletalDino = false;
     bool isKaiju = false;
     float visualScale = 1.0f;
     bool sirenOn = false;
@@ -969,6 +970,18 @@ struct CatTempleState {
     std::vector<EvilKitten> kittens;
 };
 
+struct DinoIslandState {
+    bool  questActive = false;
+    bool  arrivalHintShown = false;
+    bool  boneCollected[6] = {false, false, false, false, false, false};
+    Vec3  bonePos[6]{};
+    std::string boneName[6];
+    float boneSpinPhase = 0.0f;
+    float prevBoneSpinPhase = 0.0f;
+    bool  skeletalDinoSpawned = false;
+    int   skeletalDinoVehIdx = -1;
+};
+
 struct Particle {
     Vec3 pos;
     Vec3 vel;
@@ -997,6 +1010,7 @@ public:
     void triggerCloudCityDemo(const std::string& mode);  // "temple", "city", or "pegasus" for automated visual verification
     void triggerCatTempleDemo(const std::string& mode);  // "temple", "chamber", or "ride" for automated visual verification
     void triggerTrophyRoomDemo(const std::string& mode); // "all" or "empty" Underground Trophy Hall showcase
+    void triggerDinoDemo(const std::string& mode);       // "island", "skull", "ride", or "breakout" showcase
     Vec3 volcanoGemPos() const { return m_lavaBoss.gemPos; }
     Vec3 pirateEggPos() const { return m_kaiju.eggPos; }
     Vec3 fairgroundsChestPos() const { return m_ghostRaid.chestPos; }
@@ -1056,11 +1070,13 @@ private:
     float m_prevAnimalJumpOffset = 0.0f;
     float m_animalStompCooldown = 0.0f;
     float m_baseLaserCooldown = 0.0f; // Recharge timer for Secret Underground Base Prototype Laser Gun pickup
-    bool  m_trophyCloudCity   = false; // Unlocked upon visiting Floating Cloud City / riding Pegasus
-    bool  m_trophyCatTemple   = false; // Unlocked upon entering Evil Kitten Chamber / riding Giant Fluffy Cat
-    bool  m_trophyZooRescue   = false; // Unlocked upon completing Zoo Animal Rescue mini-game
-    bool  m_trophyDelivery    = false; // Unlocked upon completing Express Delivery mini-game
-    bool  m_trophyHeist       = false; // Unlocked upon completing a Store/Bank Heist or big Casino win
+    bool  m_trophyCloudCity    = false; // Unlocked upon visiting Floating Cloud City / riding Pegasus
+    bool  m_trophyCatTemple    = false; // Unlocked upon entering Evil Kitten Chamber / riding Giant Fluffy Cat
+    bool  m_trophyZooRescue    = false; // Unlocked upon completing Zoo Animal Rescue mini-game
+    bool  m_trophyDelivery     = false; // Unlocked upon completing Express Delivery mini-game
+    bool  m_trophyHeist        = false; // Unlocked upon completing a Store/Bank Heist or big Casino win
+    bool  m_trophyDinoIsland   = false; // Unlocked upon resurrecting the Giant Skeletal Dinosaur on Dinosaur Island
+    bool  m_trophyDinoBreakout = false; // Unlocked upon containing all 6 escaped dinosaurs in Dinosaur Breakout!
     bool m_debugFlyMode = false;
     float m_debugFlySpeed = 36.0f;
 
@@ -1169,8 +1185,9 @@ private:
     int m_deliveryEarnings = 0;
     std::vector<int> m_deliveryRoute;
 
-    // Opt-In Escaped Zoo Animal Rescue Mini-Game State (starts ONLY when player presses [E] at Zoo Ranger Kiosk!)
+    // Opt-In Escaped Zoo Animal Rescue & Dinosaur Breakout Quest State (starts ONLY when player presses [E] at Kiosk!)
     bool m_zooRescueActive = false;
+    bool m_dinoBreakoutMode = false;
     float m_zooRescueTimer = 0.0f;
     int m_zooRescueCaptured = 0;
     int m_zooRescueEarnings = 0;
@@ -1283,6 +1300,7 @@ private:
     UfoInvasionState m_ufoInvasion{};
     RainbowCloudCityState m_cloudCity{};
     CatTempleState m_catTemple{};
+    DinoIslandState m_dinoIsland{};
 
     void rebuildDynamicSpatialGrids();
 
@@ -1300,6 +1318,8 @@ private:
     void updateDragonPhysics(Vehicle& d, float dt, const InputState& input);
     void updatePegasusPhysics(Vehicle& p, float dt, const InputState& input);
     void updateFluffyCatPhysics(Vehicle& c, float dt, const InputState& input);
+    void updateSkeletalDinoPhysics(Vehicle& sd, float dt, const InputState& input);
+    void spawnSkeletalDino(const Vec3& pos, float yaw, bool autoMount = false);
     void updateFriendlyKaijuPhysics(Vehicle& k, float dt, const InputState& input);
     void spawnFriendlyKaiju(const Vec3& pos, float yaw, bool autoMount = false);
     void spawnMagmaDragonAtVolcano();
@@ -1355,6 +1375,7 @@ private:
     void updateRainbowTempleAndCloudCity(float dt, const InputState& input);
     void spawnEvilKittens();
     void updateCatTempleAndEvilKittens(float dt, const InputState& input);
+    void updateDinoIslandAndSkeletalDino(float dt, const InputState& input);
     void damageEvilKitten(int idx, float dmg, const Vec3& hitPos, bool fromPlayer);
     void triggerUfoSwarmInvasion(bool instantLowOrbit = false);
     bool rayHitUfo(const Vec3& orig, const Vec3& dir, float maxDist, float& outT, int& outIdx) const;
@@ -1370,6 +1391,7 @@ private:
     void startDeliveryMiniGame();
     void cancelDeliveryMiniGame(const char* reason);
     void startZooRescueMiniGame();
+    void startDinoBreakoutQuest();
     void cancelZooRescueMiniGame(const char* reason);
     void openCasinoGame(int gameType);
     void closeCasinoGame();

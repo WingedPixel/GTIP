@@ -338,7 +338,20 @@ inline float evaluateSolidLandSignedDist(float x, float z) {
                         + std::sin(rAng * 8.0f - 1.10f) * 4.8f;
     const float rainforestIslandSD = rCoastR - rDist;
 
-    return std::max(std::max(std::max(std::max(mainIslandSD, volcanoIslandSD), desertIslandSD), snowIslandSD), rainforestIslandSD);
+    // 8. Offshore Northern Prehistoric Jungle Island ("Dinosaur Island") at (+308, -896) right near Volcano Island!
+    //    Lush tropical prehistoric jungle island (r ~ 132m) separated from Mount GTIP Volcano by a scenic ~43m strait
+    //    and from the northern Whispering Pines coastline by a ~74m strait, safely inside [-1200, +1200]!
+    const float ndx = x - 308.0f;
+    const float ndz = z - (-896.0f);
+    const float nDist = std::sqrt(ndx * ndx + ndz * ndz);
+    const float nAng = std::atan2(ndz, ndx);
+    const float nCoastR = 132.0f
+                        + std::sin(nAng * 3.0f + 0.55f) * 12.0f
+                        + std::cos(nAng * 5.0f - 0.78f) * 8.0f
+                        + std::sin(nAng * 8.0f + 0.92f) * 4.2f;
+    const float dinoIslandSD = nCoastR - nDist;
+
+    return std::max(std::max(std::max(std::max(std::max(mainIslandSD, volcanoIslandSD), desertIslandSD), snowIslandSD), rainforestIslandSD), dinoIslandSD);
 }
 
 struct Rng {
@@ -1025,6 +1038,43 @@ void CityWorld::buildBaseHeightmap(uint32_t seed) {
                         }
                         coarseH[idx] = clampf(rh, -14.0f, 40.0f);
                         coarseBiome[idx] = (rDist > rCoastR - 14.0f) ? kBiomeSand : kBiomeGrass;
+                        continue;
+                    }
+                }
+
+                // Offshore Northern Prehistoric Jungle Island ("Dinosaur Island" at +308, -896 right beside Volcano Island):
+                // Lush terraced jungle ridges ringing a flat sacred central Dino Skull clearing (y = 7.4m) + West & South beach trails!
+                {
+                    const float ndx = wx - 308.0f;
+                    const float ndz = wz - (-896.0f);
+                    const float nDist = std::sqrt(ndx * ndx + ndz * ndz);
+                    if (nDist < 162.0f) {
+                        const float nAng = std::atan2(ndz, ndx);
+                        const float nCoastR = 132.0f
+                                            + std::sin(nAng * 3.0f + 0.55f) * 12.0f
+                                            + std::cos(nAng * 5.0f - 0.78f) * 8.0f
+                                            + std::sin(nAng * 8.0f + 0.92f) * 4.2f;
+                        const float shoreT = smoothstep(0.0f, 24.0f, nCoastR - nDist);
+                        const float hillRing = smoothstep(34.0f, 72.0f, nDist) * (1.0f - smoothstep(100.0f, nCoastR - 8.0f, nDist));
+                        const float jungleRidge = terrainRidgedFbm(wx * 0.019f, wz * 0.019f, seed + 2903u, 4);
+                        const float canopyRoll  = terrainFbm(wx * 0.028f, wz * 0.028f, seed + 3011u, 3);
+                        float nh = lerpf(0.22f, 7.4f + hillRing * (6.2f + jungleRidge * 13.5f + canopyRoll * 4.8f), shoreT);
+                        // Flatten central sacred Giant Dino Skull Clearing (r < 32m) cleanly to y = 7.4m!
+                        const float skullFlat = 1.0f - smoothstep(26.0f, 40.0f, nDist);
+                        nh = lerpf(nh, 7.4f, skullFlat);
+                        // Gentle walkable West approach facing Volcano Island (ndx < -16) & South cove landing trail (ndz > 16)!
+                        if (ndx < -16.0f && ndx > -(nCoastR - 2.0f)) {
+                            const float pathSide = 1.0f - smoothstep(9.0f, 20.0f, std::abs(ndz));
+                            const float pathRamp = lerpf(7.4f, 0.35f, smoothstep(32.0f, nCoastR - 6.0f, -ndx));
+                            nh = lerpf(nh, pathRamp, pathSide * 0.90f);
+                        }
+                        if (ndz > 16.0f && ndz < (nCoastR - 2.0f)) {
+                            const float pathSide = 1.0f - smoothstep(9.0f, 20.0f, std::abs(ndx));
+                            const float pathRamp = lerpf(7.4f, 0.35f, smoothstep(32.0f, nCoastR - 6.0f, ndz));
+                            nh = lerpf(nh, pathRamp, pathSide * 0.90f);
+                        }
+                        coarseH[idx] = clampf(nh, -14.0f, 36.0f);
+                        coarseBiome[idx] = (nDist > nCoastR - 13.0f) ? kBiomeSand : kBiomeGrass;
                         continue;
                     }
                 }
@@ -2923,6 +2973,21 @@ void CityWorld::generate(uint32_t seed) {
     m_catTemple.halfW             = 21.0f;
     m_catTemple.halfD             = 21.0f;
     m_catTemple.ceilingH          = 10.5f;
+    m_dinoBreakoutKiosk = DinoBreakoutKioskInfo{};
+    m_dinoBreakoutKiosk.valid     = true;
+    m_dinoBreakoutKiosk.kioskPos  = {-14.8f, GROUND_LEVEL, -561.5f};
+    m_dinoIsland = DinoIslandInfo{};
+    m_dinoIsland.valid                = true;
+    m_dinoIsland.islandCenter         = {308.0f, 0.0f, -896.0f};
+    m_dinoIsland.skullPos             = {308.0f, 7.4f, -896.0f};
+    m_dinoIsland.skeletalDinoSpawnPos = {308.0f, 7.4f, -882.0f};
+    m_dinoIsland.islandRadius         = 132.0f;
+    m_dinoIsland.boneNames[0]         = "VOLCANO OVERLOOK FEMUR";
+    m_dinoIsland.boneNames[1]         = "FERN GROVE RIB BONE";
+    m_dinoIsland.boneNames[2]         = "NORTHERN CRAG VERTEBRA";
+    m_dinoIsland.boneNames[3]         = "JUNGLE CANOPY CLAW";
+    m_dinoIsland.boneNames[4]         = "EASTERN LAGOON TIBIA";
+    m_dinoIsland.boneNames[5]         = "SOUTH TRAIL JAWBONE";
     m_coralReefZones.clear();
     m_undergroundBase = UndergroundBaseInfo{};
     m_school = SchoolInfo{};
@@ -5422,6 +5487,43 @@ void CityWorld::generate(uint32_t seed) {
                 float pz = dcz + rng.range(-32.0f, 32.0f);
                 m_pedSpawnPoints.push_back({px, getGroundHeight(px, pz) + 0.04f, pz});
             }
+
+            // Dino Containment Alert Kiosk right beside the Jurassic South Entrance Archway (-14.8, -561.5)!
+            {
+                const float kx = -14.8f;
+                const float kz = -561.5f;
+                const float ky = getGroundHeight(kx, kz);
+                m_dinoBreakoutKiosk.valid    = true;
+                m_dinoBreakoutKiosk.kioskPos = {kx, ky, kz};
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::RangerKiosk,
+                    Mat4::trs({kx, ky, kz}, 0.0f, 0.0f, 0.0f, Vec3(1.08f)),
+                    {0.96f, 0.62f, 0.22f}, MaterialType::WoodMetal, 0.42f, 0.22f, 0.0f, true));
+                // Glowing amber-red emergency containment beacon mounted on roof of Dino Containment Kiosk
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::TrafficSignalBulb,
+                    Mat4::trs({kx, ky + 3.65f, kz}, 0.0f, 0.0f, 0.0f, Vec3(2.4f)),
+                    {1.00f, 0.42f, 0.10f}, MaterialType::EmissiveNeon, 0.14f, 0.0f, 6.2f, false));
+                addCollider(AABB{{kx - 1.65f, ky - 1.0f, kz - 1.45f},
+                                 {kx + 1.65f, ky + 3.4f, kz + 1.45f}}, DistrictType::PineForest, false);
+
+                // Curated Dinosaur Breakout stampede escape spots fanning from Forest -> Suburbs -> North City!
+                const std::array<Vec2, 8> breakoutPts = {{
+                    { -28.0f, -490.0f}, // Whispering Pines main trail south of Dino Zoo
+                    {-148.0f, -460.0f}, // West Whispering Pines clearing
+                    {  88.0f, -445.0f}, // East Forest Ridge road
+                    {-210.0f, -315.0f}, // West Suburbs / Cemetery Boulevard
+                    {  96.0f, -265.0f}, // Midtown North / Zoo approach road
+                    { -72.0f, -210.0f}, // Central Park North overlook
+                    { -15.0f, -365.0f}, // North Mountain Pass roadway
+                    { 175.0f, -385.0f}  // Northeast Pine Trail
+                }};
+                m_dinoBreakoutKiosk.escapePoints.clear();
+                for (const auto& bp : breakoutPts) {
+                    const float by = std::max(GROUND_LEVEL, getGroundHeight(bp.x, bp.y));
+                    m_dinoBreakoutKiosk.escapePoints.push_back({bp.x, by, bp.y});
+                }
+            }
         }
     }
 
@@ -7088,6 +7190,155 @@ void CityWorld::generate(uint32_t seed) {
         }
     }
 
+    // Emit Offshore Northern Prehistoric Jungle Island ("Dinosaur Island" at +308, -896 right beside Volcano Island!):
+    //   Monumental Central Giant Dino Skull Altar, 6 Fossil Bone Stone Cairns, Dense Prehistoric Jungle Canopy
+    //   & 7 Free-Roaming Wild Prehistoric Dinosaurs!
+    if (m_dinoIsland.valid) {
+        auto& di = m_dinoIsland;
+        const float sx = di.islandCenter.x;
+        const float sz = di.islandCenter.z;
+        const float baseY = std::max(7.2f, getGroundHeight(sx, sz));
+        di.skullPos             = {sx, baseY, sz};
+        di.skeletalDinoSpawnPos = {sx, std::max(7.2f, getGroundHeight(sx, sz + 14.5f)), sz + 14.5f};
+
+        // 1. Monumental Giant Fossilized Dinosaur Skull Altar right in the center of Dinosaur Island (facing South +Z!)
+        m_staticInstances.push_back(makeStaticInst(
+            MeshID::DinoSkullAltar,
+            Mat4::trs(di.skullPos, 0.0f, 0.0f, 0.0f, Vec3(1.15f)),
+            {1.0f, 1.0f, 1.0f}, MaterialType::FabricSkin, 0.64f, 0.08f, 0.0f, true
+        ));
+        addCollider({{sx - 4.6f, baseY - 1.5f, sz - 4.6f}, {sx + 4.6f, baseY + 8.0f, sz + 4.6f}}, DistrictType::PineForest, false);
+
+        // Glowing Prehistoric Emerald-Amber Torch Pillars framing the central Skull Clearing (leaving South +Z spawn clear!)
+        for (int ti = 0; ti < 6; ++ti) {
+            const float a = (TWO_PI * float(ti)) / 6.0f;
+            const float tx = sx + std::cos(a) * 18.0f;
+            const float tz = sz + std::sin(a) * 18.0f;
+            const float ty = getGroundHeight(tx, tz);
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::CoasterPillar,
+                Mat4::trs({tx, ty - 0.1f, tz}, a, 0.0f, 0.0f, {1.05f, 3.2f, 1.05f}),
+                {0.28f, 0.36f, 0.24f}, MaterialType::Concrete, 0.74f, 0.06f, 0.0f, true
+            ));
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::TrafficSignalBulb,
+                Mat4::trs({tx, ty + 3.45f, tz}, 0.0f, 0.0f, 0.0f, Vec3(2.4f)),
+                (ti % 2 == 0) ? Vec3{0.24f, 1.00f, 0.52f} : Vec3{1.00f, 0.74f, 0.18f},
+                MaterialType::EmissiveNeon, 0.14f, 0.0f, 6.8f, false
+            ));
+        }
+
+        // 2. Place 6 Scenic Fossil Bone Stone Cairns across all 6 jungle landmarks of Dinosaur Island!
+        const Vec2 boneOffsets[6] = {
+            {-84.0f,   8.0f}, // 0: Volcano Overlook Femur (West ridge overlooking Mount GTIP!)
+            {-64.0f, -66.0f}, // 1: Fern Grove Rib Bone (Northwest mossy fern hollow)
+            {  6.0f, -92.0f}, // 2: Northern Crag Vertebra (North volcanic rocky ridge)
+            { 74.0f, -58.0f}, // 3: Jungle Canopy Claw (Northeast banyan & palm crest)
+            { 88.0f,  24.0f}, // 4: Eastern Lagoon Tibia (East sandy jungle cove)
+            {-18.0f,  78.0f}  // 5: South Trail Jawbone (South rainforest landing ridge)
+        };
+        for (int bi = 0; bi < 6; ++bi) {
+            const float bx = sx + boneOffsets[bi].x;
+            const float bz = sz + boneOffsets[bi].y;
+            const float bgy = std::max(1.4f, getGroundHeight(bx, bz));
+            di.bonePositions[bi] = {bx, bgy + 1.45f, bz};
+            // Mossy prehistoric fossil cairn pedestal under each glowing Dinosaur Bone
+            m_staticInstances.push_back(makeStaticInst(
+                MeshID::CoasterPillar,
+                Mat4::trs({bx, bgy - 0.18f, bz}, float(bi) * 0.9f, 0.0f, 0.0f, {1.50f, 0.98f, 1.50f}),
+                {0.34f, 0.40f, 0.28f}, MaterialType::Concrete, 0.70f, 0.06f, 0.0f, true
+            ));
+        }
+
+        // 3. Dense Prehistoric Tropical Jungle Canopy (~96 Towering Palms, Giant Banyans, Broad-Leaf Trees, Ferns & Volcanic Rocks!)
+        for (int ti = 0; ti < 96; ++ti) {
+            const float ang = (TWO_PI * float(ti)) / 96.0f + float(ti % 7) * 0.037f;
+            const float rad = 36.0f + float((ti * 23) % 84); // Lush canopy rings r=36m..120m!
+            const float tx = sx + std::cos(ang) * rad;
+            const float tz = sz + std::sin(ang) * rad;
+            // Keep central Skull Clearing, West/South approach trails, and all 6 Bone Cairns clear!
+            if (distanceXZ({tx, 0.0f, tz}, di.skullPos) < 30.0f) continue;
+            if (tx < sx - 16.0f && std::abs(tz - sz) < 13.0f) continue;
+            if (tz > sz + 16.0f && std::abs(tx - sx) < 13.0f) continue;
+            bool nearBone = false;
+            for (int bi = 0; bi < 6; ++bi) {
+                if (distanceXZ({tx, 0.0f, tz}, di.bonePositions[bi]) < 8.5f) { nearBone = true; break; }
+            }
+            if (nearBone) continue;
+
+            const float gy = getGroundHeight(tx, tz);
+            if (gy < 1.1f) continue;
+            const float sc = 1.08f + 0.44f * float(ti % 5);
+            const int kind = ti % 5;
+            if (kind == 0 || kind == 1) {
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::PalmTrunk,
+                    Mat4::trs({tx, gy - 0.25f, tz}, ang * 2.1f, 0.0f, 0.0f, Vec3(sc * 1.14f)),
+                    {0.46f, 0.35f, 0.24f}, MaterialType::WoodMetal, 0.66f, 0.0f, 0.0f, true
+                ));
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::PalmFronds,
+                    Mat4::trs({tx, gy - 0.25f, tz}, ang * 2.1f, 0.0f, 0.0f, Vec3(sc * 1.14f)),
+                    {0.16f, 0.58f, 0.22f}, MaterialType::Foliage, 0.52f, 0.0f, 0.0f, true
+                ));
+            } else if (kind == 2) {
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::WillowTrunk,
+                    Mat4::trs({tx, gy - 0.30f, tz}, ang * 1.6f, 0.0f, 0.0f, Vec3(sc * 1.16f)),
+                    {0.32f, 0.25f, 0.18f}, MaterialType::WoodMetal, 0.70f, 0.0f, 0.0f, true
+                ));
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::WillowCanopy,
+                    Mat4::trs({tx, gy - 0.30f, tz}, ang * 1.6f, 0.0f, 0.0f, Vec3(sc * 1.16f)),
+                    {0.12f, 0.50f, 0.18f}, MaterialType::Foliage, 0.50f, 0.0f, 0.0f, true
+                ));
+            } else if (kind == 3) {
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::TreeTrunk,
+                    Mat4::trs({tx, gy - 0.30f, tz}, ang * 2.9f, 0.0f, 0.0f, Vec3(sc * 1.24f)),
+                    {0.34f, 0.25f, 0.18f}, MaterialType::WoodMetal, 0.68f, 0.0f, 0.0f, true
+                ));
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::TreeCanopy,
+                    Mat4::trs({tx, gy - 0.30f, tz}, ang * 2.9f, 0.0f, 0.0f, Vec3(sc * 1.24f)),
+                    {0.14f, 0.54f, 0.18f}, MaterialType::Foliage, 0.48f, 0.0f, 0.0f, true
+                ));
+            } else {
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::BushCluster,
+                    Mat4::trs({tx, gy - 0.10f, tz}, ang, 0.0f, 0.0f, Vec3(sc * 1.38f)),
+                    {0.16f, 0.56f, 0.20f}, MaterialType::Foliage, 0.48f, 0.0f, 0.0f, true
+                ));
+                const float bs = 1.5f + float(ti % 3) * 0.80f;
+                m_staticInstances.push_back(makeStaticInst(
+                    MeshID::CliffBoulder,
+                    Mat4::trs({tx + 2.6f, gy - bs * 0.36f, tz - 2.0f}, ang * 1.9f, 0.0f, 0.0f, {bs * 1.18f, bs * 0.82f, bs}),
+                    {0.30f, 0.36f, 0.26f}, MaterialType::Concrete, 0.58f, 0.04f, 0.0f, true
+                ));
+            }
+        }
+
+        // 4. Register 7 Free-Roaming Prehistoric Dinosaurs across Dinosaur Island's lush jungle!
+        struct IslandDinoSpec { AnimalSpecies sp; Vec2 off; float sc; };
+        const IslandDinoSpec islandDinos[7] = {
+            {AnimalSpecies::DinoTRex,          {-46.0f,  34.0f}, 1.08f},
+            {AnimalSpecies::DinoTRex,          { 52.0f, -26.0f}, 1.04f},
+            {AnimalSpecies::DinoTriceratops,   {-38.0f, -44.0f}, 1.06f},
+            {AnimalSpecies::DinoTriceratops,   { 44.0f,  48.0f}, 1.02f},
+            {AnimalSpecies::DinoTriceratops,   { 14.0f, -56.0f}, 1.05f},
+            {AnimalSpecies::DinoBrachiosaurus, {-56.0f, -12.0f}, 1.06f},
+            {AnimalSpecies::DinoBrachiosaurus, { 58.0f,  12.0f}, 1.04f}
+        };
+        for (const auto& ds : islandDinos) {
+            const float dx = sx + ds.off.x;
+            const float dz = sz + ds.off.y;
+            const float dy = std::max(1.5f, getGroundHeight(dx, dz));
+            m_animalSpawns.push_back(AnimalSpawn{
+                ds.sp, {dx, dy, dz}, {dx, dy, dz}, 26.0f, ds.sc, false
+            });
+        }
+    }
+
     // Emit Tall Climbable Whispering Pines Forest Radio Tower & Top-Deck Satellite Dish at (-228, -445)!
     if (m_radioTower.valid) {
         auto& rt = m_radioTower;
@@ -7785,15 +8036,15 @@ void CityWorld::generate(uint32_t seed) {
         addCollider(AABB{{bx0 - 1.4f, ub.baseFloorY - 1.0f, bz0}, {bx0, ub.baseFloorY + bh, bz1}}, DistrictType::CentralPark, false);
         addCollider(AABB{{bx1, ub.baseFloorY - 1.0f, bz0}, {bx1 + 1.4f, ub.baseFloorY + bh, bz1}}, DistrictType::CentralPark, false);
 
-        // Exact Underground Trophy Hall Showcase Colliders (12 museum trophy cases matching buildUndergroundBase()!)
-        const float kCaseNormX[6] = {-0.38f, -0.25f, -0.12f, 0.01f, 0.14f, 0.27f};
+        // Exact Underground Trophy Hall Showcase Colliders (14 museum trophy cases matching buildUndergroundBase()!)
+        const float kCaseNormX[7] = {-0.40f, -0.29f, -0.18f, -0.07f, 0.04f, 0.15f, 0.26f};
         const float kCaseNormZ[2] = {-0.30f,  0.30f};
         for (float czNorm : kCaseNormZ) {
             for (float cxNorm : kCaseNormX) {
                 const float wx = ub.baseCenter.x + cxNorm * bw;
                 const float wz = ub.baseCenter.z + czNorm * bd;
-                addCollider(AABB{{wx - 1.92f, ub.baseFloorY, wz - 1.88f},
-                                 {wx + 1.92f, ub.baseFloorY + 5.35f, wz + 1.88f}}, DistrictType::CentralPark, false);
+                addCollider(AABB{{wx - 1.72f, ub.baseFloorY, wz - 1.76f},
+                                 {wx + 1.72f, ub.baseFloorY + 5.35f, wz + 1.76f}}, DistrictType::CentralPark, false);
             }
         }
 

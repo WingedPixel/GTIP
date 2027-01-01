@@ -449,6 +449,7 @@ struct CliOptions {
     std::string cloudDemo;      // "", "temple", "city", or "pegasus"
     std::string catDemo;        // "", "temple", "chamber", or "ride"
     std::string trophyDemo;     // "", "all", or "empty"
+    std::string dinoDemo;       // "", "island", "skull", "ride", or "breakout"
     bool bakeAssets = false;
     bool forceBake = false;
     bool noAssetPack = false;
@@ -619,6 +620,9 @@ const char* meshIdToString(gtip::MeshID id) {
         case MeshID::PegasusWingR:         return "PegasusWingR";
         case MeshID::CatTemple:            return "CatTemple";
         case MeshID::CatChamber:           return "CatChamber";
+        case MeshID::DinoSkullAltar:       return "DinoSkullAltar";
+        case MeshID::DinoBone:             return "DinoBone";
+        case MeshID::DinoSkeletalTRex:     return "DinoSkeletalTRex";
         case MeshID::WaterGrid:            return "WaterGrid";
         case MeshID::TerrainPatch:      return "TerrainPatch";
         case MeshID::DecalCube:         return "DecalCube";
@@ -1183,6 +1187,8 @@ CliOptions parseCli(const wchar_t* fullCmdLine) {
             opt.catDemo = nextVal();
         } else if (a == "--trophy-demo") {
             opt.trophyDemo = nextVal();
+        } else if (a == "--dino-demo") {
+            opt.dinoDemo = nextVal();
         } else if (a == "--bake-assets") {
             opt.bakeAssets = true;
         } else if (a == "--force-bake") {
@@ -1489,6 +1495,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR /*lp
     }
     if (!cli.trophyDemo.empty()) {
         game.triggerTrophyRoomDemo(cli.trophyDemo);
+    }
+    if (!cli.dinoDemo.empty()) {
+        game.triggerDinoDemo(cli.dinoDemo);
     }
     if (cli.hasCustomCamPos) {
         game.setValidationCamera(cli.customCamPos,

@@ -195,6 +195,12 @@ const VehicleProfile& getVehicleProfile(MeshID mesh) {
         MeshID::CarWheel, 0,
         {{}, {}, {}, {}, {}, {}}
     };
+    static const VehicleProfile kSkeletalDino = {
+        "Giant Skeletal Dinosaur", 32.0f, 12.0f, 24.0f, 26.0f, 10.0f, 2.15f, 28.0f, 3.20f, 7.20f, 6500.0f,
+        0.40f, 1.00f, 5.20f, 6.20f, 0.0f, -6.00f, 3.80f, -6.00f, 0.0f, 4.20f, 4.40f, 5.60f, 14.8f,
+        MeshID::CarWheel, 0,
+        {{}, {}, {}, {}, {}, {}}
+    };
 
     switch (mesh) {
         case MeshID::SportsCarBody:    return kSports;
@@ -212,6 +218,7 @@ const VehicleProfile& getVehicleProfile(MeshID mesh) {
         case MeshID::KaijuTitan:       return kFriendlyKaiju;
         case MeshID::PegasusBody:      return kPegasus;
         case MeshID::AnimalCat:        return kFluffyCat;
+        case MeshID::DinoSkeletalTRex: return kSkeletalDino;
         case MeshID::SedanBody:
         default:                       return kSedan;
     }
@@ -250,6 +257,7 @@ struct WorldAuxState {
     std::string radioTowerPrompt;
     std::string cloudCityPrompt;
     std::string catTemplePrompt;
+    std::string dinoIslandPrompt;
     float camShake = 0.0f;
     std::vector<ExplosionLight> explosionLights;
 
@@ -280,6 +288,7 @@ struct WorldAuxState {
         radioTowerPrompt.clear();
         cloudCityPrompt.clear();
         catTemplePrompt.clear();
+        dinoIslandPrompt.clear();
         camShake = 0.0f;
         explosionLights.clear();
     }
@@ -815,6 +824,7 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
     m_deliveryRoute.clear();
 
     m_zooRescueActive = false;
+    m_dinoBreakoutMode = false;
     m_zooRescueTimer = 0.0f;
     m_zooRescueCaptured = 0;
     m_zooRescueEarnings = 0;
@@ -825,11 +835,13 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
     m_casinoLastPayout = 0;
 
     // Underground Base Trophy Hall progression flags
-    m_trophyCloudCity = false;
-    m_trophyCatTemple = false;
-    m_trophyZooRescue = false;
-    m_trophyDelivery  = false;
-    m_trophyHeist     = false;
+    m_trophyCloudCity    = false;
+    m_trophyCatTemple    = false;
+    m_trophyZooRescue    = false;
+    m_trophyDelivery     = false;
+    m_trophyHeist        = false;
+    m_trophyDinoIsland   = false;
+    m_trophyDinoBreakout = false;
     m_casinoPhase = 0;
     m_casinoStatus.clear();
 
@@ -1102,6 +1114,15 @@ void GameWorld::init(CityWorld* city, AudioEngine* audio) {
         m_catTemple.fluffyCatVehIdx = savedCatIdx;
     }
     spawnEvilKittens();
+
+    m_dinoIsland = DinoIslandState{};
+    if (m_city && m_city->dinoIsland().valid) {
+        const auto& di = m_city->dinoIsland();
+        for (int bi = 0; bi < 6; ++bi) {
+            m_dinoIsland.bonePos[bi]  = di.bonePositions[bi];
+            m_dinoIsland.boneName[bi] = di.boneNames[bi];
+        }
+    }
 
     // Initialize camera facing skyline behind player
     m_camera = CameraState{};
@@ -3506,6 +3527,8 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
                 updatePegasusPhysics(veh, dt, gfx.debugMenuOpen ? InputState{} : input);
             } else if (veh.isFluffyCat) {
                 updateFluffyCatPhysics(veh, dt, gfx.debugMenuOpen ? InputState{} : input);
+            } else if (veh.isSkeletalDino) {
+                updateSkeletalDinoPhysics(veh, dt, gfx.debugMenuOpen ? InputState{} : input);
             } else if (veh.isKaiju) {
                 updateFriendlyKaijuPhysics(veh, dt, gfx.debugMenuOpen ? InputState{} : input);
             } else if (veh.isJet) {
@@ -3534,6 +3557,11 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
                 } else if (curVeh.isFluffyCat) {
                     const float cs = curVeh.visualScale;
                     m_playerPos = curVeh.pos - forwardFromYaw(curVeh.yaw) * (0.04f * cs) + Vec3{0.0f, 0.39f * cs, 0.0f};
+                    m_playerVel = curVeh.vel;
+                    m_playerYaw = curVeh.yaw;
+                } else if (curVeh.isSkeletalDino) {
+                    const float ds = curVeh.visualScale;
+                    m_playerPos = curVeh.pos + forwardFromYaw(curVeh.yaw) * (0.12f * ds) + Vec3{0.0f, 4.18f * ds, 0.0f};
                     m_playerVel = curVeh.vel;
                     m_playerYaw = curVeh.yaw;
                 } else {
@@ -3608,6 +3636,7 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
     updateRadioTowerAndUfoInvasion(dt, (casinoSessionActive || m_debugFlyMode || gfx.debugMenuOpen) ? InputState{} : input);
     updateRainbowTempleAndCloudCity(dt, (casinoSessionActive || m_debugFlyMode || gfx.debugMenuOpen) ? InputState{} : input);
     updateCatTempleAndEvilKittens(dt, (casinoSessionActive || m_debugFlyMode || gfx.debugMenuOpen) ? InputState{} : input);
+    updateDinoIslandAndSkeletalDino(dt, (casinoSessionActive || m_debugFlyMode || gfx.debugMenuOpen) ? InputState{} : input);
     updatePoliceSystem(dt);
     rebuildDynamicSpatialGrids();
     if (!casinoSessionActive && m_casinoActiveGame == 0 && m_activeRideType < 0) {
@@ -3985,6 +4014,8 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
             m_hud.interactPrompt = g_aux.cloudCityPrompt;
         } else if (!g_aux.catTemplePrompt.empty()) {
             m_hud.interactPrompt = g_aux.catTemplePrompt;
+        } else if (!g_aux.dinoIslandPrompt.empty()) {
+            m_hud.interactPrompt = g_aux.dinoIslandPrompt;
         } else if (m_activeVehicleIdx < 0 && !g_aux.storeInteractPrompt.empty()) {
             m_hud.interactPrompt = g_aux.storeInteractPrompt;
         } else if (!g_aux.miniGameInteractPrompt.empty()) {
@@ -3998,9 +4029,9 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
                 const Vehicle& v = m_vehicles[static_cast<size_t>(i)];
                 if (v.wrecked) continue;
                 if (v.isSkeletalDragon && !m_pyramid.doorUnlocked) continue;
-                float maxR = kInteractRadius + (v.isKaiju ? 11.5f : ((v.isJet || v.isHeli || v.isDragon || v.isPegasus || v.isFluffyCat) ? 4.8f : (v.isTank ? 2.5f : (v.isTruck ? 1.5f : 0.0f))));
+                float maxR = kInteractRadius + (v.isKaiju ? 11.5f : (v.isSkeletalDino ? 7.2f : ((v.isJet || v.isHeli || v.isDragon || v.isPegasus || v.isFluffyCat) ? 4.8f : (v.isTank ? 2.5f : (v.isTruck ? 1.5f : 0.0f)))));
                 float d = distanceXZ(v.pos, m_playerPos);
-                if (d < maxR && std::abs(v.pos.y - m_playerPos.y) < (v.isKaiju ? 14.0f : 4.5f) && d < bestDist) {
+                if (d < maxR && std::abs(v.pos.y - m_playerPos.y) < (v.isKaiju ? 14.0f : (v.isSkeletalDino ? 8.0f : 4.5f)) && d < bestDist) {
                     bestDist = d;
                     bestIdx = i;
                 }
@@ -4009,6 +4040,8 @@ void GameWorld::update(float dt, const InputState& input, GraphicsSettings& gfx)
                 const Vehicle& v = m_vehicles[static_cast<size_t>(bestIdx)];
                 if (v.isKaiju) {
                     m_hud.interactPrompt = "Press [F] to Ride Friendly Kaiju Titan (Land/Sea + Big Atomic Lazer Beams!)";
+                } else if (v.isSkeletalDino) {
+                    m_hud.interactPrompt = "Press [F] to Ride Giant Skeletal Dinosaur (Friendly Prehistoric Mount — Shoots Bones!)";
                 } else if (v.isPegasus) {
                     m_hud.interactPrompt = "Press [F] to Ride Winged Pegasus (Sky Flight + Rainbow Lazers!)";
                 } else if (v.isFluffyCat) {
@@ -4452,6 +4485,7 @@ void GameWorld::startZooRescueMiniGame() {
     }
 
     m_zooRescueActive = true;
+    m_dinoBreakoutMode = false;
     m_zooRescueTimer = 180.0f; // 3-minute base timer (+45s bonus added after each capture!)
     m_zooRescueCaptured = 0;
     m_zooRescueEarnings = 0;
@@ -4460,8 +4494,108 @@ void GameWorld::startZooRescueMiniGame() {
     if (m_audio) m_audio->playImpact(0.75f);
 }
 
+// ============================================================================
+// Opt-In Dinosaur Breakout Quest (Triggered at the Back-Forest Dino Zoo Kiosk!)
+// ============================================================================
+void GameWorld::startDinoBreakoutQuest() {
+    if (!m_city) return;
+    const auto& kiosk = m_city->dinoBreakoutKiosk();
+
+    std::vector<Vec3> candidates = kiosk.escapePoints;
+    if (candidates.size() < 6) {
+        const std::array<Vec3, 6> kFallbackDinos = {{
+            { -28.0f, CityWorld::GROUND_LEVEL, -490.0f},
+            {-148.0f, CityWorld::GROUND_LEVEL, -460.0f},
+            {  88.0f, CityWorld::GROUND_LEVEL, -445.0f},
+            {-210.0f, CityWorld::GROUND_LEVEL, -315.0f},
+            {  96.0f, CityWorld::GROUND_LEVEL, -265.0f},
+            { -72.0f, CityWorld::GROUND_LEVEL, -210.0f}
+        }};
+        for (const auto& fp : kFallbackDinos) {
+            if (candidates.size() >= 6) break;
+            candidates.push_back(fp);
+        }
+    }
+
+    const int n = static_cast<int>(candidates.size());
+    std::vector<int> idxOrder(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i) idxOrder[static_cast<size_t>(i)] = i;
+    for (int i = n - 1; i > 0; --i) {
+        const int j = randInt(0, i);
+        std::swap(idxOrder[static_cast<size_t>(i)], idxOrder[static_cast<size_t>(j)]);
+    }
+
+    struct DinoSpec {
+        AnimalSpecies species;
+        const char* label;
+        float scale;
+        Vec3 tint;
+    };
+    static constexpr std::array<DinoSpec, 6> kBreakoutRoster = {{
+        {AnimalSpecies::DinoTRex,          "APEX T-REX",             1.18f, {1.00f, 0.96f, 0.90f}},
+        {AnimalSpecies::DinoTriceratops,   "CHARGING TRICERATOPS",   1.15f, {0.98f, 0.95f, 0.90f}},
+        {AnimalSpecies::DinoBrachiosaurus, "TOWERING BRACHIOSAURUS", 1.08f, {0.96f, 1.00f, 0.94f}},
+        {AnimalSpecies::DinoTRex,          "ROGUE T-REX",            1.12f, {1.04f, 0.92f, 0.88f}},
+        {AnimalSpecies::DinoTriceratops,   "ARMORED TRICERATOPS",    1.12f, {0.96f, 0.98f, 0.92f}},
+        {AnimalSpecies::DinoBrachiosaurus, "GIANT BRACHIOSAURUS",    1.05f, {0.98f, 0.98f, 0.92f}}
+    }};
+
+    m_escapedAnimals.clear();
+    m_escapedAnimals.reserve(6);
+    for (int k = 0; k < 6; ++k) {
+        const Vec3& rawPos = candidates[static_cast<size_t>(idxOrder[static_cast<size_t>(k % n)])];
+        Vec2 xz{rawPos.x, rawPos.z};
+        float gy = std::max(0.25f, m_city->getGroundHeight(xz.x, xz.y));
+        m_city->resolveCircleCollision(xz, 2.2f, gy, 4.0f);
+        if (m_city->isWater(xz.x, xz.y)) {
+            xz = {kiosk.kioskPos.x + randRange(-38.0f, 38.0f), kiosk.kioskPos.z + randRange(24.0f, 75.0f)};
+            m_city->resolveCircleCollision(xz, 2.2f, CityWorld::GROUND_LEVEL, 4.0f);
+        }
+        gy = std::max(0.25f, m_city->getGroundHeight(xz.x, xz.y));
+
+        const auto& spec = kBreakoutRoster[static_cast<size_t>(k)];
+        EscapedZooAnimal ea{};
+        ea.id = g_aux.nextEntityId++;
+        ea.species = spec.species;
+        ea.label = spec.label;
+        ea.pos = {xz.x, gy, xz.y};
+        ea.prevPos = ea.pos;
+        ea.yaw = randRange(-PI, PI);
+        ea.prevYaw = ea.yaw;
+        ea.walkPhase = randRange(0.0f, TWO_PI);
+        ea.prevWalkPhase = ea.walkPhase;
+        ea.strideAmp = 0.0f;
+        ea.prevStrideAmp = 0.0f;
+        ea.scale = spec.scale;
+        ea.tint = spec.tint;
+        ea.targetXZ = {xz.x + std::sin(ea.yaw) * 34.0f, xz.y + std::cos(ea.yaw) * 34.0f};
+        ea.stateTimer = randRange(2.0f, 5.0f);
+        ea.stunTimer = 0.0f;
+        ea.captured = false;
+        m_escapedAnimals.push_back(ea);
+    }
+
+    m_zooRescueActive = true;
+    m_dinoBreakoutMode = true;
+    m_zooRescueTimer = 240.0f; // 4-minute base timer (+45s bonus per dinosaur contained!)
+    m_zooRescueCaptured = 0;
+    m_zooRescueEarnings = 0;
+    m_hud.statusBanner = "DINOSAUR BREAKOUT!! CONTAIN 6 ESCAPED DINOSAURS ([E] CONTAIN OR TRANQ SHOT)  |  [X] CANCEL";
+    m_bannerTimer = 6.0f;
+    if (m_audio) {
+        m_audio->playAnimalCall(8, kiosk.kioskPos, 1.35f);
+        m_audio->playImpact(0.85f);
+    }
+    for (int p = 0; p < 24; ++p) {
+        spawnParticle(kiosk.kioskPos + Vec3{randRange(-2.5f, 2.5f), randRange(1.5f, 4.5f), randRange(-2.5f, 2.5f)},
+                      {randRange(-5.0f, 5.0f), randRange(2.5f, 8.0f), randRange(-5.0f, 5.0f)},
+                      {12.0f, 5.0f, 1.2f, 1.0f}, randRange(0.24f, 0.55f), randRange(0.5f, 1.1f), 1.0f);
+    }
+}
+
 void GameWorld::cancelZooRescueMiniGame(const char* reason) {
     m_zooRescueActive = false;
+    m_dinoBreakoutMode = false;
     m_zooRescueTimer = 0.0f;
     m_escapedAnimals.clear();
     if (reason && reason[0] != '\0') {
@@ -4865,6 +4999,13 @@ void GameWorld::updateMiniGames(float dt, const InputState& input) {
                 startZooRescueMiniGame();
                 return;
             }
+        } else if (m_city->dinoBreakoutKiosk().valid &&
+                   distanceXZ(m_playerPos, m_city->dinoBreakoutKiosk().kioskPos) < 10.0f) {
+            g_aux.miniGameInteractPrompt = "[E] START DINOSAUR BREAKOUT QUEST (CONTAIN 6 ESCAPED DINOS - $22,000)";
+            if (input.wasPressed('E')) {
+                startDinoBreakoutQuest();
+                return;
+            }
         } else if (m_activeVehicleIdx < 0 && m_city->hotelCasino().valid) {
             const auto& hc = m_city->hotelCasino();
             const float dSlot = distanceXZ(m_playerPos, hc.slotPos);
@@ -4951,26 +5092,36 @@ void GameWorld::updateMiniGames(float dt, const InputState& input) {
         return;
     }
 
-    // 3. Active Escaped Zoo Animal Rescue Mini-Game
+    // 3. Active Escaped Zoo Animal Rescue OR Dinosaur Breakout Quest!
     if (m_zooRescueActive) {
         if (input.wasPressed('X')) {
-            cancelZooRescueMiniGame("ZOO RESCUE CANCELLED - ANIMALS RETURNED");
+            cancelZooRescueMiniGame(m_dinoBreakoutMode
+                ? "DINOSAUR BREAKOUT CANCELLED - SANCTUARY LOCKDOWN RESTORED"
+                : "ZOO RESCUE CANCELLED - ANIMALS RETURNED");
             return;
         }
         m_zooRescueTimer -= dt;
         if (m_zooRescueTimer <= 0.0f) {
-            cancelZooRescueMiniGame("ZOO RESCUE TIME EXPIRED - ANIMALS RETURNED");
+            cancelZooRescueMiniGame(m_dinoBreakoutMode
+                ? "DINOSAUR BREAKOUT TIME EXPIRED - RANGERS CONTAINED REMAINING DINOS"
+                : "ZOO RESCUE TIME EXPIRED - ANIMALS RETURNED");
             return;
         }
 
         int nearestIdx = -1;
-        float nearestDist = 9.0f;
+        float nearestDist = m_dinoBreakoutMode ? 12.5f : 9.0f;
+        int nearestCompassIdx = -1;
+        float nearestCompassDist = 1e30f;
 
         for (int idx = 0; idx < static_cast<int>(m_escapedAnimals.size()); ++idx) {
             EscapedZooAnimal& ea = m_escapedAnimals[static_cast<size_t>(idx)];
             if (ea.captured) continue;
 
             const float distToPlayer = distanceXZ(ea.pos, m_playerPos);
+            if (distToPlayer < nearestCompassDist) {
+                nearestCompassDist = distToPlayer;
+                nearestCompassIdx = idx;
+            }
             if (distToPlayer < nearestDist) {
                 nearestDist = distToPlayer;
                 nearestIdx = idx;
@@ -4982,10 +5133,10 @@ void GameWorld::updateMiniGames(float dt, const InputState& input) {
                 ea.strideAmp = lerpf(ea.strideAmp, 0.0f, clampf(dt * 8.0f, 0.0f, 1.0f));
                 if (rand01() < dt * 5.0f) {
                     spawnParticle(
-                        ea.pos + Vec3{randRange(-0.4f, 0.4f), 1.4f * ea.scale, randRange(-0.4f, 0.4f)},
+                        ea.pos + Vec3{randRange(-0.6f, 0.6f), (m_dinoBreakoutMode ? 2.8f : 1.4f) * ea.scale, randRange(-0.6f, 0.6f)},
                         {randRange(-0.4f, 0.4f), randRange(1.2f, 2.2f), randRange(-0.4f, 0.4f)},
                         {0.25f, 7.5f, 10.0f, 0.95f},
-                        randRange(0.12f, 0.22f),
+                        randRange(0.14f, 0.28f),
                         0.65f,
                         1.0f
                     );
@@ -4995,32 +5146,34 @@ void GameWorld::updateMiniGames(float dt, const InputState& input) {
 
             float baseSpd = 5.4f;
             switch (ea.species) {
-                case AnimalSpecies::Elephant: baseSpd = 4.4f; break;
-                case AnimalSpecies::Penguin:  baseSpd = 4.2f; break;
-                case AnimalSpecies::Bear:     baseSpd = 5.2f; break;
-                case AnimalSpecies::Giraffe:  baseSpd = 5.6f; break;
-                case AnimalSpecies::Lion:     baseSpd = 6.4f; break;
-                case AnimalSpecies::Zebra:    baseSpd = 7.0f; break;
+                case AnimalSpecies::Elephant:          baseSpd = 4.4f; break;
+                case AnimalSpecies::Penguin:           baseSpd = 4.2f; break;
+                case AnimalSpecies::Bear:              baseSpd = 5.2f; break;
+                case AnimalSpecies::Giraffe:           baseSpd = 5.6f; break;
+                case AnimalSpecies::Lion:              baseSpd = 6.4f; break;
+                case AnimalSpecies::Zebra:             baseSpd = 7.0f; break;
+                case AnimalSpecies::DinoTRex:          baseSpd = 7.4f; break;
+                case AnimalSpecies::DinoTriceratops:   baseSpd = 6.8f; break;
+                case AnimalSpecies::DinoBrachiosaurus: baseSpd = 5.4f; break;
                 default: break;
             }
 
             ea.stateTimer -= dt;
             float runSpd = baseSpd;
-            if (distToPlayer < 26.0f) {
-                // Playfully flee away from approaching player unless tranquilized!
+            if (distToPlayer < (m_dinoBreakoutMode ? 32.0f : 26.0f)) {
                 Vec2 away{ea.pos.x - m_playerPos.x, ea.pos.z - m_playerPos.z};
                 const float aLen = away.length();
                 Vec2 fleeDir = (aLen > 1e-3f) ? (away / aLen) : Vec2{std::sin(ea.yaw), std::cos(ea.yaw)};
                 const float weave = std::sin(m_simTime * 1.4f + static_cast<float>(ea.id)) * 0.35f;
                 const float cs = std::cos(weave), sn = std::sin(weave);
                 Vec2 wDir{fleeDir.x * cs - fleeDir.y * sn, fleeDir.x * sn + fleeDir.y * cs};
-                ea.targetXZ = {ea.pos.x + wDir.x * 20.0f, ea.pos.z + wDir.y * 20.0f};
-                runSpd = std::min(7.0f, baseSpd * 1.15f);
+                ea.targetXZ = {ea.pos.x + wDir.x * 24.0f, ea.pos.z + wDir.y * 24.0f};
+                runSpd = std::min(m_dinoBreakoutMode ? 8.2f : 7.0f, baseSpd * 1.15f);
             } else {
                 Vec2 toTgt{ea.targetXZ.x - ea.pos.x, ea.targetXZ.y - ea.pos.z};
                 if (toTgt.lengthSq() < 6.0f || ea.stateTimer <= 0.0f) {
                     const float ang = randRange(-PI, PI);
-                    const float dist = randRange(18.0f, 44.0f);
+                    const float dist = randRange(20.0f, 52.0f);
                     ea.targetXZ = {
                         clampf(ea.pos.x + std::sin(ang) * dist, -740.0f, 740.0f),
                         clampf(ea.pos.z + std::cos(ang) * dist, -740.0f, 740.0f)
@@ -5038,16 +5191,16 @@ void GameWorld::updateMiniGames(float dt, const InputState& input) {
                     clampf(ea.pos.x + std::sin(ea.yaw) * runSpd * dt, -760.0f, 760.0f),
                     clampf(ea.pos.z + std::cos(ea.yaw) * runSpd * dt, -760.0f, 760.0f)
                 };
-                const bool hitBuilding = m_city->resolveCircleCollision(nextXZ, 0.85f, ea.pos.y, 1.8f);
+                const bool hitBuilding = m_city->resolveCircleCollision(nextXZ, m_dinoBreakoutMode ? 1.85f : 0.85f, ea.pos.y, m_dinoBreakoutMode ? 3.5f : 1.8f);
                 const bool hitWater = m_city->isWater(nextXZ.x, nextXZ.y);
                 if (hitWater) {
                     ea.yaw = wrapAngle(ea.yaw + ((ea.id & 1u) ? 1.45f : -1.45f));
-                    ea.targetXZ = {ea.pos.x + std::sin(ea.yaw) * 26.0f, ea.pos.z + std::cos(ea.yaw) * 26.0f};
+                    ea.targetXZ = {ea.pos.x + std::sin(ea.yaw) * 28.0f, ea.pos.z + std::cos(ea.yaw) * 28.0f};
                     ea.stateTimer = 2.5f;
                 } else {
                     if (hitBuilding) {
                         ea.yaw = wrapAngle(ea.yaw + ((ea.id & 1u) ? 1.15f : -1.15f));
-                        ea.targetXZ = {nextXZ.x + std::sin(ea.yaw) * 24.0f, nextXZ.y + std::cos(ea.yaw) * 24.0f};
+                        ea.targetXZ = {nextXZ.x + std::sin(ea.yaw) * 26.0f, nextXZ.y + std::cos(ea.yaw) * 26.0f};
                         ea.stateTimer = 2.2f;
                     }
                     ea.pos.x = nextXZ.x;
@@ -5055,9 +5208,15 @@ void GameWorld::updateMiniGames(float dt, const InputState& input) {
                     ea.pos.y = std::max(0.15f, m_city->getGroundHeight(ea.pos.x, ea.pos.z));
                 }
                 ea.speed = runSpd;
-                const float phaseRate = (ea.species == AnimalSpecies::Penguin) ? 5.2f : 2.8f;
+                const float phaseRate = (ea.species == AnimalSpecies::Penguin) ? 5.2f
+                                      : (m_dinoBreakoutMode ? 1.65f : 2.8f);
                 ea.walkPhase += runSpd * dt * phaseRate;
                 if (ea.walkPhase > TWO_PI * 100.0f) ea.walkPhase -= TWO_PI * 100.0f;
+                if (m_dinoBreakoutMode && distToPlayer < 120.0f && rand01() < dt * 5.5f) {
+                    spawnParticle(ea.pos + Vec3{randRange(-1.2f, 1.2f), 0.35f, randRange(-1.2f, 1.2f)},
+                                  {randRange(-1.8f, 1.8f), randRange(0.8f, 2.5f), randRange(-1.8f, 1.8f)},
+                                  {0.62f, 0.54f, 0.40f, 0.65f}, randRange(0.45f, 1.15f), randRange(0.45f, 0.85f), 0.0f);
+                }
             } else {
                 ea.speed = 0.0f;
             }
@@ -5065,44 +5224,78 @@ void GameWorld::updateMiniGames(float dt, const InputState& input) {
             ea.strideAmp = lerpf(ea.strideAmp, targetStride, clampf(dt * 6.5f, 0.0f, 1.0f));
         }
 
-        // Close-range humane net capture (works on foot AND in vehicles!)
+        // Drive On-Screen Amber Compass toward the closest escaped Dinosaur during Dinosaur Breakout Quest!
+        if (m_dinoBreakoutMode && nearestCompassIdx >= 0 && !m_hud.compassActive) {
+            const Vec3 focusPos = m_debugFlyMode ? m_camera.position : m_playerPos;
+            const EscapedZooAnimal& nearDino = m_escapedAnimals[static_cast<size_t>(nearestCompassIdx)];
+            const Vec2 toT{nearDino.pos.x - focusPos.x, nearDino.pos.z - focusPos.z};
+            const float targetBearing = std::atan2(toT.x, -toT.y);
+            const float camHeading = std::atan2(m_camera.forward.x, -m_camera.forward.z);
+            char cbuf[112];
+            std::snprintf(cbuf, sizeof(cbuf), "DINO BREAKOUT %d/%d  |  %s (%dM)",
+                          m_zooRescueCaptured, static_cast<int>(m_escapedAnimals.size()),
+                          nearDino.label.c_str(), static_cast<int>(std::round(toT.length())));
+            m_hud.compassActive       = true;
+            m_hud.compassWorldBearing = camHeading;
+            m_hud.compassRelAngle     = wrapAngle(targetBearing - camHeading);
+            m_hud.compassTargetDistM  = toT.length();
+            m_hud.compassColor        = {1.00f, 0.56f, 0.14f, 1.0f};
+            m_hud.compassLabel        = cbuf;
+        }
+
+        // Close-range humane containment capture (works on foot AND in vehicles/mounts!)
         if (nearestIdx >= 0 && !m_debugFlyMode && g_aux.storeInteractPrompt.empty()) {
             EscapedZooAnimal& ea = m_escapedAnimals[static_cast<size_t>(nearestIdx)];
-            g_aux.miniGameInteractPrompt = "[E] CAPTURE ESCAPED " + ea.label + " (+$2,000)";
+            const int perCap = m_dinoBreakoutMode ? 3000 : 2000;
+            g_aux.miniGameInteractPrompt = m_dinoBreakoutMode
+                ? ("[E] CONTAIN ESCAPED " + ea.label + " (+$3,000)")
+                : ("[E] CAPTURE ESCAPED " + ea.label + " (+$2,000)");
             if (input.wasPressed('E')) {
                 ea.captured = true;
                 ++m_zooRescueCaptured;
                 m_zooRescueTimer += 45.0f;
-                m_playerCash += 2000;
-                m_zooRescueEarnings += 2000;
-                m_hud.score += 1500;
+                m_playerCash += perCap;
+                m_zooRescueEarnings += perCap;
+                m_hud.score += m_dinoBreakoutMode ? 2000 : 1500;
 
-                for (int k = 0; k < 32; ++k) {
+                for (int k = 0; k < 34; ++k) {
                     spawnParticle(
-                        ea.pos + Vec3{randRange(-0.8f, 0.8f), randRange(0.6f, 2.0f), randRange(-0.8f, 0.8f)},
-                        {randRange(-5.0f, 5.0f), randRange(2.8f, 8.2f), randRange(-5.0f, 5.0f)},
-                        {0.9f, 9.5f, 3.8f, 1.0f},
-                        randRange(0.16f, 0.34f),
-                        randRange(0.55f, 1.20f),
+                        ea.pos + Vec3{randRange(-1.2f, 1.2f), randRange(0.8f, 3.0f), randRange(-1.2f, 1.2f)},
+                        {randRange(-5.5f, 5.5f), randRange(3.0f, 9.0f), randRange(-5.5f, 5.5f)},
+                        m_dinoBreakoutMode ? Vec4{11.0f, 6.4f, 1.6f, 1.0f} : Vec4{0.9f, 9.5f, 3.8f, 1.0f},
+                        randRange(0.18f, 0.42f),
+                        randRange(0.55f, 1.25f),
                         1.0f
                     );
                 }
-                if (m_audio) m_audio->playImpact(1.0f);
+                if (m_audio) {
+                    m_audio->playImpact(1.0f);
+                    if (m_dinoBreakoutMode) m_audio->playAnimalCall(8, ea.pos, 1.05f);
+                }
 
                 const int totalAnimals = static_cast<int>(m_escapedAnimals.size());
                 if (m_zooRescueCaptured >= totalAnimals) {
-                    m_playerCash += 3000;
-                    m_zooRescueEarnings += 3000;
-                    m_hud.score += 3000;
+                    const int bonus = m_dinoBreakoutMode ? 4000 : 3000;
+                    m_playerCash += bonus;
+                    m_zooRescueEarnings += bonus;
+                    m_hud.score += m_dinoBreakoutMode ? 5000 : 3000;
+                    const bool wasDinoBreakout = m_dinoBreakoutMode;
                     m_escapedAnimals.clear();
                     m_zooRescueActive = false;
-                    m_trophyZooRescue = true;
-                    m_hud.statusBanner = "ALL 6 ZOO ANIMALS RETURNED! +$15,000 — TROPHY ADDED TO UNDERGROUND HALL!";
-                    m_bannerTimer = 5.5f;
+                    m_dinoBreakoutMode = false;
+                    if (wasDinoBreakout) {
+                        m_trophyDinoBreakout = true;
+                        m_hud.statusBanner = "DINOSAUR BREAKOUT CONTAINED!! +$22,000 — DINO TROPHY ADDED TO UNDERGROUND HALL!";
+                    } else {
+                        m_trophyZooRescue = true;
+                        m_hud.statusBanner = "ALL 6 ZOO ANIMALS RETURNED! +$15,000 — TROPHY ADDED TO UNDERGROUND HALL!";
+                    }
+                    m_bannerTimer = 6.0f;
                 } else {
-                    m_hud.statusBanner = "CAPTURED " + ea.label + "! +$2,000  +45s  (" +
+                    m_hud.statusBanner = (m_dinoBreakoutMode ? "CONTAINED " : "CAPTURED ") + ea.label +
+                                         (m_dinoBreakoutMode ? "! +$3,000  +45s  (" : "! +$2,000  +45s  (") +
                                          std::to_string(m_zooRescueCaptured) + "/" + std::to_string(totalAnimals) + ")";
-                    m_bannerTimer = 3.2f;
+                    m_bannerTimer = 3.4f;
                 }
             }
         }
@@ -7243,6 +7436,194 @@ void GameWorld::updateFluffyCatPhysics(Vehicle& c, float dt, const InputState& i
     }
 }
 
+void GameWorld::spawnSkeletalDino(const Vec3& pos, float yaw, bool autoMount) {
+    if (m_dinoIsland.skeletalDinoVehIdx >= 0 &&
+        m_dinoIsland.skeletalDinoVehIdx < static_cast<int>(m_vehicles.size())) {
+        Vehicle& ex = m_vehicles[static_cast<size_t>(m_dinoIsland.skeletalDinoVehIdx)];
+        ex.pos = pos;
+        ex.prevPos = pos;
+        ex.yaw = yaw;
+        ex.prevYaw = yaw;
+        ex.wrecked = false;
+        ex.health = 6500.0f;
+        if (autoMount) {
+            if (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) {
+                m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].playerControlled = false;
+            }
+            ex.playerControlled = true;
+            m_activeVehicleIdx = m_dinoIsland.skeletalDinoVehIdx;
+        }
+        return;
+    }
+
+    Vehicle sd{};
+    sd.id = g_aux.nextEntityId++;
+    sd.bodyMesh = MeshID::DinoSkeletalTRex;
+    sd.isSkeletalDino = true;
+    sd.visualScale = 1.25f; // Colossal ~13.5m long x ~7.6m tall Friendly Giant Skeletal T-Rex!
+    sd.bodyColor = {0.95f, 0.91f, 0.78f};
+    sd.health = 6500.0f;
+    sd.pos = pos;
+    sd.prevPos = pos;
+    sd.yaw = yaw;
+    sd.prevYaw = yaw;
+    sd.occupiedByAI = false;
+    sd.playerControlled = autoMount;
+    m_dinoIsland.skeletalDinoSpawned = true;
+    m_dinoIsland.skeletalDinoVehIdx = static_cast<int>(m_vehicles.size());
+    m_vehicles.push_back(sd);
+    if (autoMount) {
+        if (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size())) {
+            m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].playerControlled = false;
+        }
+        m_activeVehicleIdx = m_dinoIsland.skeletalDinoVehIdx;
+    }
+}
+
+void GameWorld::updateSkeletalDinoPhysics(Vehicle& sd, float dt, const InputState& input) {
+    sd.prevPos = sd.pos;
+    sd.prevYaw = sd.yaw;
+    sd.prevWingFlapPhase = sd.wingFlapPhase;      // walkPhase for Mode 9 bipedal T-Rex skinning
+    sd.prevDragonAnimAmp = sd.dragonAnimAmp;      // strideAmp for Mode 9 bipedal T-Rex skinning
+    sd.prevDragonModeBlend = sd.dragonModeBlend;  // roar/chomping jaw tilt for Mode 9
+    if (sd.cannonCooldown > 0.0f) sd.cannonCooldown = std::max(0.0f, sd.cannonCooldown - dt);
+    if (sd.fireCooldown > 0.0f)   sd.fireCooldown   = std::max(0.0f, sd.fireCooldown - dt);
+    if (sd.fireBreathTimer > 0.0f) sd.fireBreathTimer = std::max(0.0f, sd.fireBreathTimer - dt);
+    sd.health = std::min(6500.0f, sd.health + dt * 80.0f);
+
+    const bool boostHeld = input.isDown(VK_SHIFT);
+    float throttle = 0.0f;
+    if (input.isDown('W')) throttle += 1.0f;
+    if (input.isDown('S')) throttle -= 0.55f;
+    float steer = 0.0f;
+    if (input.isDown('A')) steer -= 1.0f;
+    if (input.isDown('D')) steer += 1.0f;
+
+    const float rawGround = m_city ? m_city->getGroundHeight(sd.pos.x, sd.pos.z) : CityWorld::GROUND_LEVEL;
+    const bool inOcean = (rawGround < CityWorld::WATER_LEVEL - 0.8f);
+    const float maxSpd = boostHeld ? (inOcean ? 26.0f : 31.0f) : (inOcean ? 17.0f : 19.5f);
+    sd.speed = lerpf(sd.speed, throttle * maxSpd, clampf(dt * 5.8f, 0.0f, 1.0f));
+    sd.yaw   = wrapAngle(sd.yaw - steer * (boostHeld ? 2.10f : 1.85f) * dt);
+    sd.pitch = lerpf(sd.pitch, clampf(-sd.vel.y * 0.015f, -0.22f, 0.22f), clampf(dt * 5.5f, 0.0f, 1.0f));
+    sd.roll  = lerpf(sd.roll, -steer * 0.10f, clampf(dt * 5.5f, 0.0f, 1.0f));
+
+    const Vec3 fwd = forwardFromYaw(sd.yaw);
+    sd.vel.x = fwd.x * sd.speed;
+    sd.vel.z = fwd.z * sd.speed;
+
+    float surfY = CityWorld::GROUND_LEVEL;
+    if (m_city) {
+        if (!m_city->sampleSupportSurface(sd.pos.x, sd.pos.z, sd.pos.y + 4.0f, surfY)) {
+            surfY = std::max(CityWorld::WATER_LEVEL - 1.65f, rawGround);
+        }
+    }
+
+    const bool wasAirborne = (sd.pos.y > surfY + 0.35f);
+    const bool grounded = (sd.pos.y <= surfY + 0.18f && sd.vel.y <= 0.15f);
+    if (grounded && input.wasPressed(VK_SPACE)) {
+        sd.vel.y = inOcean ? 12.5f : 15.8f; // Massive Prehistoric Dino Leap!
+        sd.dragonModeBlend = 1.0f;
+        if (m_audio) m_audio->playAnimalCall(8, sd.pos, 1.25f);
+    }
+    if (!grounded || sd.vel.y > 0.0f) {
+        sd.vel.y -= 24.0f * dt;
+    }
+
+    sd.pos += sd.vel * dt;
+    if (sd.pos.y <= surfY) {
+        if (wasAirborne && sd.vel.y < -8.0f) {
+            g_aux.camShake = std::max(g_aux.camShake, 0.35f);
+            if (m_audio) m_audio->playImpact(1.1f, sd.pos, false);
+            for (int k = 0; k < 18; ++k) {
+                const float a = (TWO_PI * float(k)) / 18.0f;
+                spawnParticle(sd.pos + Vec3{std::cos(a) * 2.2f, 0.35f, std::sin(a) * 2.2f},
+                              {std::cos(a) * randRange(4.0f, 10.0f), randRange(1.5f, 4.5f), std::sin(a) * randRange(4.0f, 10.0f)},
+                              inOcean ? Vec4{0.82f, 0.94f, 1.00f, 0.85f} : Vec4{0.76f, 0.72f, 0.56f, 0.75f},
+                              randRange(0.75f, 1.65f), randRange(0.55f, 1.05f), 0.0f);
+            }
+        }
+        sd.pos.y = surfY;
+        if (sd.vel.y < 0.0f) sd.vel.y = 0.0f;
+    }
+
+    if (m_city) {
+        constexpr float kLimit = CityWorld::CITY_HALF_EXTENT + 290.0f;
+        sd.pos.x = clampf(sd.pos.x, -kLimit, kLimit);
+        sd.pos.z = clampf(sd.pos.z, -kLimit, kLimit);
+        Vec2 sxz{sd.pos.x, sd.pos.z};
+        if (m_city->resolveCircleCollision(sxz, 2.75f, sd.pos.y + 1.0f, 5.0f)) {
+            sd.pos.x = sxz.x;
+            sd.pos.z = sxz.y;
+        }
+    }
+
+    if (std::abs(sd.speed) > 9.0f) {
+        smashPropsAlongMotion(sd.pos + Vec3{0.0f, 2.0f, 0.0f}, sd.vel, 3.6f, true, true);
+    }
+
+    const float absSpd = std::abs(sd.speed);
+    sd.wingFlapPhase = std::fmod(sd.wingFlapPhase + dt * (1.8f + absSpd * 0.24f), TWO_PI * 100.0f);
+    sd.dragonAnimAmp = lerpf(sd.dragonAnimAmp, (absSpd > 0.5f || !grounded) ? clampf(0.32f + absSpd / 20.0f, 0.32f, 1.25f) : 0.06f, clampf(dt * 6.5f, 0.0f, 1.0f));
+    const float targetRoar = (sd.fireBreathTimer > 0.0f) ? 1.15f : 0.08f;
+    sd.dragonModeBlend = lerpf(sd.dragonModeBlend, targetRoar, clampf(dt * 8.0f, 0.0f, 1.0f));
+
+    // Shoot Spinning Explosive Dinosaur Bones from the Giant Skeletal T-Rex's roaring jaws!
+    const Mat4 sRot = Mat4::rotateY(sd.yaw) * Mat4::rotateX(sd.pitch) * Mat4::rotateZ(sd.roll);
+    const Vec3 jawOrigin = sd.pos + sRot.transformPoint(Vec3{0.0f, 4.72f, 5.45f} * sd.visualScale);
+
+    auto fireBoneVolley = [&](bool barrageMode) {
+        Vec3 aimDir = m_camera.forward;
+        if (dot(aimDir, fwd) < 0.05f) {
+            aimDir = normalize(fwd * 0.94f + Vec3{0.0f, 0.06f, 0.0f});
+        }
+        const float aimYaw = std::atan2(aimDir.x, aimDir.z);
+        sd.yaw = wrapAngle(sd.yaw + clampf(wrapAngle(aimYaw - sd.yaw), -3.2f * dt, 3.2f * dt));
+
+        const Vec3 rightAim = normalize(cross(aimDir, Vec3{0.0f, 1.0f, 0.0f}));
+        const Vec3 upAim    = normalize(cross(rightAim, aimDir));
+        const int count = barrageMode ? 5 : 1;
+        for (int b = 0; b < count; ++b) {
+            const float spread = barrageMode ? (float(b - 2) * 0.095f) : 0.0f;
+            const float lift   = barrageMode ? (0.045f + std::abs(float(b - 2)) * 0.015f) : 0.035f;
+            const Vec3 shotDir = normalize(aimDir + rightAim * spread + upAim * lift);
+
+            Projectile bp{};
+            bp.pos         = jawOrigin + shotDir * 0.85f;
+            bp.prevPos     = bp.pos;
+            bp.vel         = shotDir * (barrageMode ? 84.0f : 96.0f) + sd.vel * 0.25f;
+            bp.life        = 4.8f;
+            bp.damage      = barrageMode ? 240.0f : 290.0f;
+            bp.blastRadius = barrageMode ? 6.5f : 5.5f;
+            bp.yaw         = std::atan2(shotDir.x, shotDir.z);
+            bp.pitch       = randRange(-0.5f, 0.5f);
+            bp.kind        = 11; // Spinning Explosive Dinosaur Bone!
+            bp.fromPlayer  = true;
+            m_projectiles.push_back(bp);
+        }
+
+        for (int k = 0; k < (barrageMode ? 18 : 9); ++k) {
+            spawnParticle(jawOrigin,
+                          aimDir * randRange(6.0f, 16.0f) + Vec3{randRange(-3.5f, 3.5f), randRange(-2.0f, 3.5f), randRange(-3.5f, 3.5f)},
+                          (k % 2 == 0) ? Vec4{11.5f, 10.6f, 7.2f, 1.0f} : Vec4{2.8f, 13.0f, 5.8f, 1.0f},
+                          randRange(0.28f, 0.68f), randRange(0.20f, 0.45f), 1.0f);
+        }
+        sd.fireBreathTimer = barrageMode ? 0.52f : 0.25f;
+        g_aux.camShake = std::max(g_aux.camShake, barrageMode ? 0.34f : 0.14f);
+        if (m_audio) {
+            m_audio->playImpact(barrageMode ? 1.15f : 0.72f, jawOrigin, false);
+            if (barrageMode) m_audio->playAnimalCall(8, jawOrigin, 1.15f);
+        }
+    };
+
+    if (input.mouseDown(1) && sd.cannonCooldown <= 0.0f) {
+        fireBoneVolley(true);
+        sd.cannonCooldown = 0.85f;
+    } else if (input.mouseDown(0) && sd.fireCooldown <= 0.0f) {
+        fireBoneVolley(false);
+        sd.fireCooldown = 0.24f;
+    }
+}
+
 void GameWorld::updateFriendlyKaijuPhysics(Vehicle& k, float dt, const InputState& input) {
     k.prevPos = k.pos;
     k.prevYaw = k.yaw;
@@ -8753,11 +9134,12 @@ void GameWorld::updateParkElevator(float dt, const InputState& input) {
                 int earnedTrophies = (m_kaiju.defeated ? 1 : 0) + (m_ghostRaid.raidCompleted ? 1 : 0) +
                                      (m_lavaBoss.defeated ? 1 : 0) + (m_pyramid.mummy.defeated ? 1 : 0) +
                                      (m_snowBoss.defeated ? 1 : 0) + (m_rainforest.kingTiger.defeated ? 1 : 0) +
-                                     (m_ufoInvasion.completed ? 1 : 0) + (m_trophyCloudCity ? 1 : 0) +
-                                     (m_trophyCatTemple ? 1 : 0) + (m_trophyZooRescue ? 1 : 0) +
-                                     (m_trophyDelivery ? 1 : 0) + (m_trophyHeist ? 1 : 0);
+                                     (m_trophyDinoIsland ? 1 : 0) + (m_ufoInvasion.completed ? 1 : 0) +
+                                     (m_trophyCloudCity ? 1 : 0) + (m_trophyCatTemple ? 1 : 0) +
+                                     (m_trophyZooRescue ? 1 : 0) + (m_trophyDelivery ? 1 : 0) +
+                                     (m_trophyHeist ? 1 : 0) + (m_trophyDinoBreakout ? 1 : 0);
                 m_hud.statusBanner = arrivedDown
-                    ? ("UNDERGROUND TROPHY HALL (" + std::to_string(earnedTrophies) + "/12 TROPHIES)  |  WALK TO CASES TO INSPECT  |  [E] ELEVATOR")
+                    ? ("UNDERGROUND TROPHY HALL (" + std::to_string(earnedTrophies) + "/14 TROPHIES)  |  WALK TO CASES TO INSPECT  |  [E] ELEVATOR")
                     : "ARRIVED AT EMERALD CENTRAL PARK!";
                 m_bannerTimer = 5.0f;
                 if (m_audio) m_audio->playElevatorDing(m_playerPos);
@@ -8782,41 +9164,49 @@ void GameWorld::updateParkElevator(float dt, const InputState& input) {
                                      (distanceXZ(m_playerPos, laserPadPos) < 3.6f) &&
                                      (std::abs(m_playerPos.y - laserPadPos.y) < 3.5f);
 
-        // Check proximity to any of the 12 illuminated Museum Trophy Cases inside the Underground Hall!
+        // Check proximity to any of the 14 illuminated Museum Trophy Cases inside the Underground Hall!
         if (!atSurface && !atBase && !atLaserPedestal && m_city->isInsideUndergroundBase(m_playerPos)) {
-            static constexpr float kCaseNormX[6] = {-0.38f, -0.25f, -0.12f, 0.01f, 0.14f, 0.27f};
+            static constexpr float kCaseNormX[7] = {-0.40f, -0.29f, -0.18f, -0.07f, 0.04f, 0.15f, 0.26f};
             static constexpr float kCaseNormZ[2] = {-0.30f,  0.30f};
-            static const char* kTrophyNames[12] = {
+            static const char* kTrophyNames[14] = {
                 "OCEAN KAIJU TITAN",       "PIRATE GHOST ARMADA",   "VOLCANO MAGMA MONSTER",
                 "HAUNTED PYRAMID MUMMY",   "ABOMINABLE SNOW YETI",  "ROYAL PINK KING TIGER",
+                "DINOSAUR ISLAND REX",
                 "ALIEN UFO INVASION",      "FLOATING CLOUD CITY",   "EVIL KITTEN CHAMBER",
-                "ZOO ANIMAL RESCUE",       "EXPRESS DELIVERY RUN",  "GRAND HEIST MASTER"
+                "ZOO ANIMAL RESCUE",       "EXPRESS DELIVERY RUN",  "GRAND HEIST MASTER",
+                "DINOSAUR BREAKOUT"
             };
-            static const char* kTrophyEarnedSub[12] = {
+            static const char* kTrophyEarnedSub[14] = {
                 "VANQUISHER OF THE DEEP",       "SCOURGE OF THE GHOST FLEET",  "CONQUEROR OF MOUNT GTIP",
                 "BREAKER OF THE DESERT CURSE",  "FROSTPEAK GLACIER CHAMPION",  "TAMER OF THE JUNGLE KING",
+                "RIDER OF THE SKELETAL T-REX",
                 "DEFENDER OF PLANET EARTH",     "SKY RIDER OF THE PEGASUS",    "MASTER OF THE FLUFFY CAT",
-                "HERO OF GRAND THEFT ZOO",      "GTIP EXPRESS LEGEND",         "CRIMINAL MASTERMIND"
+                "HERO OF GRAND THEFT ZOO",      "GTIP EXPRESS LEGEND",         "CRIMINAL MASTERMIND",
+                "PREHISTORIC WARDEN"
             };
-            static const char* kTrophyHints[12] = {
-                "DEFEAT THE KAIJU (PIRATE CAVE EGG)",           "DEFEAT THE GHOST PIRATE RAID (FAIRGROUND CHEST)",
-                "DEFEAT THE VOLCANO MAGMA MONSTER",             "UNLOCK PYRAMID & DEFEAT THE MUMMY",
-                "DEFEAT THE ABOMINABLE SNOW MONSTER",           "DEFEAT & TAME THE PINK KING TIGER",
-                "ACTIVATE RADIO DISH & DEFEAT UFO INVASION",    "TELEPORT TO CLOUD CITY VIA RAINBOW BRIDGE (-560, 400)",
+            static const char* kTrophyHints[14] = {
+                "DEFEAT THE KAIJU (PIRATE CAVE EGG)",             "DEFEAT THE GHOST PIRATE RAID (FAIRGROUND CHEST)",
+                "DEFEAT THE VOLCANO MAGMA MONSTER",               "UNLOCK PYRAMID & DEFEAT THE MUMMY",
+                "DEFEAT THE ABOMINABLE SNOW MONSTER",             "DEFEAT & TAME THE PINK KING TIGER",
+                "COLLECT 6 BONES ON DINOSAUR ISLAND (NEAR VOLCANO)",
+                "ACTIVATE RADIO DISH & DEFEAT UFO INVASION",      "TELEPORT TO CLOUD CITY VIA RAINBOW BRIDGE (-560, 400)",
                 "ENTER CAT TEMPLE (-532, 386) & RIDE FLUFFY CAT", "COMPLETE THE ZOO ANIMAL RESCUE MISSION",
-                "COMPLETE ALL 5 EXPRESS DELIVERY DROPS",        "COMPLETE ANY BANK OR STORE HEIST"
+                "COMPLETE ALL 5 EXPRESS DELIVERY DROPS",          "COMPLETE ANY BANK OR STORE HEIST",
+                "COMPLETE DINOSAUR BREAKOUT AT DINO ZOO (-15, -562)"
             };
-            const bool unlocked[12] = {
+            const bool unlocked[14] = {
                 m_kaiju.defeated, m_ghostRaid.raidCompleted, m_lavaBoss.defeated,
                 m_pyramid.mummy.defeated, m_snowBoss.defeated, m_rainforest.kingTiger.defeated,
+                m_trophyDinoIsland,
                 m_ufoInvasion.completed, m_trophyCloudCity, m_trophyCatTemple,
-                m_trophyZooRescue, m_trophyDelivery, m_trophyHeist
+                m_trophyZooRescue, m_trophyDelivery, m_trophyHeist,
+                m_trophyDinoBreakout
             };
             float bestCaseD = 4.2f;
             int bestCaseIdx = -1;
             for (int row = 0; row < 2; ++row) {
-                for (int col = 0; col < 6; ++col) {
-                    const int tid = row * 6 + col;
+                for (int col = 0; col < 7; ++col) {
+                    const int tid = row * 7 + col;
                     const Vec3 cp{ub.baseCenter.x + kCaseNormX[col] * 54.0f, ub.baseFloorY + 0.16f, ub.baseCenter.z + kCaseNormZ[row] * 44.0f};
                     const float d = distanceXZ(m_playerPos, cp);
                     if (d < bestCaseD) { bestCaseD = d; bestCaseIdx = tid; }
@@ -8824,10 +9214,10 @@ void GameWorld::updateParkElevator(float dt, const InputState& input) {
             }
             if (bestCaseIdx >= 0) {
                 if (unlocked[bestCaseIdx]) {
-                    g_aux.miniGameInteractPrompt = "TROPHY UNLOCKED [" + std::to_string(bestCaseIdx + 1) + "/12]: " +
+                    g_aux.miniGameInteractPrompt = "TROPHY UNLOCKED [" + std::to_string(bestCaseIdx + 1) + "/14]: " +
                                                    std::string(kTrophyNames[bestCaseIdx]) + "  -  " + kTrophyEarnedSub[bestCaseIdx];
                 } else {
-                    g_aux.miniGameInteractPrompt = "EMPTY CASE [" + std::to_string(bestCaseIdx + 1) + "/12]: " +
+                    g_aux.miniGameInteractPrompt = "EMPTY CASE [" + std::to_string(bestCaseIdx + 1) + "/14]: " +
                                                    std::string(kTrophyNames[bestCaseIdx]) + "  -  " + kTrophyHints[bestCaseIdx];
                 }
             }
@@ -10494,6 +10884,28 @@ void GameWorld::updateTrafficAI(float dt) {
                     spawnParticle(v.pos + Vec3{randRange(-0.9f, 0.9f), randRange(1.2f, 2.5f), randRange(-0.9f, 0.9f)},
                                   {randRange(-0.5f, 0.5f), randRange(0.8f, 2.2f), randRange(-0.5f, 0.5f)},
                                   {12.0f, 0.8f, 1.2f, 0.94f}, randRange(0.14f, 0.30f), 0.55f, 1.0f);
+                }
+                continue;
+            }
+            if (v.isSkeletalDino) {
+                v.prevPos = v.pos;
+                v.prevYaw = v.yaw;
+                v.prevWingFlapPhase = v.wingFlapPhase;
+                v.prevDragonAnimAmp = v.dragonAnimAmp;
+                v.prevDragonModeBlend = v.dragonModeBlend;
+                v.wingFlapPhase = std::fmod(v.wingFlapPhase + dt * 1.15f, TWO_PI * 100.0f);
+                v.dragonAnimAmp = lerpf(v.dragonAnimAmp, 0.08f, clampf(dt * 3.0f, 0.0f, 1.0f));
+                v.dragonModeBlend = lerpf(v.dragonModeBlend, 0.12f, clampf(dt * 3.0f, 0.0f, 1.0f));
+                v.pitch = lerpf(v.pitch, 0.0f, clampf(dt * 5.0f, 0.0f, 1.0f));
+                v.roll  = lerpf(v.roll,  0.0f, clampf(dt * 5.0f, 0.0f, 1.0f));
+                v.speed = lerpf(v.speed, 0.0f, clampf(dt * 5.0f, 0.0f, 1.0f));
+                v.vel   = {0.0f, 0.0f, 0.0f};
+                v.health = std::min(6500.0f, v.health + dt * 60.0f);
+                if (distance(v.pos, m_camera.position) < 90.0f && rand01() < dt * 3.0f) {
+                    spawnParticle(v.pos + Vec3{randRange(-1.8f, 1.8f), randRange(2.4f, 5.2f), randRange(-1.8f, 1.8f)},
+                                  {randRange(-0.5f, 0.5f), randRange(0.9f, 2.4f), randRange(-0.5f, 0.5f)},
+                                  (rand01() < 0.5f) ? Vec4{2.6f, 12.0f, 5.4f, 0.94f} : Vec4{11.0f, 9.6f, 3.4f, 0.94f},
+                                  randRange(0.18f, 0.36f), 0.72f, 1.0f);
                 }
                 continue;
             }
@@ -12786,6 +13198,7 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
          m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isDragon ||
          m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isPegasus ||
          m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isFluffyCat ||
+         m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isSkeletalDino ||
          m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isKaiju);
     const bool aiming = !m_debugFlyMode && (m_activeVehicleIdx < 0) && !g_aux.playerSwimming && input.mouseDown(1);
     m_hud.aiming = aiming;
@@ -13005,13 +13418,15 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
             }
         }
 
-        // Humane Tranq Capture hit detection for Escaped Zoo Animals (never harms them!)
+        // Humane Tranq Capture hit detection for Escaped Zoo Animals & Breakout Dinosaurs (never harms them!)
         if (m_zooRescueActive && proj.fromPlayer) {
+            const float capR = m_dinoBreakoutMode ? 3.4f : 2.2f;
+            const float capH = m_dinoBreakoutMode ? 5.2f : 2.8f;
             for (int eaIdx = 0; eaIdx < static_cast<int>(m_escapedAnimals.size()); ++eaIdx) {
                 const EscapedZooAnimal& ea = m_escapedAnimals[static_cast<size_t>(eaIdx)];
                 if (ea.captured) continue;
                 float eat = 0.0f;
-                if (rayCylinderHit(proj.prevPos, stepDir, ea.pos, 2.2f, 2.8f * ea.scale, bestT, eat)) {
+                if (rayCylinderHit(proj.prevPos, stepDir, ea.pos, capR, capH * ea.scale, bestT, eat)) {
                     bestT = eat;
                     hitKind = 5;
                     hitIdx = eaIdx;
@@ -13355,7 +13770,7 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
 
         if (hitKind != 0) {
             Vec3 hitPos = proj.prevPos + stepDir * bestT;
-            const bool isExpl = ((proj.kind >= 1 && proj.kind <= 6) || proj.kind == 10);
+            const bool isExpl = ((proj.kind >= 1 && proj.kind <= 6) || proj.kind == 10 || proj.kind == 11);
             if (hitKind == 10 && hitIdx >= 0 && hitIdx < static_cast<int>(m_wildDragons.size())) {
                 const float dDmg = isExpl ? std::max(proj.damage * 2.2f, 380.0f) : ((proj.kind == 7) ? proj.damage * 1.3f : std::max(proj.damage * 1.9f, 48.0f));
                 damageWildDragon(hitIdx, dDmg, hitPos, true);
@@ -13439,19 +13854,20 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
                 if (!ea.captured) {
                     m_hud.hitMarkerTimer = 0.18f;
                     if (ea.stunTimer > 0.0f) {
-                        // Already tranquilized -> instant humane net capture!
+                        // Already tranquilized -> instant humane containment capture!
+                        const int perCap = m_dinoBreakoutMode ? 3000 : 2000;
                         ea.captured = true;
                         ++m_zooRescueCaptured;
                         m_zooRescueTimer += 45.0f;
-                        m_playerCash += 2000;
-                        m_zooRescueEarnings += 2000;
-                        m_hud.score += 1500;
+                        m_playerCash += perCap;
+                        m_zooRescueEarnings += perCap;
+                        m_hud.score += m_dinoBreakoutMode ? 2000 : 1500;
                         for (int k = 0; k < 30; ++k) {
                             spawnParticle(
-                                ea.pos + Vec3{randRange(-0.8f, 0.8f), randRange(0.6f, 2.0f), randRange(-0.8f, 0.8f)},
+                                ea.pos + Vec3{randRange(-1.0f, 1.0f), randRange(0.6f, 2.4f), randRange(-1.0f, 1.0f)},
                                 {randRange(-5.0f, 5.0f), randRange(2.8f, 8.0f), randRange(-5.0f, 5.0f)},
-                                {0.9f, 9.5f, 3.8f, 1.0f},
-                                randRange(0.16f, 0.34f),
+                                m_dinoBreakoutMode ? Vec4{11.0f, 6.4f, 1.6f, 1.0f} : Vec4{0.9f, 9.5f, 3.8f, 1.0f},
+                                randRange(0.18f, 0.38f),
                                 randRange(0.55f, 1.20f),
                                 1.0f
                             );
@@ -13459,16 +13875,25 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
                         if (m_audio) m_audio->playImpact(1.0f);
                         const int totalAnimals = static_cast<int>(m_escapedAnimals.size());
                         if (m_zooRescueCaptured >= totalAnimals) {
-                            m_playerCash += 3000;
-                            m_zooRescueEarnings += 3000;
-                            m_hud.score += 3000;
+                            const int bonus = m_dinoBreakoutMode ? 4000 : 3000;
+                            m_playerCash += bonus;
+                            m_zooRescueEarnings += bonus;
+                            m_hud.score += m_dinoBreakoutMode ? 5000 : 3000;
+                            const bool wasDino = m_dinoBreakoutMode;
                             m_escapedAnimals.clear();
                             m_zooRescueActive = false;
-                            m_trophyZooRescue = true;
-                            m_hud.statusBanner = "ALL 6 ZOO ANIMALS RETURNED! +$15,000 — TROPHY ADDED TO UNDERGROUND HALL!";
+                            m_dinoBreakoutMode = false;
+                            if (wasDino) {
+                                m_trophyDinoBreakout = true;
+                                m_hud.statusBanner = "DINOSAUR BREAKOUT CONTAINED!! +$22,000 — DINO TROPHY ADDED TO UNDERGROUND HALL!";
+                            } else {
+                                m_trophyZooRescue = true;
+                                m_hud.statusBanner = "ALL 6 ZOO ANIMALS RETURNED! +$15,000 — TROPHY ADDED TO UNDERGROUND HALL!";
+                            }
                             m_bannerTimer = 5.5f;
                         } else {
-                            m_hud.statusBanner = "CAPTURED " + ea.label + "! +$2,000  +45s  (" +
+                            m_hud.statusBanner = (m_dinoBreakoutMode ? "CONTAINED " : "CAPTURED ") + ea.label +
+                                                 (m_dinoBreakoutMode ? "! +$3,000  +45s  (" : "! +$2,000  +45s  (") +
                                                  std::to_string(m_zooRescueCaptured) + "/" + std::to_string(totalAnimals) + ")";
                             m_bannerTimer = 3.2f;
                         }
@@ -13495,10 +13920,22 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
                 continue;
             }
             if (isExpl) {
-                // Explosive RPG rocket (1), 120mm tank shell (2), jet AGM missile (3), 500lb heli bomb (4), Dragon Fireball (5), Water Lightning (6), or Skeletal Skull Bomb (10)!
-                float blastScale = (proj.kind == 10) ? 1.85f : ((proj.kind == 1) ? 1.30f : ((proj.kind == 2) ? 1.48f : ((proj.kind == 3) ? 1.45f : ((proj.kind == 5 || proj.kind == 6) ? 1.70f : 1.72f))));
+                // Explosive RPG rocket (1), 120mm tank shell (2), jet AGM missile (3), 500lb heli bomb (4), Dragon Fireball (5), Water Lightning (6), Skeletal Skull Bomb (10), or Giant Dino Bone (11)!
+                float blastScale = (proj.kind == 11) ? 1.55f : ((proj.kind == 10) ? 1.85f : ((proj.kind == 1) ? 1.30f : ((proj.kind == 2) ? 1.48f : ((proj.kind == 3) ? 1.45f : ((proj.kind == 5 || proj.kind == 6) ? 1.70f : 1.72f)))));
                 spawnExplosion(hitPos + hitNormal * 0.35f, blastScale, proj.fromPlayer);
-                if (proj.kind == 10) {
+                if (proj.kind == 11) {
+                    // Giant Dinosaur Bone shattering blast: ivory bone shards + golden prehistoric rune flash!
+                    if (m_audio) m_audio->playImpact(1.25f, hitPos, false);
+                    for (int s = 0; s < 24; ++s) {
+                        Vec3 spDir = normalize(Vec3{randRange(-1.0f, 1.0f), randRange(0.20f, 1.4f), randRange(-1.0f, 1.0f)});
+                        spawnParticle(
+                            hitPos + hitNormal * 0.45f,
+                            spDir * randRange(7.0f, 22.0f),
+                            (s % 3 == 0) ? Vec4{2.6f, 12.5f, 5.4f, 1.0f} : Vec4{12.5f, 11.4f, 7.6f, 1.0f},
+                            randRange(0.42f, 1.15f), randRange(0.28f, 0.65f), 1.0f
+                        );
+                    }
+                } else if (proj.kind == 10) {
                     // Cursed Necromantic Neon-Green Skull Bomb detonation shockwave!
                     if (m_audio) m_audio->playThunder(1.15f);
                     for (int s = 0; s < 26; ++s) {
@@ -13718,9 +14155,22 @@ void GameWorld::updateWeaponsAndProjectiles(float dt, const InputState& input) {
             proj.vel.y -= 10.5f * dt;
             proj.yaw   = wrapAngle(proj.yaw + dt * 5.2f);
             proj.pitch = wrapAngle(proj.pitch + dt * 2.8f);
+        } else if (proj.kind == 11) {
+            // Spinning hurled Prehistoric Dinosaur Bone tumbling end-over-end!
+            proj.vel.y -= 9.5f * dt;
+            proj.yaw   = wrapAngle(proj.yaw + dt * 3.5f);
+            proj.pitch = wrapAngle(proj.pitch + dt * 13.5f);
         }
         proj.pos += step;
-        if (proj.kind == 10) {
+        if (proj.kind == 11) {
+            // Ivory-gold bone dust & emerald prehistoric spirit trail!
+            spawnParticle(
+                proj.pos - stepDir * 0.6f,
+                -stepDir * randRange(3.0f, 8.0f) + Vec3{randRange(-1.4f, 1.4f), randRange(-1.0f, 1.6f), randRange(-1.4f, 1.4f)},
+                (rand01() < 0.65f) ? Vec4{12.0f, 11.2f, 7.8f, 0.96f} : Vec4{2.6f, 12.5f, 5.4f, 0.95f},
+                randRange(0.45f, 0.95f), 0.22f, 1.0f
+            );
+        } else if (proj.kind == 10) {
             // Exploding Cursed Skull Bomb: neon-green necromantic soul flame trail + bone dust wisps!
             spawnParticle(
                 proj.pos - stepDir * 0.7f,
@@ -13982,16 +14432,18 @@ void GameWorld::fireWeapon(bool fromPlayer, const Vec3& origin, const Vec3& dir,
                 }
             }
         }
-        // Check escaped zoo animals (humane plasma stun / capture!)
+        // Check escaped zoo animals / breakout dinosaurs (humane plasma stun / capture!)
         if (m_zooRescueActive && fromPlayer) {
+            const float centerH = m_dinoBreakoutMode ? 2.4f : 0.95f;
+            const float hitRad  = m_dinoBreakoutMode ? 2.6f : 1.25f;
             for (int ei = 0; ei < static_cast<int>(m_escapedAnimals.size()); ++ei) {
                 const EscapedZooAnimal& ea = m_escapedAnimals[static_cast<size_t>(ei)];
                 if (ea.captured) continue;
-                Vec3 toE = (ea.pos + Vec3{0.0f, 0.95f * ea.scale, 0.0f}) - origin;
+                Vec3 toE = (ea.pos + Vec3{0.0f, centerH * ea.scale, 0.0f}) - origin;
                 float proj = dot(toE, dir);
                 if (proj > 0.4f && proj < bestT) {
                     Vec3 perp = toE - dir * proj;
-                    float rad = 1.25f * ea.scale;
+                    float rad = hitRad * ea.scale;
                     if (perp.lengthSq() < rad * rad) {
                         bestT = proj;
                         hitNormal = normalize(-dir);
@@ -14991,28 +15443,38 @@ void GameWorld::tryEnterOrExitVehicle() {
             m_hud.statusBanner = "DISMOUNTED FRIENDLY KAIJU TITAN!";
             m_bannerTimer = 2.8f;
             return;
-        } else if (v.isJet || v.isHeli || v.isDragon || v.isPegasus || v.isFluffyCat) {
-            // Safe pilot ejection / dragon / pegasus / giant fluffy cat dismount!
-            Vec3 exitPos = v.pos + leftFromYaw(v.yaw) * ((v.isPegasus || v.isFluffyCat) ? 2.6f : 4.2f);
+        } else if (v.isJet || v.isHeli || v.isDragon || v.isPegasus || v.isFluffyCat || v.isSkeletalDino) {
+            // Safe pilot ejection / dragon / pegasus / giant fluffy cat / giant skeletal dinosaur dismount!
+            Vec3 exitPos = v.pos + leftFromYaw(v.yaw) * (v.isSkeletalDino ? 4.4f : ((v.isPegasus || v.isFluffyCat) ? 2.6f : 4.2f));
             float surfY = CityWorld::GROUND_LEVEL;
             if (m_city) {
                 if (m_city->sampleSupportSurface(exitPos.x, exitPos.z, exitPos.y + 4.0f, surfY)) {
                     exitPos.y = std::max(exitPos.y, surfY + 0.1f);
+                } else {
+                    const float gH = m_city->getGroundHeight(exitPos.x, exitPos.z);
+                    if (gH < CityWorld::WATER_LEVEL - 0.5f) {
+                        exitPos.y = CityWorld::WATER_LEVEL - 0.65f;
+                        g_aux.playerSwimming = true;
+                    } else {
+                        exitPos.y = gH + 0.1f;
+                    }
                 }
             }
             m_playerPos = exitPos;
         if (m_audio) m_audio->playCarDoor(v.pos);
-            m_playerVel = {v.vel.x * 0.25f, (v.isPegasus || v.isFluffyCat) ? 1.5f : 4.5f, v.vel.z * 0.25f};
+            m_playerVel = {v.vel.x * 0.25f, (v.isPegasus || v.isFluffyCat || v.isSkeletalDino) ? 1.5f : 4.5f, v.vel.z * 0.25f};
             m_playerPrevPos = m_playerPos;
             v.throttleLevel = 0.0f;
-            m_hud.statusBanner = v.isFluffyCat
-                ? "DISMOUNTED GIANT FLUFFY CAT!"
-                : (v.isPegasus
-                    ? "DISMOUNTED WINGED PEGASUS!"
-                    : (v.isDragon
-                        ? (v.isSkeletalDragon ? "DISMOUNTED SKELETAL PYRAMID DRAGON!"
-                            : (v.isMagmaDragon ? "DISMOUNTED VOLCANIC MAGMA DRAGON!" : (v.isWaterDragon ? "DISMOUNTED SEA WATER DRAGON!" : "DISMOUNTED FIRE DRAGON!")))
-                        : (v.isHeli ? "EXITED ATTACK CHOPPER!" : "EJECTED FROM STRIKE JET!")));
+            m_hud.statusBanner = v.isSkeletalDino
+                ? "DISMOUNTED GIANT SKELETAL DINOSAUR!"
+                : (v.isFluffyCat
+                    ? "DISMOUNTED GIANT FLUFFY CAT!"
+                    : (v.isPegasus
+                        ? "DISMOUNTED WINGED PEGASUS!"
+                        : (v.isDragon
+                            ? (v.isSkeletalDragon ? "DISMOUNTED SKELETAL PYRAMID DRAGON!"
+                                : (v.isMagmaDragon ? "DISMOUNTED VOLCANIC MAGMA DRAGON!" : (v.isWaterDragon ? "DISMOUNTED SEA WATER DRAGON!" : "DISMOUNTED FIRE DRAGON!")))
+                            : (v.isHeli ? "EXITED ATTACK CHOPPER!" : "EJECTED FROM STRIKE JET!"))));
             m_bannerTimer = 2.5f;
             return;
         } else {
@@ -15044,8 +15506,8 @@ void GameWorld::tryEnterOrExitVehicle() {
         const Vehicle& v = m_vehicles[static_cast<size_t>(i)];
         if (v.wrecked) continue;
         if (v.isSkeletalDragon && !m_pyramid.doorUnlocked) continue;
-        float maxR = kInteractRadius + (v.isKaiju ? 11.5f : ((v.isJet || v.isHeli || v.isDragon || v.isPegasus || v.isFluffyCat) ? 4.8f : (v.isTank ? 2.5f : (v.isTruck ? 1.5f : 0.0f))));
-        float maxDY = v.isKaiju ? 14.0f : 4.5f;
+        float maxR = kInteractRadius + (v.isKaiju ? 11.5f : (v.isSkeletalDino ? 7.2f : ((v.isJet || v.isHeli || v.isDragon || v.isPegasus || v.isFluffyCat) ? 4.8f : (v.isTank ? 2.5f : (v.isTruck ? 1.5f : 0.0f)))));
+        float maxDY = v.isKaiju ? 14.0f : (v.isSkeletalDino ? 8.0f : 4.5f);
         float d = distanceXZ(v.pos, m_playerPos);
         if (d < maxR && std::abs(v.pos.y - m_playerPos.y) < maxDY && d < bestDist) {
             bestDist = d;
@@ -15095,6 +15557,10 @@ void GameWorld::tryEnterOrExitVehicle() {
         if (v.isKaiju) {
             m_hud.statusBanner = "FRIENDLY KAIJU TITAN  |  [WASD] STRIDE/SWIM  [SPACE] SEISMIC STOMP  [LMB] BIG ATOMIC LAZER  [RMB] HYPER-BEAM  [F] EXIT";
             m_bannerTimer = 6.5f;
+        } else if (v.isSkeletalDino) {
+            m_hud.statusBanner = "GIANT SKELETAL DINOSAUR  |  [WASD] STOMP/SWIM  [SHIFT] SPRINT  [SPACE] DINO LEAP  [LMB] SHOOT BONES  [RMB] 5-BONE BARRAGE";
+            m_bannerTimer = 6.5f;
+            if (m_audio) m_audio->playAnimalCall(8, v.pos, 1.25f);
         } else if (v.isPegasus) {
             m_hud.statusBanner = "WINGED PEGASUS  |  [WASD] GALLOP/FLY  [SPACE] LAUNCH/CLIMB  [SHIFT] RAINBOW BOOST  [LMB] RAINBOW LAZERS  [RMB] RAINBOW NOVA";
             m_bannerTimer = 6.5f;
@@ -15649,6 +16115,8 @@ void GameWorld::updateCamera(float dt, const InputState& input) {
                 m_camera.position = v.pos + Vec3{0.0f, 3.05f * v.visualScale, 0.0f} + forwardFromYaw(v.yaw) * (0.95f * v.visualScale);
             } else if (v.isFluffyCat) {
                 m_camera.position = v.pos + Vec3{0.0f, 0.42f * v.visualScale, 0.0f} + forwardFromYaw(v.yaw) * (0.34f * v.visualScale);
+            } else if (v.isSkeletalDino) {
+                m_camera.position = v.pos + Vec3{0.0f, 5.45f * v.visualScale, 0.0f} + forwardFromYaw(v.yaw) * (1.65f * v.visualScale);
             } else if (v.isDragon) {
                 m_camera.position = v.pos + Vec3{0.0f, 3.85f * v.visualScale, 0.0f} + forwardFromYaw(v.yaw) * (1.45f * v.visualScale);
             } else if (v.isHeli) {
@@ -20578,19 +21046,21 @@ void GameWorld::triggerTrophyRoomDemo(const std::string& mode) {
         m_pyramid.mummy.defeated         = true;
         m_snowBoss.defeated              = true;
         m_rainforest.kingTiger.defeated  = true;
+        m_trophyDinoIsland               = true;
         m_ufoInvasion.completed          = true;
         m_trophyCloudCity                = true;
         m_trophyCatTemple                = true;
         m_trophyZooRescue                = true;
         m_trophyDelivery                 = true;
         m_trophyHeist                    = true;
+        m_trophyDinoBreakout             = true;
     }
     m_playerPos = {ub.baseCenter.x + 12.5f, ub.baseFloorY + 0.16f, ub.baseCenter.z};
     m_playerPrevPos = m_playerPos;
     m_playerYaw = -HALF_PI;
     m_hud.statusBanner = (mode == "empty")
-        ? "UNDERGROUND TROPHY HALL (0/12 TROPHIES)  |  DEFEAT BOSSES & FINISH MISSIONS TO FILL THE CASES!"
-        : "UNDERGROUND TROPHY HALL (12/12 TROPHIES UNLOCKED!!)  |  HALL OF LEGENDS";
+        ? "UNDERGROUND TROPHY HALL (0/14 TROPHIES)  |  DEFEAT BOSSES & FINISH MISSIONS TO FILL THE CASES!"
+        : "UNDERGROUND TROPHY HALL (14/14 TROPHIES UNLOCKED!!)  |  HALL OF LEGENDS";
     m_bannerTimer = 6.5f;
     Vec3 camP = {ub.baseCenter.x + 12.5f, ub.baseFloorY + 4.4f, ub.baseCenter.z};
     Vec3 look = {ub.baseCenter.x - 14.0f, ub.baseFloorY + 2.4f, ub.baseCenter.z};
@@ -20603,6 +21073,232 @@ void GameWorld::triggerTrophyRoomDemo(const std::string& mode) {
     }
     const Vec3 toH = normalize(look - camP);
     setValidationCamera(camP, yawFromDirXZ(toH.x, toH.z), std::asin(clampf(toH.y, -0.8f, 0.8f)));
+}
+
+// ============================================================================
+// Dinosaur Island ("Isla Prehistorica" near Volcano Island) ->
+//   Central Giant Dino Skull Quest (Collect 6 Bones) & Rideable Giant Skeletal Dinosaur!
+// ============================================================================
+void GameWorld::updateDinoIslandAndSkeletalDino(float dt, const InputState& input) {
+    g_aux.dinoIslandPrompt.clear();
+    if (!m_city || !m_city->dinoIsland().valid) return;
+    const auto& di = m_city->dinoIsland();
+
+    const Vec3 focusPos = m_debugFlyMode ? m_camera.position : m_playerPos;
+    const float distIsland = distanceXZ(focusPos, di.islandCenter);
+    const bool onIsland = (distIsland < di.islandRadius + 48.0f);
+    m_hud.onDinoIsland = onIsland;
+
+    m_dinoIsland.prevBoneSpinPhase = m_dinoIsland.boneSpinPhase;
+    m_dinoIsland.boneSpinPhase = wrapAngle(m_dinoIsland.boneSpinPhase + dt * 2.2f);
+
+    if (onIsland && !m_dinoIsland.arrivalHintShown && !m_dinoIsland.questActive && !m_dinoIsland.skeletalDinoSpawned) {
+        m_dinoIsland.arrivalHintShown = true;
+        m_hud.statusBanner = "WELCOME TO DINOSAUR ISLAND! EXAMINE THE GIANT DINO SKULL AT THE CENTER OF THE ISLAND [E]!";
+        m_bannerTimer = 6.5f;
+    }
+
+    // 1. Count & collect the 6 glowing Dinosaur Bones scattered across Dinosaur Island!
+    int bonesFound = 0;
+    for (int bi = 0; bi < 6; ++bi) {
+        if (m_dinoIsland.boneCollected[bi]) { ++bonesFound; continue; }
+        const Vec3 bp = m_dinoIsland.bonePos[bi];
+        const float dCam = distanceXZ(bp, m_camera.position);
+        if (dCam < 105.0f && rand01() < dt * 9.0f) {
+            spawnParticle(bp + Vec3{randRange(-0.8f, 0.8f), randRange(-0.2f, 1.5f), randRange(-0.8f, 0.8f)},
+                          {randRange(-0.5f, 0.5f), randRange(1.0f, 2.8f), randRange(-0.5f, 0.5f)},
+                          (rand01() < 0.65f) ? Vec4{11.5f, 9.8f, 3.2f, 0.98f} : Vec4{2.6f, 12.2f, 5.4f, 0.96f},
+                          randRange(0.15f, 0.35f), randRange(0.65f, 1.35f), 1.0f);
+        }
+        // Only collectible once the Skull Quest has been accepted (or auto-accepts if you stumble straight onto a bone!)
+        const float dPlayer = distance(m_playerPos, bp);
+        if (!m_debugFlyMode && dPlayer < 5.6f) {
+            m_dinoIsland.questActive = true;
+            m_dinoIsland.boneCollected[bi] = true;
+            ++bonesFound;
+            m_playerCash += 2000;
+            m_hud.score  += 1500;
+            if (m_audio) m_audio->playCasinoWin(bp);
+            for (int k = 0; k < 24; ++k) {
+                spawnParticle(bp, {randRange(-4.5f, 4.5f), randRange(1.8f, 7.8f), randRange(-4.5f, 4.5f)},
+                              (k % 2 == 0) ? Vec4{11.8f, 10.2f, 3.6f, 1.0f} : Vec4{2.6f, 12.5f, 5.4f, 1.0f},
+                              randRange(0.22f, 0.56f), randRange(0.60f, 1.30f), 1.0f);
+            }
+            if (bonesFound >= 6) {
+                m_hud.statusBanner = "ALL 6 DINOSAUR BONES COLLECTED!! RETURN TO THE GIANT DINO SKULL & PRESS [E] TO AWAKEN THE SKELETAL DINOSAUR!";
+                m_bannerTimer = 8.0f;
+            } else {
+                m_hud.statusBanner = "COLLECTED " + m_dinoIsland.boneName[bi] + " (" + std::to_string(bonesFound) + "/6)  +$2,000!";
+                m_bannerTimer = 4.5f;
+            }
+        }
+    }
+
+    // 2. Central Giant Dinosaur Skull Altar Interaction ([E] to Start 6-Bone Quest OR Summon Friendly Giant Skeletal Dino!)
+    const float dSkull = distanceXZ(m_playerPos, di.skullPos);
+    if (!m_debugFlyMode && dSkull < 12.5f && std::abs(m_playerPos.y - di.skullPos.y) < 10.0f) {
+        if (!m_dinoIsland.skeletalDinoSpawned) {
+            if (bonesFound >= 6) {
+                g_aux.dinoIslandPrompt = "GIANT DINO SKULL ALTAR (6/6 BONES!)  -  PRESS [E] TO SUMMON THE GIANT SKELETAL DINOSAUR!";
+                if (input.wasPressed('E')) {
+                    m_dinoIsland.questActive = false;
+                    spawnSkeletalDino(di.skeletalDinoSpawnPos, 0.0f, false);
+                    m_trophyDinoIsland = true;
+                    m_playerCash += 10000;
+                    m_hud.score  += 6000;
+                    m_hud.statusBanner = "GIANT SKELETAL DINOSAUR AWAKENED!! PRESS [F] TO RIDE & SHOOT BONES! (+$10,000 + TROPHY!)";
+                    m_bannerTimer = 8.5f;
+                    g_aux.camShake = std::max(g_aux.camShake, 0.55f);
+                    if (m_audio) {
+                        m_audio->playAnimalCall(8, di.skeletalDinoSpawnPos, 1.55f);
+                        m_audio->playThunder(1.05f);
+                    }
+                    for (int k = 0; k < 64; ++k) {
+                        const float a = (TWO_PI * float(k)) / 64.0f;
+                        const float r = randRange(1.5f, 8.5f);
+                        spawnParticle(di.skeletalDinoSpawnPos + Vec3{std::cos(a) * r, randRange(0.5f, 6.5f), std::sin(a) * r},
+                                      {std::cos(a) * randRange(3.0f, 11.0f), randRange(4.0f, 14.0f), std::sin(a) * randRange(3.0f, 11.0f)},
+                                      (k % 2 == 0) ? Vec4{2.6f, 14.0f, 5.8f, 1.0f} : Vec4{12.5f, 11.2f, 6.4f, 1.0f},
+                                      randRange(0.35f, 0.95f), randRange(0.85f, 1.85f), 1.0f);
+                    }
+                    g_aux.explosionLights.push_back(ExplosionLight{di.skeletalDinoSpawnPos + Vec3{0.0f, 4.5f, 0.0f}, 1.2f, 1.2f});
+                }
+            } else if (!m_dinoIsland.questActive) {
+                g_aux.dinoIslandPrompt = "GIANT DINO SKULL ALTAR  -  PRESS [E] TO BEGIN QUEST: COLLECT 6 DINOSAUR BONES";
+                if (input.wasPressed('E')) {
+                    m_dinoIsland.questActive = true;
+                    m_hud.statusBanner = "QUEST STARTED: COLLECT ALL 6 GLOWING DINOSAUR BONES ON DINOSAUR ISLAND & RETURN TO THE SKULL!";
+                    m_bannerTimer = 7.0f;
+                    if (m_audio) m_audio->playAnimalCall(8, di.skullPos, 1.15f);
+                }
+            } else {
+                g_aux.dinoIslandPrompt = "GIANT DINO SKULL ALTAR (" + std::to_string(bonesFound) + "/6 BONES FOUND)  -  FOLLOW THE GOLDEN BONE COMPASS!";
+            }
+        }
+    }
+
+    // 3. Drive On-Screen Rotating Golden Bone Compass whenever the 6-Bone Quest is active & Skeletal Dino not yet summoned!
+    m_hud.dinoIslandQuestActive = m_dinoIsland.questActive && !m_dinoIsland.skeletalDinoSpawned;
+    m_hud.dinoBonesFound = bonesFound;
+    if (m_dinoIsland.questActive && !m_dinoIsland.skeletalDinoSpawned && (onIsland || !m_hud.compassActive)) {
+        Vec3 targetPos = di.skullPos;
+        std::string targetLabel;
+        Vec4 compassCol{1.00f, 0.84f, 0.28f, 1.0f};
+        if (bonesFound < 6) {
+            float bestD = 1e30f;
+            int bestIdx = 0;
+            for (int bi = 0; bi < 6; ++bi) {
+                if (m_dinoIsland.boneCollected[bi]) continue;
+                const float d = distanceXZ(focusPos, m_dinoIsland.bonePos[bi]);
+                if (d < bestD) { bestD = d; bestIdx = bi; }
+            }
+            targetPos = m_dinoIsland.bonePos[bestIdx];
+            char bbuf[112];
+            std::snprintf(bbuf, sizeof(bbuf), "DINO BONES %d/6  |  %s (%dM)",
+                          bonesFound, m_dinoIsland.boneName[bestIdx].c_str(), static_cast<int>(std::round(bestD)));
+            targetLabel = bbuf;
+        } else {
+            const float dSkullXZ = distanceXZ(focusPos, di.skullPos);
+            char sbuf[112];
+            std::snprintf(sbuf, sizeof(sbuf), "6/6 BONES!  RETURN TO GIANT DINO SKULL (%dM)",
+                          static_cast<int>(std::round(dSkullXZ)));
+            targetLabel = sbuf;
+            compassCol = {0.26f, 1.00f, 0.52f, 1.0f};
+        }
+
+        const Vec2 toT{targetPos.x - focusPos.x, targetPos.z - focusPos.z};
+        const float targetBearing = std::atan2(toT.x, -toT.y);
+        const float camHeading = std::atan2(m_camera.forward.x, -m_camera.forward.z);
+        m_hud.compassActive       = true;
+        m_hud.compassWorldBearing = camHeading;
+        m_hud.compassRelAngle     = wrapAngle(targetBearing - camHeading);
+        m_hud.compassTargetDistM  = toT.length();
+        m_hud.compassColor        = compassCol;
+        m_hud.compassLabel        = targetLabel;
+    }
+}
+
+void GameWorld::triggerDinoDemo(const std::string& mode) {
+    if (!m_city) return;
+    if (mode == "breakout") {
+        const auto& kiosk = m_city->dinoBreakoutKiosk();
+        m_playerPos = kiosk.kioskPos + Vec3{-6.0f, 0.2f, 12.0f};
+        m_playerPrevPos = m_playerPos;
+        m_playerYaw = PI;
+        startDinoBreakoutQuest();
+        // Position the first two breakout dinos clearly in front of the Jurassic Dino Zoo archway for a dramatic frame!
+        if (m_escapedAnimals.size() >= 2) {
+            const float gx0 = -24.0f, gz0 = -542.0f;
+            m_escapedAnimals[0].pos = {gx0 - 5.0f, m_city->getGroundHeight(gx0 - 5.0f, gz0), gz0};
+            m_escapedAnimals[0].prevPos = m_escapedAnimals[0].pos;
+            m_escapedAnimals[0].yaw = 0.25f;
+            m_escapedAnimals[0].prevYaw = 0.25f;
+            m_escapedAnimals[1].pos = {gx0 + 6.5f, m_city->getGroundHeight(gx0 + 6.5f, gz0 + 4.0f), gz0 + 4.0f};
+            m_escapedAnimals[1].prevPos = m_escapedAnimals[1].pos;
+            m_escapedAnimals[1].yaw = -0.32f;
+            m_escapedAnimals[1].prevYaw = -0.32f;
+        }
+        const Vec3 camP = {kiosk.kioskPos.x - 10.0f, kiosk.kioskPos.y + 8.5f, kiosk.kioskPos.z + 34.0f};
+        const Vec3 look = {-24.0f, kiosk.kioskPos.y + 2.8f, -552.0f};
+        const Vec3 toL = normalize(look - camP);
+        setValidationCamera(camP, yawFromDirXZ(toL.x, toL.z), std::asin(clampf(toL.y, -0.8f, 0.8f)));
+        return;
+    }
+
+    if (!m_city->dinoIsland().valid) return;
+    const auto& di = m_city->dinoIsland();
+
+    if (mode == "island") {
+        // Panoramic view of lush Dinosaur Island with smoking Volcano Island visible right beside it!
+        m_dinoIsland.questActive = true;
+        m_playerPos = di.skullPos + Vec3{0.0f, 0.2f, 20.0f};
+        m_playerPrevPos = m_playerPos;
+        const Vec3 camP = di.islandCenter + Vec3{115.0f, 78.0f, 138.0f};
+        const Vec3 look = di.islandCenter + Vec3{-35.0f, 10.0f, -8.0f};
+        const Vec3 toL = normalize(look - camP);
+        setValidationCamera(camP, yawFromDirXZ(toL.x, toL.z), std::asin(clampf(toL.y, -0.8f, 0.8f)));
+    } else if (mode == "skull") {
+        // Close-up of the monumental Giant Dino Skull Altar & glowing Dinosaur Bone quest!
+        m_dinoIsland.questActive = true;
+        m_playerPos = di.skullPos + Vec3{-5.5f, 0.2f, 11.0f};
+        m_playerPrevPos = m_playerPos;
+        const Vec3 camP = di.skullPos + Vec3{11.5f, 6.2f, 16.5f};
+        const Vec3 look = di.skullPos + Vec3{0.0f, 3.6f, 0.0f};
+        const Vec3 toL = normalize(look - camP);
+        setValidationCamera(camP, yawFromDirXZ(toL.x, toL.z), std::asin(clampf(toL.y, -0.8f, 0.8f)));
+    } else if (mode == "ride") {
+        // Player riding the Giant Skeletal Dinosaur in front of the Skull Altar shooting spinning Dinosaur Bones!
+        for (int bi = 0; bi < 6; ++bi) m_dinoIsland.boneCollected[bi] = true;
+        spawnSkeletalDino(di.skeletalDinoSpawnPos, 0.35f, true);
+        const Vehicle& sd = m_vehicles[static_cast<size_t>(m_dinoIsland.skeletalDinoVehIdx)];
+        m_playerPos = sd.pos + forwardFromYaw(sd.yaw) * (0.12f * sd.visualScale) + Vec3{0.0f, 4.18f * sd.visualScale, 0.0f};
+        m_playerPrevPos = m_playerPos;
+        m_playerYaw = sd.yaw;
+        // Launch 3 live spinning Dinosaur Bone projectiles mid-flight in front of its roaring jaws!
+        const Vec3 fwd = forwardFromYaw(sd.yaw);
+        const Vec3 rightV = rightFromYaw(sd.yaw);
+        const Vec3 jawP = sd.pos + fwd * (5.45f * sd.visualScale) + Vec3{0.0f, 4.72f * sd.visualScale, 0.0f};
+        for (int b = 0; b < 3; ++b) {
+            Projectile bp{};
+            bp.pos         = jawP + fwd * (4.5f + float(b) * 6.0f) + rightV * (float(b - 1) * 1.4f) + Vec3{0.0f, 0.4f, 0.0f};
+            bp.prevPos     = bp.pos - fwd * 0.4f;
+            bp.vel         = fwd * 75.0f;
+            bp.life        = 4.0f;
+            bp.damage      = 260.0f;
+            bp.blastRadius = 5.5f;
+            bp.yaw         = sd.yaw + float(b) * 0.8f;
+            bp.pitch       = 0.45f + float(b) * 1.1f;
+            bp.kind        = 11;
+            bp.fromPlayer  = true;
+            m_projectiles.push_back(bp);
+        }
+        m_hud.statusBanner = "GIANT SKELETAL DINOSAUR  |  [WASD] STOMP/SWIM  [SPACE] LEAP  [LMB] SHOOT BONES  [RMB] 5-BONE BARRAGE";
+        m_bannerTimer = 8.0f;
+        const Vec3 camP = sd.pos + Vec3{12.5f, 7.6f, 13.0f};
+        const Vec3 look = sd.pos + fwd * 3.5f + Vec3{0.0f, 4.2f, 0.0f};
+        const Vec3 toL = normalize(look - camP);
+        setValidationCamera(camP, yawFromDirXZ(toL.x, toL.z), std::asin(clampf(toL.y, -0.8f, 0.8f)));
+    }
 }
 
 void GameWorld::damageEvilKitten(int idx, float dmg, const Vec3& hitPos, bool fromPlayer) {
@@ -20997,15 +21693,17 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                                       m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isPegasus);
     const bool ridingFluffyCat     = (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size()) &&
                                       m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isFluffyCat);
-    if ((m_activeVehicleIdx < 0 || ridingFriendlyKaiju || ridingPegasus || ridingFluffyCat) && !m_debugFlyMode) {
+    const bool ridingSkeletalDino  = (m_activeVehicleIdx >= 0 && m_activeVehicleIdx < static_cast<int>(m_vehicles.size()) &&
+                                      m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isSkeletalDino);
+    if ((m_activeVehicleIdx < 0 || ridingFriendlyKaiju || ridingPegasus || ridingFluffyCat || ridingSkeletalDino) && !m_debugFlyMode) {
         const bool ridingAttraction = (m_activeRideType >= 0);
-        const bool ridingAnimal = (m_activeAnimalIdx >= 0) || ridingFriendlyKaiju || ridingPegasus || ridingFluffyCat;
+        const bool ridingAnimal = (m_activeAnimalIdx >= 0) || ridingFriendlyKaiju || ridingPegasus || ridingFluffyCat || ridingSkeletalDino;
         const bool seatedPose = ridingAttraction || ridingAnimal;
-        const float playerAimPitch = (!ridingAttraction && !ridingFriendlyKaiju && !ridingPegasus && !ridingFluffyCat && (m_hud.aiming || m_muzzleFlashTimer > 0.0f))
+        const float playerAimPitch = (!ridingAttraction && !ridingFriendlyKaiju && !ridingPegasus && !ridingFluffyCat && !ridingSkeletalDino && (m_hud.aiming || m_muzzleFlashTimer > 0.0f))
             ? clampf(m_camera.pitch, -0.75f, 0.75f)
             : (ridingAttraction ? 0.15f : 0.0f);
         if (!m_camera.firstPerson) {
-            const bool useDefaultRifle = (!ridingAttraction && !ridingFriendlyKaiju && !ridingPegasus && !ridingFluffyCat && !g_aux.playerSwimming && m_weapon == WeaponType::AssaultRifle);
+            const bool useDefaultRifle = (!ridingAttraction && !ridingFriendlyKaiju && !ridingPegasus && !ridingFluffyCat && !ridingSkeletalDino && !g_aux.playerSwimming && m_weapon == WeaponType::AssaultRifle);
             const Vec3 renderPos = seatedPose ? (m_playerPos + Vec3{0.0f, -0.42f, 0.0f}) : m_playerPos;
             const Vec3 renderPrevPos = seatedPose ? (m_playerPrevPos + Vec3{0.0f, -0.42f, 0.0f}) : m_playerPrevPos;
             const float rideAmp = (m_activeRideType == 2 || (m_activeRideType == 3 && m_dropTowerPhase == 3)) ? 0.48f : 0.16f;
@@ -21160,6 +21858,12 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         // Always show Grand Theft City Zoo (11), Emerald Central Park (12), Enterable Halls (13), Police HQ (14) & Amusement Park (15)!
         m_hud.blips.push_back({m_city->zooCenter().x, m_city->zooCenter().z, 11u});
         m_hud.blips.push_back({m_city->dinoZooCenter().x, m_city->dinoZooCenter().z, 30u});
+        if (m_city->dinoBreakoutKiosk().valid) {
+            m_hud.blips.push_back({m_city->dinoBreakoutKiosk().kioskPos.x, m_city->dinoBreakoutKiosk().kioskPos.z, 68u});
+        }
+        if (m_city->dinoIsland().valid) {
+            m_hud.blips.push_back({m_city->dinoIsland().skullPos.x, m_city->dinoIsland().skullPos.z, 65u});
+        }
         m_hud.blips.push_back({m_city->centralParkCenter().x, m_city->centralParkCenter().z, 12u});
         for (const auto& eb : m_city->enterableBuildings()) {
             m_hud.blips.push_back({eb.doorPos.x, eb.doorPos.z, 13u});
@@ -21386,14 +22090,16 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                     }
                 }
 
-                // ---- 12 Illuminated Museum Trophy Cases (6 North Bosses + 6 South Special Missions/Realms!) ----
-                static constexpr float kCaseNormX[6] = {-0.38f, -0.25f, -0.12f, 0.01f, 0.14f, 0.27f};
+                // ---- 14 Illuminated Museum Trophy Cases (7 North Bosses/Quests + 7 South Special Missions/Realms!) ----
+                static constexpr float kCaseNormX[7] = {-0.40f, -0.29f, -0.18f, -0.07f, 0.04f, 0.15f, 0.26f};
                 static constexpr float kCaseNormZ[2] = {-0.30f,  0.30f};
-                const bool unlocked[12] = {
+                const bool unlocked[14] = {
                     m_kaiju.defeated, m_ghostRaid.raidCompleted, m_lavaBoss.defeated,
                     m_pyramid.mummy.defeated, m_snowBoss.defeated, m_rainforest.kingTiger.defeated,
+                    m_trophyDinoIsland,
                     m_ufoInvasion.completed, m_trophyCloudCity, m_trophyCatTemple,
-                    m_trophyZooRescue, m_trophyDelivery, m_trophyHeist
+                    m_trophyZooRescue, m_trophyDelivery, m_trophyHeist,
+                    m_trophyDinoBreakout
                 };
                 const float plinthTopY = ub.baseFloorY + 1.26f;
                 const float spinT     = m_simTime * 0.65f;
@@ -21414,8 +22120,8 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                 };
 
                 for (int row = 0; row < 2; ++row) {
-                    for (int col = 0; col < 6; ++col) {
-                        const int tid = row * 6 + col;
+                    for (int col = 0; col < 7; ++col) {
+                        const int tid = row * 7 + col;
                         const Vec3 casePos{ub.baseCenter.x + kCaseNormX[col] * 54.0f, plinthTopY, ub.baseCenter.z + kCaseNormZ[row] * 44.0f};
                         const float yaw     = spinT     + float(tid) * 0.55f;
                         const float prevYaw = prevSpinT + float(tid) * 0.55f;
@@ -21424,7 +22130,7 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                         // Illuminated Museum Plinth Status Pad (radiant gold = unlocked, subtle cool blue = locked!)
                         RenderInstance pad{};
                         pad.mesh = MeshID::CoasterPillar;
-                        pad.model     = Mat4::trsYaw(casePos + Vec3{0.0f, 0.02f, 0.0f}, 0.0f, {1.55f, 0.06f, 1.55f});
+                        pad.model     = Mat4::trsYaw(casePos + Vec3{0.0f, 0.02f, 0.0f}, 0.0f, {1.42f, 0.06f, 1.42f});
                         pad.prevModel = pad.model;
                         pad.albedoTint = unlocked[tid] ? Vec4{1.00f, 0.82f, 0.24f, -1.0f} : Vec4{0.18f, 0.34f, 0.52f, -1.0f};
                         pad.pbrParams  = {0.15f, 0.0f, unlocked[tid] ? 3.8f : 0.75f, static_cast<float>(MaterialType::EmissiveNeon)};
@@ -21438,7 +22144,7 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                             const float ang = m_simTime * 1.6f + float(tid) * 1.1f;
                             const float hh = std::fmod(m_simTime * 0.75f + float(tid) * 0.37f, 2.8f);
                             ParticleVertex pv{};
-                            pv.pos = casePos + Vec3{std::cos(ang) * 0.95f, 0.3f + hh, std::sin(ang) * 0.95f};
+                            pv.pos = casePos + Vec3{std::cos(ang) * 0.90f, 0.3f + hh, std::sin(ang) * 0.90f};
                             pv.size = 0.12f;
                             pv.color = {5.5f, 4.4f, 1.2f, 0.55f};
                             pv.type = 2.0f;
@@ -21475,48 +22181,56 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                                            {0.22f, 0.92f, 1.00f, -1.0f}, {0.10f, 0.00f, 5.80f, static_cast<float>(MaterialType::EmissiveNeon)});
                                 break;
                             case 5: // ROYAL PINK KING TIGER + GOLDEN CROWN
-                                pushTrophy(MeshID::AnimalTiger, casePos + Vec3{0.0f, 0.12f, 0.0f}, yaw, prevYaw, Vec3(1.38f),
+                                pushTrophy(MeshID::AnimalTiger, casePos + Vec3{0.0f, 0.12f, 0.0f}, yaw, prevYaw, Vec3(1.32f),
                                            {1.00f, 0.28f, 0.72f, 4.0f}, {0.70f, 0.04f, 0.45f, static_cast<float>(MaterialType::FabricSkin)});
-                                pushTrophy(MeshID::RoyalCrown, casePos + forwardFromYaw(yaw) * 1.18f + Vec3{0.0f, 2.28f, 0.0f}, yaw, prevYaw, Vec3(0.46f),
+                                pushTrophy(MeshID::RoyalCrown, casePos + forwardFromYaw(yaw) * 1.12f + Vec3{0.0f, 2.22f, 0.0f}, yaw, prevYaw, Vec3(0.44f),
                                            goldTint, goldPbr);
                                 break;
-                            case 6: // ALIEN UFO INVASION
+                            case 6: // DINOSAUR ISLAND SKELETAL T-REX
+                                pushTrophy(MeshID::DinoSkeletalTRex, casePos + Vec3{0.0f, 0.14f, 0.0f}, yaw, prevYaw, Vec3(0.32f),
+                                           {0.96f, 0.92f, 0.78f, -1.0f}, {0.52f, 0.14f, 0.55f, static_cast<float>(MaterialType::FabricSkin)});
+                                break;
+                            case 7: // ALIEN UFO INVASION
                                 pushTrophy(MeshID::UfoSaucer, casePos + Vec3{0.0f, 1.85f + bob, 0.0f}, yaw * 1.8f, prevYaw * 1.8f, Vec3(0.20f),
                                            {0.76f, 0.88f, 1.00f, -1.0f}, {0.18f, 0.88f, 1.60f, static_cast<float>(MaterialType::ChromeMetal)});
                                 pushTrophy(MeshID::WeaponPlasmaRifle, casePos + Vec3{0.0f, 0.82f - bob * 0.5f, 0.0f}, -yaw, -prevYaw, Vec3(1.55f),
                                            {0.86f, 0.28f, 1.00f, -1.0f}, {0.18f, 0.72f, 2.80f, static_cast<float>(MaterialType::EmissiveNeon)});
                                 break;
-                            case 7: // FLOATING CLOUD CITY (WINGED PEGASUS)
-                                pushTrophy(MeshID::PegasusBody,  casePos + Vec3{0.0f, 0.32f + bob, 0.0f}, yaw, prevYaw, Vec3(0.56f),
+                            case 8: // FLOATING CLOUD CITY (WINGED PEGASUS)
+                                pushTrophy(MeshID::PegasusBody,  casePos + Vec3{0.0f, 0.32f + bob, 0.0f}, yaw, prevYaw, Vec3(0.54f),
                                            {1.00f, 0.98f, 1.00f, -1.0f}, {0.28f, 0.18f, 0.42f, static_cast<float>(MaterialType::FabricSkin)});
-                                pushTrophy(MeshID::PegasusWingL, casePos + Mat4::rotateY(yaw).transformPoint(Vec3{-0.42f, 1.88f, 0.34f} * 0.56f) + Vec3{0.0f, 0.32f + bob, 0.0f},
-                                           yaw, prevYaw, Vec3(0.56f), {1.00f, 0.96f, 0.98f, -1.0f}, {0.28f, 0.14f, 0.55f, static_cast<float>(MaterialType::FabricSkin)});
-                                pushTrophy(MeshID::PegasusWingR, casePos + Mat4::rotateY(yaw).transformPoint(Vec3{ 0.42f, 1.88f, 0.34f} * 0.56f) + Vec3{0.0f, 0.32f + bob, 0.0f},
-                                           yaw, prevYaw, Vec3(0.56f), {1.00f, 0.96f, 0.98f, -1.0f}, {0.28f, 0.14f, 0.55f, static_cast<float>(MaterialType::FabricSkin)});
+                                pushTrophy(MeshID::PegasusWingL, casePos + Mat4::rotateY(yaw).transformPoint(Vec3{-0.42f, 1.88f, 0.34f} * 0.54f) + Vec3{0.0f, 0.32f + bob, 0.0f},
+                                           yaw, prevYaw, Vec3(0.54f), {1.00f, 0.96f, 0.98f, -1.0f}, {0.28f, 0.14f, 0.55f, static_cast<float>(MaterialType::FabricSkin)});
+                                pushTrophy(MeshID::PegasusWingR, casePos + Mat4::rotateY(yaw).transformPoint(Vec3{ 0.42f, 1.88f, 0.34f} * 0.54f) + Vec3{0.0f, 0.32f + bob, 0.0f},
+                                           yaw, prevYaw, Vec3(0.54f), {1.00f, 0.96f, 0.98f, -1.0f}, {0.28f, 0.14f, 0.55f, static_cast<float>(MaterialType::FabricSkin)});
                                 break;
-                            case 8: // EVIL KITTEN CHAMBER (GOLDEN FLUFFY CAT STATUETTE + RED EYES!)
-                                pushTrophy(MeshID::AnimalCat, casePos + Vec3{0.0f, 0.12f, 0.0f}, yaw, prevYaw, Vec3(3.4f),
+                            case 9: // EVIL KITTEN CHAMBER (GOLDEN FLUFFY CAT STATUETTE + RED EYES!)
+                                pushTrophy(MeshID::AnimalCat, casePos + Vec3{0.0f, 0.12f, 0.0f}, yaw, prevYaw, Vec3(3.2f),
                                            goldTint, goldPbr);
                                 for (float sx : {-0.036f, 0.036f}) {
                                     pushTrophy(MeshID::TrafficSignalBulb,
-                                               casePos + Vec3{0.0f, 0.12f, 0.0f} + Mat4::rotateY(yaw).transformPoint(Vec3{sx * 3.4f, 0.352f * 3.4f, 0.292f * 3.4f}),
-                                               0.0f, 0.0f, Vec3(0.42f), {1.00f, 0.04f, 0.06f, -1.0f}, {0.06f, 0.0f, 10.5f, static_cast<float>(MaterialType::EmissiveNeon)});
+                                               casePos + Vec3{0.0f, 0.12f, 0.0f} + Mat4::rotateY(yaw).transformPoint(Vec3{sx * 3.2f, 0.352f * 3.2f, 0.292f * 3.2f}),
+                                               0.0f, 0.0f, Vec3(0.40f), {1.00f, 0.04f, 0.06f, -1.0f}, {0.06f, 0.0f, 10.5f, static_cast<float>(MaterialType::EmissiveNeon)});
                                 }
                                 break;
-                            case 9: // ZOO ANIMAL RESCUE (GOLDEN ELEPHANT STATUETTE)
-                                pushTrophy(MeshID::AnimalElephant, casePos + Vec3{0.0f, 0.12f, 0.0f}, yaw, prevYaw, Vec3(0.52f),
+                            case 10: // ZOO ANIMAL RESCUE (GOLDEN ELEPHANT STATUETTE)
+                                pushTrophy(MeshID::AnimalElephant, casePos + Vec3{0.0f, 0.12f, 0.0f}, yaw, prevYaw, Vec3(0.50f),
                                            goldTint, goldPbr);
                                 break;
-                            case 10: // EXPRESS DELIVERY RUN (GOLDEN PACKAGE + SPORTS CAR)
-                                pushTrophy(MeshID::SportsCarBody, casePos + Vec3{0.0f, 0.32f, 0.0f}, yaw, prevYaw, Vec3(0.44f),
+                            case 11: // EXPRESS DELIVERY RUN (GOLDEN PACKAGE + SPORTS CAR)
+                                pushTrophy(MeshID::SportsCarBody, casePos + Vec3{0.0f, 0.32f, 0.0f}, yaw, prevYaw, Vec3(0.42f),
                                            goldTint, goldPbr);
-                                pushTrophy(MeshID::DeliveryPackage, casePos + Vec3{0.0f, 1.55f + bob, 0.0f}, -yaw, -prevYaw, Vec3(1.15f),
+                                pushTrophy(MeshID::DeliveryPackage, casePos + Vec3{0.0f, 1.55f + bob, 0.0f}, -yaw, -prevYaw, Vec3(1.10f),
                                            {1.00f, 0.88f, 0.44f, -1.0f}, {0.26f, 0.75f, 0.85f, static_cast<float>(MaterialType::ChromeMetal)});
                                 break;
-                            case 11: // GRAND HEIST & CASINO MASTER (ROYAL CROWN + RADIANT GEM)
-                                pushTrophy(MeshID::PyramidGem, casePos + Vec3{0.0f, 1.05f + bob, 0.0f}, yaw * 1.4f, prevYaw * 1.4f, Vec3(1.15f),
+                            case 12: // GRAND HEIST & CASINO MASTER (ROYAL CROWN + RADIANT GEM)
+                                pushTrophy(MeshID::PyramidGem, casePos + Vec3{0.0f, 1.05f + bob, 0.0f}, yaw * 1.4f, prevYaw * 1.4f, Vec3(1.10f),
                                            {0.20f, 1.00f, 0.56f, -1.0f}, {0.08f, 0.12f, 7.5f, static_cast<float>(MaterialType::EmissiveNeon)});
-                                pushTrophy(MeshID::RoyalCrown, casePos + Vec3{0.0f, 2.25f + bob, 0.0f}, -yaw, -prevYaw, Vec3(0.95f),
+                                pushTrophy(MeshID::RoyalCrown, casePos + Vec3{0.0f, 2.25f + bob, 0.0f}, -yaw, -prevYaw, Vec3(0.92f),
+                                           goldTint, goldPbr);
+                                break;
+                            case 13: // DINOSAUR BREAKOUT CONTAINMENT (GOLDEN T-REX STATUETTE)
+                                pushTrophy(MeshID::DinoTRex, casePos + Vec3{0.0f, 0.12f, 0.0f}, yaw, prevYaw, Vec3(0.46f),
                                            goldTint, goldPbr);
                                 break;
                         }
@@ -21568,7 +22282,7 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         }
 
         const float distToCam = distanceXZ(v.pos, m_camera.position);
-        const float maxVisDist = (v.isKaiju || v.isMagmaDragon || v.isPegasus || v.isFluffyCat) ? 750.0f : 480.0f;
+        const float maxVisDist = (v.isKaiju || v.isMagmaDragon || v.isPegasus || v.isFluffyCat || v.isSkeletalDino) ? 750.0f : 480.0f;
         if (distToCam < maxVisDist) {
             const GlbVehicleOverrideInfo& glbInfo = GlbLoader::getVehicleOverride(v.bodyMesh);
             const float vs = v.visualScale;
@@ -21576,7 +22290,11 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
             body.mesh = v.bodyMesh;
             body.model = Mat4::trs(v.pos, v.yaw, v.pitch, v.roll, {vs, vs, vs});
             body.prevModel = Mat4::trs(v.prevPos, v.prevYaw, v.pitch, v.roll, {vs, vs, vs});
-            if (v.isFluffyCat) {
+            if (v.isSkeletalDino) {
+                // Friendly Giant Skeletal T-Rex: gleaming fossilized ivory bones with radiant emerald-gold spirit core!
+                body.albedoTint = {0.98f, 0.94f, 0.84f, -1.0f};
+                body.pbrParams  = {0.50f, 0.12f, (v.fireBreathTimer > 0.0f) ? 0.65f : 0.24f, static_cast<float>(MaterialType::FabricSkin)};
+            } else if (v.isFluffyCat) {
                 // Giant Fluffy Rideable Cat: plush warm fur coat (plus 24-layer ultra-long shell fur in VulkanRenderer!)
                 body.albedoTint = {1.00f, 0.96f, 0.90f, 0.0f};
                 body.pbrParams  = {
@@ -21643,7 +22361,7 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                     (v.isTank || v.isJet || v.isHeli) ? static_cast<float>(MaterialType::WoodMetal) : static_cast<float>(MaterialType::CarPaint)
                 };
             }
-            if (v.isKaiju) {
+            if (v.isKaiju || v.isSkeletalDino) {
                 body.animParams     = {v.wingFlapPhase,     v.dragonAnimAmp,     v.dragonModeBlend,     9.0f};
                 body.prevAnimParams = {v.prevWingFlapPhase, v.prevDragonAnimAmp, v.prevDragonModeBlend, 9.0f};
             } else if (v.isFluffyCat) {
@@ -21882,10 +22600,11 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
 
         if (!v.wrecked && !v.playerControlled) {
             if (v.isSkeletalDragon && !m_pyramid.doorUnlocked) continue;
-            float maxBlipD = (v.isTank || v.isJet || v.isHeli || v.isAmbulance || v.isDragon || v.isKaiju || v.isPegasus || v.isFluffyCat) ? 2600.0f : 260.0f;
+            float maxBlipD = (v.isTank || v.isJet || v.isHeli || v.isAmbulance || v.isDragon || v.isKaiju || v.isPegasus || v.isFluffyCat || v.isSkeletalDino) ? 2600.0f : 260.0f;
             if (distanceXZ(v.pos, m_playerPos) < maxBlipD) {
                 uint32_t kind = 0;
                 if (v.isKaiju)               kind = 57u;
+                else if (v.isSkeletalDino)   kind = 67u;
                 else if (v.isFluffyCat)      kind = 64u;
                 else if (v.isPegasus)        kind = 62u;
                 else if (v.isSkeletalDragon) kind = 59u;
@@ -21909,26 +22628,31 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         const bool isFireball  = (proj.kind == 5);
         const bool isLightning = (proj.kind == 6);
         const bool isSkullBomb = (proj.kind == 10);
-        float mScale = isSkullBomb ? 1.65f : (isLightning ? 1.25f : (isFireball ? 1.45f : (isBomb ? 1.25f : ((proj.kind == 2) ? 0.65f : ((proj.kind == 3) ? 1.15f : 0.85f)))));
+        const bool isDinoBone  = (proj.kind == 11);
+        float mScale = isDinoBone ? 1.55f : (isSkullBomb ? 1.65f : (isLightning ? 1.25f : (isFireball ? 1.45f : (isBomb ? 1.25f : ((proj.kind == 2) ? 0.65f : ((proj.kind == 3) ? 1.15f : 0.85f))))));
         RenderInstance mi{};
-        mi.mesh = isSkullBomb ? MeshID::SkullBomb : ((isFireball || isLightning) ? MeshID::Fireball : (isBomb ? MeshID::Bomb : MeshID::Missile));
+        mi.mesh = isDinoBone ? MeshID::DinoBone : (isSkullBomb ? MeshID::SkullBomb : ((isFireball || isLightning) ? MeshID::Fireball : (isBomb ? MeshID::Bomb : MeshID::Missile)));
         mi.model = Mat4::trs(proj.pos, proj.yaw, proj.pitch, 0.0f, {mScale, mScale, mScale});
         mi.prevModel = Mat4::trs(proj.prevPos, proj.yaw, proj.pitch, 0.0f, {mScale, mScale, mScale});
-        mi.albedoTint = isSkullBomb
-            ? Vec4{0.92f, 1.00f, 0.86f, -1.0f}
-            : (isLightning
-                ? Vec4{0.34f, 0.94f, 1.00f, -1.0f}
-                : (isFireball ? Vec4{1.00f, 0.62f, 0.14f, -1.0f} : (isBomb ? Vec4{0.92f, 0.94f, 0.88f, -1.0f} : Vec4{0.96f, 0.96f, 0.98f, -1.0f})));
-        mi.pbrParams = isSkullBomb
-            ? Vec4{0.34f, 0.10f, 3.8f, static_cast<float>(MaterialType::EmissiveNeon)}
-            : ((isFireball || isLightning)
-                ? Vec4{0.10f, 0.0f, isLightning ? 8.5f : 6.2f, static_cast<float>(MaterialType::EmissiveNeon)}
-                : (isBomb
-                    ? Vec4{0.42f, 0.58f, 0.0f, static_cast<float>(MaterialType::WoodMetal)}
-                    : Vec4{0.26f, 0.55f, 0.85f, static_cast<float>(MaterialType::WoodMetal)}));
+        mi.albedoTint = isDinoBone
+            ? Vec4{1.00f, 0.95f, 0.82f, -1.0f}
+            : (isSkullBomb
+                ? Vec4{0.92f, 1.00f, 0.86f, -1.0f}
+                : (isLightning
+                    ? Vec4{0.34f, 0.94f, 1.00f, -1.0f}
+                    : (isFireball ? Vec4{1.00f, 0.62f, 0.14f, -1.0f} : (isBomb ? Vec4{0.92f, 0.94f, 0.88f, -1.0f} : Vec4{0.96f, 0.96f, 0.98f, -1.0f}))));
+        mi.pbrParams = isDinoBone
+            ? Vec4{0.36f, 0.10f, 2.2f, static_cast<float>(MaterialType::FabricSkin)}
+            : (isSkullBomb
+                ? Vec4{0.34f, 0.10f, 3.8f, static_cast<float>(MaterialType::EmissiveNeon)}
+                : ((isFireball || isLightning)
+                    ? Vec4{0.10f, 0.0f, isLightning ? 8.5f : 6.2f, static_cast<float>(MaterialType::EmissiveNeon)}
+                    : (isBomb
+                        ? Vec4{0.42f, 0.58f, 0.0f, static_cast<float>(MaterialType::WoodMetal)}
+                        : Vec4{0.26f, 0.55f, 0.85f, static_cast<float>(MaterialType::WoodMetal)})));
         mi.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
         mi.prevAnimParams = mi.animParams;
-        mi.castShadow = isBomb || isSkullBomb;
+        mi.castShadow = isBomb || isSkullBomb || isDinoBone;
         m_dynamicInstances.push_back(mi);
     }
 
@@ -23028,9 +23752,9 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
         }
     }
 
-    // ---- 4b3. Active Opt-In Escaped Zoo Animals + Sky-Piercing Glowing Columns of Light! ----
+    // ---- 4b3. Active Opt-In Escaped Zoo Animals OR Dinosaur Breakout Dinosaurs + Subtle Locator Columns! ----
     if (m_zooRescueActive) {
-        // Identify nearest uncaptured animal so its column pulses extra-bright emerald-gold!
+        // Identify nearest uncaptured target so its column pulses extra-bright!
         int nearestEaIdx = -1;
         float nearestEaDistSq = 1e12f;
         for (int idx = 0; idx < static_cast<int>(m_escapedAnimals.size()); ++idx) {
@@ -23048,13 +23772,14 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
             const bool isNearest = (idx == nearestEaIdx);
             const float pulse = 0.84f + 0.16f * std::sin(m_simTime * 5.2f + float(idx) * 1.4f);
 
-            // Subtle, slender locator light column (easy to spot from afar without blowing out bloom!)
+            // Subtle, slender locator light column (amber-gold for Dinosaur Breakout, emerald for Zoo Rescue!)
             if (distToCamSq < 1100.0f * 1100.0f) {
-                const float colRad = (isNearest ? 0.13f : 0.09f) * (0.94f + 0.08f * pulse);
-                const float colH   = isNearest ? 62.0f : 46.0f;
-                const Vec3 beamCol = isNearest ? Vec3{0.34f, 0.88f, 0.62f} : Vec3{0.24f, 0.72f, 0.56f};
+                const float colRad = (isNearest ? 0.14f : 0.10f) * (0.94f + 0.08f * pulse);
+                const float colH   = isNearest ? 64.0f : 48.0f;
+                const Vec3 beamCol = m_dinoBreakoutMode
+                    ? (isNearest ? Vec3{1.00f, 0.56f, 0.14f} : Vec3{0.92f, 0.42f, 0.12f})
+                    : (isNearest ? Vec3{0.34f, 0.88f, 0.62f} : Vec3{0.24f, 0.72f, 0.56f});
 
-                // Slender soft vertical locator beam
                 RenderInstance beacon{};
                 beacon.mesh = MeshID::CoasterPillar;
                 beacon.model = Mat4::trsYaw(ea.pos + Vec3{0.0f, 0.6f, 0.0f}, 0.0f, {colRad, colH, colRad});
@@ -23066,20 +23791,18 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                 beacon.castShadow = false;
                 m_dynamicInstances.push_back(beacon);
 
-                // Small gentle pulsing marker orb directly above the missing animal
-                const float orbH = 3.1f + 0.35f * std::sin(m_simTime * 3.6f + float(idx));
+                const float orbH = (m_dinoBreakoutMode ? 6.2f : 3.1f) + 0.35f * std::sin(m_simTime * 3.6f + float(idx));
                 RenderInstance orb{};
                 orb.mesh = MeshID::TrafficSignalBulb;
-                orb.model = Mat4::trsYaw(ea.pos + Vec3{0.0f, orbH, 0.0f}, 0.0f, Vec3(isNearest ? 1.35f : 1.00f));
-                orb.prevModel = Mat4::trsYaw(ea.prevPos + Vec3{0.0f, orbH, 0.0f}, 0.0f, Vec3(isNearest ? 1.35f : 1.00f));
-                orb.albedoTint = isNearest ? Vec4{0.58f, 0.92f, 0.52f, -1.0f} : Vec4{0.28f, 0.80f, 0.58f, -1.0f};
-                orb.pbrParams = {0.20f, 0.0f, (isNearest ? 2.60f : 1.80f) * pulse, static_cast<float>(MaterialType::EmissiveNeon)};
+                orb.model = Mat4::trsYaw(ea.pos + Vec3{0.0f, orbH, 0.0f}, 0.0f, Vec3(isNearest ? 1.55f : 1.15f));
+                orb.prevModel = Mat4::trsYaw(ea.prevPos + Vec3{0.0f, orbH, 0.0f}, 0.0f, Vec3(isNearest ? 1.55f : 1.15f));
+                orb.albedoTint = {beamCol.x, beamCol.y, beamCol.z, -1.0f};
+                orb.pbrParams = {0.20f, 0.0f, (isNearest ? 2.80f : 1.90f) * pulse, static_cast<float>(MaterialType::EmissiveNeon)};
                 orb.animParams = {0.0f, 0.0f, 0.0f, 0.0f};
                 orb.prevAnimParams = orb.animParams;
                 orb.castShadow = false;
                 m_dynamicInstances.push_back(orb);
 
-                // Subtle soft rising firefly-like motes along the lower column (when within 180m)
                 if (distToCamSq < 180.0f * 180.0f && m_particleVertices.size() + 3 < kMaxParticles) {
                     for (int m = 0; m < 2; ++m) {
                         float phaseH = std::fmod(m_simTime * 4.2f + float(idx) * 2.1f + float(m) * 6.5f, 13.0f);
@@ -23094,17 +23817,21 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                 }
             }
 
-            if (distToCamSq < 340.0f * 340.0f) {
+            if (distToCamSq < 420.0f * 420.0f) {
                 MeshID mesh = MeshID::AnimalLion;
                 switch (ea.species) {
-                    case AnimalSpecies::Elephant: mesh = MeshID::AnimalElephant; break;
-                    case AnimalSpecies::Giraffe:  mesh = MeshID::AnimalGiraffe;  break;
-                    case AnimalSpecies::Lion:     mesh = MeshID::AnimalLion;     break;
-                    case AnimalSpecies::Bear:     mesh = MeshID::AnimalBear;     break;
-                    case AnimalSpecies::Zebra:    mesh = MeshID::AnimalZebra;    break;
-                    case AnimalSpecies::Penguin:  mesh = MeshID::AnimalPenguin;  break;
-                    default:                      mesh = MeshID::AnimalLion;     break;
+                    case AnimalSpecies::Elephant:          mesh = MeshID::AnimalElephant;    break;
+                    case AnimalSpecies::Giraffe:           mesh = MeshID::AnimalGiraffe;     break;
+                    case AnimalSpecies::Lion:              mesh = MeshID::AnimalLion;        break;
+                    case AnimalSpecies::Bear:              mesh = MeshID::AnimalBear;        break;
+                    case AnimalSpecies::Zebra:             mesh = MeshID::AnimalZebra;       break;
+                    case AnimalSpecies::Penguin:           mesh = MeshID::AnimalPenguin;     break;
+                    case AnimalSpecies::DinoTRex:          mesh = MeshID::DinoTRex;          break;
+                    case AnimalSpecies::DinoTriceratops:   mesh = MeshID::DinoTriceratops;   break;
+                    case AnimalSpecies::DinoBrachiosaurus: mesh = MeshID::DinoBrachiosaurus; break;
+                    default:                               mesh = MeshID::AnimalLion;        break;
                 }
+                const GlbVehicleOverrideInfo& aGlb = GlbLoader::getVehicleOverride(mesh);
                 const float bobScale = (ea.species == AnimalSpecies::Penguin) ? 0.045f : 0.055f;
                 const float waddleScale = (ea.species == AnimalSpecies::Penguin) ? 0.14f : 0.035f;
                 const float bob = std::abs(std::sin(ea.walkPhase)) * ea.strideAmp * bobScale;
@@ -23117,13 +23844,72 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
                 ai.mesh = mesh;
                 ai.model     = Mat4::trs(ea.pos + Vec3{0.0f, bob, 0.0f}, ea.yaw, 0.0f, waddle, {ea.scale, ea.scale, ea.scale});
                 ai.prevModel = Mat4::trs(ea.prevPos + Vec3{0.0f, prevBob, 0.0f}, ea.prevYaw, 0.0f, prevWaddle, {ea.scale, ea.scale, ea.scale});
-                ai.albedoTint = {ea.tint.x, ea.tint.y, ea.tint.z, -1.0f};
-                ai.pbrParams  = {0.80f, 0.02f, 0.0f, static_cast<float>(MaterialType::FabricSkin)};
+                ai.albedoTint = (aGlb.loaded && aGlb.albedoTextureLayer >= 0)
+                    ? Vec4{ea.tint.x, ea.tint.y, ea.tint.z, 0.0f}
+                    : Vec4{ea.tint.x, ea.tint.y, ea.tint.z, -1.0f};
+                ai.pbrParams  = {
+                    0.76f, 0.02f, 0.0f,
+                    (aGlb.loaded && aGlb.albedoTextureLayer >= 0)
+                        ? static_cast<float>(16 + aGlb.albedoTextureLayer)
+                        : static_cast<float>(MaterialType::FabricSkin)
+                };
                 ai.animParams     = {ea.walkPhase, ea.strideAmp, headDroop, 4.0f};
                 ai.prevAnimParams = {ea.prevWalkPhase, ea.prevStrideAmp, headDroop, 4.0f};
-                ai.castShadow = (distToCamSq < 180.0f * 180.0f);
+                ai.castShadow = (distToCamSq < 220.0f * 220.0f);
                 m_dynamicInstances.push_back(ai);
             }
+        }
+    }
+
+    // ---- 4b3b. Dinosaur Island ("Isla Prehistorica") 6 Glowing Collectible Dinosaur Bones & Skull Altar Glow! ----
+    if (m_city && m_city->dinoIsland().valid) {
+        const auto& di = m_city->dinoIsland();
+        int bonesLeft = 0;
+        for (int bi = 0; bi < 6; ++bi) {
+            if (m_dinoIsland.boneCollected[bi]) continue;
+            ++bonesLeft;
+            const Vec3 bp = m_dinoIsland.bonePos[bi];
+            if (m_dinoIsland.questActive || distanceSqXZ(bp, m_playerPos) < 260.0f * 260.0f) {
+                m_hud.blips.push_back({bp.x, bp.z, 66u});
+            }
+            if (distanceSqXZ(bp, m_camera.position) > 420.0f * 420.0f) continue;
+
+            const float hoverY     = 0.30f * std::sin(m_dinoIsland.boneSpinPhase * 1.35f + float(bi));
+            const float prevHoverY = 0.30f * std::sin(m_dinoIsland.prevBoneSpinPhase * 1.35f + float(bi));
+            const float pulse      = 0.85f + 0.15f * std::sin(m_dinoIsland.boneSpinPhase * 2.5f + float(bi));
+
+            RenderInstance bone{};
+            bone.mesh = MeshID::DinoBone;
+            bone.model     = Mat4::trs(bp + Vec3{0.0f, hoverY, 0.0f},     m_dinoIsland.boneSpinPhase + float(bi),     0.32f, 0.0f, Vec3(1.18f));
+            bone.prevModel = Mat4::trs(bp + Vec3{0.0f, prevHoverY, 0.0f}, m_dinoIsland.prevBoneSpinPhase + float(bi), 0.32f, 0.0f, Vec3(1.18f));
+            bone.albedoTint = {1.00f, 0.94f, 0.72f, -1.0f};
+            bone.pbrParams  = {0.26f, 0.12f, 3.2f * pulse, static_cast<float>(MaterialType::FabricSkin)};
+            bone.castShadow = true;
+            m_dynamicInstances.push_back(bone);
+
+            // Slender golden-amber locator beacon rising above each uncollected Dinosaur Bone!
+            RenderInstance beam{};
+            beam.mesh = MeshID::CoasterPillar;
+            beam.model     = Mat4::trs({bp.x, bp.y - 0.8f, bp.z}, 0.0f, 0.0f, 0.0f, {0.14f, 22.0f, 0.14f});
+            beam.prevModel = beam.model;
+            beam.albedoTint = {1.00f, 0.82f, 0.24f, -1.0f};
+            beam.pbrParams  = {0.15f, 0.0f, (m_dinoIsland.questActive ? 3.2f : 1.6f) * pulse, static_cast<float>(MaterialType::EmissiveNeon)};
+            beam.castShadow = false;
+            m_dynamicInstances.push_back(beam);
+        }
+
+        // Radiant emerald-amber spirit aura pulsing inside the central Giant Dino Skull Altar!
+        if (distanceSqXZ(di.skullPos, m_camera.position) < 280.0f * 280.0f) {
+            const float skPulse = 0.82f + 0.18f * std::sin(m_simTime * 3.8f);
+            const bool readyToSummon = (bonesLeft == 0 && !m_dinoIsland.skeletalDinoSpawned);
+            RenderInstance skLight{};
+            skLight.mesh = MeshID::TrafficSignalBulb;
+            skLight.model     = Mat4::trs(di.skullPos + Vec3{0.0f, 3.2f, 1.2f}, 0.0f, 0.0f, 0.0f, Vec3(readyToSummon ? 2.6f : 1.6f));
+            skLight.prevModel = skLight.model;
+            skLight.albedoTint = readyToSummon ? Vec4{0.26f, 1.00f, 0.52f, -1.0f} : Vec4{1.00f, 0.78f, 0.20f, -1.0f};
+            skLight.pbrParams  = {0.10f, 0.0f, (readyToSummon ? 8.5f : 4.2f) * skPulse, static_cast<float>(MaterialType::EmissiveNeon)};
+            skLight.castShadow = false;
+            m_dynamicInstances.push_back(skLight);
         }
     }
 
@@ -24082,6 +24868,7 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
     m_hud.inSkeletalDragon = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isSkeletalDragon);
     m_hud.inPegasus        = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isPegasus);
     m_hud.inFluffyCat      = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isFluffyCat);
+    m_hud.inSkeletalDino   = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isSkeletalDino);
     m_hud.inKaiju          = (m_activeVehicleIdx >= 0 && m_vehicles[static_cast<size_t>(m_activeVehicleIdx)].isKaiju);
     m_hud.debugFlyMode  = m_debugFlyMode;
     m_hud.debugFlySpeed = m_debugFlySpeed;
@@ -24106,6 +24893,9 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
     } else if (m_hud.inFluffyCat) {
         const Vehicle& fv = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
         m_hud.vehicleWeaponReady = clampf(1.0f - fv.cannonCooldown / 0.45f, 0.0f, 1.0f);
+    } else if (m_hud.inSkeletalDino) {
+        const Vehicle& sv = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
+        m_hud.vehicleWeaponReady = clampf(1.0f - sv.cannonCooldown / 0.85f, 0.0f, 1.0f);
     } else if (m_hud.inDragon) {
         const Vehicle& dv = m_vehicles[static_cast<size_t>(m_activeVehicleIdx)];
         m_hud.vehicleWeaponReady = clampf(1.0f - dv.cannonCooldown / 0.28f, 0.0f, 1.0f);
@@ -24164,10 +24954,10 @@ void GameWorld::buildRenderOutputs(const GraphicsSettings& gfx) {
             }
         }
         m_hud.miniGameType = 2;
-        m_hud.miniGameTitle = "ESCAPED ZOO ANIMAL RESCUE";
+        m_hud.miniGameTitle = m_dinoBreakoutMode ? "DINOSAUR BREAKOUT QUEST" : "ESCAPED ZOO ANIMAL RESCUE";
         m_hud.miniGameObjective = nearestLabel.empty()
-            ? "CAPTURE ESCAPED ANIMALS  |  [X] CANCEL"
-            : ("NEAREST: " + nearestLabel + "  ([E] NET / TRANQ)  |  [X] CANCEL");
+            ? (m_dinoBreakoutMode ? "CONTAIN ESCAPED DINOSAURS  |  [X] CANCEL" : "CAPTURE ESCAPED ANIMALS  |  [X] CANCEL")
+            : ("NEAREST: " + nearestLabel + (m_dinoBreakoutMode ? "  ([E] CONTAIN / TRANQ)  |  [X] CANCEL" : "  ([E] NET / TRANQ)  |  [X] CANCEL"));
         m_hud.miniGameTimerSec = m_zooRescueTimer;
         m_hud.miniGameDistM = nearestLabel.empty() ? 0.0f : nearestDist;
         m_hud.miniGameCompleted = m_zooRescueCaptured;

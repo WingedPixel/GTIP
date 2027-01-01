@@ -348,6 +348,22 @@ struct CatTempleInfo {
     float ceilingH = 10.5f;
 };
 
+struct DinoBreakoutKioskInfo {
+    bool valid = false;
+    Vec3 kioskPos{-14.8f, 12.0f, -561.5f};          // Emergency Dino Containment Terminal right outside Dino Zoo South Archway!
+    std::vector<Vec3> escapePoints;                 // Breakout stampede starting spots across Forest, Suburbs & North City
+};
+
+struct DinoIslandInfo {
+    bool valid = false;
+    Vec3 islandCenter{308.0f, 0.0f, -896.0f};       // Lush Prehistoric Jungle Island ("Dinosaur Island") right near Volcano Island!
+    Vec3 skullPos{308.0f, 7.4f, -896.0f};           // Giant Fossilized Dino Skull Altar in the center of Dinosaur Island
+    Vec3 skeletalDinoSpawnPos{308.0f, 7.4f, -882.0f}; // Where the friendly rideable Giant Skeletal Dino awakens!
+    float islandRadius = 132.0f;
+    Vec3 bonePositions[6]{};
+    std::string boneNames[6];
+};
+
 struct EnterableBuildingInfo {
     uint32_t id = 0;
     std::string name;
@@ -614,6 +630,8 @@ public:
     const RadioTowerInfo& radioTower() const { return m_radioTower; }
     const RainbowCloudCityInfo& cloudCity() const { return m_cloudCity; }
     const CatTempleInfo& catTemple() const { return m_catTemple; }
+    const DinoBreakoutKioskInfo& dinoBreakoutKiosk() const { return m_dinoBreakoutKiosk; }
+    const DinoIslandInfo& dinoIsland() const { return m_dinoIsland; }
     const std::vector<CoralReefZone>& coralReefZones() const { return m_coralReefZones; }
     const UndergroundBaseInfo& undergroundBase() const { return m_undergroundBase; }
     const SchoolInfo& school() const { return m_school; }
@@ -664,6 +682,8 @@ private:
     RadioTowerInfo m_radioTower;
     RainbowCloudCityInfo m_cloudCity;
     CatTempleInfo m_catTemple;
+    DinoBreakoutKioskInfo m_dinoBreakoutKiosk;
+    DinoIslandInfo m_dinoIsland;
     std::string m_lastProfileSummary;
     std::vector<CoralReefZone> m_coralReefZones;
     UndergroundBaseInfo m_undergroundBase;

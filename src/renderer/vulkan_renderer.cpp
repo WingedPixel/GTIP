@@ -5368,6 +5368,7 @@ struct VulkanRenderer::Impl {
             else if (hud.inKaiju) wName = "KAIJU ATOMIC LAZER BEAM";
             else if (hud.inPegasus) wName = "PEGASUS RAINBOW LAZERS";
             else if (hud.inFluffyCat) wName = "FLUFFY CAT RED LIGHTNING";
+            else if (hud.inSkeletalDino) wName = "SKELETAL DINO BONE CANNON";
             else if (hud.inSkeletalDragon) wName = "DEATH RAYS + SKULL BOMBS";
             else if (hud.inMagmaDragon) wName = "MAGMA METEORS + LAVA BREATH";
             else if (hud.inDragon) wName = "DRAGON FIREBALLS + BREATH";
@@ -5388,23 +5389,25 @@ struct VulkanRenderer::Impl {
             hb.addText(px + 14.0f, py + 92.0f, 1.55f, wName,
                        hud.inPegasus ? rainbowCol :
                        (hud.inFluffyCat ? Vec4{1.00f, 0.16f, 0.22f, 1.0f} :
+                       (hud.inSkeletalDino ? Vec4{0.96f, 0.90f, 0.62f, 1.0f} :
                        (hud.inSkeletalDragon ? Vec4{0.24f, 1.00f, 0.36f, 1.0f} :
                        ((hud.weapon == WeaponType::PlasmaRifle) ? Vec4{0.92f, 0.34f, 1.00f, 1.0f} :
                        ((hud.inDragon || hud.weapon == WeaponType::Flamethrower) ? Vec4{1.00f, 0.48f, 0.10f, 1.0f} :
-                       ((hud.inKaiju || hud.inTank || hud.inJet || hud.inHeli || hud.weapon == WeaponType::LaserGun) ? colCyan : colMuted))))));
+                       ((hud.inKaiju || hud.inTank || hud.inJet || hud.inHeli || hud.weapon == WeaponType::LaserGun) ? colCyan : colMuted)))))));
 
             char ammoBuf[64];
-            if (hud.inTank || hud.inJet || hud.inHeli || hud.inDragon || hud.inKaiju || hud.inPegasus || hud.inFluffyCat) {
+            if (hud.inTank || hud.inJet || hud.inHeli || hud.inDragon || hud.inKaiju || hud.inPegasus || hud.inFluffyCat || hud.inSkeletalDino) {
                 const bool ready = (hud.vehicleWeaponReady >= 0.99f);
                 const char* readyLabel = hud.inPegasus ? "RAINBOW LAZER [LMB/RMB]"
                                        : (hud.inFluffyCat ? "RED LIGHTNING [LMB/RMB]"
+                                       : (hud.inSkeletalDino ? "BONE CANNON [LMB/RMB]"
                                        : (hud.inKaiju ? "LAZER READY [LMB/RMB]"
                                        : (hud.inSkeletalDragon ? "SKULLS / RAY [LMB/RMB]"
                                        : (hud.inDragon ? "FIRE READY [LMB/RMB]"
-                                       : (hud.inHeli ? "BOMBS READY [LMB]" : "WEAPON READY [LMB]")))));
+                                       : (hud.inHeli ? "BOMBS READY [LMB]" : "WEAPON READY [LMB]"))))));
                 std::snprintf(ammoBuf, sizeof(ammoBuf), ready ? readyLabel : "CHARGING %d%%",
                               static_cast<int>(hud.vehicleWeaponReady * 100.0f));
-                hb.addText(px + 14.0f, py + 111.0f, 1.65f, ammoBuf, ready ? (hud.inPegasus ? rainbowCol : (hud.inFluffyCat ? Vec4{1.00f, 0.22f, 0.24f, 1.0f} : (hud.inSkeletalDragon ? Vec4{0.34f, 1.00f, 0.44f, 1.0f} : (hud.inKaiju ? colCyan : (hud.inDragon ? Vec4{1.00f, 0.62f, 0.16f, 1.0f} : colGreen))))) : colGold);
+                hb.addText(px + 14.0f, py + 111.0f, 1.65f, ammoBuf, ready ? (hud.inPegasus ? rainbowCol : (hud.inFluffyCat ? Vec4{1.00f, 0.22f, 0.24f, 1.0f} : (hud.inSkeletalDino ? Vec4{0.96f, 0.92f, 0.68f, 1.0f} : (hud.inSkeletalDragon ? Vec4{0.34f, 1.00f, 0.44f, 1.0f} : (hud.inKaiju ? colCyan : (hud.inDragon ? Vec4{1.00f, 0.62f, 0.16f, 1.0f} : colGreen)))))) : colGold);
             } else if (hud.reloading) {
                 std::snprintf(ammoBuf, sizeof(ammoBuf), "RELOADING...");
                 hb.addText(px + 14.0f, py + 111.0f, 1.8f, ammoBuf, colGold);
@@ -5889,6 +5892,30 @@ struct VulkanRenderer::Impl {
                     hb.addDiamond(bx, by, 8.2f, Vec4{1.00f, 0.14f, 0.18f, 0.99f});
                     hb.addDiamond(bx, by, 6.0f, Vec4{1.00f, 0.92f, 0.72f, 0.99f});
                     hb.addText(bx - 2.4f, by - 3.2f, 0.96f, "F", Vec4{0.62f, 0.04f, 0.08f, 1.0f}, false);
+                } else if (b.kind == 65) {
+                    // DINOSAUR ISLAND GIANT DINO SKULL ALTAR (near Volcano Island!): emerald-ivory skull circle 'B'!
+                    const float p01 = 0.5f + 0.5f * std::sin(simTime * 4.2f);
+                    hb.addCircle(bx, by, 8.8f + 1.2f * p01, 14, Vec4{0.16f, 0.64f, 0.28f, 0.96f});
+                    hb.addCircle(bx, by, 6.8f, 14, Vec4{0.96f, 0.92f, 0.76f, 0.99f});
+                    hb.addText(bx - 2.5f, by - 3.4f, 1.00f, "S", Vec4{0.12f, 0.28f, 0.14f, 1.0f}, false);
+                } else if (b.kind == 66) {
+                    // GLOWING COLLECTIBLE DINOSAUR BONE: pulsing golden-ivory diamond!
+                    const float p01 = 0.5f + 0.5f * std::sin(simTime * 6.0f);
+                    hb.addDiamond(bx, by, 6.8f + 1.4f * p01, Vec4{0.24f, 0.18f, 0.04f, 0.94f});
+                    hb.addDiamond(bx, by, 5.0f, Vec4{1.00f, 0.86f, 0.30f, 0.99f});
+                    hb.addDiamond(bx, by, 2.6f, Vec4{0.98f, 0.96f, 0.86f, 1.00f});
+                } else if (b.kind == 67) {
+                    // FRIENDLY RIDEABLE GIANT SKELETAL DINOSAUR: radiant emerald-ivory diamond 'X'!
+                    const float p01 = 0.5f + 0.5f * std::sin(simTime * 5.2f);
+                    hb.addDiamond(bx, by, 8.8f + 1.4f * p01, Vec4{0.24f, 1.00f, 0.48f, 0.99f});
+                    hb.addDiamond(bx, by, 6.6f, Vec4{0.96f, 0.92f, 0.78f, 0.99f});
+                    hb.addText(bx - 2.6f, by - 3.4f, 1.00f, "X", Vec4{0.10f, 0.32f, 0.16f, 1.0f}, false);
+                } else if (b.kind == 68) {
+                    // DINO BREAKOUT QUEST KIOSK at Dino Zoo: amber-orange containment alert square '!'
+                    const float p01 = 0.5f + 0.5f * std::sin(simTime * 6.4f);
+                    hb.addRect(bx - 6.0f, by - 6.0f, 12.0f, 12.0f, Vec4{0.14f, 0.06f, 0.02f, 0.96f});
+                    hb.addRect(bx - 4.8f, by - 4.8f,  9.6f,  9.6f, Vec4{1.00f, 0.46f + 0.24f * p01, 0.10f, 0.99f});
+                    hb.addText(bx - 1.6f, by - 3.2f, 0.96f, "!", Vec4{0.10f, 0.04f, 0.01f, 1.0f}, false);
                 }
             }
 
@@ -6392,6 +6419,17 @@ struct VulkanRenderer::Impl {
                     hb.addLine({cx + 30.0f, cy - 8.0f}, {cx + 18.0f, cy}, 2.4f, rCol);
                     hb.addLine({cx + 30.0f, cy + 8.0f}, {cx + 18.0f, cy}, 2.4f, rCol);
                     hb.addCircle(cx, cy, 3.0f, 10, rCore);
+                } else if (hud.inSkeletalDino) {
+                    // Prehistoric Ivory-Gold & Emerald Bone-Cannon Reticle for the Giant Skeletal Dinosaur!
+                    const Vec4 bCol{0.96f, 0.90f, 0.64f, 0.98f};
+                    const Vec4 bEm{0.26f, 1.00f, 0.52f, 0.96f};
+                    hb.addRing(cx, cy, 17.5f, 20.0f, 26, bCol);
+                    hb.addDiamond(cx, cy, 9.0f, Vec4{0.24f, 0.96f, 0.48f, 0.20f});
+                    hb.addRect(cx - 34.0f, cy - 1.5f, 12.0f, 3.0f, bCol);
+                    hb.addRect(cx + 22.0f, cy - 1.5f, 12.0f, 3.0f, bCol);
+                    hb.addRect(cx - 1.5f, cy - 32.0f, 3.0f, 10.0f, bEm);
+                    hb.addRect(cx - 1.5f, cy + 22.0f, 3.0f, 10.0f, bEm);
+                    hb.addCircle(cx, cy, 3.0f, 10, bEm);
                 } else if (hud.inKaiju) {
                     // Electric-Cyan Friendly Kaiju Atomic Laser Beam targeting reticle!
                     const Vec4 kCol{0.14f, 0.96f, 1.00f, 0.96f};

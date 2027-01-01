@@ -193,6 +193,9 @@ enum class MeshID : uint32_t {
     PegasusWingR,
     CatTemple,
     CatChamber,
+    DinoSkullAltar,
+    DinoBone,
+    DinoSkeletalTRex,
     WaterGrid,
     TerrainPatch,
     DecalCube,
@@ -447,6 +450,7 @@ struct HUDState {
     bool inSkeletalDragon = false;
     bool inPegasus = false;
     bool inFluffyCat = false;
+    bool inSkeletalDino = false;
     bool inKaiju = false;
     bool debugFlyMode = false;
     float debugFlySpeed = 36.0f;
@@ -567,6 +571,11 @@ struct HUDState {
     float tigerKingMaxHealth = 9500.0f;
     int jungleTigersRemaining = 0;
     std::string tigerKingStatusText;
+
+    // Dinosaur Island ("Isla Prehistorica" near Volcano Island) -> Giant Dino Skull, 6 Bones Compass Hunt & Rideable Giant Skeletal Dino!
+    bool onDinoIsland = false;
+    bool dinoIslandQuestActive = false;
+    int dinoBonesFound = 0;
 
     // Forest Radio Tower Satellite Dish -> 4-UFO Invasion (Lasers + Animal Tractor Beams), Gray Aliens & Superpowerful Plasma Rifle!
     bool hasPlasmaRifle = false;

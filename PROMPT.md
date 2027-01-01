@@ -23,7 +23,7 @@
 | **Verified GPU Smoke Test (RTX 3060)** | **196.6 FPS @ 1600×900** | **142.5 FPS @ 1600×900** (under validation) | Exit Code `0`, Audio=ON, all 11 AAA passes active |
 
 > **Token Measurement Note**: Exact per-turn API token counts (`input_tokens` uncached, `cache_read_tokens` prompt-cached, and `output_tokens` including reasoning & tool calls) are parsed directly from Antigravity's `transcript.jsonl` logs for the main coordinator and all spawned subagents via `tools/prompt_tokens.py`.
-> **Cumulative Exact API Usage (144 logged turns + 55 subagents, 4,238 API turns)**: **`1,138,991,501`** input (`37,002,620` uncached + `1,101,988,881` cached) / **`7,177,563`** output / **`1,146,169,064`** total tokens (Main coordinator: `1,055,414,736` in / `5,394,421` out; Subagents: `83,576,765` in / `1,783,142` out).
+> **Cumulative Exact API Usage (146 logged turns + 55 subagents, 4,299 API turns)**: **`1,152,543,852`** input (`37,372,267` uncached + `1,115,171,585` cached) / **`7,311,628`** output / **`1,159,855,480`** total tokens (Main coordinator: `1,068,967,087` in / `5,528,486` out; Subagents: `83,576,765` in / `1,783,142` out).
 
 ---
 
@@ -4570,7 +4570,7 @@ Hold **`Left Ctrl`** (or **`C`**) to descend while flying on a Pegasus/Unicorn (
 - **Duration**: `~9m 33s` (Renovated `buildUndergroundBase()` in `src/world/mesh_generator.cpp` from a cluttered tactical bunker into a dark-obsidian & gold **Museum Trophy Hall** — removed the central holographic command table, surveillance desks, 6 server racks, and 8 armory crates, added a grand crimson-and-gold promenade carpet, West Hall of Legends crest panel, and **12 Illuminated Museum Glass-Frame Trophy Cases** arranged in two 6-case wings [North Bosses & South Missions/Realms]; replaced old bunker furniture colliders in `src/world/city.cpp` with 12 exact plinth colliders; wired all 12 rotating 3D trophies, gold/standby ring lighting, rising gold dust motes, museum spotlights, `X/12 TROPHIES` arrival banner, walk-up interactive museum plaques [showing earned titles or unlock hints], and tucked-aside East Elevator Prototype Laser Gun pedestal in `src/game/game_world.h/.cpp`, plus `--trophy-demo all|empty|north|south` in `src/main.cpp`; rebuilt Release x64 with 0 warnings/0 errors, force-baked `assets/gtip_assets.gtippack`, visually verified `trophy_all.png`, `trophy_north.png`, and `trophy_south.png`, and passed `validate_headless.ps1` with `ValErrors=0, ValWarnings=0`)
 - **Model**: Gemini Neon (High)
 - **Prompt Size**: `189 chars` / `32 words` (`~47 est. input tokens`)
-- **Exact API Tokens**: `13,282,538` input (`577,108` uncached + `12,705,430` cached) / `43,011` output (`13,325,549` total across `30` API turns)
+- **Exact API Tokens**: `13,485,916` input (`588,756` uncached + `12,897,160` cached) / `44,566` output (`13,530,482` total across `35` API turns)
 
 #### Exact Prompt
 ```text
@@ -4580,6 +4580,47 @@ the underground base should act like a trophy room, each boss, kaiju, or special
 #### Assistant Response
 ```text
 Renovated the **Underground Base** beneath Emerald Central Park into a **12-Case Museum Trophy Hall**: removed the old command table, surveillance desks, server racks, and armory crates (keeping the clean vault, East Elevator, and tucked-aside Prototype Laser Gun pedestal), installed 12 illuminated glass-frame trophy cases (6 North Boss/Kaiju cases + 6 South Mission/Secret Realm cases) with custom-scaled rotating 3D trophies, walk-up museum plaques showing earned titles or unlock hints, and a live `X/12 TROPHIES` banner — rebuilt Release x64, force-baked `assets/gtip_assets.gtippack`, visually verified all 12 cases, and passed headless Vulkan validation (`ValErrors=0, ValWarnings=0`).
+```
+
+---
+
+### Prompt #138 — Extra Missions & Special Bosses Brainstorming
+- **Timestamp (Start)**: `2026-12-31T21:40:24-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-31T21:40:48-05:00`
+- **Duration**: `~24s` (Proposed 5 new special bosses [Necromancer Reaper, Deep-Sea Kraken, Rogue Cyber-Mech, Tempest Phoenix aerial dogfight, Fairgrounds Jester Mech] and 6 extra world missions [Dinosaur Breakout, Sky-Ring Aerial Time Trial, Armored Convoy Heist, City Firefighting/Rescue, Trophy Hall Boss Rematch/Monster Brawl Console, Golden Relic Scavenger Hunt] tailored to GTIP's existing map, mounts, and Underground Trophy Hall)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `55 chars` / `9 words` (`~14 est. input tokens`)
+- **Exact API Tokens**: `42,087` input (`2,992` uncached + `39,095` cached) / `2,768` output (`44,855` total across `1` API turns)
+
+#### Exact Prompt
+```text
+suggest some extra missions or special bosses we could add?
+```
+
+#### Assistant Response
+```text
+Suggested 5 new Special Bosses (Graveyard Necromancer Reaper, Deep-Sea Kraken, Industrial Docks Cyber-Mech, Skyscraper Tempest Phoenix aerial boss, Haunted Fairgrounds Jester Mech) and 6 Extra Missions (Dinosaur Breakout, Sky-Ring Aerial Time Trial, Armored Convoy Heist, City Rescue/Firefighting, Trophy Hall Boss Rematch/Monster Brawl Terminal, and Golden Relic Scavenger Hunt).
+```
+
+---
+
+### Prompt #139 — Dinosaur Breakout Quest + New Dinosaur Island, 6-Bone Dino Skull Quest & Friendly Rideable Bone-Shooting Giant Skeletal Dinosaur
+- **Timestamp (Start)**: `2026-12-31T21:46:46-05:00`
+- **Timestamp (Verified Completion)**: `2026-12-31T22:04:00-05:00`
+- **Duration**: `~17m 14s` (Added 3 new custom procedural PBR meshes in `src/core/types.h`, `src/world/mesh_generator.cpp`, and `src/main.cpp`: `MeshID::DinoSkullAltar` [giant fossilized T-Rex skull monument with jagged fangs, glowing emerald eyes, flanking ribcage arches & 6 rune pedestals], `MeshID::DinoBone` [chunky ivory-gold prehistoric femur bone for collectibles & spinning projectiles], and `MeshID::DinoSkeletalTRex` [Mode-9 GPU-skinned giant articulated skeletal T-Rex with open ribcage, glowing emerald-amber spirit core, sweeping whip tail, tiny clawed arms & 3-toed raptor legs]; created **Dinosaur Island ("Isla Prehistorica")** right beside Mount GTIP Volcano Island at **`(308, -896)`** (`r ~ 132 m`) in `src/world/city.h/.cpp` with terraced prehistoric jungle canopy, 7 roaming wild dinosaurs, central Giant Dino Skull Altar, and 6 mossy fossil bone cairns; added the **Dino Breakout Containment Alert Kiosk** right outside the Forest Dino Zoo archway at **`(-14.8, -561.5)`**; implemented the **Dinosaur Breakout Quest** (`startDinoBreakoutQuest()` — 6 escaped T-Rexes/Triceratops/Brachiosauruses with amber compass & locator beacons, tranq-shot or `[E]` containment for `$22,000`), the **Dinosaur Island 6-Bone Quest** (`updateDinoIslandAndSkeletalDino()` — `[E]` at the Giant Dino Skull to hunt 6 glowing bones with rotating golden Bone Compass, returning with 6/6 bones to summon the **Friendly Rideable Giant Skeletal Dinosaur** [`Vehicle::isSkeletalDino`, `visualScale = 1.25`, `[F]` ride, `[SHIFT]` sprint, `[SPACE]` seismic leap, amphibious ocean swimming, `[LMB]` spinning Bone Cannon & `[RMB]` 5-Bone Prehistoric Barrage firing explosive `Projectile::kind = 11` tumbling bones!]), expanded the Underground Trophy Hall cleanly from 12 to **14 Trophy Cases** (adding **Dinosaur Island Skeletal T-Rex** & **Dinosaur Breakout** trophies), wired HUD/reticle/minimap icons (`65`–`68`) in `src/renderer/vulkan_renderer.cpp`, and added `--dino-demo island|skull|ride|breakout` in `src/main.cpp`; rebuilt Release x64 with 0 warnings/0 errors, auto-baked `assets/gtip_assets.gtippack` (`278.1 MB`), visually verified all 5 scenes (`dino_island.png`, `dino_skull.png`, `dino_ride.png`, `dino_breakout.png`, `trophy_14.png`), and passed `validate_headless.ps1` with `ValErrors=0, ValWarnings=0`)
+- **Model**: Gemini Neon (High)
+- **Prompt Size**: `336 chars` / `63 words` (`~84 est. input tokens`)
+- **Exact API Tokens**: `13,306,886` input (`355,007` uncached + `12,951,879` cached) / `129,742` output (`13,436,628` total across `55` API turns)
+
+#### Exact Prompt
+```text
+add a dinosaur breakout quest.
+add a new jungle island near the volcano island, this island is dinosaur island. in the center is dino skull. if interacted with you will be given a quest to collect 6 dinosaur bones. once collected when the player returns to the skull a giant sleketal dinosaur will be spawned. this dino is friendly and can be ridden.  it shoots bones.
+```
+
+#### Assistant Response
+```text
+Added both the **Dinosaur Breakout Quest** (triggered at the new Dino Zoo Containment Kiosk at `(-15, -562)` to contain 6 escaped T-Rexes, Triceratops, and Brachiosauruses with amber compass/beacons for `$22,000`) and **Dinosaur Island** right next to Volcano Island at `(308, -896)` featuring a lush prehistoric jungle, wild dinosaurs, a central **Giant Dino Skull Altar**, a **6-Bone Compass Quest**, and a **Friendly Rideable Giant Skeletal Dinosaur** that stomps, leaps, swims across the ocean, and shoots spinning explosive Dinosaur Bones (`[LMB]` Bone Cannon / `[RMB]` 5-Bone Barrage), plus expanded the Underground Trophy Hall to **14 Cases** — rebuilt Release x64, re-baked `.gtippack`, visually verified all 5 scenes, and passed headless Vulkan validation (`ValErrors=0, ValWarnings=0`).
 ```
 
 ---

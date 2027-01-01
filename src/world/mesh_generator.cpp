@@ -7264,15 +7264,15 @@ MeshData buildUndergroundBase() {
     mb.addBox({-0.44f, 0.017f, -0.104f}, {0.27f, 0.021f, -0.095f}, goldTrim,      6.0f, 0.12f, 0.65f, 0.98f, false, inB);
     mb.addBox({-0.44f, 0.017f,  0.095f}, {0.27f, 0.021f,  0.104f}, goldTrim,      6.0f, 0.12f, 0.65f, 0.98f, false, inB);
 
-    // 4. 12 Illuminated Museum Glass-Frame Trophy Cases (6 North Bosses + 6 South Special Missions/Realms!)
-    const float kCaseX[6] = {-0.38f, -0.25f, -0.12f, 0.01f, 0.14f, 0.27f};
+    // 4. 14 Illuminated Museum Glass-Frame Trophy Cases (7 North Bosses/Quests + 7 South Special Missions/Realms!)
+    const float kCaseX[7] = {-0.40f, -0.29f, -0.18f, -0.07f, 0.04f, 0.15f, 0.26f};
     const float kCaseZ[2] = {-0.30f,  0.30f};
-    constexpr float kHalfW = 0.033f; // ~3.56m wide museum display case
-    constexpr float kHalfD = 0.040f; // ~3.52m deep museum display case
+    constexpr float kHalfW = 0.030f; // ~3.24m wide museum display case
+    constexpr float kHalfD = 0.038f; // ~3.34m deep museum display case
     for (int row = 0; row < 2; ++row) {
         const float cz = kCaseZ[row];
         const float frontSign = (row == 0) ? 1.0f : -1.0f; // Front brass plaque faces central promenade!
-        for (int col = 0; col < 6; ++col) {
+        for (int col = 0; col < 7; ++col) {
             const float cx = kCaseX[col];
             // Stepped obsidian & gold museum plinth (y_norm 0.015 .. 0.118 -> ~1.20m tall)
             mb.addBox({cx - kHalfW * 1.12f, 0.015f, cz - kHalfD * 1.12f},
@@ -9768,6 +9768,232 @@ MeshData buildCatChamber() {
     return std::move(mb.data);
 }
 
+// Monumental Prehistoric Dinosaur Skull Altar (Centerpiece of Dinosaur Island near Volcano Island!)
+// Stepped mossy temple stone plinth + flanking fossil ribcage arches + giant sculpted T-Rex skull w/ glowing emerald-amber eyes!
+MeshData buildDinoSkullAltar() {
+    MeshBuilder mb;
+    auto box = [&](Vec3 c, Vec3 sz, Vec3 col) {
+        Vec3 hs = sz * 0.5f;
+        mb.addBox(c - hs, c + hs, col);
+    };
+    const Vec3 stoneDark{0.26f, 0.30f, 0.24f};
+    const Vec3 stoneMoss{0.22f, 0.38f, 0.22f};
+    const Vec3 boneHi{0.93f, 0.89f, 0.76f};
+    const Vec3 boneMid{0.82f, 0.76f, 0.62f};
+    const Vec3 boneShad{0.66f, 0.60f, 0.48f};
+    const Vec3 cavityDark{0.10f, 0.12f, 0.09f};
+    const Vec3 eyeGlow{0.26f, 1.00f, 0.48f};
+    const Vec3 amberRune{1.00f, 0.76f, 0.18f};
+
+    // 1. 3-Tier Stepped Ancient Mossy Prehistoric Stone Altar Dais (walkable perimeter, ~13m wide)
+    mb.addCylinder({0.0f, 0.00f, 0.0f}, {0.0f, 0.42f, 0.0f}, 6.6f, 6.2f, 16, stoneDark);
+    mb.addCylinder({0.0f, 0.42f, 0.0f}, {0.0f, 0.82f, 0.0f}, 5.5f, 5.1f, 16, stoneMoss);
+    mb.addCylinder({0.0f, 0.82f, 0.0f}, {0.0f, 1.18f, 0.0f}, 4.3f, 4.0f, 16, stoneDark * 1.12f);
+    // 6 Carved Golden-Amber Bone Rune Offering Pedestals encircling the altar!
+    for (int i = 0; i < 6; ++i) {
+        const float a = (TWO_PI * float(i)) / 6.0f + PI / 6.0f;
+        const float rx = std::cos(a) * 4.85f;
+        const float rz = std::sin(a) * 4.85f;
+        mb.addCylinder({rx, 0.82f, rz}, {rx, 1.72f, rz}, 0.42f, 0.34f, 8, stoneDark);
+        mb.addCylinder({rx, 1.72f, rz}, {rx, 1.84f, rz}, 0.38f, 0.38f, 8, amberRune);
+    }
+
+    // 2. Twin Sweeping Giant Fossilized Ribcage Arches framing the Skull Monument!
+    for (float sx : {-1.0f, 1.0f}) {
+        for (int r = 0; r < 3; ++r) {
+            const float rz = -2.2f + float(r) * 1.55f;
+            const float baseR = 4.6f - float(r) * 0.25f;
+            const Vec3 p0{sx * baseR, 0.80f, rz};
+            const Vec3 p1{sx * (baseR + 0.55f), 3.35f, rz};
+            const Vec3 p2{sx * (baseR - 0.75f), 5.65f, rz};
+            const Vec3 p3{sx * (baseR - 2.45f), 6.55f, rz};
+            mb.addCylinder(p0, p1, 0.36f, 0.30f, 8, boneMid);
+            mb.addCylinder(p1, p2, 0.30f, 0.22f, 8, boneHi);
+            mb.addCylinder(p2, p3, 0.22f, 0.08f, 8, boneHi);
+        }
+    }
+
+    // 3. Monumental Sculpted Giant T-Rex Skull resting proudly on the Central Altar (facing +Z, ~6.8m tall!)
+    box({0.0f, 1.58f,  0.45f}, {2.95f, 0.76f, 4.45f}, boneShad);
+    box({0.0f, 1.65f,  2.75f}, {2.05f, 0.68f, 2.65f}, boneMid);
+    for (float sx : {-1.0f, 1.0f}) {
+        for (int t = 0; t < 5; ++t) {
+            const float tz = 0.85f + float(t) * 0.72f;
+            const float tx = sx * (1.18f - float(t) * 0.09f);
+            mb.addCylinder({tx, 1.96f, tz}, {tx, 2.58f, tz + 0.06f}, 0.14f, 0.025f, 6, boneHi);
+        }
+    }
+
+    // Massive Upper Cranium, Temporal Fenestra & Brow Crest
+    mb.addEllipsoid({0.0f, 4.25f, -0.85f}, {2.15f, 1.85f, 2.25f}, 12, 14, boneHi, 0.04f, 8101u);
+    box({0.0f, 4.10f,  1.25f}, {2.65f, 1.55f, 2.85f}, boneHi);
+    box({0.0f, 3.65f,  3.15f}, {1.95f, 1.25f, 2.15f}, boneHi);
+    box({0.0f, 5.10f,  1.15f}, {1.45f, 0.62f, 3.85f}, boneMid);
+    for (float sx : {-1.0f, 1.0f}) {
+        mb.addCylinder({sx * 1.45f, 5.25f, -0.20f}, {sx * 2.15f, 6.25f, -1.05f}, 0.44f, 0.12f, 8, boneMid);
+        box({sx * 1.62f, 3.25f, -0.35f}, {0.58f, 0.64f, 2.45f}, boneMid);
+        mb.addEllipsoid({sx * 1.28f, 4.35f,  0.55f}, {0.56f, 0.62f, 0.68f}, 8, 10, cavityDark, 0.0f, 8102u);
+        mb.addEllipsoid({sx * 1.45f, 4.38f,  0.75f}, {0.34f, 0.34f, 0.34f}, 8, 10, eyeGlow, 0.0f, 8103u);
+        mb.addEllipsoid({sx * 1.05f, 3.92f,  2.25f}, {0.36f, 0.42f, 0.56f}, 6, 8, cavityDark, 0.0f, 8104u);
+        mb.addEllipsoid({sx * 0.56f, 4.02f,  3.75f}, {0.26f, 0.30f, 0.42f}, 6, 8, cavityDark, 0.0f, 8105u);
+        for (int t = 0; t < 6; ++t) {
+            const float tz = 0.65f + float(t) * 0.68f;
+            const float tx = sx * (1.22f - float(t) * 0.085f);
+            const float fangLen = (t == 1 || t == 2) ? 0.92f : 0.72f;
+            mb.addCylinder({tx, 3.28f, tz}, {tx, 3.28f - fangLen, tz - 0.06f}, 0.16f, 0.025f, 6, boneHi);
+        }
+    }
+    return std::move(mb.data);
+}
+
+// Iconic Chunky Prehistoric Dinosaur Femur Bone (used for both the 6 Collectible Bones & Spinning Bone Projectiles!)
+MeshData buildDinoBone() {
+    MeshBuilder mb;
+    const Vec3 boneHi{0.97f, 0.93f, 0.80f};
+    const Vec3 boneMid{0.88f, 0.82f, 0.66f};
+    const Vec3 goldBand{1.00f, 0.82f, 0.24f};
+
+    mb.addCylinder({0.0f, 0.0f, -0.82f}, {0.0f, 0.0f,  0.00f}, 0.24f, 0.17f, 12, boneHi);
+    mb.addCylinder({0.0f, 0.0f,  0.00f}, {0.0f, 0.0f,  0.82f}, 0.17f, 0.24f, 12, boneHi);
+    mb.addCylinder({0.0f, 0.0f, -0.10f}, {0.0f, 0.0f,  0.10f}, 0.195f, 0.195f, 12, goldBand);
+
+    for (float sz : {-0.92f, 0.92f}) {
+        mb.addEllipsoid({-0.22f,  0.12f, sz}, {0.26f, 0.25f, 0.28f}, 8, 10, boneHi,  0.02f, 8201u);
+        mb.addEllipsoid({ 0.22f,  0.12f, sz}, {0.26f, 0.25f, 0.28f}, 8, 10, boneHi,  0.02f, 8202u);
+        mb.addEllipsoid({ 0.00f, -0.16f, sz}, {0.24f, 0.22f, 0.25f}, 8, 10, boneMid, 0.02f, 8203u);
+    }
+    return std::move(mb.data);
+}
+
+// Giant Articulated Skeletal Tyrannosaurus Rex (Mode 9 Bipedal GPU Skinning — Friendly Rideable Bone-Shooter!)
+// Native size: ~10.8m long (-5.8..+5.0 Z) x ~6.1m tall (feet firmly grounded at Y=0.0, facing +Z!)
+MeshData buildDinoSkeletalTRex() {
+    MeshBuilder mb;
+    const Vec3 boneHi{0.94f, 0.90f, 0.77f};
+    const Vec3 boneMid{0.84f, 0.79f, 0.65f};
+    const Vec3 boneShad{0.72f, 0.66f, 0.54f};
+    const Vec3 socketDark{0.10f, 0.11f, 0.09f};
+    const Vec3 spiritGlow{0.28f, 1.00f, 0.52f};
+    const Vec3 amberCore{1.00f, 0.78f, 0.20f};
+
+    const Vec4 bodyB = animalBone(0, 3.20f, 0.0f, 0.0f);
+    const Vec4 headB = animalBone(5, 4.10f, 2.05f, 1.0f);
+    const Vec4 armLB = animalBone(1, 3.55f, 1.65f, 0.95f);
+    const Vec4 armRB = animalBone(2, 3.55f, 1.65f, 0.95f);
+    const Vec4 legLB = animalBone(3, 3.05f, -0.25f, 1.0f);
+    const Vec4 legRB = animalBone(4, 3.05f, -0.25f, 1.0f);
+
+    // 1. Massive Pelvis / Ilium Saddle Frame (where the player sits comfortably while riding!)
+    mb.addEllipsoid({0.0f, 3.22f, -0.25f}, {0.95f, 0.56f, 1.15f}, 10, 12, boneMid, 0.02f, 8301u, 0.78f, 0.96f, bodyB);
+    for (float sx : {-1.0f, 1.0f}) {
+        mb.addBox({sx * 0.76f - 0.16f, 2.95f, -1.15f}, {sx * 0.76f + 0.16f, 3.68f, 0.62f}, boneHi, 1.0f, 1.0f, 0.78f, 0.96f, false, bodyB);
+    }
+
+    // 2. Articulated Thoracic Spine, Dorsal Ridge Spikes, Curved 8-Pair Ribcage & Glowing Spirit Core!
+    for (int v = 0; v < 8; ++v) {
+        const float t = float(v) / 7.0f;
+        const float vz = lerpf(-0.65f, 2.05f, t);
+        const float vy = 3.52f + std::sin(t * PI) * 0.52f + t * 0.36f;
+        mb.addEllipsoid({0.0f, vy, vz}, {0.32f, 0.28f, 0.24f}, 7, 8, boneHi, 0.01f, 8310u + uint32_t(v), 0.80f, 0.96f, bodyB);
+        mb.addCylinder({0.0f, vy + 0.18f, vz}, {0.0f, vy + 0.68f, vz - 0.12f}, 0.12f, 0.03f, 6, boneMid, true, true, 0.82f, 0.98f, 1.0f, bodyB, bodyB);
+
+        if (v >= 1 && v <= 7) {
+            const float ribSpan = 1.05f + std::sin((float(v - 1) / 6.0f) * PI) * 0.52f;
+            const float ribDrop = 1.25f + std::sin((float(v - 1) / 6.0f) * PI) * 0.45f;
+            for (float sx : {-1.0f, 1.0f}) {
+                const Vec3 r0{sx * 0.18f, vy - 0.04f, vz};
+                const Vec3 r1{sx * ribSpan, vy - ribDrop * 0.36f, vz + 0.08f};
+                const Vec3 r2{sx * (ribSpan * 0.82f), vy - ribDrop * 0.84f, vz + 0.18f};
+                const Vec3 r3{sx * 0.22f, vy - ribDrop, vz + 0.26f};
+                mb.addCylinder(r0, r1, 0.11f, 0.10f, 6, boneHi,  true, true, 0.82f, 0.98f, 1.0f, bodyB, bodyB);
+                mb.addCylinder(r1, r2, 0.10f, 0.08f, 6, boneHi,  true, true, 0.80f, 0.98f, 1.0f, bodyB, bodyB);
+                mb.addCylinder(r2, r3, 0.08f, 0.05f, 6, boneMid, true, true, 0.78f, 0.96f, 1.0f, bodyB, bodyB);
+            }
+        }
+    }
+    mb.addEllipsoid({0.0f, 3.25f, 0.85f}, {0.42f, 0.48f, 0.62f}, 8, 10, spiritGlow, 0.0f, 8325u, 1.0f, 1.0f, bodyB);
+    mb.addEllipsoid({0.0f, 3.25f, 0.85f}, {0.26f, 0.30f, 0.38f}, 6, 8,  amberCore,  0.0f, 8326u, 1.0f, 1.0f, bodyB);
+
+    // 3. Massive Skeletal Hind Legs (Femur, Knee, Tibia, Metatarsal & 3-Toed Raptor Claws grounded at Y=0!)
+    for (int sideIdx = 0; sideIdx < 2; ++sideIdx) {
+        const float sx = (sideIdx == 0) ? -1.0f : 1.0f;
+        const Vec4& legB = (sideIdx == 0) ? legLB : legRB;
+        const Vec4 legMidB = animalBone(sideIdx == 0 ? 3 : 4, 3.05f, -0.25f, 0.75f);
+        const Vec3 hipP  {sx * 0.88f, 3.05f, -0.25f};
+        const Vec3 kneeP {sx * 0.98f, 1.92f,  0.42f};
+        const Vec3 ankleP{sx * 0.96f, 0.92f, -0.45f};
+        const Vec3 footP {sx * 0.96f, 0.16f,  0.10f};
+
+        mb.addEllipsoid(hipP,   {0.34f, 0.34f, 0.34f}, 7, 8, boneMid, 0.0f, 8330u, 0.80f, 0.96f, legMidB);
+        mb.addCylinder(hipP,   kneeP,  0.28f, 0.22f, 8, boneHi,  true, true, 0.82f, 0.98f, 1.0f, legMidB, legB);
+        mb.addEllipsoid(kneeP,  {0.26f, 0.26f, 0.28f}, 7, 8, boneHi,  0.0f, 8331u, 0.82f, 0.98f, legB);
+        mb.addCylinder(kneeP,  ankleP, 0.20f, 0.16f, 8, boneHi,  true, true, 0.80f, 0.98f, 1.0f, legB, legB);
+        mb.addEllipsoid(ankleP, {0.22f, 0.20f, 0.24f}, 7, 8, boneMid, 0.0f, 8332u, 0.80f, 0.96f, legB);
+        mb.addCylinder(ankleP, footP,  0.17f, 0.19f, 8, boneHi,  true, true, 0.80f, 0.98f, 1.0f, legB, legB);
+
+        for (int toe = -1; toe <= 1; ++toe) {
+            const float toeX = sx * 0.96f + float(toe) * 0.32f;
+            const float toeZ = 0.10f + (toe == 0 ? 0.88f : 0.72f);
+            mb.addCylinder(footP, {toeX, 0.14f, toeZ}, 0.13f, 0.09f, 6, boneHi, true, true, 0.82f, 0.98f, 1.0f, legB, legB);
+            mb.addCylinder({toeX, 0.14f, toeZ}, {toeX, 0.03f, toeZ + 0.32f}, 0.085f, 0.015f, 6, boneShad, true, true, 0.82f, 0.98f, 1.0f, legB, legB);
+        }
+        mb.addCylinder(footP, {sx * 0.96f, 0.06f, -0.36f}, 0.10f, 0.02f, 6, boneMid, true, true, 0.80f, 0.96f, 1.0f, legB, legB);
+    }
+
+    // 4. Iconic Tiny Skeletal T-Rex Forearms with 2 Sharp Claws!
+    for (int sideIdx = 0; sideIdx < 2; ++sideIdx) {
+        const float sx = (sideIdx == 0) ? -1.0f : 1.0f;
+        const Vec4& armB = (sideIdx == 0) ? armLB : armRB;
+        const Vec3 shP {sx * 0.82f, 3.32f, 1.72f};
+        const Vec3 elP {sx * 0.86f, 2.74f, 1.98f};
+        const Vec3 haP {sx * 0.80f, 2.52f, 2.46f};
+        mb.addCylinder(shP, elP, 0.11f, 0.085f, 6, boneHi, true, true, 0.82f, 0.98f, 1.0f, armB, armB);
+        mb.addCylinder(elP, haP, 0.08f, 0.065f, 6, boneHi, true, true, 0.82f, 0.98f, 1.0f, armB, armB);
+        mb.addCylinder(haP, haP + Vec3{-0.06f, -0.22f, 0.18f}, 0.045f, 0.01f, 5, boneMid, true, true, 0.82f, 0.98f, 1.0f, armB, armB);
+        mb.addCylinder(haP, haP + Vec3{ 0.06f, -0.22f, 0.18f}, 0.045f, 0.01f, 5, boneMid, true, true, 0.82f, 0.98f, 1.0f, armB, armB);
+    }
+
+    // 5. S-Curved Skeletal Neck & Giant Ferocious T-Rex Skull Head (part 5)!
+    for (int nv = 0; nv < 4; ++nv) {
+        const float nt = float(nv) / 3.0f;
+        const Vec3 np{0.0f, lerpf(4.02f, 4.92f, nt), lerpf(2.12f, 3.08f, nt)};
+        const Vec4 nb = animalBone(5, 4.10f, 2.05f, 0.30f + nt * 0.65f);
+        mb.addEllipsoid(np, {0.26f, 0.25f, 0.26f}, 7, 8, boneHi, 0.01f, 8340u + uint32_t(nv), 0.82f, 0.98f, nb);
+        mb.addCylinder(np + Vec3{0.0f, 0.15f, 0.0f}, np + Vec3{0.0f, 0.50f, -0.16f}, 0.10f, 0.025f, 6, boneMid, true, true, 0.82f, 0.98f, 1.0f, nb, nb);
+    }
+    mb.addEllipsoid({0.0f, 5.18f, 3.35f}, {0.82f, 0.72f, 0.88f}, 10, 12, boneHi, 0.03f, 8350u, 0.84f, 0.98f, headB);
+    mb.addBox({-0.66f, 4.82f, 3.55f}, {0.66f, 5.65f, 4.85f}, boneHi,  1.0f, 1.0f, 0.84f, 0.98f, false, headB);
+    mb.addBox({-0.48f, 4.80f, 4.75f}, {0.48f, 5.42f, 5.42f}, boneHi,  1.0f, 1.0f, 0.84f, 0.98f, false, headB);
+    mb.addBox({-0.54f, 4.02f, 3.40f}, {0.54f, 4.38f, 5.18f}, boneMid, 1.0f, 1.0f, 0.80f, 0.96f, false, headB);
+    for (float sx : {-1.0f, 1.0f}) {
+        mb.addCylinder({sx * 0.58f, 5.62f, 3.42f}, {sx * 0.84f, 6.08f, 3.04f}, 0.19f, 0.05f, 6, boneMid, true, true, 0.82f, 0.98f, 1.0f, headB, headB);
+        mb.addEllipsoid({sx * 0.56f, 5.26f, 3.76f}, {0.24f, 0.26f, 0.28f}, 6, 8, socketDark, 0.0f, 8351u, 0.70f, 0.85f, headB);
+        mb.addEllipsoid({sx * 0.64f, 5.28f, 3.84f}, {0.14f, 0.14f, 0.14f}, 6, 8, spiritGlow, 0.0f, 8352u, 1.0f, 1.0f, headB);
+        mb.addEllipsoid({sx * 0.36f, 5.18f, 4.98f}, {0.15f, 0.16f, 0.22f}, 6, 8, socketDark, 0.0f, 8353u, 0.70f, 0.85f, headB);
+        for (int t = 0; t < 5; ++t) {
+            const float tz = 3.78f + float(t) * 0.34f;
+            const float tx = sx * (0.50f - float(t) * 0.025f);
+            mb.addCylinder({tx, 4.82f, tz}, {tx, 4.46f, tz - 0.03f}, 0.068f, 0.012f, 5, boneHi, true, true, 0.88f, 1.0f, 1.0f, headB, headB);
+            mb.addCylinder({tx * 0.90f, 4.36f, tz - 0.04f}, {tx * 0.90f, 4.66f, tz}, 0.056f, 0.010f, 5, boneHi, true, true, 0.88f, 1.0f, 1.0f, headB, headB);
+        }
+    }
+
+    // 6. Sweeping 12-Segment Bony Whip Tail (part 6 — swings dynamically on every colossal footstep!)
+    for (int tv = 0; tv < 12; ++tv) {
+        const float tt = float(tv + 1) / 12.0f;
+        const float tz = -1.05f - tt * 5.05f;
+        const float ty = 3.38f - tt * 0.65f + std::sin(tt * PI) * 0.34f;
+        const float r  = lerpf(0.32f, 0.06f, tt);
+        const Vec4 tb = animalBone(6, 3.35f, -0.95f, clampf(tt * 1.15f, 0.12f, 1.0f));
+        mb.addEllipsoid({0.0f, ty, tz}, {r, r * 0.92f, r * 1.25f}, 6, 8, boneHi, 0.01f, 8360u + uint32_t(tv), 0.80f, 0.96f, tb);
+        if (tv < 9) {
+            mb.addCylinder({0.0f, ty + r * 0.7f, tz}, {0.0f, ty + r * 0.7f + lerpf(0.45f, 0.12f, tt), tz - 0.10f},
+                           r * 0.36f, 0.02f, 5, boneMid, true, true, 0.80f, 0.96f, 1.0f, tb, tb);
+        }
+    }
+    return std::move(mb.data);
+}
+
 std::vector<MeshData> MeshGenerator::generateAllMeshes() {
     std::vector<MeshData> meshes(static_cast<size_t>(MeshID::Count));
 
@@ -9945,6 +10171,9 @@ std::vector<MeshData> MeshGenerator::generateAllMeshes() {
     meshes[size_t(MeshID::PegasusWingR)]         = buildPegasusWing(true);
     meshes[size_t(MeshID::CatTemple)]            = buildCatTemple();
     meshes[size_t(MeshID::CatChamber)]           = buildCatChamber();
+    meshes[size_t(MeshID::DinoSkullAltar)]       = buildDinoSkullAltar();
+    meshes[size_t(MeshID::DinoBone)]             = buildDinoBone();
+    meshes[size_t(MeshID::DinoSkeletalTRex)]     = buildDinoSkeletalTRex();
     meshes[size_t(MeshID::WaterGrid)]            = buildWaterGrid();
     meshes[size_t(MeshID::TerrainPatch)]      = buildTerrainPatch();
     meshes[size_t(MeshID::DecalCube)]         = buildDecalCube();
